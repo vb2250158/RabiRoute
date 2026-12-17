@@ -57,7 +57,13 @@ from .system_selection import (
 )
 from .system_screenshot import SystemScreenshotController
 from .task_window import TaskWindow
-from .theme import apply_rabi_application_theme, apply_rabi_menu_theme, remember_application_theme
+from .theme import (
+    application_theme_definition,
+    apply_rabi_application_theme,
+    apply_rabi_menu_theme,
+    remember_application_theme,
+)
+from .theme_colors import readable
 from .themes import register_custom_theme
 from .tray_menu_controller import TrayMenuController, show_tray_menu_for_activation
 from .windows_app_identity import apply_qt_app_metadata
@@ -65,7 +71,7 @@ from .windows_app_identity import apply_qt_app_metadata
 
 MAX_DIRECT_PERSONAS = 5
 FIXED_TRAY_COMMAND_HANDLER_IDS = frozenset({"desktop.open-webgui"})
-_ROUTE_STATE_ICONS: dict[str, QIcon] = {}
+_ROUTE_STATE_ICONS: dict[str, tuple[str, QIcon]] = {}
 
 
 class _SnapshotRefreshGate:
@@ -321,7 +327,11 @@ def run(
         # A plugin theme may not go through apply_rabi_application_theme, so record
         # what is applied now; owned menus then paint with this same theme.
         remember_application_theme(app, resolved)
-        apply_rabi_menu_theme(*themed_menus, theme=resolved)
+        definition = application_theme_definition(app)
+        if state.get("applied_menu_theme") != definition:
+            apply_rabi_menu_theme(*themed_menus, theme=resolved)
+            _refresh_route_icons(menu, more_personas_menu)
+            state["applied_menu_theme"] = definition
         if panel is not None:
             panel.apply_theme(resolved)
 
@@ -1108,7 +1118,7 @@ def _rebuild_persona_menu(
             menu,
             lambda checked=False, item=gateway: open_persona_callback(item),
         )
-        action.setIcon(_route_state_icon(route_state(gateway)))
+        _set_route_icon(action, gateway)
         action.setToolTip(_route_label(gateway))
         menu.insertAction(insert_before, action)
         direct_actions.append(action)
@@ -1163,7 +1173,7 @@ def _populate_more_personas_menu(more_personas_menu: QMenu) -> None:
             more_personas_menu,
             lambda checked=False, item=gateway: open_persona_callback(item),
         )
-        action.setIcon(_route_state_icon(route_state(gateway)))
+        _set_route_icon(action, gateway)
         action.setToolTip(_route_label(gateway))
         more_personas_menu.addAction(action)
     _warm_menu_layout(more_personas_menu)
@@ -1176,25 +1186,39 @@ def _warm_menu_layout(menu: QMenu):
     return size
 
 
+def _set_route_icon(action: QAction, gateway: dict) -> None:
+    state = route_state(gateway)
+    action.setProperty("rabiRouteState", state)
+    action.setIcon(_route_state_icon(state))
+
+
+def _refresh_route_icons(*menus: QMenu) -> None:
+    # Leave action ownership, the selected route and lazy overflow population untouched.
+    for menu in menus:
+        for action in menu.actions():
+            state = action.property("rabiRouteState")
+            if state:
+                action.setIcon(_route_state_icon(state))
+
+
 def _route_state_icon(state: str) -> QIcon:
-    cached_icon = _ROUTE_STATE_ICONS.get(state)
-    if cached_icon is not None:
-        return cached_icon
-    colors = {
-        "running": "#16a34a",
-        "stopped": "#eab308",
-        "disabled": "#94a3b8",
-    }
+    definition = application_theme_definition()
+    key = {"running": "success", "stopped": "warning"}.get(state, "muted")
+    surface = definition["color_replacements"].get("#ffffff", definition["colors"]["surface"])
+    color = readable(QColor(definition["colors"][key]), QColor(surface), 3.0)
+    cached = _ROUTE_STATE_ICONS.get(state)
+    if cached is not None and cached[0] == color.name():
+        return cached[1]
     pixmap = QPixmap(16, 16)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
-    painter.setBrush(QColor(colors.get(state, "#94a3b8")))
+    painter.setBrush(color)
     painter.setPen(Qt.NoPen)
     painter.drawEllipse(3, 3, 10, 10)
     painter.end()
     icon = QIcon(pixmap)
-    _ROUTE_STATE_ICONS[state] = icon
+    _ROUTE_STATE_ICONS[state] = color.name(), icon
     return icon
 
 

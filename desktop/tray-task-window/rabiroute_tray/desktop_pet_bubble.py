@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QTextOption
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QTextOption
 from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QTextEdit, QVBoxLayout, QWidget
 
 
 from .theme import rabi_scrollbar_stylesheet
+from .theme_colors import mix, readable
+from .widget_style import WidgetColors, allows_motion
 
 
 DEFAULT_BUBBLE_STYLE = dict(skin="cat-paw", fontFamily="", fontSize=14, textColor="#504650",
@@ -97,11 +100,8 @@ class DesktopPetTranscriptBubble(QWidget):
         self.setFixedWidth(248)
         frame = QFrame(self)
         frame.setObjectName("petTranscript")
-        frame.setStyleSheet(
-            "QFrame#petTranscript { background: palette(button); border: 1px solid palette(dark); border-radius: 12px; }"
-            "QLabel { color: palette(text); font-size: 14px; }"
-            "QLabel#petTranscriptStatus { color: palette(link); font-size: 12px; font-weight: 600; }"
-        )
+        self._frame = frame
+        self._refresh_colors()
         self.status = QLabel()
         self.status.setObjectName("petTranscriptStatus")
         self.text = QLabel()
@@ -116,6 +116,21 @@ class DesktopPetTranscriptBubble(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(frame)
+
+    def _refresh_colors(self) -> None:
+        colors = WidgetColors.current()
+        self._frame.setStyleSheet(
+            f"QFrame#petTranscript {{ background: {colors.surface.name()}; border: 1px solid {colors.accent.name()}; "
+            f"border-radius: {min(18, colors.corner(12))}px; }}"
+            f"QLabel {{ color: {colors.text.name()}; font-size: 14px; background: transparent; }}"
+            f"QLabel#petTranscriptStatus {{ color: {colors.link.name()}; font-size: 12px; font-weight: 600; }}"
+        )
+
+    def event(self, event) -> bool:
+        handled = super().event(event)
+        if event.type() == QEvent.Type.ApplicationPaletteChange and hasattr(self, "_frame"):
+            self._refresh_colors()
+        return handled
 
     def set_preview(self, preview: tuple[str, bool] | None) -> None:
         if preview is None:
@@ -147,6 +162,22 @@ def nine_slice_rects(source_width: int, source_height: int, width: int, height: 
                    QRectF(sx[x], sy[y], sx[x + 1] - sx[x], sy[y + 1] - sy[y]))
 
 
+@lru_cache(maxsize=3)
+def _paw_image(fill: str, border: str) -> QImage:
+    """Reuse the nine-slice silhouette, shading and paw detail across all active bubbles."""
+    source = QImage(str(Path(__file__).parent / "assets" / "bubble-cat-paw-body-v2.png"))
+    if source.isNull():
+        return source
+    # Recolour the opaque body and its details separately; retain antialiased alpha.
+    ramp = source.convertToFormat(QImage.Format_Grayscale8)
+    ramp.reinterpretAsFormat(QImage.Format_Indexed8)
+    base, line = QColor(fill), QColor(border)
+    ramp.setColorTable([mix(base, line, min(1., max(0., (248 - tone) / 102))).rgb() for tone in range(256)])
+    result = ramp.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+    result.setAlphaChannel(source.convertToFormat(QImage.Format_Alpha8))
+    return result
+
+
 class DesktopPetBubble(QWidget):
     """Plain dialogue text over a nine-slice skin; speech remains owned by its FIFO."""
 
@@ -160,8 +191,6 @@ class DesktopPetBubble(QWidget):
         self._tail_x = 160
         self._tail_up = False
         self._attached = True
-        self._skin_fill = QColor("#fffaf3")
-        self._skin_border = QColor("#a58b98")
         if not self._skin.isNull():
             image = self._skin.toImage()
             # Read the continuous opaque body around its center. Transparent
@@ -174,8 +203,6 @@ class DesktopPetBubble(QWidget):
             while top > 0 and image.pixelColor(cx, top - 1).alpha() >= 128: top -= 1
             while bottom < image.height() - 1 and image.pixelColor(cx, bottom + 1).alpha() >= 128: bottom += 1
             self._skin_rect = QRectF(max(0, left - 2), max(0, top - 2), right - left + 5, bottom - top + 5)
-            self._skin_fill = image.pixelColor(cx, max(cy, bottom - 20))
-            self._skin_border = image.pixelColor(cx, max(cy, bottom - 5))
         self._style = {}
         self._motion = QPropertyAnimation(self, b"pos", self)
         self._motion.setDuration(260)
@@ -212,14 +239,51 @@ class DesktopPetBubble(QWidget):
         font = QFont(self._style["fontFamily"]) if self._style["fontFamily"] else QFont()
         font.setPixelSize(int(self._style["fontSize"]))
         self._text.setFont(font)
-        self._text.setStyleSheet(
-            f"QTextEdit {{background: transparent; color: {self._style['textColor']};}}"
-            + rabi_scrollbar_stylesheet(foreground=self._style["textColor"])
-        )
-        self._text.viewport().setAutoFillBackground(False)
-        self.setWindowOpacity(float(self._style["opacity"]))
+        self._refresh_colors()
         self._fit_content()
         self.update()
+
+    def event(self, event) -> bool:
+        handled = super().event(event)
+        if event.type() == QEvent.Type.ApplicationPaletteChange and getattr(self, "_style", None):
+            self._refresh_colors()
+            self.update()
+        return handled
+
+    def _refresh_colors(self) -> None:
+        style = self._style
+        colors = WidgetColors.current()
+        if style["skin"] == "cat-paw":
+            fill = mix(colors.surface, colors.accent, .055)
+            if style["textColor"] == DEFAULT_BUBBLE_STYLE["textColor"]:
+                text = readable(colors.text, fill)
+            else:
+                # Preserve explicitly picked ink, including a light ink on a light theme.
+                text = QColor(style["textColor"])
+                fill = readable(fill, text)
+            self._skin_fill = fill
+            self._skin_border = mix(fill, readable(colors.accent, fill), .82)
+            self._skin = QPixmap.fromImage(_paw_image(fill.name(), self._skin_border.name()))
+            self._radius = min(18, colors.corner(PLAIN_CORNER_RADIUS))
+            opacity = min(float(style["opacity"]), colors.opacity / 100) if colors.radius is not None else float(style["opacity"])
+        else:
+            text = readable(QColor(style["textColor"]), QColor(style["backgroundColor"]))
+            self._radius = PLAIN_CORNER_RADIUS
+            opacity = float(style["opacity"])
+        bar = self._text.verticalScrollBar()
+        position = bar.value()
+        self._text.setStyleSheet(
+            f"QTextEdit {{background: transparent; color: {text.name()};}}"
+            + rabi_scrollbar_stylesheet(foreground=text.name())
+        )
+        self._text.viewport().setAutoFillBackground(False)
+        bar.setValue(position)
+        self._opacity = opacity
+        if not self._exiting:
+            if self._fade.state() == QPropertyAnimation.Running:
+                self._fade.setEndValue(opacity)
+            else:
+                self.setWindowOpacity(opacity)
 
     def placement_bounds(self) -> QRect:
         bounds = self.frameGeometry()
@@ -228,11 +292,13 @@ class DesktopPetBubble(QWidget):
         return bounds
 
     def transition_to(self, position: QPoint, *, animate_reflow: bool) -> None:
+        animate = allows_motion()
+        animate_reflow = animate and animate_reflow
         entering = not self.isVisible() or self._exiting
         if entering:
             self._exiting = False
             self._fade.stop()
-            self.setWindowOpacity(0)
+            self.setWindowOpacity(0 if animate else self._opacity)
         if entering or not animate_reflow:
             self._motion.stop()
             self._motion_target = QPoint(position)
@@ -240,9 +306,10 @@ class DesktopPetBubble(QWidget):
                 self.move(position)
         if entering:
             self.show()
-            self._fade.setStartValue(0.0)
-            self._fade.setEndValue(float(self._style["opacity"]))
-            self._fade.start()
+            if animate:
+                self._fade.setStartValue(0.0)
+                self._fade.setEndValue(self._opacity)
+                self._fade.start()
         if position == self._motion_target:
             return
         self._motion_target = QPoint(position)
@@ -256,6 +323,10 @@ class DesktopPetBubble(QWidget):
             return
         self._exiting, self._delete_after_exit = True, delete
         self._fade.stop()
+        if not allows_motion():
+            self._motion.stop()
+            self._finish_exit()
+            return
         self._fade.setStartValue(self.windowOpacity())
         self._fade.setEndValue(0.0)
         self._fade.start()
@@ -353,7 +424,7 @@ class DesktopPetBubble(QWidget):
             return
         path = QPainterPath()
         path.addRoundedRect(QRectF(1, body_y + 1, self.width() - 2, body_height - 2),
-                            PLAIN_CORNER_RADIUS, PLAIN_CORNER_RADIUS)
+                            self._radius, self._radius)
         if self._attached:
             tail.closeSubpath()
             path = path.united(tail)

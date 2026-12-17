@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Switching the Windows tray theme preserves approval drafts and selections. Menu indicators, pet bubbles, capture tools and pinned frames update in place. Closing pet and capture windows releases their controls. Light widgets now keep readable titles on a dark desktop. The activity list and notices respect reduced motion.
+- The Windows tray’s Agent activity panel counts only sessions confirmed to be running. Offline or unconfirmed entries keep their last known status and show a clock icon until sync resumes.
 - RabiLink 0.3.160-dev (163) adds icons for background transcription, live chat and shared services. Switching sensitivity presets moves the preview thresholds. Recording feedback follows each actual segment and respects reduced motion.
 
 - Windows remote control now skips stale frames when decoding falls behind, so the picture catches up to the pointer sooner. Fixed cases where the viewer kept decoding old frames or waited indefinitely for the network connection to close after you closed the window.

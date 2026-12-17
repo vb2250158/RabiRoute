@@ -73,6 +73,9 @@ class StudioTests(unittest.TestCase):
         view.apply_record(record)
         self.assertEqual(view.placement.anchor, 8)
         palette = QPalette(previous)
+        # The requested hue passes contrast on a light surface. Don't inherit
+        # a dark canvas from a previous test, which would require lightening it.
+        palette.setColor(QPalette.Window, QColor("#f6f8fb"))
         palette.setColor(QPalette.Highlight, QColor("#7b3692"))
         self.app.setPalette(palette)
         self.app.processEvents()

@@ -3,16 +3,26 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QPalette
 
 from ..theme_colors import mix, on_accent, readable
 
 from .dark.palette import THEME as DARK_THEME
 from .light.palette import THEME as LIGHT_THEME
 
+# Reuse the generated WebGUI light-to-dark mapping, including the status inks
+# which have no equivalent in QPalette.
+_LIGHT_COLORS = {
+    "pageCanvas": "#eef6f8", "canvas": "#f6f8fb", "surface": "#ffffff", "subtle": "#f5f8fa",
+    "input": "#fbfdff", "border": "#dbe5ea", "borderStrong": "#cad8e0", "text": "#112033",
+    "heading": "#0c2a4a", "muted": "#52677a", "accent": "#19bfc1", "accentStrong": "#0b6f72",
+    "success": "#166534", "warning": "#92400e", "error": "#b42318", "info": "#0e7490",
+}
 THEMES: dict[str, dict[str, Any]] = {
-    "light": LIGHT_THEME,
-    "dark": DARK_THEME,
+    "light": {**LIGHT_THEME, "colors": _LIGHT_COLORS},
+    "dark": {**DARK_THEME, "colors": {
+        key: DARK_THEME["color_replacements"][color] for key, color in _LIGHT_COLORS.items()
+    }},
 }
 _CUSTOM_THEME_IDS: set[str] = set()
 _HEX_COLOR = re.compile(r"#[0-9a-f]{6}", re.IGNORECASE)
@@ -20,7 +30,7 @@ _CUSTOM_THEME_ID = re.compile(r"custom:[a-z0-9][a-z0-9-]{5,63}")
 
 
 def theme_definition(name: str) -> dict[str, Any]:
-    return THEMES.get(name, LIGHT_THEME)
+    return THEMES.get(name, THEMES["light"])
 
 
 def has_theme(name: object) -> bool:
@@ -44,29 +54,32 @@ def register_custom_theme(value: object) -> str | None:
         candidate = str(colors.get(name) or "").strip().lower()
         return candidate if _HEX_COLOR.fullmatch(candidate) else fallback
 
-    palette = {
-        "pageCanvas": color("pageCanvas", "#eef6f8"), "canvas": color("canvas", "#f6f8fb"),
-        "surface": color("surface", "#ffffff"), "subtle": color("subtle", "#f5f8fa"),
-        "input": color("input", "#fbfdff"), "border": color("border", "#dbe5ea"),
-        "borderStrong": color("borderStrong", "#cad8e0"), "text": color("text", "#112033"),
-        "heading": color("heading", "#0c2a4a"), "muted": color("muted", "#52677a"),
-        "accent": color("accent", "#19bfc1"), "accentStrong": color("accentStrong", "#0f8b8d"),
-        "success": color("success", "#16a34a"), "warning": color("warning", "#f59e0b"),
-        "error": color("error", "#dc2626"), "info": color("info", "#087f91"),
-    }
-    def tint(key: str, amount: float) -> str:
-        return mix(QColor(palette["surface"]), QColor(palette[key]), amount).name()
+    def size(name: str, low: int, high: int, default: int) -> int:
+        try:
+            return max(low, min(high, int(styles.get(name, default))))
+        except (TypeError, ValueError, OverflowError):
+            return default
 
-    def ink(key: str) -> str:
-        return readable(QColor(palette[key]), QColor(palette["surface"])).name()
+    radius = size("cornerRadius", 0, 24, 8)
+    opacity = size("glassOpacity", 70, 100, 100)
+    shadow = styles.get("shadow")
+    palette = {key: color(key, default) for key, default in _LIGHT_COLORS.items()}
+    # Composite only the panel surface. Native text, controls and windows stay opaque.
+    surface = mix(QColor(palette["canvas"]), QColor(palette["surface"]), opacity / 100)
+
+    def tint(key: str, amount: float) -> str:
+        return mix(surface, QColor(palette[key]), amount).name()
+
+    def ink(key: str, background: str | None = None) -> str:
+        return readable(QColor(palette[key]), QColor(background) if background else surface).name()
 
     # The stock dark palette classifies historical QSS colors. Derive every shade
     # from the selected theme instead of leaking dark tiles into custom light skins.
     dark_semantics = {
         "#10161d": palette["pageCanvas"], "#121a22": palette["canvas"],
-        "#19242e": palette["surface"], "#202c37": palette["subtle"], "#1d2934": palette["input"],
+        "#19242e": surface.name(), "#202c37": palette["subtle"], "#1d2934": palette["input"],
         "#31414f": palette["border"], "#526779": palette["borderStrong"],
-        "#e9f2f7": palette["text"], "#f0f8fc": palette["heading"],
+        "#e9f2f7": ink("text"), "#f0f8fc": ink("heading"),
         "#c4d3dd": ink("muted"), "#b1c3cf": ink("muted"), "#9db1bf": ink("muted"),
         "#708392": tint("text", .55), "#43d4d7": palette["accent"], "#88edef": ink("accentStrong"),
         "#1b3a40": tint("accent", .13), "#3e6c73": tint("accent", .38),
@@ -76,31 +89,31 @@ def register_custom_theme(value: object) -> str | None:
         ("success", "#86efac", "#1e3b2a", "#3d7453"), ("warning", "#fbbf24", "#443617", "#80612a"),
         ("error", "#fda4af", "#46292f", "#834451"), ("info", "#7dd3fc", "#1b374b", "#3f7193"),
     ):
-        dark_semantics.update({text: ink(key), fill: tint(key, .13), border: tint(key, .42)})
+        background = tint(key, .13)
+        dark_semantics.update({text: ink(key, background), fill: background, border: tint(key, .42)})
     replacements = {light: dark_semantics[dark] for light, dark in DARK_THEME["color_replacements"].items()}
-    try:
-        radius = max(0, min(24, int(styles.get("cornerRadius", 8))))
-    except (TypeError, ValueError):
-        radius = 8
+    selection = tint("accent", .17)
     menu_stylesheet = f"""
-QMenu {{ background: {palette['surface']}; border: 1px solid {palette['border']}; border-radius: {radius}px;
- color: {palette['text']}; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; font-size: 13px; padding: 6px; }}
-QMenu::item {{ border-radius: {max(0, radius - 2)}px; padding: 8px 28px 8px 12px; }}
-QMenu::item:selected {{ background: {palette['subtle']}; color: {palette['heading']}; }}
-QMenu::item:disabled {{ color: {palette['muted']}; }}
+QMenu {{ background: {surface.name()}; border: 1px solid {palette['border']}; border-radius: {radius}px;
+ color: {ink('text')}; font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; font-size: 13px; padding: 6px; }}
+QMenu::item {{ border-radius: {min(14, max(0, radius - 2))}px; padding: 8px 28px 8px 12px; }}
+QMenu::item:selected {{ background: {selection}; color: {ink('heading', selection)}; }}
+QMenu::item:disabled {{ color: {ink('muted')}; }}
 QMenu::separator {{ background: {palette['border']}; height: 1px; margin: 5px 8px; }}
 """
-    from PySide6.QtGui import QPalette
     THEMES[theme_id] = {
         "menu_stylesheet": menu_stylesheet,
         "color_replacements": replacements,
         "radius": radius,
+        "glass_opacity": opacity,
+        "shadow": shadow if shadow in ("none", "soft", "strong") else "soft",
+        "colors": palette,
         "application_palette": {
-            QPalette.ColorRole.Window: palette["canvas"], QPalette.ColorRole.WindowText: palette["text"],
+            QPalette.ColorRole.Window: palette["canvas"], QPalette.ColorRole.WindowText: ink("text", palette["canvas"]),
             QPalette.ColorRole.Base: palette["input"], QPalette.ColorRole.AlternateBase: palette["subtle"],
-            QPalette.ColorRole.ToolTipBase: palette["surface"], QPalette.ColorRole.ToolTipText: palette["text"],
-            QPalette.ColorRole.Text: palette["text"], QPalette.ColorRole.Button: palette["surface"],
-            QPalette.ColorRole.ButtonText: palette["text"], QPalette.ColorRole.BrightText: palette["surface"],
+            QPalette.ColorRole.ToolTipBase: palette["surface"], QPalette.ColorRole.ToolTipText: ink("text", palette["surface"]),
+            QPalette.ColorRole.Text: ink("text", palette["input"]), QPalette.ColorRole.Button: palette["surface"],
+            QPalette.ColorRole.ButtonText: ink("text", palette["surface"]), QPalette.ColorRole.BrightText: palette["surface"],
             QPalette.ColorRole.Highlight: palette["accent"], QPalette.ColorRole.HighlightedText: on_accent(QColor(palette["accent"])).name(),
             QPalette.ColorRole.Link: ink("accentStrong"),
         },

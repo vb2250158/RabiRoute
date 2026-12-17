@@ -10,7 +10,7 @@ from PySide6.QtGui import QCursor, QFont, QFontMetrics, QPainter, QPainterPath, 
 from PySide6.QtWidgets import QApplication
 
 from .widget_style import (APPEAR_MS, EXIT_MS, FONT, PRESS_MS, DesktopSurface, agent_mark,
-                           check, stroke, tint, widget_text)
+                           allows_motion, check, stroke, tint, widget_text)
 
 HOLD_MS = 3000
 
@@ -59,7 +59,7 @@ class CompletionWidget(DesktopSurface):
     @staticmethod
     def animate(anim, start, target, duration, curve=QEasingCurve.OutCubic):
         anim.stop()
-        anim.setDuration(duration)
+        anim.setDuration(duration if allows_motion() else 0)
         anim.setEasingCurve(curve)
         anim.setStartValue(start)
         anim.setEndValue(target)

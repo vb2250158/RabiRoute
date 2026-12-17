@@ -9,6 +9,7 @@ from PySide6.QtGui import QCursor, QMouseEvent, QPainter, QPalette, QPen, QPixma
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QWidget
 
 from .desktop_pet_client import DesktopPetPack, DesktopPetState, LoadedDesktopPetAnimation
+from .widget_style import allows_motion
 from .desktop_pet_frames import DesktopPetFrames, FrameSource, decode_desktop_pet_frames, frame_source, measure_sprite_soles
 from .desktop_pet_gait import SoleFrame, WalkingGait, running_gait, walking_gait
 from .desktop_pet_drag import DragFollow, NativeDrag, preserve_dpi_size
@@ -340,10 +341,13 @@ class DesktopPetWindow(QWidget):
         self._turn_scale = None
         self._facing_left = delta < 0
         final_scale = self._facing_scale()
-        self._turn_scale = previous_scale
-        self._turn_animation.setStartValue(previous_scale)
-        self._turn_animation.setEndValue(final_scale)
-        self._turn_animation.start()
+        if allows_motion():
+            self._turn_scale = previous_scale
+            self._turn_animation.setStartValue(previous_scale)
+            self._turn_animation.setEndValue(final_scale)
+            self._turn_animation.start()
+        else:
+            self._display_png_frame()
         event = "desktop_pet_arrival_turn" if arrival else "desktop_pet_idle_turn"
         qInfo(f"rabiroute.desktop-pet.motion {event} facing={'left' if self._facing_left else 'right'}")
 
@@ -478,7 +482,7 @@ class DesktopPetWindow(QWidget):
         target = self._target_size(pack)
         self._set_animation(pack, animation, target)
         self._play_png_sequence(animation, target)
-        if fade_previous:
+        if fade_previous and allows_motion():
             self._previous_frame.setGeometry(self.rect())
             self._previous_frame.set_frame(previous, mirrored=previous_mirrored)
             self._previous_opacity.setOpacity(self._transition.startValue())
@@ -620,8 +624,11 @@ class DesktopPetWindow(QWidget):
 
     def _new_notice_bubble(self) -> DesktopPetWorkBubble:
         bubble = DesktopPetWorkBubble(self.windowFlags())
-        bubble.open_requested.connect(lambda _key: self.work_settings_requested.emit())
+        bubble.open_requested.connect(self._request_work_settings)
         return bubble
+
+    def _request_work_settings(self, _key: str) -> None:
+        self.work_settings_requested.emit()
 
     def has_active_bubbles(self) -> bool:
         return bool(self._bubble_displayed or self._previous_bubbles or self._work_bubble_text
@@ -1135,6 +1142,8 @@ class DesktopPetWindow(QWidget):
 
     def _start_squash(self, depth: float) -> None:
         self._reset_squash()
+        if not allows_motion():
+            return
         self._squash_depth = depth
         self._squash_animation.start()
 

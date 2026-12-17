@@ -57,7 +57,6 @@ def resolve_motion_target(target: dict, window):
 class DesktopPetAgentMotion(QObject):
     def __init__(self, controller, manager_url, events):
         super().__init__(controller)
-        self.controller = controller
         self.url = f"{manager_url.rstrip('/')}/api/desktop-pet/roles/{quote(controller.persona_id, safe='')}/motion/runtime"
         self.events = events
         self.command = None
@@ -81,6 +80,12 @@ class DesktopPetAgentMotion(QObject):
         self.progress_timer.timeout.connect(self._progress)
         self.progress_position = None
         self.progress_pending = False
+
+    @property
+    def controller(self):
+        # Qt already owns this child. A second Python reference cycle can let
+        # a worker's cyclic GC finalize both QObjects off their owning thread.
+        return self.parent()
 
     def close(self):
         self.closed = True
@@ -117,7 +122,9 @@ class DesktopPetAgentMotion(QObject):
         self.pending = False
         self.fetching = True
 
-        def completed(_task, result):
+        # Only an in-flight claim needs to keep the controller alive. Its
+        # queued completion reads the final position even after a close.
+        def completed(_task, result, _owner=self.controller):
             self.fetching = False
             if isinstance(result, dict):
                 self.command = result

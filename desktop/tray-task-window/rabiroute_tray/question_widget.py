@@ -192,15 +192,15 @@ class QuestionWidget(DesktopSurface):
           QWidget {{ background: transparent; color: {fg}; font: 14px '{FONT}'; }}
           QLabel#title {{ font-size: 16px; font-weight: 600; padding: 0 1px 5px; }}
           QLabel#session, QLabel#note, QLabel#counter {{ color: {muted}; font-size: 12px; }}
-          QToolButton {{ border: 0; border-radius: 12px; }}
+          QToolButton {{ border: 0; border-radius: {min(12, c.corner(12))}px; }}
           QToolButton:hover {{ background: {soft}; }}
           QToolButton:pressed {{ background: {selected}; }}
-          QToolButton#submit {{ background: {accent}; border-radius: 17px; }}
+          QToolButton#submit {{ background: {accent}; border-radius: {min(17, c.corner(17))}px; }}
           QToolButton#submit:disabled {{ background: {soft}; }}
           QToolButton#submit:enabled:hover {{ border: 2px solid {rim}; }}
           QToolButton#submit:enabled:focus {{ border: 2px solid {ink}; }}
           QToolButton#submit:enabled:pressed {{ border: 3px solid {ink}; }}
-          QFrame#choice, QLineEdit {{ background: {soft}; border: 1px solid {soft}; border-radius: 11px; }}
+          QFrame#choice, QLineEdit {{ background: {soft}; border: 1px solid {soft}; border-radius: {min(11, c.corner(11))}px; }}
           QFrame#choice:hover, QLineEdit:focus {{ border-color: {accent}; }}
           QFrame#choice[selected="true"] {{ background: {selected}; border-color: {accent}; }}
           QToolButton#single, QToolButton#multi {{ border: 1px solid {muted}; border-radius: 9px; }}

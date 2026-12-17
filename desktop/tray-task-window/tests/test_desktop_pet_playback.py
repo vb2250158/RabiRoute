@@ -28,7 +28,8 @@ class PetPlaybackTest(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.patches = [patch.object(DesktopPetEventStream, "start"),
+        self.patches = [patch("rabiroute_tray.desktop_pet_window.allows_motion", return_value=True),
+                        patch.object(DesktopPetEventStream, "start"),
                         patch.object(DesktopPetEventStream, "stop"),
                         patch.object(DesktopPetSpeech, "reconnect"),
                         patch.object(DesktopPetCompanion, "reconnect"),
@@ -470,6 +471,19 @@ class PetPlaybackTest(unittest.TestCase):
         self.assertEqual(self.window.active_state, "idle")
         self.assertEqual(self.window._label.pixmap().cacheKey(), old_frame)
         self.assertTrue(self.window.animation_running)
+
+    def test_reduced_motion_changes_state_and_direction_without_an_overlay_or_squash(self):
+        with patch("rabiroute_tray.desktop_pet_window.allows_motion", return_value=False):
+            self.controller.set_state("talking")
+            self.assertEqual(self.window.active_state, "talking")
+            self.assertTrue(self.window._previous_frame.isHidden())
+            self.window.play_click_feedback()
+            self.assertEqual(self.window._squash_animation.state(), self.window._squash_animation.State.Stopped)
+            self.assertEqual(self.window._label.squash_scale, 1.0)
+            previous = self.window._facing_left
+            self.window.turn_around()
+            self.assertNotEqual(self.window._facing_left, previous)
+            self.assertIsNone(self.window._turn_scale)
 
     def test_transition_retains_old_frame_and_walking_clears_overlay(self):
         self.controller.set_state("talking")

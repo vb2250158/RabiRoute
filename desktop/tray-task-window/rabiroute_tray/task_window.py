@@ -4,13 +4,14 @@ import hashlib
 from urllib.parse import quote
 
 from PySide6.QtCore import QPoint, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont, QIcon, QKeyEvent, QMouseEvent, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QKeyEvent, QMouseEvent, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMenu,
     QProgressBar,
     QPushButton,
@@ -38,6 +39,8 @@ from .plugin_catalog import (
 from .plan_feedback_ledger import PlanFeedbackLedger, PlanFeedbackLedgerError
 from .qt_async import QtAsyncTask, start_qt_task
 from .theme import apply_rabi_menu_theme, normalize_theme, rabi_scrollbar_stylesheet, theme_stylesheet
+from .theme_colors import readable
+from .themes import theme_definition
 
 
 VIEW_LABELS = (
@@ -307,7 +310,7 @@ class PlanDetailPanel(QFrame):
             legacy_layout.addWidget(
                 self._summary_block("阻塞原因", legacy_blocker, "blocked")
                 if legacy_blocker
-                else self._summary_block("➜  下一步行动", plan.next_action or "暂未填写下一步行动", "next"),
+                else self._summary_block("→  下一步行动", plan.next_action or "暂未填写下一步行动", "next"),
                 0,
                 1,
             )
@@ -767,17 +770,21 @@ def _plan_card_palette_stylesheet(plan: PlanItem, theme: object = "light") -> st
 def _plan_status_palette_stylesheet(plan: PlanItem, theme: object = "light") -> str:
     if not plan.display_background or not plan.display_foreground:
         return ""
-    stylesheet = (
+    # The Manager may supply an independent foreground with a shared surface.
+    # Check the actual displayed pair after applying each token exactly once.
+    background = QColor(theme_stylesheet(plan.display_background, theme))
+    foreground = readable(QColor(theme_stylesheet(plan.display_foreground, theme)), background)
+    radius = min(9, theme_definition(normalize_theme(theme)).get("radius", 8))
+    return (
         "QLabel#planStatus {"
-        f"background: {plan.display_background};"
-        f"color: {plan.display_foreground};"
-        "border-radius: 8px;"
+        f"background: {background.name()};"
+        f"color: {foreground.name()};"
+        f"border-radius: {radius}px;"
         "font-size: 11px;"
         "font-weight: 850;"
         "padding: 3px 7px;"
         "}"
     )
-    return theme_stylesheet(stylesheet, theme)
 
 
 class ExpandableCard(QFrame):
@@ -802,8 +809,6 @@ class ExpandableCard(QFrame):
         self._expanded = False
         self.setObjectName("itemCard")
         self.setProperty("tone", tone)
-        if plan is not None:
-            self.setStyleSheet(_plan_card_palette_stylesheet(plan, theme))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
 
         layout = QVBoxLayout()
@@ -845,8 +850,6 @@ class ExpandableCard(QFrame):
             self.status_label = QLabel(f"{activation}标记状态：{display_status}")
             self.status_label.setObjectName("planStatus")
             self.status_label.setProperty("statusTone", status_tone)
-            if plan is not None:
-                self.status_label.setStyleSheet(_plan_status_palette_stylesheet(plan, theme))
             title_row.addWidget(self.status_label, 0, Qt.AlignTop)
         else:
             self.status_label = None
@@ -899,7 +902,20 @@ class ExpandableCard(QFrame):
         layout.addWidget(self.header)
         layout.addWidget(self.details)
         self.setLayout(layout)
+        self.apply_theme(theme)
         self.set_expanded(expanded, emit=False)
+
+    def apply_theme(self, theme: object) -> None:
+        if self.plan_detail_panel is None:
+            return
+        plan = self.plan_detail_panel.plan
+        card_style = _plan_card_palette_stylesheet(plan, theme)
+        if self.styleSheet() != card_style:
+            self.setStyleSheet(card_style)
+        if self.status_label is not None:
+            badge_style = _plan_status_palette_stylesheet(plan, theme)
+            if self.status_label.styleSheet() != badge_style:
+                self.status_label.setStyleSheet(badge_style)
 
     def toggle(self) -> None:
         self.set_expanded(not self._expanded)
@@ -1042,6 +1058,7 @@ class TaskWindow(QWidget):
         self.context: RoleContextSnapshot | None = None
         self._sidebar_collapsed = False
         self.theme = normalize_theme(theme)
+        self._applied_theme = None
         self._desktop_extensions = extension_registry or create_builtin_desktop_extension_registry()
         if plugin_manager_factory is None:
             raise ValueError("TaskWindow requires a Host-fenced plugin Manager client factory.")
@@ -1096,7 +1113,6 @@ class TaskWindow(QWidget):
         self.more_button.setAccessibleName("更多操作")
         self.more_menu = QMenu(self)
         self.more_menu.setObjectName("moreMenu")
-        apply_rabi_menu_theme(self.more_menu)
         self.more_button.setMenu(self.more_menu)
         header_top.addWidget(self.collapse_button, 0, Qt.AlignVCenter)
         header_top.addWidget(self.more_button, 0, Qt.AlignVCenter)
@@ -1116,18 +1132,36 @@ class TaskWindow(QWidget):
         self.route_brand = QLabel("RabiRoute")
         self.route_brand.setObjectName("routeBrand")
         route_nav_layout.addWidget(self.route_brand)
-        self.route_search_label = QLabel("搜索")
-        self.route_search_label.setObjectName("routeSearch")
-        route_nav_layout.addWidget(self.route_search_label)
+        self.route_search = QLineEdit()
+        self.route_search.setObjectName("routeSearch")
+        self.route_search.setPlaceholderText("搜索角色或航线")
+        self.route_search.setAccessibleName("搜索角色或航线")
+        self.route_search.setClearButtonEnabled(True)
+        search_row = QHBoxLayout()
+        search_row.setContentsMargins(12, 0, 12, 0)
+        search_row.addWidget(self.route_search)
+        route_nav_layout.addLayout(search_row)
         self.route_buttons: dict[str, QPushButton] = {}
         self.route_buttons_frame = QFrame()
         self.route_buttons_frame.setObjectName("routeButtons")
         self.route_buttons_layout = QVBoxLayout()
+        self.route_buttons_layout.setAlignment(Qt.AlignTop)
         self.route_buttons_layout.setContentsMargins(0, 0, 0, 0)
         self.route_buttons_layout.setSpacing(6)
         self.route_buttons_frame.setLayout(self.route_buttons_layout)
-        route_nav_layout.addWidget(self.route_buttons_frame)
-        route_nav_layout.addStretch(1)
+        self.route_empty = QLabel()
+        self.route_empty.setObjectName("routeEmpty")
+        self.route_empty.setAlignment(Qt.AlignCenter)
+        self.route_empty.hide()
+        self.route_buttons_layout.addWidget(self.route_empty)
+        self.route_list = QScrollArea()
+        self.route_list.setObjectName("routeList")
+        self.route_list.setFrameShape(QFrame.NoFrame)
+        self.route_list.setWidgetResizable(True)
+        self.route_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.route_list.setWidget(self.route_buttons_frame)
+        route_nav_layout.addWidget(self.route_list, 1)
+        self.route_search.textChanged.connect(self._filter_routes)
         self.route_nav.setLayout(route_nav_layout)
 
         self.view_bar = QFrame()
@@ -1213,10 +1247,20 @@ class TaskWindow(QWidget):
 
     def apply_theme(self, theme: object) -> None:
         self.theme = normalize_theme(theme)
-        self.setStyleSheet(theme_stylesheet(STYLESHEET, self.theme) + rabi_scrollbar_stylesheet(self.theme))
+        # Registrations replace the definition even when the custom theme ID stays the same.
+        definition = theme_definition(self.theme)
+        if self._applied_theme == definition:
+            return
+        stylesheet = theme_stylesheet(STYLESHEET, self.theme) + rabi_scrollbar_stylesheet(self.theme)
+        if self.styleSheet() != stylesheet:
+            self.setStyleSheet(stylesheet)
         apply_rabi_menu_theme(self.more_menu, theme=self.theme)
-        if self.manager is not None:
-            self._render_active_view()
+        # Keep mounted editors, selection, scroll positions and in-flight approval receipts.
+        for index in range(self.content_layout.count()):
+            card = self.content_layout.itemAt(index).widget()
+            if isinstance(card, ExpandableCard):
+                card.apply_theme(self.theme)
+        self._applied_theme = definition
 
     def set_view(self, view_key: str) -> None:
         if view_key == "persona":
@@ -1327,20 +1371,15 @@ class TaskWindow(QWidget):
         while self.route_buttons:
             _key, button = self.route_buttons.popitem()
             self.route_buttons_layout.removeWidget(button)
+            button.hide()
             button.deleteLater()
-        if not self.manager or not self.manager.gateways:
-            empty = QPushButton("暂无航线")
-            empty.setObjectName("routeButton")
-            empty.setEnabled(False)
-            self.route_buttons_layout.addWidget(empty)
-            self.route_buttons["empty"] = empty
-            return
         selected_id = str((self.selected_gateway or {}).get("id") or "")
-        for gateway in self.manager.gateways:
+        for gateway in self.manager.gateways if self.manager else ():
             gateway_id = str(gateway.get("id") or "")
             label = self._gateway_label(gateway)
             button = QPushButton(self._route_button_text(gateway))
             button.setObjectName("routeButton")
+            button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
             button.setProperty("routeState", route_state(gateway))
             button.setCheckable(True)
             button.setChecked(gateway_id == selected_id)
@@ -1349,6 +1388,17 @@ class TaskWindow(QWidget):
             button.clicked.connect(lambda _checked=False, item_id=gateway_id: self.route_selected.emit(item_id))
             self.route_buttons[gateway_id] = button
             self.route_buttons_layout.addWidget(button)
+        self._filter_routes(self.route_search.text())
+
+    def _filter_routes(self, text: str) -> None:
+        query = text.strip().casefold()
+        matched = False
+        for route_id, button in self.route_buttons.items():
+            visible = not query or query in route_id.casefold() or query in button.toolTip().casefold()
+            button.setVisible(visible)
+            matched = matched or visible
+        self.route_empty.setText("没有匹配的角色或航线" if self.route_buttons else "暂无航线")
+        self.route_empty.setVisible(not matched)
 
     def _route_button_text(self, gateway: dict) -> str:
         parts = [part.strip() for part in route_subtitle(gateway).split(" · ") if part.strip()]
@@ -1842,15 +1892,27 @@ QLabel#routeBrand {
     font-weight: 900;
     padding: 16px 14px 5px 14px;
 }
-QLabel#routeSearch {
+QLineEdit#routeSearch {
     background: #ffffff;
     border: 1px solid #d6e2e8;
     border-radius: 8px;
-    color: #607383;
+    color: #112033;
+    selection-background-color: palette(highlight);
+    selection-color: palette(highlighted-text);
     min-height: 32px;
-    margin: 0 12px;
     padding: 4px 12px;
     font-weight: 700;
+}
+QLineEdit#routeSearch:focus {
+    border-color: #19bfc1;
+}
+QScrollArea#routeList, QFrame#routeButtons {
+    background: transparent;
+    border: 0;
+}
+QLabel#routeEmpty {
+    color: #52677a;
+    padding: 12px;
 }
 QPushButton#routeButton {
     background: #ffffff;
@@ -1930,7 +1992,7 @@ QPushButton#viewButton:checked {
 QPushButton#viewButton:focus {
     border: 2px solid #19bfc1;
 }
-QPushButton#actionButton {
+QPushButton#actionButton, QPushButton#pluginSettingsButton {
     background: #eef4f7;
     border: 1px solid #d3dfe5;
     border-radius: 8px;
@@ -1941,11 +2003,11 @@ QPushButton#actionButton {
     font-weight: 750;
     text-align: left;
 }
-QPushButton#actionButton:hover {
+QPushButton#actionButton:hover, QPushButton#pluginSettingsButton:hover {
     background: #e0f4f5;
     border-color: #a9dddf;
 }
-QPushButton#actionButton:disabled {
+QPushButton#actionButton:disabled, QPushButton#pluginSettingsButton:disabled {
     background: #f0f2f4;
     border-color: #e3e8eb;
     color: #a4afb8;
@@ -2358,6 +2420,7 @@ QPushButton#planApprovalSubmit:focus {
 QPushButton#planApprovalSubmit:disabled {
     background: #cad8e0;
     border-color: #cad8e0;
+    color: #334e62;
 }
 QLabel#planApprovalNotice {
     border-radius: 7px;
@@ -2478,5 +2541,16 @@ QPushButton#primaryButton:hover {
 }
 QPushButton#primaryButton:focus {
     border: 2px solid #19bfc1;
+}
+QPushButton#viewButton:pressed, QPushButton#routeButton:pressed,
+QPushButton#iconButton:pressed, QPushButton#primaryButton:pressed,
+QPushButton#actionButton:pressed, QPushButton#planMetadataToggle:pressed,
+QPushButton#pluginSettingsButton:pressed {
+    background: #bdeced;
+    color: #0c2a4a;
+}
+QPushButton#planApprovalSubmit:pressed {
+    background: #0b6f72;
+    color: #ffffff;
 }
 """

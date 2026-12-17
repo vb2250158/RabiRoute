@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QToolTip
 
 from .agent_activity import Activity
 from .widget_style import (APPEAR_MS, EXIT_MS, DesktopSurface, agent_mark as overlay_mark,
-                           check, stroke, tint, widget_text as text)
+                           allows_motion, check, stroke, tint, widget_text as text)
 
 
 def remaining_fraction(row, retention, now):
@@ -29,6 +29,11 @@ def status(p, x, y, state, accent, muted, now, progress=1.):
         p.drawEllipse(QRectF(-8, -8, 16, 16))
         p.setPen(stroke(accent, 2))
         p.drawArc(QRectF(-8, -8, 16, 16), -int((now * 210 % 360) * 16), 165 * 16)
+    elif state == "history":
+        p.setPen(stroke(muted, 1.6))
+        p.drawEllipse(QRectF(-8, -8, 16, 16))
+        p.drawLine(0, -4, 0, 0)
+        p.drawLine(0, 0, 3, 2)
     elif state == "done":
         if progress < 1:
             radius = 9 + 10 * (1 - (1 - progress) ** 3)
@@ -51,18 +56,18 @@ def status(p, x, y, state, accent, muted, now, progress=1.):
 
 STATUS = {
     "running": ("运行中", "Agent 正在处理这轮任务"),
+    "history": ("上次记录", "目录同步中"),
     "waiting": ("等待输入", "需要你回复或确认，任务尚未结束"),
     "done": ("已完成", "本轮已结束，可用橡皮擦清除显示记录"),
 }
 
 
 def status_tip(row, activity):
-    label, detail = STATUS[row.state]
-    if row.reason:
-        detail = row.reason + "，显示上次状态"
-    if activity.error and row.state != "done":
-        detail = "目录同步中，显示上次状态"
-    if activity.last_read and row.state != "done":
+    state = activity.display_state(row)
+    label, detail = STATUS[state]
+    if state == "history":
+        return f"{label} · {STATUS[row.state][0]}\n{row.reason or detail}"
+    if activity.last_read and state != "done":
         detail += time.strftime(" · %H:%M:%S 读取", time.localtime(activity.last_read))
     return label + "\n" + detail
 
@@ -154,7 +159,7 @@ class AgentOverlay(DesktopSurface):
         if self.stopped:
             return
         finished = self.activity.apply(result)
-        if finished:
+        if finished and allows_motion():
             self.flash.update(finished)
             self.started = time.monotonic()
         self.schedule_expiry()
@@ -214,6 +219,10 @@ class AgentOverlay(DesktopSurface):
             offset = next((positions[r.key] for r in old if r.key in positions), offset)
         offset = min(offset, max(0, len(rows) - self.visible_rows))
         new = rows[offset:offset + self.visible_rows]
+        if not allows_motion():
+            self.settle_rows()
+            self.scroll = offset
+            return
         if [r.key for r in old] == [r.key for r in new]:
             self.scroll = offset
             return
@@ -239,13 +248,13 @@ class AgentOverlay(DesktopSurface):
 
     def arrange(self):
         rows = list(self.activity.rows.values())
-        self.running = sum(r.state == "running" for r in rows)
+        self.running = sum(self.activity.display_state(r) == "running" for r in rows)
         self.done = sum(r.state == "done" for r in rows)
         if self.expanded and self.isVisible() and not self.grip.isEmpty() and not self.closing and not self.drag:
             self.transition_to(rows)
         self.layout_rows = rows
         self.note = ("记录未保存" if self.activity.save_error else "同步中 · 上次记录" if self.activity.error
-                     else f"{self.activity.coverage.affected} 项沿用上次状态"
+                     else f"{self.activity.coverage.affected} 项待同步"
                      if self.activity.coverage and self.activity.coverage.affected
                      else "设备目录同步中" if self.activity.partial else "当前列表已同步")
         self.setAccessibleName(f"Agent 动态，{self.running} 运行中，{self.done} 已完成，{self.note}")
@@ -253,6 +262,12 @@ class AgentOverlay(DesktopSurface):
             self.layout_window()
         else:
             self.scroll = min(self.scroll, max(0, len(rows) - self.visible_rows))
+        # A source can expire or recover while the pointer stays on its status.
+        if self.toolTip() and self.rect().contains(self.hover) and not self.grip.contains(self.hover):
+            tip = self.hover_tip(self.row_at(self.hover))
+            if tip != self.toolTip() and QToolTip.text() == self.toolTip():
+                QToolTip.hideText()
+            self.setToolTip(tip)
         self.update_clock()
         self.update()
 
@@ -292,7 +307,7 @@ class AgentOverlay(DesktopSurface):
         self.hover = QPoint(-1, -1)
         self.focus = None
         if self.placement.moving:
-            self.anchor_time = time.monotonic()
+            self.anchor_time = time.monotonic() if allows_motion() else 0.
         self.layout_controls()
         self.update()
 
@@ -313,13 +328,14 @@ class AgentOverlay(DesktopSurface):
 
     def update_clock(self):
         now = time.monotonic()
-        if self.flash or self.closing or now-self.opened < .5 or now-max(self.focus_time, self.anchor_time) < .18:
+        moving = allows_motion()
+        if moving and (self.flash or self.closing or now-self.opened < .5 or now-max(self.focus_time, self.anchor_time) < .18):
             interval = 16
-        elif self.running and not self.activity.error:
+        elif moving and self.running:
             interval = 48
         elif self.expanded and self.done and self.retention:
             # Sample the line twice per pixel, within the normal repaint budget.
-            interval = min(1000, max(48, round(self.retention * 500 / self.countdown_width())))
+            interval = min(1000, max(48, round(self.retention * 500 / self.countdown_width()))) if moving else 1000
         else:
             self.clock.stop()
             return
@@ -327,7 +343,8 @@ class AgentOverlay(DesktopSurface):
             self.clock.start(interval)
 
     def motion(self):
-        self.clock.start(16)
+        if allows_motion():
+            self.clock.start(16)
         self.update()
 
     def fold_progress(self, now):
@@ -368,7 +385,7 @@ class AgentOverlay(DesktopSurface):
         key = row.key if row else None
         if self.focus != key:
             self.focus = key
-            self.focus_time = time.monotonic()
+            self.focus_time = time.monotonic() if allows_motion() else 0.
             self.motion()
         return row
 
@@ -451,6 +468,17 @@ class AgentOverlay(DesktopSurface):
             self.unsetCursor()
             return
         row = self.set_hover(self.hover)
+        self.setToolTip(self.hover_tip(row))
+        if self.expanded and (self.summary.contains(self.hover)
+                              or self.hover.x() >= self.width() - 62 and self.list_rect.contains(self.hover)):
+            QToolTip.showText(event.globalPosition().toPoint(), self.toolTip(), self)
+        elif self.toolTip() != QToolTip.text():
+            QToolTip.hideText()
+        clickable = not self.expanded or self.strip.contains(self.hover) or (row is not None and self.activate is not None)
+        self.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
+        self.update()
+
+    def hover_tip(self, row):
         if not self.expanded:
             tip = self.accessibleName() + " · 点击展开，拖动换位置"
         elif self.erase.contains(self.hover):
@@ -463,15 +491,7 @@ class AgentOverlay(DesktopSurface):
             tip = f"运行中 {self.running} · 已完成 {self.done}"
         else:
             tip = "点击收起，拖动换位置" if self.strip.contains(self.hover) else self.sync_tip()
-        self.setToolTip("<qt>" + escape(tip).replace("\n", "<br>") + "</qt>")
-        if self.expanded and (self.summary.contains(self.hover)
-                              or self.hover.x() >= self.width() - 62 and self.list_rect.contains(self.hover)):
-            QToolTip.showText(event.globalPosition().toPoint(), self.toolTip(), self)
-        elif self.toolTip() != QToolTip.text():
-            QToolTip.hideText()
-        clickable = not self.expanded or self.strip.contains(self.hover) or (row is not None and self.activate is not None)
-        self.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
-        self.update()
+        return "<qt>" + escape(tip).replace("\n", "<br>") + "</qt>"
 
     def leaveEvent(self, event):
         self.set_hover(QPoint(-1, -1))
@@ -517,13 +537,15 @@ class AgentOverlay(DesktopSurface):
                 return
         elif not self.expanded or self.strip.contains(point):
             self.focus = None
-            if self.expanded:
+            if self.expanded and not allows_motion():
+                self.expanded = False
+            elif self.expanded:
                 self.closing = time.monotonic()
                 self.motion()
                 QTimer.singleShot(EXIT_MS + 5, self.finish_collapse)
             else:
                 self.expanded = True
-                self.opened = time.monotonic()
+                self.opened = time.monotonic() if allows_motion() else 0.
         QToolTip.hideText()
         self.arrange()
 
@@ -541,14 +563,14 @@ class AgentOverlay(DesktopSurface):
 
     def paint_projection(self, p):
         now = time.monotonic()
-        phase = min(1., (now - self.started) / 1.05) if self.flash else 1.
+        motion_time = now if allows_motion() else 0.
+        phase = min(1., (now - self.started) / 1.05) if self.flash and motion_time else 1.
         if phase >= 1 and self.flash:
             self.flash.clear()
         self.update_clock()
-        pal = self.palette()
-        fg = pal.text().color()
-        accent, link = pal.highlight().color(), pal.link().color()
-        muted = self.colors.secondary
+        # The card can have its own material, independent of the tray's palette.
+        fg, muted = self.colors.text, self.colors.secondary
+        accent, link = self.colors.accent, self.colors.link
         width, height = self.width(), self.height()
         direction = self.placement.motion(2)
         progress = self.fold_progress(now)
@@ -570,7 +592,7 @@ class AgentOverlay(DesktopSurface):
             status(p, 26, cy, "done", link, muted, now, phase)
         else:
             for i in range(5):
-                amp = (3 + (2.5 + 3 * math.sin(now * 4 - i * 1.4)) * (1 if i % 2 else .72)
+                amp = (3 + (2.5 + 3 * math.sin(motion_time * 4 - i * 1.4)) * (1 if i % 2 else .72)
                        if self.running else 2)
                 x = 18 + i * 4
                 p.setPen(stroke(link if self.running else muted, 2.4))
@@ -587,7 +609,7 @@ class AgentOverlay(DesktopSurface):
             room = round(frame.width()) - 254
             if room >= (78 if width >= 334 else 36):
                 text(p, QRect(width - room - 210, 9, room, 36), title, fg, 15, True)
-            status(p, width-193, cy, "running", accent, muted, now if self.running else 0)
+            status(p, width-193, cy, "running", accent if self.running else muted, muted, motion_time if self.running else 0)
             x = width-180
         else:
             p.translate(frame.right() - 142, 0.)
@@ -719,16 +741,17 @@ class AgentOverlay(DesktopSurface):
         else:
             size = mark.deviceIndependentSize()
             p.drawPixmap(round(35 - size.width()/2), round(y+25 - size.height()/2), mark)
+        state = self.activity.display_state(row)
         explain = box.contains(self.hover) and self.hover.x() >= self.width()-62
         if explain:
-            text(p, QRect(self.width()-111, y+12, 59, 26), STATUS[row.state][0], link, 12, True, True)
+            text(p, QRect(self.width()-111, y+12, 59, 26), STATUS[state][0], muted if state == "history" else link, 12, True, True)
         available = self.width() - (179 if explain else 119)
         title = "Agent 会话" if self.content.get("private") else row.title
-        text(p, QRect(64, y+4, available, 23), title, muted if row.state == "done" and not fresh else fg, 14, True)
+        text(p, QRect(64, y+4, available, 23), title, muted if state in ("history", "done") and not fresh else fg, 14, True)
         p.setBrush(Qt.NoBrush)
         p.setPen(stroke(muted, 1))
         p.drawRoundedRect(QRectF(64, y+31, 11, 7), 1.5, 1.5)
         p.drawLine(67, y+40, 72, y+40)
         text(p, QRect(81, y+26, available-17, 19), f"{row.device}  ·  {row.label}", muted, 12)
-        status(p, self.width()-33, y+26, row.state, accent if row.state == "running" else link,
-               muted, 0 if self.activity.error else now, phase if fresh else 1.)
+        status(p, self.width()-33, y+26, state, accent if state == "running" else link,
+               muted, now if allows_motion() else 0., phase if fresh else 1.)

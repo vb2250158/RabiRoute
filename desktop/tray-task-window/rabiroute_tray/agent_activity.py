@@ -178,6 +178,12 @@ class Activity:
     def pending(self):
         return tuple(r for r in self.rows.values() if r.state != "done")
 
+    def display_state(self, row):
+        # Keep the last observed turn intact for rechecks and completion detection.
+        if row.state != "done" and (self.error or row.reason):
+            return "history"
+        return row.state
+
     def apply(self, result):
         before = self.rows.copy()
         self.error = isinstance(result, Exception)

@@ -52,7 +52,8 @@ from rabiroute_tray.task_window import (
     _plan_status_presentation,
     _plan_status_palette_stylesheet,
 )
-from rabiroute_tray.theme import RABI_MENU_STYLESHEET, apply_rabi_menu_theme
+from rabiroute_tray.theme import RABI_MENU_STYLESHEET, apply_rabi_application_theme, apply_rabi_menu_theme
+from rabiroute_tray.themes import register_custom_theme
 
 
 class _EmptyPluginManager:
@@ -120,7 +121,7 @@ class TaskWindowLayoutTest(unittest.TestCase):
             consolidated_memory=[ContextEntry(title="桌面入口原则", keywords=["只读"])],
             status_lines=["NapCat 已连接：True"],
         )
-        self.window = TaskWindow(plugin_manager_factory=_EmptyPluginManager)
+        self.window = TaskWindow(plugin_manager_factory=_EmptyPluginManager, feedback_ledger=PlanFeedbackLedger())
         self.window.render(self.manager, gateway, self.plans, self.context)
         self.window.show()
         self.app.processEvents()
@@ -157,6 +158,94 @@ class TaskWindowLayoutTest(unittest.TestCase):
             self.assertEqual(horizontal.height(), 6)
             self.assertIn(rabi_scrollbar_stylesheet(theme), self.window.styleSheet())
 
+    def _open_approval(self):
+        plan = replace(
+            self.plans.current[0], plan_id="theme", approval_state="ready", approval_enabled=True,
+            approval_step_id="verify", display_status="待审批", display_tone="owner-hold",
+            display_accent="#19bfc1", display_background="#fff7e6", display_foreground="#92400e",
+        )
+        self.window.render(
+            self.manager, self.manager.gateways[0], replace(self.plans, current=[plan], active=[plan]), self.context,
+        )
+        card = self.window.findChild(ExpandableCard)
+        card.set_expanded(True)
+        self.app.processEvents()
+        return card, self.window._plan_approval_panels["theme"]
+
+    def test_live_theme_preserves_approval_editor_and_updates_the_existing_plan_card(self) -> None:
+        self.addCleanup(apply_rabi_application_theme, self.app, "light")
+        self.addCleanup(register_custom_theme, None)
+        window = self.window
+        card, approval = self._open_approval()
+        window._toggle_sidebar()
+        window.content_body.setMinimumSize(1400, 1400)
+        editor = approval.input
+        draft = "01234567\n" * 24
+        editor.setPlainText(draft)
+        editor.setFocus()
+        cursor = editor.textCursor()
+        cursor.setPosition(1)
+        cursor.setPosition(4, cursor.MoveMode.KeepAnchor)
+        editor.setTextCursor(cursor)
+        self.app.processEvents()
+        bars = [window.content.verticalScrollBar(), window.content.horizontalScrollBar(), editor.verticalScrollBar()]
+        for bar in bars:
+            bar.setValue(20)
+            self.assertEqual(bar.value(), 20)
+        self.assertTrue(window.is_user_interacting())
+        for name, accent in (("light", "#19bfc1"), ("dark", "#43d4d7"),
+                             ("custom:review-panel", "#902378"), ("custom:review-panel", "#207566")):
+            if name.startswith("custom:"):
+                register_custom_theme({"id": name, "colors": {"accent": accent}, "styles": {"cornerRadius": 0}})
+            apply_rabi_application_theme(self.app, name)
+            window.apply_theme(name)
+            self.app.processEvents()
+            self.assertIs(window._plan_approval_panels["theme"], approval)
+            self.assertIs(approval.input, editor)
+            self.assertEqual(editor.toPlainText(), draft)
+            self.assertTrue(editor.hasFocus())
+            self.assertEqual((editor.textCursor().anchor(), editor.textCursor().position()), (1, 4))
+            self.assertEqual([bar.value() for bar in bars], [20, 20, 20])
+            self.assertTrue(card.details.isVisible())
+            self.assertTrue(window.route_nav.isHidden())
+            self.assertTrue(window.view_buttons["current"].isChecked())
+            self.assertEqual(card.status_label.property("statusTone"), "owner-hold")
+            self.assertIn(f"border-left: 4px solid {accent}", card.styleSheet())
+            if name == "dark":
+                self.assertIn("background: #443617", card.status_label.styleSheet())
+            if name.startswith("custom:"):
+                self.assertIn("border-radius: 0px", card.status_label.styleSheet())
+
+    def test_theme_refresh_keeps_pending_feedback_receipt_and_uncertain_retry(self) -> None:
+        window = self.window
+        _, approval = self._open_approval()
+        requests = []
+        window.plan_feedback_requested.connect(lambda *args: requests.append(args))
+        approval.input.setPlainText("补充回归。")
+        approval.submit_button.click()
+        window.set_plan_feedback_pending("theme", True)
+        for name in ("light", "light", "dark"):
+            window.apply_theme(name)
+            self.app.processEvents()
+            active = window._plan_approval_panels["theme"]
+            self.assertFalse(active.input.isEnabled())
+            self.assertFalse(active.submit_button.isEnabled())
+            self.assertEqual(active.notice.property("noticeTone"), "pending")
+            self.assertEqual(active.feedback_id, requests[0][2])
+        window.complete_plan_feedback("theme", False, "等待回执", "warning")
+        window.apply_theme("light")
+        self.assertEqual(approval.input.toPlainText(), "补充回归。")
+        approval.submit_button.click()
+        self.assertEqual(requests[1], requests[0])
+        window.set_plan_feedback_pending("theme", True)
+        window.apply_theme("dark")
+        window.complete_plan_feedback("theme", True, "已完成")
+        self.assertEqual(approval.input.toPlainText(), "")
+        approval.input.setPlainText("新的建议。")
+        approval.submit_button.click()
+        self.assertEqual(len(requests), 3)
+        self.assertNotEqual(requests[2][2], requests[0][2])
+
     def test_menu_theme_matches_webgui_light_palette(self) -> None:
         self.assertIn("background: #ffffff", RABI_MENU_STYLESHEET)
         self.assertIn("background: #eaf8f9", RABI_MENU_STYLESHEET)
@@ -171,6 +260,54 @@ class TaskWindowLayoutTest(unittest.TestCase):
         self.app.processEvents()
         right_edge = max(button.geometry().right() for button in self.window.view_buttons.values())
         self.assertLessEqual(right_edge, self.window.view_bar.contentsRect().right())
+
+    def test_search_filters_loaded_routes_only_and_preserves_the_active_card(self) -> None:
+        window = self.window
+        gateways = self.manager.gateways + [
+            {"id": f"lab-{i}", "agentRoleId": f"Lab{i}", "routeName": f"开发机 {i}", "enabled": True}
+            for i in range(10)
+        ]
+        self.manager = replace(self.manager, gateways=gateways)
+        window.resize(window.minimumSize())
+        card, approval = self._open_approval()
+        approval.input.setPlainText("保留这条建议")
+        self.assertGreater(window.route_list.verticalScrollBar().maximum(), 0)
+        picked = []
+        window.route_selected.connect(picked.append)
+        window.route_search.setFocus()
+        window.route_search.setText(" 开发机 5 ")
+        window.apply_theme("dark")
+        self.app.processEvents()
+        self.assertTrue(window.route_search.hasFocus())
+        self.assertEqual([key for key, button in window.route_buttons.items() if button.isVisible()], ["lab-5"])
+        self.assertTrue(window.route_buttons["default-main"].isChecked())
+        self.assertTrue(card.details.isVisible())
+        self.assertEqual(approval.input.toPlainText(), "保留这条建议")
+        window.route_search.setText("无匹配项")
+        self.assertTrue(window.route_empty.isVisible())
+        self.assertFalse(any(b.isVisible() for b in window.route_nav.findChildren(QPushButton, "routeButton")))
+        window.route_search.clear()
+        self.assertFalse(window.route_empty.isVisible())
+        self.assertTrue(window.route_buttons["default-main"].isVisible())
+        window.route_search.setText("LAB-9")
+        self.assertEqual(picked, [])
+        window.route_buttons["lab-9"].click()
+        self.assertEqual(picked, ["lab-9"])
+
+    def test_live_theme_keeps_memory_card_and_selected_text(self) -> None:
+        window = self.window
+        window.set_view("recent_memory")
+        card = window.findChild(ExpandableCard)
+        card.set_expanded(True)
+        value = card.findChild(QLabel, "fieldValue")
+        value.setSelection(0, 2)
+        selection = value.selectedText()
+        self.assertTrue(selection)
+        window.apply_theme("dark")
+        self.app.processEvents()
+        self.assertIs(window.findChild(ExpandableCard), card)
+        self.assertTrue(card.details.isVisible())
+        self.assertEqual(value.selectedText(), selection)
 
     def test_persona_opens_selected_route_without_chat(self) -> None:
         from unittest.mock import patch
@@ -317,6 +454,25 @@ class TaskWindowLayoutTest(unittest.TestCase):
         plan = PlanItem(title="缺少Manager表现", status="")
 
         self.assertEqual(_plan_status_presentation(plan), ("状态信息不可用", "unknown"))
+
+    def test_manager_badge_retains_semantics_when_dark_surface_replaces_light(self) -> None:
+        from PySide6.QtGui import QPalette
+        from rabiroute_tray.theme_colors import contrast
+
+        plan = PlanItem(
+            title="等待审批", status="owner", display_status="等待本人", display_tone="owner",
+            display_background="#eaf8ef", display_foreground="#15803d",
+        )
+        card = ExpandableCard("计划", plan.title, [], "plan", [], status=plan.status, plan=plan)
+        self.addCleanup(card.close)
+        card.apply_theme("dark")
+        card.ensurePolished()
+        foreground = card.status_label.palette().color(QPalette.WindowText)
+        background = card.status_label.palette().color(QPalette.Window)
+        self.assertEqual(background.name(), "#1e3b2a")
+        self.assertGreaterEqual(contrast(foreground, background), 4.5)
+        self.assertEqual(card.status_label.property("statusTone"), "owner")
+        self.assertEqual(card.status_label.text(), "标记状态：等待本人")
 
     def test_custom_plan_status_card_uses_manager_label_tone_and_palette(self) -> None:
         plan = PlanItem(

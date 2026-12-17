@@ -307,7 +307,7 @@ class ScreenshotComposer(QDialog):
         remove.setCursor(Qt.CursorShape.PointingHandCursor)
         remove.setAccessibleName(f"移除 {path.name}")
         remove.setToolTip("移除附件")
-        remove.clicked.connect(lambda: self._remove_attachment(path))
+        remove.clicked.connect(self._remove_clicked_attachment)
         grid.addWidget(preview, 0, 0)
         grid.addWidget(remove, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
         self._attachments[path] = (tile, kind)
@@ -320,6 +320,13 @@ class ScreenshotComposer(QDialog):
         if self._reveal_attachment and maximum > minimum:
             self._reveal_attachment = False
             self._attachment_strip.horizontalScrollBar().setValue(maximum)
+
+    def _remove_clicked_attachment(self) -> None:
+        tile = self.sender().parentWidget()
+        for path, (candidate, _) in self._attachments.items():
+            if candidate is tile:
+                self._remove_attachment(path)
+                return
 
     def _remove_attachment(self, path: Path) -> None:
         tile, _ = self._attachments.pop(path)

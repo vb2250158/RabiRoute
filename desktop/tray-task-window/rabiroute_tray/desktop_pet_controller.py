@@ -99,7 +99,7 @@ class DesktopPetController(QObject):
         self.window.double_clicked.connect(self._double_clicked)
         self.window.animation_finished.connect(self._animation_finished)
         self.window.animation_looped.connect(self._animation_looped)
-        self.window.placement_changed.connect(lambda placement: self._persist({"placement": placement}))
+        self.window.placement_changed.connect(self._save_placement)
         self.window.context_menu_requested.connect(self._show_context_menu)
         self.window.drag_started.connect(self._drag_started)
         self.window.flight_started.connect(self._throw_started)
@@ -1052,6 +1052,9 @@ class DesktopPetController(QObject):
                 self._refresh_work(force=bool(self._work_phase))
             if previous.scale != binding.scale or previous.display_height_px != binding.display_height_px:
                 self._enqueue_animation_preloads()
+
+    def _save_placement(self, placement: object) -> None:
+        self._persist({"placement": placement})
 
     def _persist(self, patch: dict[str, object]) -> None:
         self._pending_settings_patch.update(patch)

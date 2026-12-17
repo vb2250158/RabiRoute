@@ -59,9 +59,11 @@ Replies go directly to the original session without installing or restarting Cod
 
 ## Shared visual design
 
+- **Follow theme** uses the desktop background and text. **Accent only** keeps your chosen hue. **Custom** derives the title, secondary text, status icons and progress line from the card background. Switching the desktop theme keeps the existing widget in place.
+- Cards use theme corners, opacity and shadow unless the widget pack sets its own corners or opacity. Photos retain their source colors. With Windows animations off, pets turn immediately, and the activity list changes state immediately. Questions and completion notices still show feedback.
 - Derive widgets from DesktopSurface in [widget_style.py](rabiroute_tray/widget_style.py). Call pad for each rounded card. Register factories in [desktop_widgets.py](rabiroute_tray/desktop_widgets.py). Share fonts, colors, opacity, edges and motion timing.
-- Follow the Rabi application palette for light, dark and custom themes. Use an 18 px radius or half the height for pills. Use a 1 px edge, 12–18 px padding and 8–12 px group spacing in logical pixels. Reserve accents for selection, primary actions and progress.
-- Keep the host transparent and avoid window-wide blur. Apply a gradient at 84–89% opacity and subtle static grain inside each card. Use solid surfaces with Windows transparency off or high contrast on. Keep text and icons clear and leave gaps between cards.
+- Follow the Rabi application palette for light, dark and custom themes. Default to an 18 px radius or half the height for pills. Use a 1 px edge, 12–18 px padding and 8–12 px group spacing in logical pixels. Reserve accents for selection, primary actions and progress.
+- Keep the host transparent and avoid window-wide blur. By default, apply a gradient at 84–89% opacity and subtle static grain inside each card. Use solid surfaces with Windows transparency off or high contrast on. Keep text and icons clear and leave gaps between cards.
 - Use 15–16 px headings, 14 px body text and 12–13 px metadata. Give icons tooltips, accessible names and targets of at least 30 × 30 px. Wrap questions and answers. Scroll only overflowing content and keep actions in reach.
 - Open without taking focus. Use about 170 ms for selection, 220 ms for entry and 140 ms for collapse. Preserve position, drafts and focus on unchanged refreshes. Indicate pending submissions and allow retries after confirmed failures.
 - Check both themes, long text, paging, external replies, repeated clicks, reopening and shutdown. Compare the composited window against a striped background. Check for unchanged pixels between cards, outside corners and beside footer controls. Check readability and button targets.

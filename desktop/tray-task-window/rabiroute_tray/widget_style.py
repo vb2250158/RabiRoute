@@ -12,6 +12,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QImage, QLinearGradient, QPaint
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .agent_icon import agent_icon
+from .theme import application_theme_definition
 from .theme_colors import lightness, mix, on_accent, readable
 
 FONT = "Microsoft YaHei UI"
@@ -31,6 +32,10 @@ class WidgetColors:
     ink: QColor
     shadow: QColor
     translucent: bool
+    link: QColor
+    radius: int | None
+    opacity: int
+    shadow_style: str
 
     @classmethod
     def current(cls, style=None):
@@ -43,9 +48,20 @@ class WidgetColors:
             fg = on_accent(base)
         if style and style["theme"] != "follow":
             accent = QColor(style["accent"])
+        definition = application_theme_definition()
+        style = style or {}
+        fg = readable(fg, base)
+        muted = readable(mix(base, fg, .75), base)
+        link = pal.link().color() if style.get("theme", "follow") == "follow" else accent
         accent = readable(accent, base, 3.0)
-        return cls(base, fg, mix(base, fg, .75), accent, on_accent(accent),
-                   pal.shadow().color(), allows_transparency())
+        return cls(base, fg, muted, accent, on_accent(accent),
+                   pal.shadow().color(), allows_transparency(), readable(link, base),
+                   style.get("radius", definition.get("radius")),
+                   style.get("opacity", definition.get("glass_opacity", 84)),
+                   definition.get("shadow", "none"))
+
+    def corner(self, fallback):
+        return self.radius if self.radius is not None else fallback
 
     def css(self, amount):
         return tint(self.text, amount).name(QColor.HexArgb)
@@ -202,7 +218,7 @@ class DesktopSurface(QWidget):
         super().hideEvent(event)
 
     def event(self, event):
-        if event.type() == QEvent.ApplicationPaletteChange and hasattr(self, "colors"):
+        if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange) and hasattr(self, "colors"):
             allows_transparency.cache_clear()
             colors = WidgetColors.current(getattr(self, 'pack', {}).get('style'))
             if colors != self.colors:
@@ -233,10 +249,15 @@ class DesktopSurface(QWidget):
         p.save()
         p.setPen(Qt.NoPen)
         accent, surface = colors.accent, colors.surface
-        style = self.pack.get("style", {})
-        radius = min(style.get("radius", radius), rect.width()/2, rect.height()/2)
+        radius = min(colors.corner(radius), rect.width()/2, rect.height()/2)
         if colors.translucent:
-            opacity = style.get('opacity', 84) / 100
+            # Remain inside the existing margin and hit area, even on the bottom row.
+            if colors.shadow_style != "none":
+                strength = .10 if colors.shadow_style == "strong" else .045
+                for dy in (3., 2., 1.):
+                    p.setBrush(tint(colors.shadow, strength))
+                    p.drawRoundedRect(rect.translated(0., dy), radius, radius)
+            opacity = colors.opacity / 100
             fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
             fill.setColorAt(0, tint(mix(surface, accent, .11 + .08*focus), opacity))
             fill.setColorAt(.45, tint(surface, opacity + .05))

@@ -38,6 +38,14 @@ This PySide6/Qt application provides a tray icon and floating role panel. It rea
 
 The Qt layer is kept portable where practical. See the [Windows launcher and packaging guide](../../docs/windows-launcher-and-packaging_en.md) for the authoritative packaging boundary.
 
+## Change the theme while you work
+
+Choose a desktop theme in Settings. An open role panel keeps your approval draft, cursor and scroll position. Filter loaded routes in the sidebar by role, route name or ID. Menu status icons, selection highlights and dividers update with the theme.
+
+- Switching themes preserves the capture selection, unfinished annotation, sampled color and pinned image zoom. The toolbar and frame change color. Captured pixels and annotation colors stay intact.
+- Open **Bubble style** from the pet menu. Choose **Paw · Follow theme** to match dialogue and task bubbles to the desktop. If you chose a text color, use **Restore theme text** to follow the theme again. Choose **Solid · Custom** for a separate background and outline. The pet adjusts low contrast at display time while keeping your saved colors.
+- [Desktop widgets](WIDGETS_en.md) can use their own colors. Turn off animations in Windows for instant list expansion and dismissal, completion notices and pet bubbles. If a preference looks unchanged, check for overrides in the widget.
+
 ## Current capabilities
 
 Companion observation captures the visible foreground-window region in the background, without reading the entire multi-monitor desktop first. If region capture is unavailable, it falls back to capturing and cropping the full desktop. The screenshot shortcut lets you select a region on any monitor.

@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import unittest
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPainter, QPalette
-from PySide6.QtWidgets import QApplication, QMenu, QScrollBar, QStyle, QStyleOptionSlider
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPalette
+from PySide6.QtWidgets import QApplication, QMenu, QScrollBar, QStyle, QStyleOptionSlider, QWidget
 
 from rabiroute_tray.theme import (
+    application_theme_definition,
     apply_menu_theme_for_application,
     apply_rabi_application_theme,
     apply_rabi_menu_theme,
@@ -56,6 +57,95 @@ class ThemeTest(unittest.TestCase):
         apply_rabi_menu_theme(menu, theme="dark")
         self.assertEqual(menu.updates, 2)
         self.assertEqual(menu.styleSheet(), rabi_menu_stylesheet("dark"))
+
+    def test_style_only_change_notifies_live_windows_once_with_the_new_tokens(self) -> None:
+        seen = []
+
+        class Probe(QWidget):
+            def event(self, event):
+                if event.type() == QEvent.ApplicationPaletteChange:
+                    tokens = application_theme_definition()
+                    seen.append((tokens.get("radius"), tokens.get("glass_opacity"), tokens.get("shadow")))
+                return super().event(event)
+
+        self.addCleanup(apply_rabi_application_theme, self.app, "light")
+        self.addCleanup(register_custom_theme, None)
+        probe = Probe()
+        self.addCleanup(probe.close)
+        probe.show()
+        colors = {"surface": "#ffffff", "canvas": "#b4c6dc", "text": "#102030", "accentStrong": "#15266f"}
+
+        def apply(radius, opacity, shadow):
+            name = register_custom_theme({
+                "id": "custom:live-styles", "colors": colors,
+                "styles": {"cornerRadius": radius, "glassOpacity": opacity, "shadow": shadow},
+            })
+            apply_rabi_application_theme(self.app, name)
+            self.app.processEvents()
+            return rabi_menu_stylesheet(name)
+
+        before = apply(8, 100, "none")
+        self.assertIn("background: #ffffff", before)
+        previous_palette = self.app.palette()
+        seen.clear()
+        after = apply(0, 75, "strong")
+        self.assertEqual(previous_palette, self.app.palette())
+        self.assertIn("border-radius: 0px", after)
+        self.assertNotIn("background: #ffffff", after)
+        self.assertEqual(seen, [(0, 75, "strong")])
+        apply(0, 75, "strong")
+        self.assertEqual(seen, [(0, 75, "strong")])
+
+    def test_route_icons_and_owned_submenus_repaint_without_replacing_actions(self) -> None:
+        from rabiroute_tray.manager_client import ManagerSnapshot
+        from rabiroute_tray.tray_app import MAX_DIRECT_PERSONAS, _rebuild_persona_menu, _refresh_route_icons
+
+        self.addCleanup(apply_rabi_application_theme, self.app, "light")
+        self.addCleanup(register_custom_theme, None)
+        apply_rabi_application_theme(self.app, "light")
+        root, more, detached = QMenu(), QMenu("更多角色"), QMenu("操作")
+        more_action = root.addSeparator()
+        root.addMenu(detached)
+        nested = detached.addMenu("子菜单")
+        gateways = [
+            {"id": str(index), "enabled": True, "running": index % 2 == 0}
+            for index in range(MAX_DIRECT_PERSONAS + 1)
+        ]
+        opened = []
+        _rebuild_persona_menu(root, more_action, more, ManagerSnapshot(True, "", {}, gateways), "0", opened.append)
+        self.assertEqual(len(more.actions()), 1)
+        self.assertTrue(more._rabiroute_pending_personas)
+        more.aboutToShow.emit()
+        direct, overflow = root.actions()[0], more.actions()[0]
+        for success, warning in (("#195120", "#922506"), ("#413375", "#632443")):
+            name = register_custom_theme({
+                "id": "custom:route-dots", "colors": {"success": success, "warning": warning},
+            })
+            apply_rabi_application_theme(self.app, name)
+            apply_rabi_menu_theme(root, more, detached, theme=name)
+            _refresh_route_icons(root, more)
+            for menu in (root, more, detached, nested):
+                self.assertEqual(menu.styleSheet(), rabi_menu_stylesheet(name))
+            self.assertIs(root.actions()[0], direct)
+            self.assertIs(more.actions()[0], overflow)
+            for action, color in ((direct, success), (overflow, warning)):
+                pixel = action.icon().pixmap(16, 16).toImage().pixelColor(8, 8)
+                self.assertEqual(pixel, QColor(color))
+        overflow.trigger()
+        self.assertEqual(opened, [gateways[MAX_DIRECT_PERSONAS]])
+
+    def test_custom_palette_keeps_low_contrast_inputs_readable(self) -> None:
+        from rabiroute_tray.theme_colors import contrast
+
+        self.addCleanup(register_custom_theme, None)
+        name = register_custom_theme({
+            "id": "custom:ink-paper",
+            "colors": {"text": "#fbfbfb", "input": "#ffffff", "surface": "#eeeeee", "canvas": "#f0f0f0"},
+        })
+        palette = theme_definition(name)["application_palette"]
+        for ink, background in ((QPalette.Text, QPalette.Base), (QPalette.WindowText, QPalette.Window),
+                                (QPalette.ButtonText, QPalette.Button)):
+            self.assertGreaterEqual(contrast(QColor(palette[ink]), QColor(palette[background])), 4.5)
 
     def test_owned_menu_follows_the_application_theme_not_the_system_scheme(self) -> None:
         original_palette, original_stylesheet = self.app.palette(), self.app.styleSheet()

@@ -13,7 +13,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from rabiroute_tray.agent_activity import Activity, Session, snapshot
-from rabiroute_tray.agent_overlay import AgentOverlay, remaining_fraction
+from rabiroute_tray.agent_overlay import AgentOverlay, remaining_fraction, status_tip
 from rabiroute_tray.theme import apply_rabi_application_theme
 
 
@@ -33,6 +33,12 @@ def sample():
 
 
 class TestActivity(unittest.TestCase):
+    def setUp(self):
+        # Animation assertions must be independent of Windows accessibility preferences.
+        motion = patch("rabiroute_tray.agent_overlay.allows_motion", return_value=True)
+        self.motion = motion.start()
+        self.addCleanup(motion.stop)
+
     def test_owner_paging_and_transitions(self):
         def request(url):
             self.assertNotIn("/read", url)
@@ -116,18 +122,73 @@ class TestActivity(unittest.TestCase):
             source["state"] = "offline"
             publish()
             self.assertTrue(view.activity.partial)
-            self.assertEqual(view.note, "1 项沿用上次状态")
+            self.assertEqual(view.note, "1 项待同步")
             self.assertIn("工作站 · Codex · 设备离线", view.sync_tip())
-            self.assertEqual(view.done, 0)
+            self.assertEqual((view.running, view.done), (0, 0))
+            self.assertFalse(view.clock.isActive())
+            self.assertEqual(view.activity.display_state(view.layout_rows[0]), "history")
             source["state"] = "ready"
             publish()
             self.assertFalse(view.activity.partial)
+            self.assertEqual(view.running, 1)
             self.assertNotIn("工作站", view.sync_tip())
             page["peerReady"] = False
             publish()
             self.assertTrue(view.activity.partial)
             self.assertEqual(view.note, "设备目录同步中")
+            self.assertEqual(view.running, 1)
             view.stop()
+
+    def test_stale_remote_rows_keep_history_without_inflating_live_count(self):
+        self._check_source_recovery(moving=True)
+
+    def test_reduced_motion_keeps_counts_without_spinning_or_flashing(self):
+        self._check_source_recovery(moving=False)
+
+    def _check_source_recovery(self, *, moving):
+        self.motion.return_value = moving
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as root:
+            view = AgentOverlay(Path(root))
+            self.addCleanup(view.stop)
+            page = dict(ready=True, peerReady=True, nextOffset=None,
+                        sources=[dict(sourceId="a", state="ready"), dict(sourceId="b", state="stale")],
+                        threads=[dict(sourceId=s, id="1", provider="codex", state="running") for s in "ab"])
+            view.received(snapshot(lambda _: dict(data=page), ()))
+            self.assertEqual((view.running, view.done, len(view.layout_rows)), (1, 0, 2))
+            self.assertIn("1 项待同步", view.accessibleName())
+            row = view.layout_rows[1]
+            self.assertEqual(status_tip(row, view.activity), "上次记录 · 运行中\n上次同步已过期")
+            self.assertIn(row, view.activity.pending())
+            view.expanded = True
+            view.arrange()
+            for theme in ("light", "dark"):
+                apply_rabi_application_theme(app, theme)
+                with patch("rabiroute_tray.agent_overlay.time.monotonic") as clock:
+                    def icons(now):
+                        clock.return_value = now
+                        image = view.grab().toImage()
+                        return [image.copy(view.width()-45, view.list_rect.top()+14+i*54, 24, 24) for i in (0, 1)]
+                    live, old = icons(5.)
+                    live_after, old_after = icons(5.5)
+                    self.assertEqual(live != live_after, moving)
+                    self.assertEqual(old, old_after)
+                    self.assertNotEqual(old, live)
+            QTest.mouseMove(view, QPoint(20, 20))
+            QTest.mouseMove(view, QPoint(view.width()-33, view.list_rect.top()+26))
+            self.assertIn("正在处理", view.toolTip())
+            view.received(OSError())
+            self.assertEqual((view.running, view.done), (0, 0))
+            self.assertFalse(view.flash)
+            self.assertIn("上次记录", view.toolTip())
+            self.assertNotIn("正在处理", view.toolTip())
+            page["sources"][1]["state"] = "ready"
+            page["threads"][1]["state"] = "idle"
+            view.received(snapshot(lambda _: dict(data=page), view.activity.pending()))
+            self.assertEqual((view.running, view.done), (1, 1))
+            self.assertIn("正在处理", view.toolTip())
+            self.assertEqual(view.flash, {row.key} if moving else set())
+            QTest.mouseMove(view, QPoint(20, 20))
 
     def test_reconnect_clear_restart(self):
         with tempfile.TemporaryDirectory() as root:
@@ -143,6 +204,7 @@ class TestActivity(unittest.TestCase):
             self.assertFalse(a.apply((change, False)))
             a = Activity(f)
             self.assertEqual(len(a.pending()), 2)
+            self.assertEqual([a.display_state(row) for row in a.rows.values()], ["history", "done", "history", "done"])
             a.apply((sample(), False))
             self.assertEqual(len(a.pending()), 3)
             a.clear_done()

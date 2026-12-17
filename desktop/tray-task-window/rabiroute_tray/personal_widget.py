@@ -132,7 +132,7 @@ class PersonalWidget(DesktopSurface):
             p.setClipRect(body)
             if self.image is not None:
                 path = QPainterPath()
-                radius = max(0, self.pack["style"]["radius"] - 6)
+                radius = max(0, c.corner(18) - 6)
                 path.addRoundedRect(QRectF(body), radius, radius)
                 p.setClipPath(path, Qt.IntersectClip)
                 p.drawPixmap(QRect(body.x(), body.y(), w, w), self.image)

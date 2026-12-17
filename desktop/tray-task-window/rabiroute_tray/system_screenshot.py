@@ -45,7 +45,7 @@ from .plugin_catalog import (
 from .qt_async import QtAsyncTask, start_qt_task
 from .system_selection import SelectionDeliveryTarget
 from .screenshot_composer import ScreenshotComposer
-from .theme import apply_menu_theme_for_application
+from .theme import application_theme_definition, apply_menu_theme_for_application
 from .theme_colors import mix, on_accent, readable
 from .windows_app_identity import sync_startup_shortcut
 
@@ -212,14 +212,17 @@ def _screenshot_theme_colors() -> dict[str, str]:
     palette = QApplication.palette()
     surface = palette.button().color()
     text = palette.buttonText().color()
-    accent = palette.highlight().color()
+    accent = readable(palette.highlight().color(), surface, 3)
+    tokens = application_theme_definition()
     return {
+        "corner": str(min(tokens.get("radius", 6), 10)),
+        "frame": str(min(tokens.get("radius", 8), 12)),
         "surface": surface.name(),
         "border": mix(surface, text, .28).name(),
         "text": text.name(),
         "hover": mix(surface, accent, .16).name(),
         "toolbar": f"rgba({surface.red()}, {surface.green()}, {surface.blue()}, 244)",
-        "selection": readable(accent, surface, 3).name(),
+        "selection": accent.name(),
         "onSelection": on_accent(accent).name(),
     }
 
@@ -874,7 +877,24 @@ class ScreenshotColorCopyFormat(Enum):
         return color.name().upper()
 
 
-class ScreenshotColorPreviewWindow(QFrame):
+class _ScreenshotTheme:
+    """Restyle open and preloaded surfaces without replacing the capture or editing state."""
+
+    def _sync_theme(self) -> None:
+        colors = _screenshot_theme_colors()
+        if getattr(self, "_theme_colors", None) != colors:
+            self._theme_colors = colors
+            self._apply_theme(colors)
+            self.update()
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange) and hasattr(self, "_theme_colors"):
+            self._sync_theme()
+        return result
+
+
+class ScreenshotColorPreviewWindow(_ScreenshotTheme, QFrame):
     """Mouse-transparent color magnifier rendered independently from the capture overlay."""
 
     def __init__(self) -> None:
@@ -901,9 +921,11 @@ class ScreenshotColorPreviewWindow(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setFixedSize(224, 156)
-        colors = _screenshot_theme_colors()
+        self._sync_theme()
+
+    def _apply_theme(self, colors: dict[str, str]) -> None:
         self.setStyleSheet(
-            f"background: {colors['toolbar']}; color: {colors['text']}; border: 1px solid {colors['selection']}; border-radius: 6px;"
+            f"background: {colors['toolbar']}; color: {colors['text']}; border: 1px solid {colors['selection']}; border-radius: {colors['corner']}px;"
         )
 
     def _configure_layout(self) -> None:
@@ -945,12 +967,12 @@ class ScreenshotColorPreviewWindow(QFrame):
         if color_name != self._color_name:
             self._color_name = color_name
             self.swatch.setStyleSheet(
-                f"background: {color_name}; border: 1px solid rgba(255, 255, 255, 180); border-radius: 3px;"
+                f"background: {color_name}; border: 1px solid {on_accent(color).name()}; border-radius: 3px;"
             )
         self.value_label.setText(copy_format.format_color(color))
 
 
-class ScreenshotCaptureOverlay(QWidget):
+class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
     archive_requested = Signal(QImage, object, QRect, object)
     copy_requested = Signal(QImage)
     pin_requested = Signal(QImage, QRect)
@@ -1034,7 +1056,6 @@ class ScreenshotCaptureOverlay(QWidget):
         self._undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), self)
         self._undo_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
         self._undo_shortcut.activated.connect(self._undo_annotation)
-        self._theme_colors = _screenshot_theme_colors()
         self._configure_window(virtual_geometry)
         self._configure_toolbar()
         self._show_history(self._history.index)
@@ -1051,24 +1072,10 @@ class ScreenshotCaptureOverlay(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         geometry = virtual_geometry or self._virtual_geometry()
         self.setGeometry(geometry)
-        colors = _screenshot_theme_colors()
-        self._history_label.setStyleSheet(
-            f"background: {colors['toolbar']}; color: {colors['text']}; border-radius: 6px; padding: 5px 8px;"
-        )
         self._history_label.move(14, 14)
         self._color_tip.hide()
 
     def _configure_toolbar(self) -> None:
-        colors = _screenshot_theme_colors()
-        self._toolbar.setStyleSheet(
-            f"QFrame {{ background: {colors['surface']}; border: 1px solid {colors['border']}; border-radius: 8px; }}"
-            f"QPushButton {{ border: 1px solid transparent; border-radius: 6px; padding: 4px; color: {colors['text']}; }}"
-            f"QPushButton:hover {{ background: {colors['hover']}; border-color: {colors['border']}; }}"
-            "QPushButton:pressed { background: palette(highlight); color: palette(highlighted-text); }"
-            "QPushButton:checked { background: palette(highlight); color: palette(highlighted-text); border: 2px solid palette(link); }"
-            "QPushButton[selected=\"true\"] { background: palette(alternate-base); border: 2px solid palette(link); }"
-            "QPushButton:disabled { color: palette(mid); background: transparent; border-color: transparent; }"
-        )
         layout = QHBoxLayout(self._toolbar)
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(3)
@@ -1106,15 +1113,7 @@ class ScreenshotCaptureOverlay(QWidget):
                 shortcut = " (Enter)" if self._append_to_draft else " (Ctrl+Enter)"
             button.setToolTip(label + shortcut)
             button.setAccessibleName(label)
-            button.setIcon(_toolbar_icon(_TOOLBAR_ICON_KINDS[key], colors["text"]))
             layout.addWidget(button)
-        self._text_properties_bar.setStyleSheet(
-            f"QFrame {{ background: {colors['surface']}; border: 1px solid {colors['border']}; border-radius: 8px; }}"
-            f"QPushButton {{ border: 1px solid transparent; border-radius: 6px; padding: 4px; color: {colors['text']}; }}"
-            f"QPushButton:hover {{ background: {colors['hover']}; border-color: {colors['border']}; }}"
-            "QPushButton:pressed { background: palette(highlight); color: palette(highlighted-text); }"
-            "QPushButton:disabled { color: palette(mid); background: transparent; border-color: transparent; }"
-        )
         properties_layout = QHBoxLayout(self._text_properties_bar)
         properties_layout.setContentsMargins(5, 5, 5, 5)
         properties_layout.setSpacing(3)
@@ -1126,7 +1125,6 @@ class ScreenshotCaptureOverlay(QWidget):
             button.setIconSize(QSize(20, 20))
             button.setToolTip(_TOOLBAR_LABELS[key])
             button.setAccessibleName(_TOOLBAR_LABELS[key])
-            button.setIcon(_toolbar_icon(_TOOLBAR_ICON_KINDS[key], colors["text"]))
             button.clicked.connect(lambda _checked=False, size_delta=delta: self._adjust_annotation_font_size(size_delta))
         self._text_font_size_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._text_font_size_label.setMinimumWidth(28)
@@ -1153,10 +1151,33 @@ class ScreenshotCaptureOverlay(QWidget):
         self._copy_button.clicked.connect(self._copy)
         self._pin_button.clicked.connect(self._pin)
         self._send_button.clicked.connect(self._send)
+        self._sync_theme()
+
+    def _apply_theme(self, colors: dict[str, str]) -> None:
+        self._history_label.setStyleSheet(
+            f"background: {colors['toolbar']}; color: {colors['text']}; border-radius: {colors['corner']}px; padding: 5px 8px;"
+        )
+        controls = (
+            f"QFrame {{ background: {colors['surface']}; border: 1px solid {colors['border']}; border-radius: {colors['frame']}px; }}"
+            f"QPushButton {{ border: 1px solid transparent; border-radius: {colors['corner']}px; padding: 4px; color: {colors['text']}; }}"
+            f"QPushButton:hover {{ background: {colors['hover']}; border-color: {colors['border']}; }}"
+            f"QPushButton:pressed {{ background: {colors['hover']}; border-color: {colors['selection']}; }}"
+            "QPushButton:disabled { color: palette(mid); background: transparent; border-color: transparent; }"
+        )
+        self._toolbar.setStyleSheet(controls +
+            f"QPushButton:checked {{ background: {colors['selection']}; color: {colors['onSelection']}; }}"
+            f'QPushButton[selected="true"] {{ background: {colors["hover"]}; border: 2px solid {colors["selection"]}; }}')
+        self._text_properties_bar.setStyleSheet(controls +
+            f"QPushButton:checked {{ background: {colors['hover']}; border-color: {colors['selection']}; }}")
+        for button, key in (
+            (self._copy_button, "copy"), (self._pin_button, "pin"), (self._send_button, "send"),
+            (self._text_smaller_button, "text-smaller"), (self._text_larger_button, "text-larger"),
+        ):
+            button.setIcon(_toolbar_icon(_TOOLBAR_ICON_KINDS[key], colors["text"]))
         self._refresh_annotation_controls()
 
     def _refresh_annotation_controls(self) -> None:
-        colors = _screenshot_theme_colors()
+        colors = self._theme_colors
         for tool, button in self._annotation_tool_buttons.items():
             selected = tool == self._annotation_tool
             button.setChecked(selected)
@@ -1376,7 +1397,7 @@ class ScreenshotCaptureOverlay(QWidget):
             return
         painter.save()
         try:
-            color = QColor(_screenshot_theme_colors()["selection"])
+            color = QColor(self._theme_colors["selection"])
             painter.setPen(QPen(color, 1, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(bounds.adjusted(0, 0, -1, -1))
@@ -1533,7 +1554,7 @@ class ScreenshotCaptureOverlay(QWidget):
             return
         painter.save()
         try:
-            painter.setPen(QPen(QColor(_screenshot_theme_colors()["selection"]), 1))
+            painter.setPen(QPen(QColor(self._theme_colors["selection"]), 1))
             painter.setBrush(QColor("white"))
             for _handle, point in self._selection_handle_points():
                 painter.drawRect(
@@ -2241,7 +2262,7 @@ class ScreenshotCaptureOverlay(QWidget):
                 painter.restore()
             if not self._selection.isEmpty():
                 self._paint_annotations(painter)
-                painter.setPen(QPen(QColor(_screenshot_theme_colors()["selection"]), 2, Qt.PenStyle.DashLine))
+                painter.setPen(QPen(QColor(self._theme_colors["selection"]), 2, Qt.PenStyle.DashLine))
                 painter.drawRect(self._selection.adjusted(0, 0, -1, -1))
                 self._paint_selection_handles(painter)
                 label, label_rect = self._selection_label(self._selection)
@@ -2251,7 +2272,7 @@ class ScreenshotCaptureOverlay(QWidget):
                 painter.setPen(QApplication.palette().highlightedText().color())
                 painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, label)
             elif not candidate_rect.isEmpty():
-                painter.setPen(QPen(QColor(_screenshot_theme_colors()["selection"]), 2, Qt.PenStyle.DashLine))
+                painter.setPen(QPen(QColor(self._theme_colors["selection"]), 2, Qt.PenStyle.DashLine))
                 painter.drawRect(candidate_rect.adjusted(0, 0, -1, -1))
                 label = f"窗口 {candidate_rect.width()} × {candidate_rect.height()} · 回车复制 / {self._pin_shortcut} 贴图 / F2 发送"
                 metrics = painter.fontMetrics()
@@ -2590,7 +2611,7 @@ class ScreenshotCaptureOverlay(QWidget):
         super().keyPressEvent(event)
 
 
-class PinnedImageWindow(QWidget):
+class PinnedImageWindow(_ScreenshotTheme, QWidget):
     state_changed = Signal()
     removed = Signal()
 
@@ -2633,8 +2654,10 @@ class PinnedImageWindow(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        colors = _screenshot_theme_colors()
-        self.setStyleSheet(f"background: {colors['surface']}; border: 1px solid {colors['border']}; border-radius: 8px;")
+        self._sync_theme()
+
+    def _apply_theme(self, colors: dict[str, str]) -> None:
+        self.setStyleSheet(f"background: {colors['surface']}; border: 1px solid {colors['border']}; border-radius: {colors['frame']}px;")
 
     def _configure_layout(self) -> None:
         self._image_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -3053,8 +3076,6 @@ class SystemScreenshotController(QObject):
             self._notify("系统截图", f"截图失败：{message}", True)
             return
         image, origin = result
-        if self._prepared_overlay is not None and self._prepared_overlay._theme_colors != _screenshot_theme_colors():
-            self._discard_prepared_overlay()
         if draft is None and self._prepared_overlay is not None:
             overlay, self._prepared_overlay = self._prepared_overlay, None
         else:
@@ -3229,7 +3250,7 @@ class SystemScreenshotController(QObject):
         self._composer = composer
         composer.capture_requested.connect(self.request_capture)
         composer.send_requested.connect(self._send_screenshot)
-        composer.finished.connect(lambda _result: self._clear_composer(composer))
+        composer.finished.connect(self._clear_composer)
         self._show_composer(composer)
 
     @staticmethod
@@ -3238,8 +3259,9 @@ class SystemScreenshotController(QObject):
         composer.raise_()
         composer.activateWindow()
 
-    def _clear_composer(self, composer: ScreenshotComposer) -> None:
-        if self._composer is composer:
+    @Slot(int)
+    def _clear_composer(self, _result: int) -> None:
+        if self._composer is self.sender():
             self._composer = None
 
     @Slot(str, str)

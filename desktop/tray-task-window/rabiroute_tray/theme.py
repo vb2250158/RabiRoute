@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QMenu
 
@@ -45,8 +45,9 @@ def theme_stylesheet(stylesheet: str, theme: object) -> str:
     result = re.sub(r"#[0-9a-fA-F]{6}\b", lambda m: colors.get(m[0].lower(), m[0]), stylesheet)
     radius = definition.get("radius")
     if radius is not None:
-        result = re.sub(r"border-radius: (6|8|10|12|14|16)px;", lambda m:
-                        f"border-radius: {min(radius, int(m[1]) + 4)}px;", result)
+        # Oversized radii make Qt draw square corners on badges and narrow progress bars.
+        result = re.sub(r"border-radius: ([1-9]\d*)px;", lambda m:
+                        f"border-radius: {min(radius, 12 if int(m[1]) == 8 else int(m[1]))}px;", result)
     return result
 
 
@@ -59,15 +60,31 @@ RABI_MENU_STYLESHEET = rabi_menu_stylesheet()
 
 def apply_rabi_menu_theme(*menus: QMenu, theme: object = "light") -> None:
     stylesheet = rabi_menu_stylesheet(theme)
-    for menu in menus:
+    pending = list(menus)
+    seen = set()
+    while pending:
+        menu = pending.pop()
+        if menu in seen:
+            continue
+        seen.add(menu)
         if menu.styleSheet() != stylesheet:
             menu.setStyleSheet(stylesheet)
+        # Follow QObject ownership. PySide may invalidate an addMenu(title)
+        # submenu if a temporary QAction wrapper owns the result of action.menu().
+        # The tray passes its independently owned menus as additional roots.
+        pending.extend(menu.findChildren(QMenu, options=Qt.FindDirectChildrenOnly))
 
 
 def resolved_application_theme(app: QApplication) -> str:
     """The theme currently applied to the whole application, even before settings load."""
     stored = app.property(_APPLICATION_THEME_PROPERTY)
     return stored if isinstance(stored, str) and stored else "light"
+
+
+def application_theme_definition(app: QApplication | None = None) -> dict:
+    """Shared read-only Qt tokens. Custom themes may also override radius, glass_opacity (%) and shadow."""
+    application = app or QApplication.instance()
+    return theme_definition(resolved_application_theme(application) if application is not None else "light")
 
 
 def remember_application_theme(app: QApplication, theme: object) -> str:
@@ -107,8 +124,9 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: 
 
 def apply_rabi_application_theme(app: QApplication, theme: object) -> str:
     resolved = resolve_theme(theme, app)
+    definition = theme_definition(resolved)
     palette = QPalette(app.palette())
-    for role, color in theme_definition(resolved)["application_palette"].items():
+    for role, color in definition["application_palette"].items():
         palette.setColor(role, QColor(color))
     role = QPalette.ColorRole
     surface, text = palette.button().color(), palette.text().color()
@@ -122,11 +140,16 @@ def apply_rabi_application_theme(app: QApplication, theme: object) -> str:
     for name in (role.ButtonText, role.Text, role.WindowText):
         palette.setColor(QPalette.ColorGroup.Disabled, name, muted)
     palette.setColor(role.HighlightedText, readable(palette.highlightedText().color(), palette.highlight().color()))
+    # Widgets read the new definition synchronously inside ApplicationPaletteChange.
+    previous = getattr(app, "_rabi_applied_definition", None)
+    remember_application_theme(app, resolved)
+    app._rabi_applied_definition = definition
     if app.palette() != palette:
         app.setPalette(palette)
+    elif previous != definition:
+        # A radius, shadow, opacity or status-only edit does not change QPalette.
+        app.sendEvent(app, QEvent(QEvent.Type.ApplicationPaletteChange))
     stylesheet = rabi_scrollbar_stylesheet(resolved)
     if app.styleSheet() != stylesheet:
         app.setStyleSheet(stylesheet)
-    if app.property(_APPLICATION_THEME_PROPERTY) != resolved:
-        app.setProperty(_APPLICATION_THEME_PROPERTY, resolved)
     return resolved
