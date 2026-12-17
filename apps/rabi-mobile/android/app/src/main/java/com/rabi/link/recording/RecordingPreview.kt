@@ -1,6 +1,9 @@
 package com.rabi.link.recording
 
+import android.animation.ValueAnimator
 import android.content.Context
+import com.rabi.link.RabiMotion
+import com.rabi.link.RabiMotionTokens
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.SystemClock
@@ -31,16 +34,37 @@ internal class RecordingPreview(context: Context, private val policy: AudioEvent
         }
     }
 
-    fun update(trigger: Int, transcription: Int, silence: Int, maximum: Int) {
-        start = trigger / 1000.0
-        peak = transcription / 1000.0
+    private var transition: ValueAnimator? = null
+
+    // Direct manipulation tracks the slider immediately. Only discrete preset changes glide.
+    fun update(trigger: Int, transcription: Int, silence: Int, maximum: Int, animate: Boolean) {
+        transition?.cancel()
+        val nextStart = trigger / 1000.0
+        val nextPeak = transcription / 1000.0
         pauseMs = silence
         maxMs = maximum
-        invalidate()
+        if (!animate || !isAttachedToWindow || RabiMotion.reduced(context) || (start == nextStart && peak == nextPeak)) {
+            start = nextStart
+            peak = nextPeak
+            invalidate()
+            return
+        }
+        val previousStart = start
+        val previousPeak = peak
+        transition = ValueAnimator.ofFloat(0f,1f).apply {
+            duration = RabiMotionTokens.DURATION_ENTER
+            addUpdateListener {
+                val progress = it.animatedFraction
+                this@RecordingPreview.start = previousStart + (nextStart - previousStart) * progress
+                peak = previousPeak + (nextPeak - previousPeak) * progress
+                invalidate()
+            }
+            start()
+        }
     }
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); tick.run() }
-    override fun onDetachedFromWindow() { removeCallbacks(tick); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { transition?.cancel(); removeCallbacks(tick); super.onDetachedFromWindow() }
 
     override fun onDraw(canvas: Canvas) {
         val now = SystemClock.elapsedRealtime()
@@ -83,7 +107,7 @@ internal class RecordingPreview(context: Context, private val policy: AudioEvent
                 highest = maxOf(highest, level)
                 if (level >= gate) { voiced += 100; quiet = 0 } else quiet += 100
             }
-            pen.color = if (!active) muted else if (level >= peak) high else accent
+            pen.color = if (!active) muted else if (level >= peak) accent else high
             if (!active) pen.alpha = 80
             canvas.drawRect(i * step, minOf(bottom - density, y(level)), (i + .72f) * step, bottom, pen)
             if (active && (duration >= maxMs || quiet >= pauseMs || i == levels.lastIndex)) {
@@ -92,20 +116,20 @@ internal class RecordingPreview(context: Context, private val policy: AudioEvent
             }
         }
         pen.strokeWidth = density
-        pen.color = accent
+        pen.color = high
         canvas.drawLine(0f, y(start), width.toFloat(), y(start), pen)
         if (peak > start) {
-            pen.color = high
+            pen.color = accent
             canvas.drawLine(0f, y(peak), width.toFloat(), y(peak), pen)
         }
         pen.textSize = 12 * resources.displayMetrics.scaledDensity
         pen.color = high
-        val title = if (live) "最近 12 秒 · 音量预览" else "示例音量 · 未使用麦克风"
+        val title = if (live) "最近 12 秒 · 音量预览" else "示例音量"
         val result = "预计保留 " + segments + " 段"
         canvas.drawText(title, 0f, 17 * density, pen)
         pen.color = accent
         canvas.drawText(result, width - pen.measureText(result), 17 * density, pen)
-        canvas.drawText(if (peak > start) "下线为启动值，上线为转写值" else "启动与转写使用同一参考线", 0f, height - 6 * density, pen)
+        canvas.drawText(if (peak > start) "下方为启动线，上方为转写线" else "启动与转写使用同一参考线", 0f, height - 6 * density, pen)
         if (contentDescription != "$title，$result") contentDescription = "$title，$result"
     }
 }

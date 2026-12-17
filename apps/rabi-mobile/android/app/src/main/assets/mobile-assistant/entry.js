@@ -51,7 +51,9 @@ function renderPreferences() {
     : state === 'notice' && current !== 'paused' ? '正在收音' : ui.background.textContent || '等待收音';
   const segment = enabled && canReceive && current !== 'paused' && current !== 'starting'
     && typeof native.assistantSegmentOpen === 'function';
-  const text = segment ? (native.assistantSegmentOpen() ? '正在录音' : '监听中，等待声音') : (voiceSettings.shared ? '全局 · ' : '本机 · ') + (status === '转写中' ? '常驻转写中' : status);
+  const recording = segment && native.assistantSegmentOpen();
+  if (ui.voiceState.dataset.recording !== String(recording)) ui.voiceState.dataset.recording = String(recording);
+  const text = segment ? (recording ? '正在录音' : '监听中，等待声音') : (voiceSettings.shared ? '全局 · ' : '本机 · ') + (status === '转写中' ? '常驻转写中' : status);
   if (ui.voiceState.textContent !== text) ui.voiceState.textContent = text;
   if (ui.voiceState.dataset.state !== state) ui.voiceState.dataset.state = state;
 }

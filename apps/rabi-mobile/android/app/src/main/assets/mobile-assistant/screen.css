@@ -183,27 +183,42 @@ body:has(#liveModels[open]) :is(.lobby,#backgroundPanel,main,footer),.lobby:has(
   border:1px solid var(--voice-line); background:var(--voice-ring);
 }
 .orbit::after { inset:15%; background:color-mix(in srgb,var(--mab-accent) 7%,transparent); border:0; }
-.spark {
-  position:absolute; z-index:2; width:8%; height:8%; background:var(--mab-accent); top:21%; left:2%;
-  clip-path:polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%);
+.sound-silk {
+  position:absolute; width:80%; aspect-ratio:1; border-radius:50%;
+  background:radial-gradient(ellipse at 21% 20%,var(--voice-glint),transparent 52%),
+    radial-gradient(circle at 72% 88%,var(--voice-tide),transparent 63%),
+    linear-gradient(155deg,var(--voice-tide),var(--voice-ocean) 56%,var(--voice-blue));
+  box-shadow:inset 0 1px 5px var(--voice-glass),0 10px 25px var(--voice-depth);
+  stroke:var(--voice-ink); stroke-width:.72; fill:none; overflow:hidden;
 }
-.spark + .spark { width:10%; height:10%; left:auto; right:9%; top:8%; background:var(--rr-spark); }
+.sound-silk use { opacity:.22; }
 #ribbons {
-  position:relative; z-index:1; width:56%; border-radius:50%;
-  background:radial-gradient(ellipse at 35% 17%, var(--voice-glint), transparent 40%),
-    linear-gradient(150deg,var(--rr-orb-top) 10%,var(--rr-orb-bottom) 88%);
-  color:var(--voice-ink); stroke:currentColor; fill:none; stroke-width:3.8; stroke-linecap:round;
-  box-shadow:inset 0 2px 6px var(--voice-glint),0 9px 24px var(--voice-depth);
-  transition:opacity var(--motion-duration-exit) var(--motion-ease-state);
+  position:relative; z-index:1; width:52%; color:var(--voice-ink);
+  stroke:currentColor; fill:none; stroke-width:5; stroke-linecap:round;
+  filter:drop-shadow(0 1px 4px var(--voice-ocean));
 }
 #ribbons path { transform-origin:center; transform:scaleY(calc(1 + var(--energy,0)*.24)); transition:transform var(--motion-duration-press) linear; }
-#voiceLobby:has(#start:disabled) #ribbons { opacity:.55; }
-#voiceLobby:has(#start:disabled) .spark { visibility:hidden; }
+#voiceLobby:has(#start:disabled) .sound-silk { opacity:.65; }
 /* A single breath when the control becomes available. The waveform itself only follows captured audio. */
 @media (prefers-reduced-motion:no-preference) {
-  #voiceLobby:has(#start:enabled) .orbit::after { animation:voice-ready var(--motion-duration-ambient) var(--motion-ease-state); }
+  #voiceLobby:has(#start:enabled) .orbit { animation:voice-ready var(--motion-duration-page) var(--motion-ease-enter); }
+  .sound-silk { transition:transform var(--motion-duration-page) var(--motion-ease-state),opacity var(--motion-duration-enter) var(--motion-ease-state); }
+  #voiceLobby:has(#phoneMode[aria-pressed=true]) .sound-silk { transform:rotate(38deg); }
+  #voiceLobby:has(#duplexMode[aria-pressed=true]) .sound-silk { transform:rotate(85deg); }
+  #liveModels[open] > .voice-group { animation:assistant-bubble-in var(--motion-duration-enter) var(--motion-ease-enter) backwards; }
+  #liveModels[open] > .voice-group:nth-of-type(2) { animation-delay:calc(var(--motion-duration-press) / 2); }
+  #liveModels[open] > .voice-group:nth-of-type(3) { animation-delay:var(--motion-duration-press); }
+  #settingsDone .line-icon { animation:voice-ready var(--motion-duration-enter) var(--motion-ease-enter); }
+  #voiceState[data-recording=true]::before { animation:capture-start var(--motion-duration-page) var(--motion-ease-enter); }
+  .capture-summary .line-icon { transition:background-color var(--motion-duration-enter),color var(--motion-duration-enter); }
+  #agentModes button[aria-pressed=true] svg { animation:voice-ready var(--motion-duration-enter) var(--motion-ease-enter); }
+  #modelSettings[open] > .actions { animation:assistant-feedback var(--motion-duration-enter) var(--motion-ease-enter); }
+  #voiceLobby:has(#start:active:enabled) .orbit { scale:var(--motion-scale-press); }
+  .orbit { transition:scale var(--motion-duration-press) var(--motion-ease-state); }
 }
-@keyframes voice-ready { 0%,100% { transform:none; } 45% { transform:scale(var(--motion-scale-pop)); opacity:.6; } }
+@keyframes voice-ready { from { opacity:.4; transform:scale(var(--motion-scale-sheet)); } 62% { transform:scale(1.025); } to { transform:none; opacity:1; } }
+@keyframes capture-start { from { box-shadow:0 0 0 0 var(--mab-accent-border); } to { box-shadow:0 0 0 8px transparent; } }
+.capture-summary:has(#voiceState[data-recording=true]) .line-icon { background:var(--mab-accent); color:var(--mab-on-accent); }
 .wake-caption { text-align:center; overflow-wrap:anywhere; width:100%; text-wrap:balance; }
 .wake-caption h2 { color:var(--rr-heading); font-weight:650; font-size:clamp(20px,5.6vw,25px); line-height:1.4; margin:0; }
 .wake-caption p { margin-top:7px; color:var(--mab-muted); font-size:14px; line-height:1.55; }
@@ -236,9 +251,8 @@ body:has(#backgroundIssue:not([hidden])) .voice-focus { gap:clamp(12px,2.6dvh,24
   .voice-focus { gap:10px; padding:10px 0; }
   #lobbyActions { margin:10px auto 20px; }
 }
-.settings-heading { display:flex; justify-content:space-between; align-items:center; }
-.settings-heading h2, #contextDialog h2 { font-size:19px; margin:0; }
-.settings-heading button { color:var(--mab-accent); background:transparent; padding-inline:10px 0; border:0; font-weight:600; }
+#contextDialog h2 { font-size:19px; margin:0; }
+
 #recordingSetting, #contextSetting, #currentModeSettings {
   display:flex; width:100%; align-items:center; gap:10px; text-align:start; margin:0; padding:10px 2px;
   font-size:var(--layout-text-body); min-height:52px; font-weight:550; border:0; border-radius:0;
@@ -478,11 +492,31 @@ header { padding-bottom:6px; }
   border-radius:var(--layout-radius-card); background:var(--mab-subtle);
   padding:6px 14px; grid-template-columns:minmax(0,1fr) auto;
 }
-.capture-summary { padding:8px 0; min-width:0; }
+.capture-summary { display:grid; grid-template-columns:auto 1fr; align-items:center; column-gap:10px; padding:8px 0; min-width:0; }
+.line-icon { width:20px; height:20px; flex:none; stroke:currentColor; stroke-width:1.75; fill:none; stroke-linecap:round; stroke-linejoin:round; }
+.capture-summary .line-icon { grid-row:span 2; width:40px; height:40px; padding:9px; color:var(--mab-accent); border-radius:var(--rr-radius-l); background:var(--mab-accent-surface); }
+.chat-top > strong, .voice-group h3, #computerTitle { display:flex; gap:8px; align-items:center; }
+.chat-top .line-icon, .voice-group h3 .line-icon { color:var(--mab-accent); }
+#contextButton .line-icon { width:17px; height:17px; color:inherit; }
+#contextButton .rr-chevron { display:none; }
+#settingsDone, h1 span + span, body:has(#liveModels[open]) :is(#historyButton,#settingsButton,#agentMenu,h1 span:first-child) { display:none; }
+body:has(#liveModels[open]) #settingsDone { display:grid; place-items:center; color:var(--mab-accent); background:var(--mab-accent-surface); }
+body:has(#liveModels[open]) h1 span + span { display:inline; }
+body:has(#liveModels[open]),body:has(#liveModels[open]) header { background:var(--mab-subtle); }
 .capture-summary strong,.chat-top strong,.voice-group h3 { font-size:16px; color:var(--rr-heading); }
 #voiceState { margin-top:4px; line-height:1.4; }
 #quickSensitivity { display:flex; align-items:center; gap:6px; border:none; background:transparent; padding:0; color:var(--mab-accent); font-size:14px; }
-#quickSensitivity svg { width:15px; height:15px; }
+#quickSensitivity svg { width:19px; height:19px; }
+@media(max-width:350px) {
+  #quickSensitivity { width:44px; justify-content:center; }
+  #quickSensitivity span { display:none; }
+}
+#voiceLobby .chat-top { margin-bottom:4px; }
+#voiceLobby #start:enabled { box-shadow:0 5px 14px var(--voice-depth); }
+.title-line .switch span { width:42px; height:24px; }
+.title-line .switch span::after { width:18px; height:18px; }
+.title-line .switch input:checked + span::after { transform:translateX(18px); }
+@media(max-width:350px) { .title-line h1 { font-size:17px; } .title-line { gap:6px; } }
 #backgroundDock { grid-column:1/-1; width:100%; border-top:1px solid var(--mab-border); }
 #backgroundPanel #backgroundDock summary { justify-content:start; padding:0; min-height:44px; }
 #backgroundDock #background { position:static; margin-left:auto; height:auto; width:auto; clip-path:none; font-size:12px; }
@@ -502,11 +536,21 @@ header { padding-bottom:6px; }
 #lobbyActions:has(#directOptions:not([hidden])) { gap:6px; }
 #lobbyActions:has(#directOptions:not([hidden])) #start { font-size:14px; }
 #liveModels { width:min(100%,var(--rr-panel-width)); margin:auto; }
-.voice-group { padding:16px; margin:4px 0 14px; background:var(--mab-subtle); border-radius:var(--layout-radius-card); }
+.voice-group { padding:16px 16px 6px; margin:4px 0 14px; background:var(--mab-surface); border-radius:var(--layout-radius-card); }
 .voice-group h3 { margin:0; }
 .voice-group > p { color:var(--mab-muted); line-height:1.55; font-size:13px; margin:6px 0 8px; }
-.voice-group .actions { margin-top:10px; }
-.voice-group .actions button { background:var(--mab-surface); }
+.voice-group > .actions { margin:0; gap:0; }
+#liveModels .voice-group > .actions button { background:transparent; border:0; color:var(--mab-muted); font-size:14px; min-height:48px; padding:0; }
+.voice-group > .actions button + button { position:relative; }
+.voice-group > .actions button + button::before { content:""; position:absolute; inset-inline-start:0; height:18px; border-left:1px solid var(--mab-border); }
+.voice-group > p:not(#aliases) { margin-bottom:4px; }
+#recordingSetting .line-icon, #contextSetting .line-icon, #currentModeSettings .mode-icon, #computerTitle .line-icon, #modelSettings summary .line-icon { width:19px; height:19px; color:var(--mab-muted); }
+#liveModels #modelSettings { padding-bottom:0; }
+#liveModels #modelSettings summary, #liveModels #computerTitle { font-size:15px; font-weight:550; color:var(--mab-text); }
+#liveModels #modelSettings summary { border-bottom:1px solid var(--rr-border-faint); }
+#liveModels #computerPanel { margin-top:0; padding-top:0; }
+#liveModels #aliases { margin-block:10px; }
+#liveModels .voice-group > button:active, #liveModels .voice-group > .actions button:active { background:var(--mab-accent-surface); }
 #recordingSetting small { font-weight:400; color:var(--mab-muted); }
 @media(max-height:720px) {
   .voice-focus { padding-block:8px; gap:6px; }

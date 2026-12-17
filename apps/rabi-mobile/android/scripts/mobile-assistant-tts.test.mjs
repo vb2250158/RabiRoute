@@ -76,6 +76,7 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     RabiMobile: {
       openAgentSetup: bridge.agent ? () => {} : undefined,
       openAsrSettings: bridge.openAsrSettings,
+      assistantSegmentOpen: bridge.assistantSegmentOpen,
       openPhoneModels: bridge.openPhoneModels,
       wakeSupported: bridge.wakeSupported,
       selectModel: bridge.selectModel,
@@ -166,6 +167,18 @@ test('background refresh preserves text nodes under a press and updates a change
   assert.equal(nodes.contextAmount.textContent, '12 条');
   assert.equal(nodes.contextSettingText.textContent, '唤醒前文 · 最多 12 条');
   assert.equal(nodes.contextButton.getAttribute('aria-label'), nodes.contextSettingText.textContent);
+});
+
+test('recording emphasis follows the current segment independently of transcription', async () => {
+  let segment = false;
+  const bridge = { phase:'ready', assistantSegmentOpen:()=>segment };
+  const { nodes, refreshBackground } = await open(custom, {}, true, bridge);
+  for (const open of [false, true, false]) {
+    segment = open;
+    refreshBackground();
+    assert.equal(nodes.voiceState.dataset.recording, String(open));
+    assert.equal(nodes.voiceState.textContent, open ? '正在录音' : '监听中，等待声音');
+  }
 });
 
 test('capture and provider status stay independent, including cached directory failures', async () => {

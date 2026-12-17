@@ -20,7 +20,7 @@
 #agentModes .agent-switch svg { width:18px; height:18px; }
 #agentSheet .agent-top button { width:44px; flex:none; display:grid; place-items:center; }
 @media(max-width:370px) { #agentModes .agent-switch button { font-size:13px; gap:4px; } #agentModes .agent-switch svg { width:16px; height:16px; } }
-@media(max-width:335px) { #agentModes .agent-switch svg { display:none; } }
+@media(max-width:335px) { #agentModes .agent-switch button { gap:3px; } }
 #agentSheet { width:min(520px, 100%); max-width:100%; max-height:min(91dvh,880px); padding:0; background:var(--mab-surface); color:var(--mab-text); margin:auto auto 0; border:0; border-radius:var(--layout-space-loose) var(--layout-space-loose) 0 0; overflow:hidden; }
 #agentSheet[open] { display:flex; flex-direction:column; animation:phone-sheet-in var(--motion-duration-enter) var(--motion-ease-enter); transform-origin:bottom; }
 #agentSheet::backdrop { background:var(--voice-scrim); }
