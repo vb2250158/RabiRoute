@@ -1182,7 +1182,7 @@ class RabiAgentRuntime {
       agents: instanceAgents(this.config).map(agent => `${agent.provider} · ${this.agentExecutionStatus.get(agent.agentId) || "按请求指定会话"}`).join("\n") || "按请求指定 Agent 类型与完整会话 ID",
       task: `${this.lastDesktopTask}${this.terminals.activeCount ? ` · ${this.terminals.activeCount} 个终端` : ""}`,
       canReconnect: this.canReconnect(),
-      busy: this.draining || Boolean(this.updatePromise) || this.pendingOperations > 0 || this.taskByThread.size > 0 || this.terminals.activeCount > 0 || this.computer.activeCount > 0,
+      busy: this.draining || Boolean(this.updatePromise) || this.pendingOperations > 0 || this.taskByThread.size > 0 || this.hasInteractiveWork(),
       ...(event ? { event: boundedText(event, 500) } : {})
     };
     if (process.connected) process.send?.(payload, () => undefined);
@@ -1883,15 +1883,26 @@ class RabiAgentRuntime {
     return this.updatePromise;
   }
 
-  async drainTasks(deadline = Date.now() + this.timeout("agent.update.drain",30000)) {
+  hasInteractiveWork() {
+    return Boolean(this.terminals.pendingOpens || this.terminals.activeCount || this.computer.activeCount);
+  }
+
+  remainingDrainTime(deadline) {
+    if (this.stopped) throw new Error("Rabi Agent update was stopped.");
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("Running Agent work did not drain within the configured timeout; the current version remains active.");
+    return remaining;
+  }
+
+  async drainTasks(deadline = Date.now() + this.timeout("agent.update.drain", 30000)) {
     while (true) {
       if (this.stopped) throw new Error("Rabi Agent update was stopped.");
       const queue = this.taskQueue;
       let settled = false;
       queue.catch(() => undefined).then(() => { settled = true; });
-      while (!settled || this.managementReads.size || this.receiptRecoveries.size || this.managementMutations.size || this.preparedDeliveries.size || this.taskByThread.size || this.terminals.activeCount || this.terminals.pendingOpens || this.computer.activeCount) {
-        if (this.stopped || Date.now() >= deadline) throw new Error("Running Agent work did not drain within the configured timeout; the current version remains active.");
-        await new Promise(resolve => setTimeout(resolve, 25));
+      while (!settled || this.managementReads.size || this.receiptRecoveries.size || this.managementMutations.size || this.preparedDeliveries.size || this.taskByThread.size || this.hasInteractiveWork()) {
+        const remaining = this.remainingDrainTime(deadline);
+        await new Promise(resolve => setTimeout(resolve, Math.min(25, remaining)));
       }
       if (queue === this.taskQueue) return;
     }
@@ -1940,10 +1951,18 @@ class RabiAgentRuntime {
     try {
       const prepared = await candidate.wait("candidatePrepared");
       if (prepared.nodeId !== this.config.nodeId) throw new Error("Candidate node identity mismatch.");
+      const deadline = Date.now() + this.timeout("agent.update.drain", 30000);
+      // Upload chunks, input and close requests still need the original owner.
+      // Check for idle and enter draining in the same turn, before pausing delivery.
+      for (;;) {
+        const remaining = this.remainingDrainTime(deadline);
+        if (!this.hasInteractiveWork()) break;
+        await new Promise(resolve => setTimeout(resolve, Math.min(25, remaining)));
+      }
       this.draining = true;
-      const deadline = Date.now() + this.timeout("agent.update.drain",30000);
       await this.deliveryOwner?.pause({ deadline });
       await this.drainTasks(deadline);
+      this.remainingDrainTime(deadline);
       await this.pauseConnection();
       if (this.stopped) throw new Error("Rabi Agent update was stopped.");
       await candidate.send("activateCandidate");
@@ -1973,10 +1992,12 @@ class RabiAgentRuntime {
           fs.renameSync(temporary, filename);
         }
       }
-      this.draining = false;
-      this.deliveryOwner?.resume();
-      this.connectionPaused = false;
-      if (!this.stopped && !this.connected) this.scheduleReconnect();
+      if (this.draining) {
+        this.draining = false;
+        this.deliveryOwner?.resume();
+        this.connectionPaused = false;
+        if (!this.stopped && !this.connected) this.scheduleReconnect();
+      }
       throw error;
     } finally {
       if (committed) await candidate.release();

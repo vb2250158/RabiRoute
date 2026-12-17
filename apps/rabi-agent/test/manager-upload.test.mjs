@@ -21,11 +21,19 @@ function fixture(t) {
   const dto = { id, fileName: path.basename(file), size: binary.length, sha256: createHash("sha256").update(binary).digest("hex"), expiresAt: "2099-01-01T00:00:00.000Z" };
   return { dir, file, binary, config, dto };
 }
+function auxiliaryReply(url, options) {
+  if (String(url) === settings.managerUrl + "/meta" && options.method === "GET") return Response.json(meta);
+  if (String(url) === settings.managerUrl + "/api/diagnostics/calls/client" && options.method === "POST") {
+    return Response.json({ code: 0, data: { stored: true } });
+  }
+}
+
 function transport(dto, mutate = response => response) {
   const calls = [];
   return { calls, fetchImpl: async (url, options) => {
-    calls.push({ url: String(url), options });
-    if (String(url).endsWith("/meta")) return Response.json(meta);
+    const auxiliary = auxiliaryReply(url, options);
+    calls.push({ url: String(url), options, auxiliary: Boolean(auxiliary) });
+    if (auxiliary) return auxiliary;
     const chunks = [];
     for await (const chunk of options.body) chunks.push(chunk);
     calls.at(-1).bytes = Buffer.concat(chunks);
@@ -43,12 +51,15 @@ test("upload CLI preserves binary/hash/name/identity and only uploads", async t 
   assert.match(receipt.guidance, /fileSha256 is required/);
   assert.deepEqual(JSON.parse(receipt.body), { code: 0, data: f.dto });
   assert.match(receipt.guidance, /nothing was sent/);
-  assert.equal(mock.calls.length, 3);
-  const { url, options } = mock.calls[1];
+  const uploads = mock.calls.filter(call => !call.auxiliary);
+  assert.equal(uploads.length, 1);
+  assert.equal(mock.calls[0].url, settings.managerUrl + "/meta");
+  assert.equal(mock.calls[2].url, settings.managerUrl + "/meta");
+  const [{ url, options, bytes }] = uploads;
   assert.equal(url, `${settings.managerUrl}/api/agent/uploads/${id}`);
   assert.equal(options.method, "PUT");
   assert.equal(options.redirect, "error");
-  assert.deepEqual(mock.calls[1].bytes, f.binary);
+  assert.deepEqual(bytes, f.binary);
   assert.equal(options.duplex, "half");
   assert.equal(options.headers["content-length"], String(f.binary.length));
   assert.equal(options.headers["content-type"], "application/octet-stream");
@@ -86,16 +97,24 @@ test("upload above 2 GiB reaches the cancellable reader without a second client 
   fs.unlinkSync(large);
 });
 
-test("upload uses the verified Manager limit when metadata publishes it", async t => {
+test("upload reports the Manager size rejection once and preserves the original upload ID", async t => {
   const f = fixture(t);
   fs.writeFileSync(f.file, Buffer.alloc(1024 ** 2 + 1));
   let writes = 0;
   const client = createManagerClient({ ...settings, fetchImpl: async (url, options) => {
     if (String(url).endsWith("/meta")) return Response.json({ ...meta, agentUploads: { maxFileMiB: 1 } });
-    writes++; throw new Error("configured limit must prevent PUT");
+    writes++;
+    assert.equal(options.method, "PUT");
+    assert.equal(String(url), settings.managerUrl + "/api/agent/uploads/" + id);
+    return Response.json({ code: 413 }, { status: 413 });
   } });
-  await assert.rejects(client.upload(f.file, id), /agentUploads.maxFileMiB=1.*WebGUI/);
-  assert.equal(writes, 0);
+  const receipt = await client.upload(f.file, id);
+  assert.equal(receipt.statusCode, 413);
+  assert.equal(receipt.ok, false);
+  assert.equal(receipt.payload, undefined);
+  assert.deepEqual(receipt.query, { method: "GET", path: "/api/agent/uploads/" + id });
+  assert.match(receipt.guidance, /agentUploads.maxFileMiB.*WebGUI/);
+  assert.equal(writes, 1);
   fs.unlinkSync(f.file);
 });
 
@@ -148,10 +167,15 @@ test("upload generation change marks successful PUT uncertain", async t => {
   assert.equal(calls, 3);
 });
 
-test("upload CLI rejects mixed mutation options and unknown agents without networking", async t => {
+test("upload CLI rejects mixed mutations and unknown agents without business requests", async t => {
   const f = fixture(t);
   let calls = 0;
-  const options = { fetchImpl: () => { calls++; throw new Error("network forbidden"); } };
+  const options = { fetchImpl: (url, init) => {
+    const auxiliary = auxiliaryReply(url, init);
+    if (auxiliary) return auxiliary;
+    calls++;
+    throw new Error("unexpected business request");
+  } };
   const args = ["--upload", f.file, "--agent-type", "dsh", "--id", "fixture-session", "--upload-id", id];
   for (const extra of [["--api", "POST", "/api/agent/send"], ["--body-stdin"], ["--if-match", "etag"], ["--idempotency-key", "other"]]) await assert.rejects(runManagerCommand([...args, ...extra], f.config, options));
   await assert.rejects(runManagerCommand(["--upload", f.file, "--agent-type", "dsh", "--id", "fixture-session"], f.config, options), /stable/);

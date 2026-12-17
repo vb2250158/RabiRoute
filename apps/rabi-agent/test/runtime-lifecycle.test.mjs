@@ -1,5 +1,5 @@
 import test from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -144,26 +144,69 @@ test("handoff pause deadline rejects a hung original transport and restores the 
   }
 });
 
-test("handoff shares the original drain deadline across pause and task draining", { timeout: 15000 }, async t => {
+test("handoff stops if the final queued task settles past the drain deadline", { timeout: 15000 }, async t => {
+  const f = fixture(), c = candidate(f.root);
+  const timeout = f.runtime.timeout;
+  f.runtime.timeout = (key, fallback) => key === "agent.update.drain" ? 40 : timeout(key, fallback);
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const task = Promise.withResolvers();
+  f.runtime.taskQueue = task.promise;
+  const drain = f.runtime.drainTasks.bind(f.runtime);
+  f.runtime.drainTasks = deadline => {
+    const pending = drain(deadline);
+    t.mock.timers.tick(41);
+    task.resolve();
+    return pending;
+  };
+  const disconnect = t.mock.method(f.runtime, "pauseConnection", async () => { throw new Error("unexpected disconnect"); });
+  try {
+    await assert.rejects(f.runtime.handoffRelease(c.filename, "b".repeat(64)), /configured timeout/);
+    assert.equal(disconnect.mock.callCount(), 0);
+    assert.equal(f.runtime.connected, true);
+    assert.equal(f.runtime.draining, false);
+    assert.deepEqual(c.events().map(event => event.type), ["prepared"]);
+  } finally {
+    t.mock.timers.reset();
+    await f.runtime.stop();
+    await fs.promises.rm(f.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
+test("handoff shares one deadline from pending terminal open through pause and task draining", { timeout: 15000 }, async t => {
   const f = fixture(), c = candidate(f.root);
   const oldEntry = path.join(f.root, "old.mjs"); fs.writeFileSync(oldEntry, "");
   __test.writeCurrentRelease(f.configPath, oldEntry, "a".repeat(64)); __test.writeLauncher(f.configPath);
   const pointer = fs.readFileSync(path.join(f.root, "current-release.json"));
-  let pauseDeadline, drainDeadline, resumed = 0;
+  let pauseDeadline, drainDeadline, resumed = 0, waiting = false;
+  f.runtime.terminals.pendingOpens = 1;
   const timeout = f.runtime.timeout;
-  f.runtime.timeout = (key, fallback) => key === "agent.update.drain" ? 40 : timeout(key, fallback);
+  f.runtime.timeout = (key, fallback) => {
+    if (key !== "agent.update.drain") return timeout(key, fallback);
+    waiting = true;
+    return 40;
+  };
   t.mock.timers.enable({ apis: ["Date"], now: 1000 });
-  f.runtime.deliveryOwner = { pause: async ({ deadline }) => { pauseDeadline = deadline; t.mock.timers.tick(41); },
+  f.runtime.deliveryOwner = { pause: async ({ deadline }) => { pauseDeadline = deadline; t.mock.timers.tick(21); },
     resume: () => { resumed++; }, close: async () => {} };
   const drain = f.runtime.drainTasks.bind(f.runtime);
   f.runtime.drainTasks = deadline => { drainDeadline = deadline; return drain(deadline); };
   try {
-    await assert.rejects(f.runtime.handoffRelease(c.filename, "b".repeat(64)), /configured timeout/);
+    const expired = assert.rejects(f.runtime.handoffRelease(c.filename, "b".repeat(64)), /configured timeout/);
+    await waitFor(() => waiting);
+    assert.equal(f.runtime.draining, false);
+    t.mock.timers.tick(20);
+    f.runtime.terminals.sessions.set("opening", { state: "running" });
+    f.runtime.terminals.pendingOpens = 0;
+    await delay(60);
+    assert.equal(pauseDeadline, undefined);
+    f.runtime.terminals.sessions.delete("opening");
+    await expired;
     assert.equal(pauseDeadline, 1040); assert.equal(drainDeadline, pauseDeadline, "task draining must not start a new budget");
     assert.equal(resumed, 1); assert.equal(f.runtime.draining, false); assert.equal(f.runtime.stopped, false);
     assert.deepEqual(fs.readFileSync(path.join(f.root, "current-release.json")), pointer);
     assert.deepEqual(c.events().map(event => event.type), ["prepared"]);
   } finally {
+    f.runtime.terminals.pendingOpens = 0; f.runtime.terminals.sessions.delete("opening");
     t.mock.timers.reset(); await f.runtime.stop();
     await fs.promises.rm(f.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
@@ -631,15 +674,69 @@ async function temporaryManagerReconnectFixture(t, { supervised = false, legacyD
   });
   if (!supervised) f.runtime.start();
   await waitFor(() => (supervised || f.runtime.connected) && events.some(item => item.type === "hello"));
-  const sendRequest = params => {
-    const requestId = randomUUID(); sockets.at(-1).send(JSON.stringify({ type: "manageAgent", requestId, operation: "terminal", params })); return requestId;
+  const sendRequest = (params, operation = "terminal") => {
+    const requestId = randomUUID(); sockets.at(-1).send(JSON.stringify({ type: "manageAgent", requestId, operation, params })); return requestId;
   };
   const responseFor = async requestId => { await waitFor(() => events.some(item => item.type === "managementResult" && item.requestId === requestId)); return events.find(item => item.type === "managementResult" && item.requestId === requestId); };
-  return { ...f, events, sockets, handshakes, discoveryRequests, sendRequest, responseFor, command, rpc: async params => {
-    const reply = await responseFor(sendRequest(params)); assert.equal(reply.error, undefined, JSON.stringify(reply)); return reply.result;
+  return { ...f, events, sockets, handshakes, discoveryRequests, sendRequest, responseFor, command, rpc: async (params, operation) => {
+    const reply = await responseFor(sendRequest(params, operation)); assert.equal(reply.error, undefined, JSON.stringify(reply)); return reply.result;
   }, nextGeneration() { identity = { ...identity, applicationGenerationId: "fixture-generation-two", managerInstanceId: "fixture-manager-two" }; },
     rejectOneUpgrade() { rejectUpgrade = true; }, rejectedUpgrades: () => rejectedUpgrades };
 }
+
+async function startUploadForHandoff(t) {
+  const f = await temporaryManagerReconnectFixture(t);
+  const data = Buffer.from("upload during node update"), uploadId = randomUUID();
+  const sha256 = createHash("sha256").update(data).digest("hex");
+  const target = path.join(f.root, "received.bin");
+  const upload = (action, params = {}) => f.rpc({ action: "upload." + action, uploadId, ...params }, "computer");
+  await upload("begin", { path: target, size: data.length, sha256 });
+  assert.equal(f.runtime.computer.activeUploads(), 1);
+  return { ...f, finish: async () => {
+    await upload("write", { offset: 0, data: data.toString("base64"), sha256 });
+    await upload("commit");
+    assert.deepEqual(fs.readFileSync(target), data);
+    assert.equal(f.runtime.computer.activeUploads(), 0);
+  } };
+}
+
+test("handoff keeps the original connection serving the same upload until commit", { timeout: 15000 }, async t => {
+  const f = await startUploadForHandoff(t), c = candidate(f.root);
+  const timeout = f.runtime.timeout;
+  let waiting = false;
+  f.runtime.timeout = (key, fallback) => {
+    if (key !== "agent.update.drain") return timeout(key, fallback);
+    waiting = true;
+    return 6000;
+  };
+  const update = f.runtime.handoffRelease(c.filename, "b".repeat(64));
+  try {
+    await waitFor(() => waiting);
+    assert.deepEqual(c.events().map(event => event.type), ["prepared"]);
+    await f.finish();
+    await update;
+    await waitFor(() => c.events().some(event => event.type === "updated"));
+    assert.deepEqual(c.events().map(event => event.type), ["prepared", "activateCandidate", "commitCandidate", "updated"]);
+  } finally {
+    await update.catch(() => undefined);
+  }
+});
+
+test("handoff timeout leaves the original upload and delivery owner usable without a pause", { timeout: 15000 }, async t => {
+  const f = await startUploadForHandoff(t), c = candidate(f.root), socket = f.runtime.socket;
+  const timeout = f.runtime.timeout;
+  f.runtime.timeout = (key, fallback) => key === "agent.update.drain" ? 100 : timeout(key, fallback);
+  const pause = t.mock.method(f.runtime.deliveryOwner, "pause");
+  const resume = t.mock.method(f.runtime.deliveryOwner, "resume");
+  await assert.rejects(f.runtime.handoffRelease(c.filename, "b".repeat(64)), /configured timeout/);
+  assert.equal(f.runtime.socket, socket);
+  assert.equal(f.runtime.connected, true);
+  assert.equal(f.runtime.draining, false);
+  assert.deepEqual(c.events().map(event => event.type), ["prepared"]);
+  await f.finish();
+  assert.equal(pause.mock.callCount(), 0);
+  assert.equal(resume.mock.callCount(), 0);
+});
 
 test("SDK connects to a legacy Manager that rejects filtered discovery without losing its identity", async t => {
   const legacy = await temporaryManagerReconnectFixture(t, { legacyDiscovery: true });
