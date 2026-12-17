@@ -10,6 +10,11 @@ export function createBrowserAccess({origin,hash,storage,session,clearHash,onReq
   if(hash){if(token)remember(token);clearHash()}
   return {
     hasToken:()=>Boolean(token),
+    async openTheme(signal) {
+      if(!token)return;
+      const response=await fetcher('/api/theme',{signal,redirect:'error',headers:{Authorization:'Bearer '+token}});
+      return response.ok ? response.body : undefined;
+    },
     acceptLink(value){let url;try{url=new URL(value)}catch{throw Error('ASSISTANT_LINK_INVALID')}
       if(url.origin!==origin||url.pathname!=='/'||(url.search&&url.search!=='?connect=1')||!valid(url.hash.slice(1)))throw Error('ASSISTANT_LINK_INVALID');
       remember(url.hash.slice(1));

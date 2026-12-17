@@ -92,3 +92,9 @@ RabiVoiceClient.exe --headless
 ```
 
 脚本使用 PyInstaller 生成无需 Python 的 GUI `RabiVoiceClient.exe` 和可复制的 `RabiVoiceClient-windows-x64.zip`。发布包使用 RabiRoute 图标，GUI 模式不显示额外控制台窗口。
+
+## 跟随桌面主题
+
+在本机 RabiRoute 中切换浅色、深色或自定义主题，客户端窗口、连接状态和滚动条会即时更新。正在填写的连接参数与当前音频状态会保留。主题切换没有过渡动画。
+
+Windows 客户端仅读取 Host 安装目录下 `data/desktop/settings.json` 的主题字段。安装位置依次由 `RABIROUTE_HOST_EXE`、`RABIROUTE_HOST_EXECUTABLE` 指定的可执行文件或默认目录 `%LOCALAPPDATA%\Programs\RabiRoute` 确定。文件变更时自动更新，Manager 可以处于关闭状态。没有可用设置或在其他平台运行时跟随系统配色。

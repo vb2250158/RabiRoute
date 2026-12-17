@@ -3,13 +3,16 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {validAccessToken} from './access-store.mjs';
+import { watchDesktopTheme } from './desktop-theme.mjs';
 
 const safeError = error => /^[A-Z][A-Z0-9_]{1,100}$/.test(error?.message) ? error.message : 'ASSISTANT_OPERATION_FAILED';
 /** Local control plane. A browser connection never owns or stops resident audio. */
-export async function openAssistantServer({ host, messages, directory, port = 0, onExit = () => {}, accessToken }) {
+export async function openAssistantServer({ host, messages, directory, port = 0, onExit = () => {}, accessToken, themeFile }) {
   const token = accessToken ?? randomBytes(32).toString('base64url');
   if(!validAccessToken(token))throw Error('ASSISTANT_ACCESS_TOKEN_INVALID');
   let origin, closing = false;
+  const themeClients = new Set();
+  let stopTheme, latestTheme;
   const allowed = value => validAccessToken(value) && timingSafeEqual(Buffer.from(value), Buffer.from(token));
   const server = createServer(async (request, response) => {
     const send = (status, data) => { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); response.end(JSON.stringify(data)); };
@@ -23,6 +26,20 @@ export async function openAssistantServer({ host, messages, directory, port = 0,
       if (path.startsWith('/api/')) {
         if (!allowed(request.headers.authorization?.replace(/^Bearer /, ''))) return send(401, { error: 'ASSISTANT_AUTH_REQUIRED' });
         if (closing) return send(503, { error: 'ASSISTANT_CLOSED' });
+        if (path === '/api/theme' && request.method === 'GET') {
+          response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' });
+          themeClients.add(response);
+          response.on('close', () => {
+            themeClients.delete(response);
+            if (!themeClients.size) { stopTheme?.(); stopTheme = latestTheme = undefined; }
+          });
+          if (latestTheme) response.write(latestTheme);
+          stopTheme ??= watchDesktopTheme(themeFile, json => {
+            latestTheme = json + '\n';
+            for (const client of themeClients) client.write(latestTheme);
+          });
+          return;
+        }
         if (path === '/api/state' && request.method === 'GET') return send(200, await host.state());
         if (path === '/api/messages' && request.method === 'GET') return send(200, messages());
         if (path !== '/api/command' || request.method !== 'POST') return send(404, { error: 'ASSISTANT_ROUTE_UNKNOWN' });
@@ -45,6 +62,11 @@ export async function openAssistantServer({ host, messages, directory, port = 0,
   server.requestTimeout = 15000; server.headersTimeout = 10000;
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   origin = 'http://127.0.0.1:' + server.address().port;
-  function close() { return new Promise((resolve, reject) => { server.close(error => error ? reject(error) : resolve()); server.closeIdleConnections(); }); }
+  function close() {
+    closing = true;
+    stopTheme?.();
+    for (const client of themeClients) client.end();
+    return new Promise((resolve, reject) => { server.close(error => error ? reject(error) : resolve()); server.closeIdleConnections(); });
+  }
   return { origin, url: origin + '/?connect=1#' + token, close };
 }

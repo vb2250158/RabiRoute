@@ -11,17 +11,106 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt, Signal, QSize, QTimer, QEvent, Slot, QRectF, QRect, QPoint, QVariantAnimation, QEasingCurve
+from PySide6.QtCore import QFileSystemWatcher, QObject, QThreadPool
 from PySide6.QtGui import QImage, QPainter, QCursor, QPainterPath, QIcon, QRegion, QSurfaceFormat, QPixmap, QTextCursor
 from PySide6.QtWidgets import QApplication, QWidget, QAbstractButton, QMenu, QLabel, QPushButton, QTextEdit
 from rabiroute_tray.desktop_widgets import create_session_widget
-from rabiroute_tray.widget_style import (DesktopSurface, ACTION_SIZE, APPEAR_MS, EXIT_MS, PRESS_MS,
+from rabiroute_tray.widget_style import (DesktopSurface, WidgetColors, ACTION_SIZE, APPEAR_MS, EXIT_MS, PRESS_MS,
                                           stroke, tint, widget_text, mix)
 from rabiroute_tray.theme import apply_menu_theme_for_application, apply_rabi_application_theme
 from rabiroute_tray.themes import register_custom_theme
+from desktop_theme_file import read_desktop_theme
 from session import MacPermissionError, Session, RATES, auto_rate
 from starlight import SCENE, Starlight, artwork_path
 from window_layout import MINIMUM, ResizeFrame, WindowLayout
 from av.video.reformatter import VideoReformatter
+
+
+class ViewerTheme(QObject):
+    """Follow the desktop for the window lifetime, independent of a control lease or retry."""
+    loaded = Signal(int, object)
+
+    def __init__(self, view, directory):
+        super().__init__(view)
+        self.path = directory / "settings.json"
+        self.closed = self.reading = self.local = False
+        self.revision = 0
+        self.current = ("system", None)
+        self.watcher = QFileSystemWatcher(self)
+        self.debounce = QTimer(self, interval=60, singleShot=True)
+        self.debounce.timeout.connect(self.load)
+        self.watcher.directoryChanged.connect(self.changed)
+        self.watcher.fileChanged.connect(self.changed)
+        self.loaded.connect(self.accept, Qt.QueuedConnection)
+        app = QApplication.instance()
+        app.styleHints().colorSchemeChanged.connect(self.system_changed)
+        app.aboutToQuit.connect(self.stop)
+        self.load()
+
+    @Slot()
+    def changed(self):
+        if not self.closed:
+            self.revision += 1
+            self.debounce.start()
+
+    def load(self):
+        if self.closed or self.reading:
+            return
+        # An atomic save removes the file watch. Watch the directory as well, and its
+        # parent while the directory is missing. No timer runs between writes.
+        watched = self.watcher.files() + self.watcher.directories()
+        directory = self.path.parent
+        if str(directory) not in watched and not self.watcher.addPath(str(directory)):
+            if str(directory.parent) not in watched:
+                self.watcher.addPath(str(directory.parent))
+        elif str(directory.parent) in watched:
+            self.watcher.removePath(str(directory.parent))
+        if str(self.path) not in watched:
+            self.watcher.addPath(str(self.path))
+        self.reading = True
+        revision = self.revision
+
+        def read():
+            result = read_desktop_theme(self.path)
+            if not self.closed:
+                self.loaded.emit(revision, result)
+
+        QThreadPool.globalInstance().start(read)
+
+    @Slot(int, object)
+    def accept(self, revision, theme):
+        self.reading = False
+        if self.closed:
+            return
+        if revision != self.revision:
+            if not self.debounce.isActive():
+                self.load()
+            return
+        if theme is not None:
+            self.local = True
+        if self.local:
+            self.select(theme or ("system", None))
+
+    def select(self, theme):
+        if not self.closed and theme != self.current:
+            self.current = theme
+            self.parent().apply_theme(*theme)
+
+    @Slot()
+    def system_changed(self):
+        if not self.closed and self.current[0] == "system":
+            self.parent().apply_theme(*self.current)
+
+    @Slot()
+    def stop(self):
+        if self.closed:
+            return
+        self.closed = True
+        self.debounce.stop()
+        paths = self.watcher.files() + self.watcher.directories()
+        if paths:
+            self.watcher.removePaths(paths)
+        QApplication.instance().styleHints().colorSchemeChanged.disconnect(self.system_changed)
 
 
 class Action(QAbstractButton):
@@ -460,7 +549,8 @@ class Viewer(DesktopSurface):
         self.border = ResizeFrame(self)
         self.pulse = QVariantAnimation(self, startValue=0., endValue=1., duration=SCENE["period"], loopCount=-1)
         self.pulse.valueChanged.connect(lambda _: self.update(self.sky.animation_region))
-        self.theme.connect(self.apply_theme)
+        self.appearance = None
+        self.theme.connect(self.manager_theme)
         self.ready.connect(self.present, Qt.QueuedConnection)
         self.rate.connect(self.set_rate)
         self.notice.connect(self.failure)
@@ -481,6 +571,7 @@ class Viewer(DesktopSurface):
 
     def configure_position(self, directory, key):
         super().configure_position(directory, key)
+        self.appearance = ViewerTheme(self, directory)
         self.layout_state = WindowLayout(directory, self.config, self.placement)
         screen = self.placement_screen(self.home)
         if self.config.get("autoFps"):
@@ -500,8 +591,20 @@ class Viewer(DesktopSurface):
         self.remember_window()
 
     @Slot(str, object)
+    def manager_theme(self, name, custom):
+        # A delayed first response or a permission retry cannot override a newer file event.
+        if not self.closing and self.appearance and not self.appearance.local:
+            self.appearance.select((name, custom))
+
     def apply_theme(self, name, custom):
         apply_rabi_application_theme(QApplication.instance(), register_custom_theme(custom) or name)
+        # Older desktop runtimes publish the theme after the palette notification.
+        colors = WidgetColors.current(getattr(self, "pack", {}).get("style"))
+        if colors != self.colors:
+            self.colors = colors
+            self.theme_changed()
+        for menu in self.findChildren(QMenu, options=Qt.FindDirectChildrenOnly):
+            apply_menu_theme_for_application(menu)
 
     def open_widget(self):
         self.setWindowOpacity(0. if self.sky.animate else 1.)
@@ -1043,6 +1146,8 @@ class Viewer(DesktopSurface):
             return super().closeEvent(event)
         self.remember_window()
         self.closing = True
+        if self.appearance:
+            self.appearance.stop()
         self.paint_timer.stop()
         self.unlock()
         self.surface.hide()

@@ -6,6 +6,12 @@ The Speech tab selects a provider, model, recognition mode and voice. Grouped pa
 
 Configure conversation, recognition and synthesis services in a standalone window. Delivery and Agent use the same voice loop and settings panel as DSH. The first accepted recognition text interrupts playback while the text response continues. Web search is available; other host tools are not connected in this entry point.
 
+## Follow the desktop theme
+
+Choose a light, dark or custom theme in RabiRoute on this PC. Connected chat and settings pages update in place, keeping drafts, voice state and assistant preferences. Set the browser to reduce motion to apply changes instantly.
+
+On Windows the assistant uses only appearance fields from `data/desktop/settings.json` under the Host installation. It locates the executable using `RABIROUTE_HOST_EXE`, then `RABIROUTE_HOST_EXECUTABLE`, with `%LOCALAPPDATA%\Programs\RabiRoute` as the default folder. File changes take effect even when Manager is closed. Pages follow the browser color scheme while disconnected, when the file is unavailable, or on other platforms.
+
 ## Choose a mode
 
 Set the persona name and instructions under **Settings → Conversation**, then choose a mode on the home screen. Select **Mode settings** to edit its parameters. End voice before switching modes.

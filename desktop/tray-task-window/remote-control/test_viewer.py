@@ -657,7 +657,7 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
 class WidgetTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = QApplication([])
+        cls.app = QApplication.instance() or QApplication([])
 
     def test_reopen_automatic_rate_uses_saved_monitor_and_clears_old_gesture(self):
         with tempfile.TemporaryDirectory() as directory:

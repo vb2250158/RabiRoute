@@ -92,3 +92,9 @@ If the remote client disconnects, RabiSpeech does not silently fall back to the 
 ```
 
 The script uses PyInstaller to produce a standalone GUI `RabiVoiceClient.exe` and `RabiVoiceClient-windows-x64.zip`. The package uses the RabiRoute icon and does not open an extra console window in GUI mode.
+
+## Follow the desktop theme
+
+Choose a light, dark or custom theme in RabiRoute on this PC. The client updates the window, connection status and scrollbars immediately, with no animation. Your connection edits and current audio state stay in place.
+
+On Windows the client uses only appearance fields from `data/desktop/settings.json` under the Host installation. It locates the executable using `RABIROUTE_HOST_EXE`, then `RABIROUTE_HOST_EXECUTABLE`, with `%LOCALAPPDATA%\Programs\RabiRoute` as the default folder. File changes take effect even when Manager is closed. If settings are unavailable or the client runs on another platform, it follows the system color scheme.

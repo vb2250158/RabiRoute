@@ -4,6 +4,7 @@ import {createManagedResidentSpeech} from '../../../packages/desktop-voice-servi
 import {openAssistantRuntime} from './runtime.mjs';
 import {openAccessToken} from './access-store.mjs';
 import {openAssistantServer} from './server.mjs';
+import {desktopThemeFile} from './desktop-theme.mjs';
 
 /** The standalone process adds only its loopback server, browser authentication and process exit. */
 export async function startStandalone({directory,publicDirectory,port=0,deviceFactory,providerFactory,residentSpeech,managedSpeech,onExit=()=>{}}){
@@ -16,7 +17,7 @@ export async function startStandalone({directory,publicDirectory,port=0,deviceFa
     runtime=await openAssistantRuntime({directory,deviceFactory,providerFactory,residentSpeech:localSpeech||residentSpeech,
       onOpenSettings:()=>server&&runtime.host.openSettings(server.origin+'/?voice-assistant=1')});
     server=await openAssistantServer({host:{...runtime,dispose:disposeRuntime},messages:runtime.messages,
-      directory:publicDirectory,port,onExit,accessToken:await openAccessToken(directory)});
+      directory:publicDirectory,port,onExit,accessToken:await openAccessToken(directory),themeFile:desktopThemeFile()});
   } catch(error) { await disposeRuntime();throw error; }
   return {...server,state:runtime.state,async dispose(){try{await disposeRuntime();}finally{await server.close();}}};
 }

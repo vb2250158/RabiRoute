@@ -16,6 +16,11 @@ foreach ($part in "__init__", "widget_library", "desktop_widgets", "widget_style
     New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
     Copy-Item -LiteralPath "$shared\$part.py" -Destination $file
 }
+$reader = Join-Path $PSScriptRoot "..\desktop_theme_file.py"
+$file = Join-Path $viewer "desktop_theme_file.py"
+Copy-Item -LiteralPath $reader -Destination "$file.new"
+Move-Item -LiteralPath "$file.new" -Destination $file -Force
+if ((Get-FileHash $file).Hash -ne (Get-FileHash -LiteralPath $reader).Hash) { throw "Viewer theme reader verification failed" }
 $assets = Join-Path $PSScriptRoot "..\..\..\assets"
 Push-Location $PSScriptRoot
 try {

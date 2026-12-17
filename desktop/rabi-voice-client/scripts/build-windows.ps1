@@ -16,6 +16,7 @@ py -3.10 -m venv $venv
   --onefile `
   --windowed `
   --name RabiVoiceClient `
+  --paths (Join-Path $root "..\tray-task-window") `
   --icon (Join-Path $root "..\..\assets\rabiroute-icon.ico") `
   --add-data "$(Join-Path $root '..\..\assets\rabiroute-icon.png');assets" `
   --collect-binaries sounddevice `

@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The Windows remote viewer updates toolbar colors, permission help, status indicators and menus while connected. Remote content, input mode and the active connection stay intact.
+- Desktop Assistant 0.2.12 and the standalone voice client on Windows now update their windows when the local theme changes, keeping connection settings and unfinished input.
 - Switching the Windows tray theme preserves approval drafts and selections. Menu indicators, pet bubbles, capture tools and pinned frames update in place. Closing pet and capture windows releases their controls. Light widgets now keep readable titles on a dark desktop. The activity list and notices respect reduced motion.
 - The Windows tray’s Agent activity panel counts only sessions confirmed to be running. Offline or unconfirmed entries keep their last known status and show a clock icon until sync resumes.
 - RabiLink 0.3.160-dev (163) adds icons for background transcription, live chat and shared services. Switching sensitivity presets moves the preview thresholds. Recording feedback follows each actual segment and respects reduced motion.
