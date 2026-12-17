@@ -472,22 +472,25 @@ class QuestionWidget(DesktopSurface):
         if not self.current or self.stopped:
             return
         request, answers = self.current, self.answers()
-        if self.states.get(request.key) not in (None, "failed"):
+        state = self.states.get(request.key)
+        if state not in (None, "failed", "retry"):
             return
         self.states[request.key] = "sending"
         self.show_state()
-        start_qt_task(lambda: self.inbox.submit(request, answers), lambda _, result: self.result(request, result))
+        start_qt_task(lambda: self.inbox.submit(request, answers, retry=state == "retry"),
+                      lambda _, result: self.result(request, result))
 
     def show_state(self, animate=False):
         state = self.states.get(self.current.key)
         if not state:
             self.set_send("send", "提交回答", all(self.answers()))
             return
-        busy = state != "failed"
+        busy = state not in ("failed", "retry")
         self.page.setEnabled(not busy)
         if len(self.controls) == 1 and self.current.questions[0].custom:
             self.controls[0][1].setVisible(not busy)
-        message = {"sending": "正在发送到原会话…", "queued": "已排队，等待原会话接收",
+        message = {"sending": "正在发送，可稍后查看", "queued": "已排队，等待原会话接收",
+                   "retry": "未发出，请用原回答重试",
                    "waiting": "等待原会话确认，可稍后查看", "failed": "未送达，请重试"}[state]
         self.set_send("wait" if busy else "retry", message, not busy and all(self.answers()), animate)
         self.note.setText(message)

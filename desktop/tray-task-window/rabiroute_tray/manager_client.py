@@ -58,6 +58,7 @@ class RolePanelSendResult:
     message: str = ""
     uncertain: bool = False
     queued: bool = False
+    not_sent: bool = False
 
 
 @dataclass(frozen=True)
@@ -468,17 +469,17 @@ class ManagerClient:
 
     def read_thread_delivery(self, target: dict[str, str], delivery_id: str) -> RolePanelSendResult | None:
         """Read the original receipt without dispatching a message or starting repair."""
-        return self._read_screenshot_delivery(target, delivery_id)
+        return self._read_screenshot_delivery(target, delivery_id, timeout=get_timeout_seconds("desktop.manager.request", 10))
 
-    def _read_screenshot_delivery(self, target: dict[str, str], delivery_id: str) -> RolePanelSendResult | None:
+    def _read_screenshot_delivery(self, target: dict[str, str], delivery_id: str, *, timeout: float = 2) -> RolePanelSendResult | None:
         try:
             endpoint, _ = self._thread_endpoint(target)
             prefix = endpoint.removesuffix("/api/agent/threads")
-            caller = self._get_json(f"{prefix}/api/agent/deliveries/caller/{quote(delivery_id, safe='')}", timeout_seconds=2)
+            caller = self._get_json(f"{prefix}/api/agent/deliveries/caller/{quote(delivery_id, safe='')}", timeout_seconds=timeout)
             original_id = (caller.get("data") or {}).get("deliveryId")
             if caller.get("code") != 0 or not isinstance(original_id, str) or not original_id:
                 return None
-            response = self._get_json(f"{prefix}/api/agent/deliveries/{quote(original_id, safe='')}", timeout_seconds=2)
+            response = self._get_json(f"{prefix}/api/agent/deliveries/{quote(original_id, safe='')}", timeout_seconds=timeout)
         except (OSError, ValueError):
             return None
         record = response.get("data") or {}
@@ -495,7 +496,8 @@ class ManagerClient:
                 message = f"已排队。{reason}" if reason else "已排队，等待目标会话接收。"
             else:
                 message = "后台正在投递，等待目标会话确认。"
-            return RolePanelSendResult(ok=False, message=message, uncertain=True, queued=True)
+            return RolePanelSendResult(ok=False, message=message, uncertain=True, queued=True,
+                                       not_sent=state == "queued" and record.get("errorCode") == "DELIVERY_NOT_SENT")
         if state in ("cancelled", "failed"):
             return RolePanelSendResult(ok=False, message=str(reason or "原投递已结束，目标会话未收到。"))
         if state == "blocked":

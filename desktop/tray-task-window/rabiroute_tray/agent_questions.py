@@ -165,7 +165,7 @@ class CodexQuestions:
     def reply(self, request, answers, delivery_id):
         target = dict(provider="codex", threadId=request.thread, cwd=request.cwd)
         receipt = self.manager.send_thread_message(target, codex_prompt(request, answers), (), delivery_id,
-                                                   prepare_desktop=False, timeout_seconds=self.manager.timeout_seconds)
+                                                   prepare_desktop=False)
         if receipt.queued is True:
             return "queued"
         if receipt.ok or receipt.uncertain or receipt.queued:
@@ -178,6 +178,8 @@ class CodexQuestions:
             return "waiting"
         if receipt.ok:
             return "sent"
+        if receipt.not_sent is True:
+            return "retry"
         if receipt.queued:
             return "queued"
         return "waiting" if receipt.uncertain else "failed"
@@ -266,9 +268,9 @@ class Inbox:
             else:
                 self.skip(request)
             return state
-        return "queued" if state == "queued" else "waiting"
+        return state if state in ("queued", "retry") else "waiting"
 
-    def submit(self, request, answers):
+    def submit(self, request, answers, *, retry=False):
         source = self.sources[request.provider]
         if not request.questions or len(request.questions) != len(answers):
             return "failed"
@@ -284,6 +286,18 @@ class Inbox:
             return "expired"
         path = self.receipt(request)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if retry:
+            # Only a user click may resume an unstarted reservation. Manager checks
+            # the original target and payload. Keep the token even on a conflict.
+            token = path.read_text(encoding="ascii")
+            state = self.check(request)
+            if state != "retry":
+                return state
+            if path.read_text(encoding="ascii") != token:
+                return "waiting"
+            delivery_id = token or str(uuid5(NAMESPACE_URL, path.name))
+            state = source.reply(request, answers, delivery_id)
+            return "retry" if state == "failed" else state
         try:
             delivery_id = str(uuid4())
             with path.open("x", encoding="ascii") as marker:

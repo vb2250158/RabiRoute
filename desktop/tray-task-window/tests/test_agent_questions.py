@@ -98,7 +98,7 @@ class Questions(unittest.TestCase):
             post.assert_called_once()
             endpoint, body = post.call_args.args
             self.assertEqual(endpoint, "/api/agent/threads")
-            self.assertEqual(post.call_args.kwargs["timeout_seconds"], 3)
+            self.assertGreater(post.call_args.kwargs["timeout_seconds"], 3)
             self.assertEqual(body["threadId"], a.thread)
             self.assertFalse(body["createIfMissing"])
             token = body["deliveryId"]
@@ -113,6 +113,45 @@ class Questions(unittest.TestCase):
                     self.assertEqual(restarted.check(a), expected)
                     self.assertTrue(read.call_args_list[0].args[0].endswith("/caller/" + token))
             self.assertNotIn(a, restarted.visible(self.source))
+            post.assert_called_once()
+
+    def test_only_unstarted_reservation_allows_manual_resume(self):
+        a, _ = self.ask()
+        self.manager.send_thread_message.side_effect = TimeoutError()
+        self.inbox.submit(a, [["x"]])
+        token = self.inbox.receipt(a).read_text()
+        client = ManagerClient("http://127.0.0.1:1234", application_generation_id="generation",
+                               manager_instance_id="manager")
+        self.source.manager = client
+        view = QuestionWidget(Inbox(self.root, {"codex": self.source}))
+        self.addCleanup(view.deleteLater)
+        self.addCleanup(view.stop)
+        view.refresh("codex", [a])
+        record = dict(intentId=token, target=dict(provider="codex", sessionId=a.thread))
+        with patch.object(client, "_get_json", side_effect=lambda url, **kw: {"code": 0, "data":
+                {"deliveryId": "original"} if "/caller/" in url else record}), patch.object(client, "_post_json") as post:
+            for state, code, expected in [
+                ("queued", "", "queued"), ("awaiting_confirmation", "DELIVERY_NOT_SENT", "queued"),
+                ("queued", "DELIVERY_NOT_SENT", "retry")]:
+                record.update(state=state, errorCode=code)
+                self.assertEqual(view.inbox.check(a), expected)
+                view.checked(a, expected)
+            post.assert_not_called()
+            self.assertFalse(view.send.isEnabled())
+            view.controls[0][0][0].click()
+            self.assertTrue(view.send.isEnabled())
+            with patch("rabiroute_tray.question_widget.start_qt_task") as task:
+                view.send.click()
+                view.submit()
+                task.assert_called_once()
+                post.return_value = {"code": -1, "ok": False}
+                self.assertEqual(task.call_args.args[0](), "retry")
+            post.assert_called_once()
+            self.assertEqual(post.call_args.args[1]["deliveryId"], token)
+            self.assertEqual(post.call_args.args[1]["prompt"], codex_prompt(a, [["x"]]))
+            self.assertEqual(view.inbox.receipt(a).read_text(), token)
+            record["state"] = "received"
+            self.assertEqual(view.inbox.submit(a, [["x"]], retry=True), "sent")
             post.assert_called_once()
 
     def test_marker_and_explicit_retry(self):

@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- On slow connections, the Windows question widget gives Codex more time to receive answers. If delivery never started, you can retry with the original answer and delivery ID.
+
 - Social publishing plugin `io.rabiroute.manager.social-media` 0.1.29 reuses the open YouTube Chrome window on Windows. After cancelling sign-in or restarting Rabi, start sign-in again. Rabi verifies the channel once all dedicated windows for that account have closed.
 
 - The Windows remote viewer now shows which Mac permission is missing and lets you copy the app’s full path. You can reconnect in the same window once the previous attempt is confirmed inactive.
