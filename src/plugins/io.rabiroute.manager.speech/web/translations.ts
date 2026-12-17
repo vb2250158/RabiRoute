@@ -1,5 +1,11 @@
 export const pluginTranslations = {
   "en": {
+    "录音灵敏度": "Recording sensitivity",
+    "录音启动阈值": "Recording threshold",
+    "转写阈值": "Transcription threshold",
+    "启动阈值越低越灵敏。环境嘈杂时可调高，实际门槛会随底噪变化。": "Lower the threshold to pick up softer sounds. Raise it in noisy places. Background noise can raise the actual threshold.",
+    "请先暂停电脑收音，再保存灵敏度。": "Pause computer audio capture before saving sensitivity.",
+    "设置未生效，请刷新后重试。": "Settings did not take effect. Refresh and try again.",
     "请重新选择音频设备": "Choose an audio device again",
     "音频设备选择暂不可用。请重新选择设备；原设置会保留备份。": "The audio device selection is unavailable. Choose a device again; your previous settings will be backed up.",
     "已重新选择音频设备，原设置已保留备份。": "The audio device was selected again. Your previous settings were backed up.",
@@ -128,6 +134,12 @@ export const pluginTranslations = {
     "已有语音安装或模型下载任务正在运行，请等待它结束。": "A speech installation or model download is already running. Wait for it to finish."
   },
   "ja": {
+    "录音灵敏度": "録音感度",
+    "录音启动阈值": "録音開始のしきい値",
+    "转写阈值": "文字起こしのしきい値",
+    "启动阈值越低越灵敏。环境嘈杂时可调高，实际门槛会随底噪变化。": "小さな音も拾うにはしきい値を下げます。騒がしい場所では上げてください。実際のしきい値は環境音によって変わります。",
+    "请先暂停电脑收音，再保存灵敏度。": "感度を保存する前にパソコンの録音を一時停止してください。",
+    "设置未生效，请刷新后重试。": "設定が反映されませんでした。更新して再試行してください。",
     "请重新选择音频设备": "音声デバイスを選び直してください",
     "音频设备选择暂不可用。请重新选择设备；原设置会保留备份。": "音声デバイスの選択を利用できません。デバイスを選び直してください。以前の設定はバックアップに保存されます。",
     "已重新选择音频设备，原设置已保留备份。": "音声デバイスを選び直しました。以前の設定はバックアップに保存されました。",

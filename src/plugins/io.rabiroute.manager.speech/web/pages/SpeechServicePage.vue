@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { webAssetUrl } from "../../../../../ribiwebgui/src/webRelease";
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
 import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
 import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
@@ -558,7 +559,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="page-actions">
         <RrStatusBadge size="small" role="status" :label="runtimeStatusLabel" :tone="runtimeStatusTone" />
-        <v-btn color="secondary" variant="tonal" prepend-icon="mdi-chart-box-outline" href="reports/rabispeech-model-benchmark.html" target="_blank">目标测试机报告</v-btn>
+        <v-btn color="secondary" variant="tonal" prepend-icon="mdi-chart-box-outline" :href="webAssetUrl('reports/rabispeech-model-benchmark.html')" target="_blank">目标测试机报告</v-btn>
         <v-btn icon="mdi-refresh" variant="text" :loading="loading" aria-label="刷新语音服务状态" @click="refreshStatus" />
       </div>
     </div>

@@ -8,6 +8,7 @@ import { transformSync } from "esbuild";
 import { modelLibraryCategories } from "../src/components/modelLibraryCategories";
 import * as readPreviewCache from "../src/readPreviewCache";
 import * as timeoutSettingsClient from "../src/timeoutSettingsClient";
+import * as webRelease from "../src/webRelease";
 import * as speechContract from "../../src/shared/speechControlContract";
 import { ManagerSpeechControl } from "../../src/plugins/io.rabiroute.manager.speech/src/manager/speechControl";
 import * as playbackPresentation from "../../src/plugins/io.rabiroute.manager.speech/web/speech/playbackPresentation";
@@ -340,6 +341,7 @@ function selectionRecoveryWorkbench(t: import("node:test").TestContext, failFirs
       if (name.endsWith("/i18n/index")) return { translateText: (value: string) => value };
       if (name.endsWith("/userFacingError")) return { userFacingError: (error: Error) => error.message };
       if (name.endsWith("/playbackPresentation")) return playbackPresentation;
+      if (name.endsWith("/webRelease")) return webRelease;
       if (name.endsWith("/stores/gatewayStore")) return { useGatewayStore: () => ({ meta: { rabiName: "Fixture" }, gateways: [] }) };
       if (name.endsWith("/stores/speechStore")) return { useSpeechStore: () => speech };
       if (name.endsWith("/ttsParameters")) return { normalizeTtsParameters: () => ({}), ttsCommandSettings: () => ({}) };

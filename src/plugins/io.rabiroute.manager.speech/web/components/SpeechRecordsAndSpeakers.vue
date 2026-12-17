@@ -698,9 +698,9 @@ onMounted(() => {
 .speaker-preview-panel-title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .speaker-preview-panel-title small { color: var(--rr-muted-faint); font-weight: 500; }
 .speaker-preview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 12px; padding: 4px 0 10px; }
-.speaker-preview-card { padding: 14px; border: 1px solid var(--rr-border); border-radius: 13px; background: var(--rr-subtle); }
-.speaker-preview-card.unknown { border-left: 4px solid rgba(237, 168, 41, .72); }
-.speaker-preview-card.known { border-left: 4px solid rgba(42, 169, 104, .65); }
+.speaker-preview-card { padding: 14px; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l); background: var(--rr-subtle); }
+.speaker-preview-card.unknown { border-left: 4px solid var(--rr-warning-text); }
+.speaker-preview-card.known { border-left: 4px solid var(--rr-success-text); }
 .speaker-preview-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .speaker-preview-card-head > div { display: grid; gap: 3px; min-width: 0; }
 .speaker-preview-card-head span { overflow: hidden; color: var(--rr-muted-faint); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }

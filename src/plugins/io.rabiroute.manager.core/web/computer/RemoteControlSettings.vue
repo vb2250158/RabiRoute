@@ -121,8 +121,11 @@ function save() {
 <style scoped>
 .settings-heading { white-space: normal; line-height: 1.3; }
 .settings-actions { flex-wrap: wrap; justify-content: flex-start; }
-@media (max-width: 480px) {
-  .settings-actions .v-btn { min-width: 0; padding-inline: 8px; text-transform: none; letter-spacing: normal; }
+.settings-actions .v-btn {
+  min-width: 0;
+  padding-inline: clamp(8px, 3vw, 16px);
+  text-transform: none;
+  letter-spacing: normal;
 }
 .render-modes { display: flex; width: 100%; }
 .render-modes .v-btn { flex: 1; padding-inline: 4px; min-width: 0; min-height: 36px; }

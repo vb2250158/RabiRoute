@@ -107,6 +107,8 @@ POST /api/v1/services/audio/asr/transcription
 
 ## RabiPC and RabiLink
 
+In Speech diagnostics, open **Host speech → Recording sensitivity**. Lower the start threshold to capture quieter sounds. Raise it if steady background noise keeps opening segments. The second line is the minimum peak for transcription. Preview recent levels or a labeled sample without starting a recording. Pause PC capture before saving. The setting applies to this computer’s background microphone. Phone settings and live chat remain independent.
+
 **Model Services → Settings → Speech diagnostics** shows host status, audio streams, stream logs, the playback queue, and transcription history. The global playback volume applies to the next queued item. Use **Voice Assistant** to open transcription history or transcribe a file.
 
 RabiLink phones do not depend on ADB to enter the audio-stream list. Every installation keeps a distinct stable `sourceDeviceId` and stable stream id, then registers as a separate client after its normal Relay reconnect. Several phones may stay online together. The first phone may become the default when no choice exists; later phones never steal an existing choice. `PUT /v1/audio-streams/selection` (or Manager `/api/speech/audio-streams/selection`) persists exactly one VAD/ASR input. An offline selected phone does not trigger fallback to another microphone, and automatically resumes after reconnect.

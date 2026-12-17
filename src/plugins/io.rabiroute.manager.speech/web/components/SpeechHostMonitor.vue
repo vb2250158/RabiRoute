@@ -12,6 +12,7 @@ import { statusTone } from "../speech/statusTone";
 import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
 import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
+import SpeechSensitivity from "./SpeechSensitivity.vue";
 import SpeechLevelWaveform from "./SpeechLevelWaveform.vue";
 import SpeechRecognitionDetails from "./SpeechRecognitionDetails.vue";
 
@@ -169,6 +170,7 @@ async function refresh(): Promise<void> {
         <span>转写线 {{ Number(status?.config.transcribeThreshold || 0).toFixed(3) }}</span>
         <span>待识别 {{ status?.pending || 0 }}</span>
       </div>
+      <SpeechSensitivity />
     </div>
 
     <div class="monitor-counters">
@@ -229,7 +231,7 @@ async function refresh(): Promise<void> {
 .pipeline-stage em { grid-column: 1 / -1; color: var(--rr-muted-faint); font-size: 10px; font-style: normal; font-weight: 800; text-align: right; }
 .pipeline-stage.is-success { border-color: var(--rr-success-border); background: var(--rr-success-surface); }
 .pipeline-stage.is-success .pipeline-icon { color: var(--rr-success-text); background: var(--rr-success-surface); }
-.pipeline-stage.is-active { border-color: var(--rr-warning-border); background: var(--rr-warning-surface); box-shadow: 0 0 0 2px rgba(220, 147, 24, .08); }
+.pipeline-stage.is-active { border-color: var(--rr-warning-border); background: var(--rr-warning-surface); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rr-warning-border) 45%, transparent); }
 .pipeline-stage.is-active .pipeline-icon { color: var(--rr-warning-text); background: var(--rr-warning-surface); }
 .pipeline-stage.is-warning { border-color: var(--rr-warning-border); background: var(--rr-warning-surface); }
 .pipeline-stage.is-error { border-color: var(--rr-error-border); background: var(--rr-error-surface); }

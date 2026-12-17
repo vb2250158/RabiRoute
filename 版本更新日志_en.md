@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- WebGUI now opens the speech benchmark report from the active web release so the link stays up to date after an upgrade.
+- Speech `io.rabiroute.manager.speech` 0.1.26 and Core `io.rabiroute.manager.core` 0.1.201 add recording sensitivity and a threshold preview to PC speech diagnostics. The waveform and recording panels follow the theme. Remote control settings buttons adapt to the available width.
 - On Windows nodes 0.4.63, control and recording bars update their colors without tinting the captured image. Tray menus and logs follow Windows light, dark and high contrast settings while keeping check marks, selections and scroll position.
 - The Windows remote viewer updates toolbar colors, permission help, status indicators and menus while connected. Remote content, input mode and the active connection stay intact.
 - Desktop Assistant 0.2.12 and the standalone voice client on Windows now update their windows when the local theme changes, keeping connection settings and unfinished input.
