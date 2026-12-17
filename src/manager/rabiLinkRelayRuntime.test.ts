@@ -1699,61 +1699,49 @@ test("global Relay runtime preserves route mutation fencing and committed receip
   await runtime.stop();
 });
 
-test("duplicate Relay availability events keep a single WebGUI drain flight", async (t) => {
-  let claimCount = 0;
-  let activeClaims = 0;
-  let maximumActiveClaims = 0;
-  const relay = http.createServer((request, response) => {
-    const url = new URL(request.url || "/", "http://127.0.0.1");
-    if (request.method === "GET" && url.pathname === "/api/rabilink/events") {
-      openRelayEvents(
-        response,
-        "event: webgui_available\ndata: {}\n\nevent: webgui_available\ndata: {}\n\n"
-      );
-      return;
-    }
-    if (request.method === "GET" && url.pathname === "/worker/webgui-requests") {
-      claimCount += 1;
-      activeClaims += 1;
-      maximumActiveClaims = Math.max(maximumActiveClaims, activeClaims);
-      setTimeout(() => {
-        activeClaims -= 1;
-        response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ ok: true, requests: [] }));
-      }, 50);
-      return;
-    }
-    if (request.method === "GET" && url.pathname === "/worker/speech-requests") {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ ok: true, requests: [] }));
-      return;
-    }
-    response.writeHead(404).end();
+for (const channel of ["webgui", "speech"] as const) {
+  test(`Relay coalesces ${channel} availability received before an empty claim returns`, { timeout: 10_000 }, async (t) => {
+    const availability = `${channel}_available`;
+    let stream: http.ServerResponse | undefined;
+    let emptyClaim: http.ServerResponse | undefined;
+    let claims = 0;
+    let notifications = 0;
+    let overlappingClaim = false;
+    let drained = false;
+    const relay = http.createServer((request, response) => {
+      const route = new URL(request.url || "/", "http://fixture").pathname;
+      if (route === "/api/rabilink/events") {
+        stream = response;
+        openRelayEvents(response);
+      } else if (route === `/worker/${channel}-requests`) {
+        if (++claims === 1) emptyClaim = response;
+        else {
+          if (!emptyClaim?.writableEnded) overlappingClaim = true;
+          response.end('{"requests":[]}');
+        }
+      } else if (route === "/worker/webgui-requests" || route === "/worker/speech-requests") {
+        response.end('{"requests":[]}');
+      } else response.writeHead(404).end();
+    });
+    const relayPort = await listen(relay);
+    const runtime = new RabiLinkRelayRuntime({
+      onEvent: (type) => { if (type === availability) notifications++; },
+      onStatus: (status) => { if (claims >= 2 && status.state === "online") drained = true; }
+    });
+    t.after(async () => { await runtime.stop(); await close(relay); });
+    const url = `http://127.0.0.1:${relayPort}`;
+    await runtime.sync({ enabled: true, url, token: randomUUID(), deviceId: "fixture-pc", deviceGuid: "fixture-guid",
+      deviceName: "Fixture", claimWaitMs: 0, localWebguiUrl: url, localSpeechUrl: "" });
+    await waitForRelayRuntime(runtime, "old empty snapshot", () => !!emptyClaim && !!stream, () => ({ claims }));
+    stream!.write(`event: ${availability}\ndata: {}\n\n`.repeat(3));
+    await waitForRelayRuntime(runtime, "availability delivery", () => notifications === 3, () => ({ notifications }));
+    assert.equal(claims, 1);
+    emptyClaim!.end('{"requests":[]}');
+    await waitForRelayRuntime(runtime, "coalesced follow-up claim", () => drained, () => ({ claims, notifications }), 2_500);
+    assert.equal(overlappingClaim, false);
+    assert.equal(claims, 2);
   });
-  const relayPort = await listen(relay);
-  t.after(() => close(relay));
-
-  const runtime = new RabiLinkRelayRuntime({ channelRetryDelayMs: 20 });
-  t.after(() => runtime.stop());
-  await runtime.sync({
-    enabled: true,
-    url: `http://127.0.0.1:${relayPort}`,
-    token: "relay-app-token",
-    deviceId: "pc-single-drain",
-    deviceGuid: "guid-single-drain",
-    deviceName: "Single Drain PC",
-    claimWaitMs: 60_000,
-    localWebguiUrl: `http://127.0.0.1:${relayPort}`,
-    localSpeechUrl: ""
-  });
-  await waitForRelayRuntime(
-    runtime,
-    "the single WebGUI drain flight",
-    () => claimCount === 1 && activeClaims === 0 && runtime.status().state === "online",
-    () => ({ claimCount, activeClaims, maximumActiveClaims })
-  );
-  assert.equal(maximumActiveClaims, 1);
-});
+}
 
 
 test("owner SSE republishes actual speech and ASR recovery and loss without idle polling", async (t) => {
@@ -1769,6 +1757,9 @@ test("owner SSE republishes actual speech and ASR recovery and loss without idle
   let heldProbes = 0;
   let activeProbes = 0;
   let maximumActiveProbes = 0;
+  let speechSubscriptions = 0;
+  let failSpeechForward = false;
+  let failedSpeechForwards = 0;
   const speechStreams = new Set<http.ServerResponse>();
   const nativeFetch = globalThis.fetch;
   t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
@@ -1780,10 +1771,12 @@ test("owner SSE republishes actual speech and ASR recovery and loss without idle
     return nativeFetch(input, init);
   });
   const advertisements: boolean[] = [];
+  const observedAsr: boolean[] = [];
   const local = http.createServer((request, response) => {
     if (request.url === "/api/events") { openRelayEvents(response); return; }
     if (request.url === "/api/speech/events") {
       if (!serviceRunning) { response.writeHead(503).end(); return; }
+      speechSubscriptions++;
       speechStreams.add(response); response.once("close", () => speechStreams.delete(response));
       openRelayEvents(response); return;
     }
@@ -1810,12 +1803,20 @@ test("owner SSE republishes actual speech and ASR recovery and loss without idle
     if (url.pathname === "/worker/speech-requests") {
       advertisements.push((url.searchParams.get("capabilities") || "").split(",").includes("asr"));
     }
+    if (url.pathname === "/worker/webgui-events" && failSpeechForward) {
+      request.resume();
+      failedSpeechForwards++;
+      response.writeHead(503).end();
+      return;
+    }
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify({ requests: [] }));
   });
   const relayPort = await listen(relay);
   t.after(() => close(relay));
-  const runtime = new RabiLinkRelayRuntime({ channelRetryDelayMs: 10 });
+  const runtime = new RabiLinkRelayRuntime({ channelRetryDelayMs: 10, relayWriteAttempts: 1,
+    onStatus: status => { observedAsr.push(status.capabilities?.includes("asr") === true); }
+  });
   t.after(() => runtime.stop());
   await runtime.sync({ enabled: true, url: `http://127.0.0.1:${relayPort}`, token: "test",
     deviceId: "pc", deviceGuid: "guid", deviceName: "PC", claimWaitMs: 0,
@@ -1832,6 +1833,17 @@ test("owner SSE republishes actual speech and ASR recovery and loss without idle
   for (const stream of speechStreams) stream.write("event: capabilities_changed\ndata: {}\n\n");
   await waitForRelayRuntime(runtime, "idle ASR recovery", () => advertisements.includes(true), details);
   assert.equal(runtime.status().capabilities?.includes("speech"), true);
+  const subscriptionsBeforeFailure = speechSubscriptions;
+  const statusesBeforeFailure = observedAsr.length;
+  failSpeechForward = true;
+  for (const stream of speechStreams) stream.write("event: telemetry\ndata: {}\n\n");
+  await waitForRelayRuntime(runtime, "reconnected source after Relay event write failure",
+    () => failedSpeechForwards > 0 && speechSubscriptions > subscriptionsBeforeFailure,
+    () => ({ failedSpeechForwards, speechSubscriptions }));
+  failSpeechForward = false;
+  assert.equal(observedAsr.slice(statusesBeforeFailure).includes(false), false,
+    "a failed Relay event write is not a loss of local ASR");
+  assert.equal(runtime.status().capabilities?.includes("asr"), true);
   serviceRunning = false;
   available = false;
   for (const stream of speechStreams) stream.end();
@@ -1866,4 +1878,183 @@ test("owner SSE republishes actual speech and ASR recovery and loss without idle
   assert.equal(lateFetchStarts, 0, "stop never initiates another capability fetch");
   assert.equal(fetchStarts, stoppedFetchStarts, "stop does not restart capability discovery");
   assert.equal(probes, stoppedProbes, "stop cancels capability discovery");
+});
+
+for (const kind of ["webgui", "speech", "history"] as const) {
+  test(`Relay keeps the original ${kind} result when all response writes fail`, { timeout: 10000 }, async t => {
+    const channel = kind === "speech" ? "speech" : "webgui";
+    const queue = "/worker/" + channel + "-requests";
+    const path = kind === "history" ? "/api/roles/fixture/message-endpoint-history?budgetMs=2000"
+      : kind === "speech" ? "/messages" : "/meta";
+    const writes: string[] = [];
+    let localCalls = 0, claims = 0, recovered = false;
+    const local = http.createServer((req, res) => {
+      if (!req.url?.startsWith(path.split("?")[0] === "/messages" ? "/api/speech/messages" : path.split("?")[0])) {
+        res.writeHead(404).end(); return;
+      }
+      localCalls++;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"fixture":true}');
+    });
+    const localPort = await listen(local);
+    const relay = http.createServer(async (req, res) => {
+      const route = new URL(req.url || "/", "http://fixture").pathname;
+      if (route === "/api/rabilink/events") { openRelayEvents(res); return; }
+      if (route === queue) {
+        const id = ++claims === 1 ? "first" : "next";
+        const requests = claims <= 2 ? [{ id, path, method: kind === "speech" ? "POST" : "GET",
+          publicApiTransport: kind === "history", remainingBudgetMs: 2000,
+          connectionIdentity: { appId: "fixture-app", deviceId: "fixture-pc" } }] : [];
+        res.end(JSON.stringify({ requests })); return;
+      }
+      if (route === queue + "/first/response" || route === queue + "/next/response") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        if (route.endsWith("/first/response")) {
+          writes.push(body);
+          res.writeHead(503).end("{}");
+        } else {
+          recovered = JSON.parse(body).statusCode === 200;
+          res.end('{"ok":true}');
+        }
+        return;
+      }
+      if (route.endsWith("-requests")) res.end('{"requests":[]}');
+      else res.writeHead(404).end();
+    });
+    const relayPort = await listen(relay);
+    const runtime = new RabiLinkRelayRuntime({ relayWriteAttempts: 4, channelRetryDelayMs: 15 });
+    t.after(async () => { await runtime.stop(); await close(relay); await close(local); });
+    await runtime.sync({ enabled: true, url: "http://127.0.0.1:" + relayPort, token: randomUUID(),
+      deviceId: "fixture-pc", deviceGuid: "fixture-guid", deviceName: "Fixture", claimWaitMs: 0,
+      localWebguiUrl: "http://127.0.0.1:" + localPort, localSpeechUrl: "", applicationGenerationId: "fixture-generation" });
+    await waitForRelayRuntime(runtime, "next claim processed", () => recovered && writes.length >= (kind === "history" ? 1 : 4), () => ({ localCalls, claims, count: writes.length }));
+    assert.deepEqual(writes.map(body => JSON.parse(body).statusCode), Array(kind === "history" ? 1 : 4).fill(200));
+    assert.equal(new Set(writes).size, 1);
+    assert.equal(localCalls, 2);
+  });
+}
+
+for (const scenario of ["webgui", "speech", "duplicate", "stop", "write", "nonReplayable"] as const) {
+  test(`Relay receipt isolation: ${scenario}`, { timeout: 10000 }, async t => {
+    const speech = scenario === "speech";
+    const channel = speech ? "speech" : "webgui";
+    const queue = "/worker/" + channel + "-requests";
+    let stream: http.ServerResponse | undefined;
+    let held: http.ServerResponse | undefined;
+    const calls: string[] = [];
+    const receipts: string[] = [];
+    const ids = scenario === "duplicate" ? ["first", "first", "next"] : ["first"];
+    const serial = scenario === "write" || scenario === "nonReplayable";
+    if (serial) ids.push("next");
+    let claims = 0;
+    let delivered = false;
+    const local = http.createServer((req, res) => {
+      if (req.url !== (speech ? "/api/speech/messages" : "/meta")) {
+        res.writeHead(404).end(); return;
+      }
+      calls.push(req.method || "");
+      res.writeHead(calls.length === 1 ? 409 : 200);
+      res.end('{"fixture":true}');
+    });
+    const localPort = await listen(local);
+    const relay = http.createServer(async (req, res) => {
+      const route = new URL(req.url || "/", "http://fixture").pathname;
+      if (route === "/api/rabilink/events") { stream = res; openRelayEvents(res); return; }
+      if (route === queue) {
+        claims++;
+        const id = ids.shift();
+        const requests = id ? [{ id, path: speech ? "/messages" : "/meta",
+          method: scenario === "write" && id === "first" ? "POST" : "GET",
+          nonReplayable: scenario === "nonReplayable" }] : [];
+        res.end(JSON.stringify({ requests })); return;
+      }
+      if (route === queue + "/first/response" || route === queue + "/next/response") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        if (route.endsWith("/first/response")) {
+          receipts.push(body);
+          if (receipts.length === 1) res.writeHead(503).end("{}");
+          else { held = res; res.writeHead(200); res.write("{"); }
+        } else {
+          delivered = JSON.parse(body).statusCode === 200;
+          res.end('{"ok":true}');
+        }
+        return;
+      }
+      if (route.endsWith("-requests")) res.end('{"requests":[]}');
+      else res.writeHead(404).end();
+    });
+    const relayPort = await listen(relay);
+    const runtime = new RabiLinkRelayRuntime();
+    t.after(async () => { await runtime.stop(); await close(relay); await close(local); });
+    await runtime.sync({ enabled: true, url: "http://127.0.0.1:" + relayPort, token: randomUUID(),
+      deviceId: "fixture-pc", deviceGuid: "fixture-guid", deviceName: "Fixture", claimWaitMs: 0,
+      localWebguiUrl: "http://127.0.0.1:" + localPort, localSpeechUrl: "", applicationGenerationId: "fixture-generation" });
+    const diag = () => ({ claims, calls, receipts: receipts.length, delivered });
+    await waitForRelayRuntime(runtime, "second ACK pending", () => !!held && (serial || claims >= 2), diag, 3000);
+    assert.equal(calls.length, 1);
+    const times = runtime.status().channelTimes![channel];
+    assert.ok(times.claimStartedAt && times.claimedAt && times.localStartedAt && times.localFinishedAt);
+    assert.ok(times.receiptRetryAt);
+    assert.equal(times.receiptReturnedAt, undefined);
+    assert.equal(times.notificationAt, undefined);
+    assert.ok(Object.values(times).every(value => Number.isSafeInteger(value)));
+    times.claimedAt = -1;
+    assert.notEqual(runtime.status().channelTimes![channel].claimedAt, -1);
+    assert.equal(JSON.parse(receipts[0]).statusCode, 409);
+    assert.equal(receipts[0], receipts[1]);
+    if (scenario === "stop") {
+      await runtime.stop();
+      assert.equal(runtime.status().channelTimes, undefined);
+      assert.equal(receipts.length, 2);
+      assert.equal(claims, 2);
+      return;
+    }
+    if (serial || scenario === "duplicate") {
+      assert.equal(claims, serial ? 1 : 2);
+      held!.end("}");
+    } else {
+      ids.push("next");
+      stream!.write("event: " + channel + "_available\ndata: {}\n\n");
+    }
+    await waitForRelayRuntime(runtime, "next response", () => delivered, diag, 2500);
+    await waitForRelayRuntime(runtime, "new receipt returned", () => !!runtime.status().channelTimes![channel].receiptReturnedAt, diag);
+    if (!held!.writableEnded) {
+      assert.ok(runtime.status().channelTimes![channel].notificationAt);
+      assert.ok(runtime.status().channelTimes![channel].emptyAt);
+      held!.end("}");
+    }
+    assert.deepEqual(calls, [scenario === "write" ? "POST" : "GET", "GET"]);
+    assert.equal(receipts.length, 2);
+  });
+}
+
+test("Relay stage times distinguish a lost claim from an idle channel", async t => {
+  let stream: http.ServerResponse | undefined;
+  let claims = 0;
+  const relay = http.createServer((req, res) => {
+    const path = new URL(req.url || "/", "http://fixture").pathname;
+    if (path === "/api/rabilink/events") { stream = res; openRelayEvents(res); return; }
+    if (path === "/worker/webgui-requests" && ++claims === 2) { req.socket.destroy(); return; }
+    if (path.endsWith("-requests")) res.end('{"requests":[]}');
+    else res.writeHead(404).end();
+  });
+  const port = await listen(relay);
+  const runtime = new RabiLinkRelayRuntime();
+  t.after(async () => { await runtime.stop(); await close(relay); });
+  await runtime.sync({ enabled: true, url: "http://127.0.0.1:" + port, token: randomUUID(),
+    deviceId: "fixture-pc", deviceGuid: "fixture-guid", deviceName: "Fixture", claimWaitMs: 0,
+    localWebguiUrl: "http://127.0.0.1:" + port, localSpeechUrl: "" });
+  const snapshot = () => runtime.status().channelTimes?.webgui;
+  await waitForRelayRuntime(runtime, "idle claim", () => !!snapshot()?.emptyAt, () => ({ claims }));
+  assert.equal(snapshot()?.notificationAt, undefined);
+  stream!.write("event: webgui_available\ndata: {}\n\n");
+  await waitForRelayRuntime(runtime, "claim failed", () => !!snapshot()?.claimFailedAt, () => ({ claims }));
+  const times = snapshot()!;
+  assert.ok(times.notificationAt! <= times.claimStartedAt! && times.claimStartedAt! <= times.claimFailedAt!);
+  assert.equal(times.claimedAt, undefined);
+  assert.equal(times.localStartedAt, undefined);
+  assert.equal(times.receiptReturnedAt, undefined);
+  assert.equal(runtime.status().channelTimes?.speech.notificationAt, undefined);
 });

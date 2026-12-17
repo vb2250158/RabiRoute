@@ -120,6 +120,8 @@ Windows x64 的完整发布包从 0.4.36 起随签名资产下发 FFmpeg。节�
 
 选定签名版本后，在 Manager 主机运行 `node scripts/update-lan-agent-nodes.mjs <私有回执路径> <版本> <摘要> [节点 ID ...]`，再运行 `node scripts/restore-lan-agent-nodes.mjs <同一回执> [等待秒数]`。更新脚本保留仍有活动或无法确认空闲的终端，按已选版本请求连接器交接。恢复脚本核对该次请求及实际运行版本，按原 Shell 和工作目录重新打开本次关闭的空闲终端，回执保留新旧终端 ID。终端内存中的变量和正在执行的命令无法从工作目录恢复。
 
+恢复脚本只处理回执中有更新或恢复记录的节点。检查 Windows 节点的录像接口时，Codex 终端会自动提供当前任务身份。其他环境请在恢复命令后加上 `--agent-type <处理端类型> --id <当前会话 ID>`。缺少身份时，脚本仍会恢复终端，并在回执中保留待检查的原因。补齐参数后可用同一回执重试。
+
 维护窗口允许关闭活动终端时，更新脚本可追加 `--close-open-terminals`。可在节点上用 `prepare-lan-agent-node-release.mjs` 预先校验和暂存已分配的签名版本，再由更新脚本发起正常交接。
 
 Mac 主配置的旧版迁移中断时，接入安装器会在原节点离线且凭据有效时检查迁移记录和备份。当前登录用户也可在 Mac 上运行 `node node-enrollment.mjs --recover-existing-mac`，用原配置完成同一恢复流程。恢复仅在相关 LaunchAgent 未运行或明确处于空闲状态时执行。`action: recovered` 与 `update: pending` 表示原版本已回连，升级仍待完成。任务仍运行或备份归属无法确认时保留现场。旧安装器仍可在 Mac 上通过 `restore-lan-agent-macos-local.sh` 恢复原 LaunchAgent，并在 Manager 核对上线。

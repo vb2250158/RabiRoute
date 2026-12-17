@@ -126,7 +126,7 @@
     {
       "id": "manager:rabilink-relay",
       "package": "io.rabiroute.manager.rabilink-relay",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "enabled": true,
       "config": {},
       "grants": []

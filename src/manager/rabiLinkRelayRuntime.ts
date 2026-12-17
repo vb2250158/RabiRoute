@@ -47,7 +47,13 @@ export type RabiLinkRelayRuntimeConfig = RabiLinkModelSettings & {
   prepareLocalSpeech?: (method: string, path: string, assertCurrent: () => void) => Promise<void>;
 };
 
+// Per-generation landmarks, not a per-request trace. No payloads or identifiers.
+type ChannelTimes = Partial<Record<
+  "notificationAt" | "claimStartedAt" | "claimFailedAt" | "emptyAt" | "claimedAt"
+  | "localStartedAt" | "localFinishedAt" | "receiptRetryAt" | "receiptReturnedAt", number>>;
+
 export type RabiLinkRelayRuntimeStatus = {
+  channelTimes?: { webgui: ChannelTimes; speech: ChannelTimes };
   state: "disabled" | "incomplete" | "connecting" | "online" | "error";
   message: string;
   capabilities?: string[];
@@ -351,6 +357,7 @@ async function forwardLocalWebguiEvents(
   };
   try {
     while (!signal.aborted) {
+      let relayWriteFailed = false;
       try {
         await consumeLocalWebguiEvents(
           config,
@@ -360,14 +367,20 @@ async function forwardLocalWebguiEvents(
             if (eventType === "ready") failures = 0;
             await onOwnerEvent(eventType, data);
             if (eventType === "ready" || signal.aborted) return;
-            await publishWebguiEvent(config, streamPath, eventType, data, options, signal);
+            try {
+              await publishWebguiEvent(config, streamPath, eventType, data, options, signal);
+            } catch (error) {
+              relayWriteFailed = true;
+              throw error;
+            }
             if (streamPath === "/api/events" && eventType === "persona_chat_history_changed") enqueueHistoryInvalidation();
           }
         );
         if (!signal.aborted) throw new Error("Local Manager event stream closed.");
       } catch (error) {
         if (signal.aborted || abortError(error)) return;
-        onUnavailable();
+        // Forwarding can fail even when the local event source is healthy.
+        if (!relayWriteFailed) onUnavailable();
         failures += 1;
         await delay(Math.min(options.channelRetryDelayMs * failures, MAX_CHANNEL_RETRY_DELAY_MS), signal);
         continue;
@@ -385,7 +398,8 @@ async function relayJsonReliably(
   init: RequestInit,
   attempts: number,
   timeoutMs: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onFirstRetry?: () => void
 ): Promise<Record<string, unknown>> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -395,6 +409,7 @@ async function relayJsonReliably(
     } catch (error) {
       lastError = error;
       if (signal.aborted) throw error;
+      if (attempt === 1 && attempt < attempts) onFirstRetry?.();
       if (attempt < attempts) await delay(150 * attempt, signal);
     }
   }
@@ -525,13 +540,14 @@ async function finishWebguiRequest(
   requestId: string,
   body: Record<string, unknown>,
   options: Required<Pick<RabiLinkRelayRuntimeOptions, "relayWriteAttempts" | "relayWriteTimeoutMs">>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onFirstRetry?: () => void
 ): Promise<void> {
   await relayJsonReliably(config, `/worker/webgui-requests/${encodeURIComponent(requestId)}/response`, {
     method: "POST",
     headers: relayHeaders(config, true),
     body: JSON.stringify({ ...body, ...workerIdentity(config) })
-  }, options.relayWriteAttempts, options.relayWriteTimeoutMs, signal);
+  }, options.relayWriteAttempts, options.relayWriteTimeoutMs, signal, onFirstRetry);
 }
 
 async function proxyWebguiRequest(
@@ -539,7 +555,9 @@ async function proxyWebguiRequest(
   request: RelayProxyRequest,
   options: Required<RabiLinkRelayRuntimeOptions>,
   signal: AbortSignal,
-  assertCurrent: () => void
+  assertCurrent: () => void,
+  times: ChannelTimes,
+  onFirstRetry?: () => void
 ): Promise<void> {
   const requestId = stringValue(request.id);
   if (!requestId || signal.aborted) return;
@@ -556,7 +574,7 @@ async function proxyWebguiRequest(
   const completionSignal = overall ? AbortSignal.any([signal, overall.signal]) : signal;
   const readingSignal = reading ? AbortSignal.any([completionSignal, reading.signal]) : signal;
   const completionOptions = timing ? { relayWriteAttempts: 1, relayWriteTimeoutMs: 0 } : options;
-  try {
+  const readLocalResponse = async (): Promise<Record<string, unknown> | undefined> => {
     const method = stringValue(request.method).toUpperCase() || "GET";
     const localPath = stringValue(request.path) || "/";
     const modelAuthorization = stringValue(request.externalModelAuthorization);
@@ -606,6 +624,7 @@ async function proxyWebguiRequest(
           ...(modelAuthorization && typeof request.externalModelCallerIp === "string" && isIP(request.externalModelCallerIp)
             ? { externalModelCallerIp: request.externalModelCallerIp } : {})
         }, () => { assertCurrent(); return !signal.aborted; }) } : { ...headers, 'x-rabiroute-relay-proxy': '1' };
+        times.localStartedAt = Date.now();
         response = await fetch(localUrl, {
           method,
           headers: attemptHeaders,
@@ -645,50 +664,60 @@ async function proxyWebguiRequest(
           size += chunk.value.byteLength;
           if (size <= externalModelRelayMaxBytes) chunks.push(chunk.value);
         }
+        times.localFinishedAt = Date.now();
         if (size > externalModelRelayMaxBytes) {
           const body = { error: "MODEL_API_RELAY_RESPONSE_TOO_LARGE", maxBytes: externalModelRelayMaxBytes };
-          await finishWebguiRequest(config, requestId, { ok: true, statusCode: 413, headers: { "content-type": "application/json" },
-            bodyBase64: Buffer.from(JSON.stringify(body)).toString("base64") }, options, signal);
-          return;
+          return { ok: true, statusCode: 413, headers: { "content-type": "application/json" },
+            bodyBase64: Buffer.from(JSON.stringify(body)).toString("base64") };
         }
-        await finishWebguiRequest(config, requestId, { ok: true, statusCode: response.status, headers: Object.fromEntries(response.headers),
-          bodyBase64: Buffer.concat(chunks, size).toString("base64") }, options, signal);
-        return;
+        return { ok: true, statusCode: response.status, headers: Object.fromEntries(response.headers),
+          bodyBase64: Buffer.concat(chunks, size).toString("base64") };
       } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
     }
     const rawBody = Buffer.from(await response.arrayBuffer());
     if (signal.aborted) return;
+    times.localFinishedAt = Date.now();
     const responseBody = compactResponse(method, localPath, response.status, rawBody, headers);
     const responseHeaders: Record<string, string> = {};
     response.headers.forEach((value, key) => {
       responseHeaders[key] = value;
     });
-    await finishWebguiRequest(config, requestId, {
+    return {
       ok: true,
       statusCode: response.status,
       headers: responseHeaders,
       bodyBase64: responseBody.toString("base64")
-    }, completionOptions, completionSignal);
-  } catch (error) {
-    if (signal.aborted) return;
+    };
+  };
+  // A failed acknowledgement must never replace an already computed response.
+  const localFailure = (error: unknown) => {
     if (timing) {
-      if (completionSignal.aborted) return;
       const errorCode = readingSignal.aborted ? "SEARCH_DEADLINE_EXCEEDED" : "SEARCH_TRANSPORT_ERROR";
-      try {
-        await finishWebguiRequest(config, requestId, {
-          ok: true, statusCode: 503, headers: { "content-type": "application/json" },
-          bodyBase64: Buffer.from(JSON.stringify({ code: -1, errorCode, requestId }), "utf8").toString("base64")
-        }, completionOptions, completionSignal);
-      } catch (reportError) { if (!completionSignal.aborted) throw reportError; }
-      return;
+      return {
+        ok: true, statusCode: 503, headers: { "content-type": "application/json" },
+        bodyBase64: Buffer.from(JSON.stringify({ code: -1, errorCode, requestId }), "utf8").toString("base64")
+      };
     }
-    await finishWebguiRequest(config, requestId, {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
       ok: false,
       statusCode: 502,
       headers: { "content-type": "text/plain; charset=utf-8" },
-      bodyBase64: Buffer.from(error instanceof Error ? error.message : String(error), "utf8").toString("base64"),
-      error: error instanceof Error ? error.message : String(error)
-    }, options, signal);
+      bodyBase64: Buffer.from(message, "utf8").toString("base64"),
+      error: message
+    };
+  };
+  try {
+    const result = await readLocalResponse().catch(localFailure);
+    if (result && !completionSignal.aborted) {
+      await finishWebguiRequest(config, requestId, result, completionOptions, completionSignal, () => {
+        times.receiptRetryAt = Date.now();
+        onFirstRetry?.();
+      });
+      times.receiptReturnedAt = Date.now();
+    }
+  } catch (error) {
+    if (!completionSignal.aborted) throw error;
   } finally {
     clearTimeout(overallTimer); clearTimeout(queryTimer);
   }
@@ -722,35 +751,37 @@ async function finishSpeechRequest(
   requestId: string,
   body: Record<string, unknown>,
   options: Required<Pick<RabiLinkRelayRuntimeOptions, "relayWriteAttempts" | "relayWriteTimeoutMs">>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onFirstRetry?: () => void
 ): Promise<void> {
   await relayJsonReliably(config, `/worker/speech-requests/${encodeURIComponent(requestId)}/response`, {
     method: "POST",
     headers: relayHeaders(config, true),
     body: JSON.stringify({ ...body, ...workerIdentity(config) })
-  }, options.relayWriteAttempts, options.relayWriteTimeoutMs, signal);
+  }, options.relayWriteAttempts, options.relayWriteTimeoutMs, signal, onFirstRetry);
 }
 
 async function proxySpeechRequest(
   config: RabiLinkRelayRuntimeConfig,
   request: RelayProxyRequest,
   options: Required<RabiLinkRelayRuntimeOptions>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  times: ChannelTimes,
+  onFirstRetry?: () => void
 ): Promise<void> {
   const requestId = stringValue(request.id);
   if (!requestId || signal.aborted) return;
-  try {
+  const readLocalResponse = async (): Promise<Record<string, unknown> | undefined> => {
     const method = stringValue(request.method).toUpperCase() || "GET";
     const requestedPath = stringValue(request.path) || "/";
     const localPath = requestedPath === "/messages" ? "/api/speech/messages" : requestedPath;
     if (!allowsRabiLinkSpeechModelRequest(config, localPath)) {
-      await finishSpeechRequest(config, requestId, {
+      return {
         ok: true,
         statusCode: 403,
         headers: { "content-type": "application/json; charset=utf-8" },
         bodyBase64: Buffer.from(JSON.stringify({ error: { message: "此电脑未提供该模型服务。" } })).toString("base64")
-      }, options, signal);
-      return;
+      };
     }
     const headers: Record<string, string> = {};
     for (const [key, value] of Object.entries(request.headers || {})) {
@@ -781,6 +812,7 @@ async function proxySpeechRequest(
         headers["x-rabilink-speech-catalog-scope"] = rabiLinkSpeechCatalogScope(config).join(",");
       }
     }
+    times.localStartedAt = Date.now();
     const response = await fetch(
       managerSpeechIngress ? safeLocalUrl(config, localPath) : safeSpeechUrl(config, localPath), {
       method,
@@ -794,6 +826,7 @@ async function proxySpeechRequest(
       responseHeaders[key] = value;
     });
     let bytes = Buffer.from(await response.arrayBuffer());
+    times.localFinishedAt = Date.now();
     if (localPath.split('?')[0] === '/v1/capabilities' && response.status === 200) {
       try {
         const capabilities = JSON.parse(bytes.toString('utf8'));
@@ -803,22 +836,29 @@ async function proxySpeechRequest(
         }
       } catch { /* Invalid owner response remains unchanged, never becomes a capability claim. */ }
     }
-    await finishSpeechRequest(config, requestId, {
+    return {
       ok: true,
       statusCode: response.status,
       headers: responseHeaders,
       bodyBase64: bytes.toString("base64")
-    }, options, signal);
-  } catch (error) {
-    if (signal.aborted) return;
+    };
+  };
+  const result = await readLocalResponse().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
-    await finishSpeechRequest(config, requestId, {
+    return {
       ok: false,
       statusCode: 502,
       headers: { "content-type": "application/json; charset=utf-8" },
       bodyBase64: Buffer.from(JSON.stringify({ error: { message, type: "local_speech_proxy_error" } }), "utf8").toString("base64"),
       error: message
-    }, options, signal);
+    };
+  });
+  if (result && !signal.aborted) {
+    await finishSpeechRequest(config, requestId, result, options, signal, () => {
+      times.receiptRetryAt = Date.now();
+      onFirstRetry?.();
+    });
+    times.receiptReturnedAt = Date.now();
   }
 }
 
@@ -861,6 +901,8 @@ function normalizeConfig(config: RabiLinkRelayRuntimeConfig): RabiLinkRelayRunti
   };
 }
 
+type ChannelWake = { pending: boolean; resume?: () => void };
+
 export class RabiLinkRelayRuntime {
   private currentConfig: RabiLinkRelayRuntimeConfig | null = null;
   private modelSettings: RabiLinkModelSettings = {};
@@ -870,6 +912,7 @@ export class RabiLinkRelayRuntime {
   private controller: AbortController | null = null;
   private runFlight: Promise<void> | null = null;
   private stopFlight: Promise<void> | null = null;
+  private channelTimes?: RabiLinkRelayRuntimeStatus["channelTimes"];
   private runtimeStatus: RabiLinkRelayRuntimeStatus = {
     state: "disabled",
     message: "RabiLink Relay 全局连接已关闭。"
@@ -903,7 +946,10 @@ export class RabiLinkRelayRuntime {
 
   status(): RabiLinkRelayRuntimeStatus {
     const config = this.currentConfig;
-    return { ...this.runtimeStatus, capabilities: config ? workerCapabilities(config).split(',').filter(Boolean) : [] };
+    const times = this.channelTimes;
+    return { ...this.runtimeStatus,
+      ...(times ? { channelTimes: { webgui: { ...times.webgui }, speech: { ...times.speech } } } : {}),
+      capabilities: config ? workerCapabilities(config).split(',').filter(Boolean) : [] };
   }
 
   sync(input: RabiLinkRelayRuntimeConfig): Promise<void> {
@@ -978,6 +1024,7 @@ export class RabiLinkRelayRuntime {
   }
 
   private stopLoop(): Promise<void> | null {
+    this.channelTimes = undefined;
     this.currentConfig = null;
     this.publishModelCapabilities = undefined;
     this.generation += 1;
@@ -1006,20 +1053,71 @@ export class RabiLinkRelayRuntime {
     signal: AbortSignal,
     canClaim: () => boolean,
     claim: (waitMs: number, signal: AbortSignal) => Promise<RelayProxyRequest[]>,
-    proxy: (request: RelayProxyRequest) => Promise<void>
+    wake: ChannelWake, times: ChannelTimes,
+    proxy: (request: RelayProxyRequest, onFirstRetry?: () => void) => Promise<void>
   ): Promise<void> {
-    while (!signal.aborted && canClaim()) {
-      const requests = await claim(0, signal);
-      if (requests.length === 0) return;
-      for (const request of requests) await proxy(request);
+    // One local execution at a time. Only a completed read's immutable receipt
+    // may overlap the next claim. Never detach it from this drain or generation.
+    let pending: { id: string; done: Promise<void>; settled: boolean } | undefined;
+    try {
+      while (!signal.aborted && canClaim()) {
+        if (pending?.settled) {
+          await pending.done;
+          pending = undefined;
+        }
+        wake.pending = false;
+        times.claimStartedAt = Date.now();
+        const requests = await claim(0, signal).catch(error => {
+          if (!signal.aborted) times.claimFailedAt = Date.now();
+          throw error;
+        });
+        if (requests.length) times.claimedAt = Date.now();
+        else times.emptyAt = Date.now();
+        if (requests.length === 0) {
+          if (!pending) return;
+          if (!wake.pending && !pending.settled) {
+            await new Promise<void>(resolve => { wake.resume = resolve; });
+            wake.resume = undefined;
+          }
+          if (!wake.pending) return;
+          continue;
+        }
+        for (const request of requests) {
+          const id = stringValue(request.id);
+          if (pending && pending.id === id) {
+            // A renewed lease must not execute the same read again.
+            await pending.done;
+            pending = undefined;
+            continue;
+          }
+          if (pending || !id || request.method !== "GET" || request.nonReplayable || request.singleAttempt) {
+            await proxy(request);
+            continue;
+          }
+          let release!: () => void;
+          const retrying = new Promise<void>(resolve => { release = resolve; });
+          const done = proxy(request, release);
+          if (await Promise.race([done.then(() => false), retrying.then(() => true)])) {
+            const receipt = { id, done, settled: false };
+            pending = receipt;
+            const settle = () => { receipt.settled = true; wake.resume?.(); };
+            void done.then(settle, settle);
+          }
+        }
+      }
+    } finally {
+      wake.resume = undefined;
+      await pending?.done;
     }
   }
 
   private async run(config: RabiLinkRelayRuntimeConfig, generation: number, signal: AbortSignal): Promise<void> {
+    const webgui: ChannelTimes = {}, speech: ChannelTimes = {};
+    this.channelTimes = { webgui, speech };
     let webguiDrain: Promise<void> | null = null;
     let speechDrain: Promise<void> | null = null;
-    let webguiWakePending = false;
-    let speechWakePending = false;
+    const webguiWake: ChannelWake = { pending: false };
+    const speechWake: ChannelWake = { pending: false };
     let webguiDrainFailures = 0;
     let speechDrainFailures = 0;
     let relayReady = false;
@@ -1059,23 +1157,23 @@ export class RabiLinkRelayRuntime {
         webguiEvents.set(streamPath, running);
       }
     };
-    const drainWebgui = (newConnection = false): void => {
+    const drainWebgui = (): void => {
       if (!canClaim()) return;
       if (webguiDrain) {
-        if (newConnection) webguiWakePending = true;
+        // The Relay may have already taken an empty snapshot for the active claim.
+        webguiWake.pending = true;
+        webguiWake.resume?.();
         return;
       }
       let retry = false;
       const attempt: Promise<void> = this.drainChannel(
         signal,
         canClaim,
-        (waitMs, channelSignal) => {
-          webguiWakePending = false;
-          return claimWebguiRequests(config, waitMs, channelSignal, this.options.relayWriteTimeoutMs);
-        },
-        (request) => proxyWebguiRequest(config, request, this.options, signal, () => {
+        (waitMs, channelSignal) => claimWebguiRequests(config, waitMs, channelSignal, this.options.relayWriteTimeoutMs),
+        webguiWake, webgui,
+        (request, onFirstRetry) => proxyWebguiRequest(config, request, this.options, signal, () => {
           if (!this.active(generation, signal) || this.currentConfig !== config) throw new Error('RELAY_CONNECTION_CHANGED');
-        })
+        }, webgui, onFirstRetry)
       ).then(() => {
         webguiDrainFailures = 0;
         markChannelsOnline();
@@ -1097,25 +1195,24 @@ export class RabiLinkRelayRuntime {
         ), signal);
       }).finally(() => {
         if (webguiDrain === attempt) webguiDrain = null;
-        if (retry || webguiWakePending) drainWebgui();
+        if (retry || webguiWake.pending) drainWebgui();
       });
       webguiDrain = attempt;
     };
-    const drainSpeech = (newConnection = false): void => {
+    const drainSpeech = (): void => {
       if (!canClaim()) return;
       if (speechDrain) {
-        if (newConnection) speechWakePending = true;
+        speechWake.pending = true;
+        speechWake.resume?.();
         return;
       }
       let retry = false;
       const attempt: Promise<void> = this.drainChannel(
         signal,
         canClaim,
-        (waitMs, channelSignal) => {
-          speechWakePending = false;
-          return claimSpeechRequests(config, waitMs, channelSignal, this.options.relayWriteTimeoutMs);
-        },
-        (request) => proxySpeechRequest(config, request, this.options, signal)
+        (waitMs, channelSignal) => claimSpeechRequests(config, waitMs, channelSignal, this.options.relayWriteTimeoutMs),
+        speechWake, speech,
+        (request, onFirstRetry) => proxySpeechRequest(config, request, this.options, signal, speech, onFirstRetry)
       ).then(() => {
         speechDrainFailures = 0;
         markChannelsOnline();
@@ -1137,7 +1234,7 @@ export class RabiLinkRelayRuntime {
         ), signal);
       }).finally(() => {
         if (speechDrain === attempt) speechDrain = null;
-        if (retry || speechWakePending) drainSpeech();
+        if (retry || speechWake.pending) drainSpeech();
       });
       speechDrain = attempt;
     };
@@ -1177,15 +1274,16 @@ export class RabiLinkRelayRuntime {
           await consumeRelayEvents(config, signal, (eventType, data) => {
             notify(eventType, data);
             if (eventType === "ready") {
-              const newConnection = !relayReady;
               relayReady = true;
               markChannelsOnline();
               startWebguiEvents();
-              drainWebgui(newConnection);
-              drainSpeech(newConnection);
+              drainWebgui();
+              drainSpeech();
             } else if (eventType === "webgui_available") {
+              webgui.notificationAt = Date.now();
               drainWebgui();
             } else if (eventType === "speech_available") {
+              speech.notificationAt = Date.now();
               drainSpeech();
             }
           });

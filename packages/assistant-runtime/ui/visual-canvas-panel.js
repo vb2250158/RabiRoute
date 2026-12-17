@@ -1,15 +1,15 @@
 import {paintVisualCanvas} from '../src/visual-canvas.js';
 
 export const visualCanvasStyles=`
-.va-canvas{border:1px solid var(--va-line,#31454f);background:#08151b;border-radius:8px;overflow:hidden;color:#b5efe1;min-width:0}
-.va-canvas header{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #83ead226}
+.va-canvas{border:1px solid var(--va-line,#31454f);background:var(--rr-surface,var(--va-surface,#08151b));border-radius:var(--rr-radius-l,8px);overflow:hidden;color:var(--rr-text,var(--dsw-alias-text-primary,#b5efe1));min-width:0}
+.va-canvas header{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--va-line,#83ead226)}
 .va-canvas header strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-.va-canvas header span{font-size:12px;color:#9fb3bd}
-.va-canvas button{background:#14242d;color:inherit;border:1px solid #31454f;border-radius:5px;padding:5px 9px;cursor:pointer}
+.va-canvas header span{font-size:12px;color:var(--va-muted,#9fb3bd)}
+.va-canvas button{background:var(--va-control,#14242d);color:inherit;border:1px solid var(--va-line,#31454f);border-radius:var(--rr-radius-s,5px);padding:5px 9px;cursor:pointer}
 .va-canvas canvas{display:block;width:100%;aspect-ratio:16/9;height:auto}
-.va-canvas p{font-size:12px!important;color:#9fb3bd;padding:0 12px;margin:8px 0;white-space:normal!important}
-.va-canvas details{padding:6px 12px;font-size:12px}.va-canvas a{color:#83ead2;margin-right:12px}
-.va-canvas-pinned{position:fixed;z-index:20;right:24px;top:96px;width:min(42vw,620px);box-shadow:0 8px 32px #0005}
+.va-canvas p{font-size:12px!important;color:var(--va-muted,#9fb3bd);padding:0 12px;margin:8px 0;white-space:normal!important}
+.va-canvas details{padding:6px 12px;font-size:12px}.va-canvas a{color:var(--va-accent,#83ead2);margin-right:12px}
+.va-canvas-pinned{position:fixed;z-index:20;right:24px;top:96px;width:min(42vw,620px);box-shadow:var(--rr-shadow-menu,0 8px 32px #0005)}
 .va-canvas-pinned header{cursor:move;touch-action:none}
 .va-has-canvas .va-conversation{padding-right:min(44vw,644px)}
 .va-canvas-expanded{position:fixed;z-index:1000;inset:5dvh 5vw;width:90vw;max-height:90dvh;overflow:auto}

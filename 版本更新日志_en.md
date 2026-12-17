@@ -116,6 +116,13 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - With Windows Agent 0.4.60, the viewer can use the local pointer without a second cursor in the video. Motion skips outdated positions while preserving presses, drag endpoints and releases in order. Motion and keepalives no longer wait for the first recording frame.
 - When the local service restarts and its address cache stays stale, the desktop viewer checks the active Host and verifies the Manager instance before connecting.
 
+## 0.15.255 - 2026-12-18
+
+- RabiLink now checks for new requests again when a notification arrives during a pending check. A slow receipt for a completed read no longer holds up the next Agent directory request through every retry. The PC preserves the original response when retrying delivery.
+- Updating the Persona plugin, including a reload after a Codex adapter change, keeps RabiLink Relay and HTML sharing running.
+- The shared voice panel and canvas now follow theme changes in the desktop assistant and voice assistant.
+- After a Windows node update, the recovery script checks the recording API using the current task identity. It can restore terminals without an identity and retry the check later with the same receipt. Nodes left untouched by a targeted update are skipped.
+
 ## 0.15.254 - 2026-12-16
 
 - Windows x64 now includes [Update Center](docs/update-center_en.md). Open it from Home, Plugins or the tray to update everything, compatible plugins only or the Host only, without using an Agent.

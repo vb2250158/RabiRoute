@@ -129,7 +129,7 @@ const homeAssistantRuntimeFiles = [
   'scripts/windows/home-assistant/Install-HomeAssistantOs.ps1',
   'scripts/windows/home-assistant/HomeAssistantOsAuthorization.ps1'
 ];
-const developerMaintenanceFiles = ['scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1', 'scripts/automatic-update-worker.mjs', 'scripts/new-rabiroute-developer-candidate.mjs', 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'scripts/lib/rabilink-relay-runtime-paths.json', 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', ...homeAssistantRuntimeFiles];
+const developerMaintenanceFiles = ['scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/restore-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1', 'scripts/automatic-update-worker.mjs', 'scripts/new-rabiroute-developer-candidate.mjs', 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'scripts/lib/rabilink-relay-runtime-paths.json', 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', ...homeAssistantRuntimeFiles];
 function writeKnowledgeRuntime(build) {
   for (const relative of developerMaintenanceFiles) {
     write(build, relative, fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8'));
@@ -185,7 +185,7 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     write(base, 'scripts/rabilink-knowledge-grant.mjs', 'retired grant owner\n');
     write(base, 'scripts/rabilink-knowledge-grant-ui.mjs', 'retired grant editor\n');
     write(base, 'scripts/local-maintenance.ps1', 'keep local maintenance\n');
-    for (const relative of ['scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1']) write(base, relative, 'obsolete maintenance input');
+    for (const relative of ['scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/restore-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1']) write(base, relative, 'obsolete maintenance input');
     write(base, 'scripts/new-rabiroute-developer-candidate.mjs', 'obsolete candidate validator\n');
     write(base, 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'obsolete path helper\n');
     write(base, 'scripts/lib/rabilink-relay-runtime-paths.json', 'obsolete path rules\n');
