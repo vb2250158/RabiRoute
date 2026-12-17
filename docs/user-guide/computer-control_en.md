@@ -67,6 +67,8 @@ Frame rate and width default to Auto. Windows desktop widget 1.1.0 starts with t
 
 When video arrives faster than the local display refreshes, the viewer draws the latest frame at the display’s refresh rate. A 60 Hz screen receiving a 144 FPS stream will normally draw about 60 FPS. If you move the window to a faster display, drawing follows that display up to the current session’s frame rate limit.
 
+If decoding falls behind, the Windows desktop viewer skips queued frames as soon as a new frame can be decoded on its own. It requests a keyframe if needed. If the picture still lags behind the pointer, lower the target frame rate or maximum width in **Remote control settings** and reconnect. Closing the window discards frames waiting to be decoded.
+
 On Windows, rabi-agent 0.4.58 can capture, scale and encode a single display on the GPU. It adapts to the display refresh rate, packet loss, delay and queued frames. A still screen needs fewer frames. If the driver or display is unsupported, other video encoders are tried. The widget retries interrupted video, labels screenshot fallback at up to 15 FPS and periodically tries video again. Hover over the status area to check the rendering path and received and drawn frame rates. Input acknowledgement time excludes the time to capture, encode, transfer, decode and draw the result.
 
 If the pointer moves but the picture freezes after switching windows, check the received frame rate at the top. Even when packet loss is zero, the sender may have dropped a whole frame before transmission. On the Windows computer being controlled, Rabi Agent 0.4.61 allows extra time to send a large keyframe after the bitrate falls. It still drops stale frames if congestion persists.

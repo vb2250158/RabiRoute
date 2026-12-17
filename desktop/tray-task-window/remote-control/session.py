@@ -8,7 +8,10 @@ import socket
 import subprocess
 import time
 import uuid
+from collections import deque
 from pathlib import Path
+from queue import Queue
+from threading import Condition
 from urllib.parse import urlsplit
 
 from aiortc.jitterbuffer import JitterBuffer, JitterFrame
@@ -133,6 +136,39 @@ class Manager:
         return await asyncio.to_thread(self.send, action, body)
 
 
+def ice_datagrams(receiver):
+    ice = receiver.transport.transport
+    for protocol in getattr(getattr(ice, "_connection", None), "_protocols", ()):
+        transport = getattr(protocol, "transport", None)
+        if transport is not None:
+            yield transport
+
+
+async def close_video(peer):
+    loop = asyncio.get_running_loop()
+    if os.name != "nt" or not isinstance(loop, asyncio.ProactorEventLoop):
+        return await peer.close()
+
+    # On Windows a final datagram can complete before its callback runs.
+    # Proactor close() then waits for a writer that has already stopped.
+    # ICE closes interfaces sequentially. Only finish this peer's closing
+    # sockets, leaving peer.close() to receive every connection_lost callback.
+    def finish_writes():
+        nonlocal timer
+        for stream in peer.getTransceivers():
+            for transport in ice_datagrams(stream.receiver):
+                if transport.is_closing() and (getattr(transport, "_write_fut", None) is not None
+                                               or transport.get_write_buffer_size()):
+                    transport.abort()
+        timer = loop.call_later(.15, finish_writes)
+
+    timer = loop.call_later(.15, finish_writes)
+    try:
+        await peer.close()
+    finally:
+        timer.cancel()
+
+
 async def offer(peer, fps, buffer):
     video = peer.getTransceivers()[0]
     # aiortc 1.14 has no public sizing option. A desktop IDR can exceed its
@@ -141,16 +177,17 @@ async def offer(peer, fps, buffer):
     if not hasattr(video.receiver, "_RTCRtpReceiver__jitter_buffer"):
         raise RuntimeError("请重新安装匹配版本的桌面渲染模块")
     video.receiver._RTCRtpReceiver__jitter_buffer = buffer
+    # The decoder thread takes its queue by reference when ICE starts.
+    if isinstance(getattr(video.receiver, "_RTCRtpReceiver__decoder_queue", None), Queue):
+        video.receiver._RTCRtpReceiver__decoder_queue = buffer.decode_queue
     video.setCodecPreferences([c for c in RTCRtpReceiver.getCapabilities("video").codecs
                                if c.mimeType.lower() == "video/h264" and c.parameters.get("profile-level-id") == "42e01f"])
     await peer.setLocalDescription(await peer.createOffer())
     # aioice defaults to a 256 KiB socket. A high-detail IDR can fill it
     # while Windows is painting or scheduling the decoder. Increase only this
     # receiver's host sockets, without adding a frame of playout buffering.
-    ice = video.receiver.transport.transport
-    for protocol in getattr(getattr(ice, "_connection", None), "_protocols", ()):
-        transport = getattr(protocol, "transport", None)
-        sock = transport.get_extra_info("socket") if transport else None
+    for transport in ice_datagrams(video.receiver):
+        sock = transport.get_extra_info("socket")
         if sock:
             try:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
@@ -170,6 +207,74 @@ def negotiated_fps(sdp, requested):
     return requested if match and int(match[1]) == requested else min(requested, 60)
 
 
+def independent_picture(data):
+    """The first slice must be an IDR with both H.264 parameter sets."""
+    sps = pps = False
+    for match in re.finditer(b"\x00\x00\x01", data):
+        pos = match.end()
+        if pos + 1 >= len(data) or data[pos] & 0x80:
+            return False
+        kind = data[pos] & 31
+        if kind == 7:
+            sps = True
+        elif kind == 8:
+            pps = sps
+        elif 1 <= kind <= 5:
+            # first_mb_in_slice == 0 starts with an Exp-Golomb 1 bit.
+            return kind == 5 and pps and bool(data[pos + 1] & 0x80)
+    return False
+
+
+class DecodeQueue:
+    """Single RTP producer and aiortc 1.14's blocking decoder worker."""
+
+    def __init__(self):
+        self.ready = Condition()
+        self.pending = deque()
+        self.closed = False
+        self.requested = False
+
+    def put(self, item):
+        with self.ready:
+            if item is None:
+                # BYE, disconnect and local stop all join the decoder after
+                # this sentinel. Only the picture being decoded can still run.
+                self.closed = True
+                self.pending.clear()
+            elif not self.closed:
+                self.pending.append((time.monotonic(), item))
+            self.ready.notify()
+
+    def get(self):
+        with self.ready:
+            while not self.pending and not self.closed:
+                self.ready.wait()
+            if self.closed:
+                return None
+            return self.pending.popleft()[1]
+
+    def qsize(self):
+        with self.ready:
+            return len(self.pending)
+
+    def needs_keyframe(self, now, data, last_pli):
+        with self.ready:
+            if not self.pending:
+                return False
+            age = now - self.pending[0][0]
+            # Use a naturally arriving IDR first. Until then preserve every
+            # reference, including on senders that ignore picture requests.
+            if age >= .032 and independent_picture(data):
+                self.pending.clear()
+                self.requested = False
+            elif age >= .080 and now - last_pli >= (1. if self.requested else .35):
+                # Never ask faster than the loss recovery interval. Give an
+                # unresponsive encoder a full second before asking it again.
+                self.requested = True
+                return True
+            return False
+
+
 class DesktopBuffer(JitterBuffer):
     """Keep aiortc's sequence checks; release contiguous pictures on their RTP marker."""
 
@@ -182,6 +287,7 @@ class DesktopBuffer(JitterBuffer):
         self.waiting_for_key = False
         self.last_pli = -float("inf")
         self.has_picture = False
+        self.decode_queue = DecodeQueue()
 
     def add(self, packet):
         now = time.monotonic()
@@ -210,6 +316,9 @@ class DesktopBuffer(JitterBuffer):
         if frame:
             self.has_picture = True
             self.furthest = 0
+            if self.decode_queue.needs_keyframe(now, frame.data, self.last_pli):
+                self.last_pli = now
+                pli = True
         if frame or self.scanned > self.furthest:
             self.gap_started = None
         return pli, frame
@@ -229,6 +338,9 @@ class DesktopBuffer(JitterBuffer):
             self.scanned += 1
             if item.marker:
                 break
+        else:
+            # A full ring without a marker or the next timestamp is incomplete.
+            return None
         data = b"".join(self._packets[(self.start + i) % self.capacity]._data for i in range(self.scanned))
         self.remove(self.scanned)
         self.start, self.scanned = None, 0
@@ -534,7 +646,7 @@ class Session:
                 self.motion_source = None
                 self.local_cursor = False
                 self.direct = None
-                await peer.close()
+                await close_video(peer)
 
     async def confirm(self, epoch):
         status = await self.manager.call("control.status", controlSessionId=self.control)
