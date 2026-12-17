@@ -52,8 +52,8 @@ android {
         testInstrumentationRunner project.findProperty("mobileTestRunner") ?: "com.rabi.link.test.DirectVideoInstrumentation"
         // The thin-phone package must always be an installable upgrade over
         // the prior diagnostic build.  Keep the normal build metadata intact.
-        versionCode mobileSlim ? 160 : 37
-        versionName mobileSlim ? "0.3.157-dev" : "0.3.34"
+        versionCode mobileSlim ? 162 : 39
+        versionName mobileSlim ? "0.3.159-dev" : "0.3.36"
         buildConfigField "boolean", "MOBILE_SLIM", mobileSlim ? "true" : "false"
         buildConfigField "boolean", "ROKID_VIDEO", (!mobileSlim || rokidVideo) ? "true" : "false"
         buildConfigField "String", "BUILD_TIME", "\"${new Date().format("yyyy-MM-dd HH:mm:ss Z")}\""

@@ -33,12 +33,11 @@ public final class EventSplitSettings {
                 bounded(p, "adaptiveMarginMilli", 4, 0, 300) / 1000.0,
                 bounded(p, "inputGainMilli", 1000, 100, 10000) / 1000.0);
     }
-    /** Legacy slider changes only the transcription threshold; retain the remaining acoustic settings. */
-    public static void save(Context context, int silenceMs, int maxMs, int thresholdMilli) {
+    public static void save(Context context, int silenceMs, int maxMs, int recordMilli, int thresholdMilli) {
         AudioEventSplitter.Policy old = load(context);
         save(context, new AudioEventSplitter.Policy(silenceMs, maxMs,
                 Math.min(old.preRollMs, maxMs - 100), Math.min(old.minUtteranceMs, maxMs),
-                old.recordThreshold, thresholdMilli / 1000.0, old.adaptiveThreshold,
+                recordMilli / 1000.0, thresholdMilli / 1000.0, old.adaptiveThreshold,
                 old.adaptiveMultiplier, old.adaptiveMargin, old.inputGain));
     }
     public static void save(Context context, AudioEventSplitter.Policy policy) {

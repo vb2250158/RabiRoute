@@ -239,13 +239,13 @@ body:has(#backgroundIssue:not([hidden])) .voice-focus { gap:clamp(12px,2.6dvh,24
 .settings-heading { display:flex; justify-content:space-between; align-items:center; }
 .settings-heading h2, #contextDialog h2 { font-size:19px; margin:0; }
 .settings-heading button { color:var(--mab-accent); background:transparent; padding-inline:10px 0; border:0; font-weight:600; }
-#contextSetting, #currentModeSettings {
+#recordingSetting, #contextSetting, #currentModeSettings {
   display:flex; width:100%; align-items:center; gap:10px; text-align:start; margin:0; padding:10px 2px;
   font-size:var(--layout-text-body); min-height:52px; font-weight:550; border:0; border-radius:0;
   border-bottom:1px solid var(--rr-border-faint); color:var(--mab-text); background:transparent;
 }
 #currentModeSettings .mode-icon { color:var(--mab-accent); }
-:is(#currentModeSettings,#contextSetting) svg:last-child { margin-left:auto; color:var(--mab-muted); }
+:is(#currentModeSettings,#recordingSetting,#contextSetting) svg:last-child { margin-left:auto; color:var(--mab-muted); }
 .settings-caption { margin:18px 0 5px; font-size:14px; font-weight:600; color:var(--rr-heading); }
 #currentModeSettings[hidden] + .settings-caption { display:none; }
 .voice-explainer, #aliases { color:var(--mab-muted); font-size:14px; line-height:1.55; }
@@ -469,3 +469,50 @@ li .assistant-canvas { margin-top:var(--layout-space-snug); }
 .assistant-canvas details p { padding-inline:0; }
 #canvasZoom { width:calc(100% - 16px); max-width:1100px; max-height:90dvh; padding:0; overflow:auto; }
 #canvasZoom::backdrop { background:#000b; }
+
+/* Listening and conversation have separate actions and status. */
+.title-line .switch { gap:6px; color:var(--mab-muted); }
+.title-line .switch small { font-size:12px; }
+header { padding-bottom:6px; }
+#backgroundPanel {
+  border-radius:var(--layout-radius-card); background:var(--mab-subtle);
+  padding:6px 14px; grid-template-columns:minmax(0,1fr) auto;
+}
+.capture-summary { padding:8px 0; min-width:0; }
+.capture-summary strong,.chat-top strong,.voice-group h3 { font-size:16px; color:var(--rr-heading); }
+#voiceState { margin-top:4px; line-height:1.4; }
+#quickSensitivity { display:flex; align-items:center; gap:6px; border:none; background:transparent; padding:0; color:var(--mab-accent); font-size:14px; }
+#quickSensitivity svg { width:15px; height:15px; }
+#backgroundDock { grid-column:1/-1; width:100%; border-top:1px solid var(--mab-border); }
+#backgroundPanel #backgroundDock summary { justify-content:start; padding:0; min-height:44px; }
+#backgroundDock #background { position:static; margin-left:auto; height:auto; width:auto; clip-path:none; font-size:12px; }
+#backgroundDock[data-phase=off] #background { display:none; }
+#backgroundPanel .background-notice { padding-inline:2px; margin:0; }
+.chat-top { display:flex; justify-content:space-between; align-items:center; width:100%; margin-top:10px; }
+#voiceLobby #agentModes { width:100%; }
+#contextButton { font-size:13px; }
+#contextButton strong { color:var(--mab-accent); font-size:13px; }
+#voiceLobby .voice-stage { --orb-size:clamp(96px,min(47vw,22dvh),200px); }
+.voice-focus { gap:14px; padding:16px 0 12px; }
+#lobbyActions { width:100%; gap:12px; margin:12px auto 16px; }
+#start { display:flex; justify-content:center; align-items:center; gap:8px; min-width:0; width:min(52%,220px); height:54px; aspect-ratio:auto; border-radius:var(--layout-radius-pill); box-shadow:none; font-size:16px; font-weight:600; }
+#start svg { width:23px; height:23px; }
+#start:disabled { box-shadow:none; }
+#lobbyActions .icon-button { width:48px; height:48px; flex:none; }
+#lobbyActions:has(#directOptions:not([hidden])) { gap:6px; }
+#lobbyActions:has(#directOptions:not([hidden])) #start { font-size:14px; }
+#liveModels { width:min(100%,var(--rr-panel-width)); margin:auto; }
+.voice-group { padding:16px; margin:4px 0 14px; background:var(--mab-subtle); border-radius:var(--layout-radius-card); }
+.voice-group h3 { margin:0; }
+.voice-group > p { color:var(--mab-muted); line-height:1.55; font-size:13px; margin:6px 0 8px; }
+.voice-group .actions { margin-top:10px; }
+.voice-group .actions button { background:var(--mab-surface); }
+#recordingSetting small { font-weight:400; color:var(--mab-muted); }
+@media(max-height:720px) {
+  .voice-focus { padding-block:8px; gap:6px; }
+  .chat-top { margin-top:4px; }
+  #voiceLobby .voice-stage { --orb-size:clamp(72px,14dvh,100px); }
+  .wake-caption h2 { font-size:19px; }
+  #lobbyActions { margin-block:8px; }
+}
+@media(max-width:370px) { .title-line .switch small { display:none; } }

@@ -9,42 +9,55 @@ import static org.junit.Assert.*;
 public class GlassAssistantFeedTest {
     private final GlassAssistantFeed feed = new GlassAssistantFeed();
 
-    @Test public void quietPcmKeepsTheMicrophoneWithoutRepeatedFramesUntilInputStalls() {
+    @Test public void idlePcmHidesMicEvenWhenBackgroundIsLoud() {
+        GlassAssistantFeed.Meter meter = new GlassAssistantFeed.Meter(now -> new float[]{0.1f});
+        assertFalse(meter.accept(100, false));
+        assertEquals(-1, meter.current(100));
+        assertTrue(meter.accept(200, true));
+        assertTrue(meter.current(200) > 0);
+        assertTrue(meter.accept(220, false));
+        assertEquals(-1, meter.current(220));
+        assertFalse(meter.accept(230, false));
+        assertTrue(meter.accept(240, true));
+        assertEquals(-1, meter.current(1740));
+    }
+
+    @Test public void trailingPauseKeepsTheMicrophoneWithoutRepeatedFramesUntilInputStalls() {
         int[] snapshots = {0};
         GlassAssistantFeed.Meter meter = new GlassAssistantFeed.Meter(now -> {
             snapshots[0]++;
             return new float[]{0.8f, 0, 0.001f, 0};
         });
         assertEquals(-1, meter.current(0));
-        assertTrue(meter.accept(0));
+        assertTrue(meter.accept(0, true));
         assertEquals(0, meter.current(0));
-        for (long now = 10; now < 2000; now += 10) assertFalse(meter.accept(now));
+        for (long now = 10; now < 2000; now += 10) assertFalse(meter.accept(now, true));
         assertEquals(8, snapshots[0]);
         assertEquals(0, meter.current(2000));
         assertEquals(1490L, meter.expiresIn(2000));
         assertEquals(0, meter.current(3489));
         assertEquals(-1, meter.current(3490));
-        assertTrue(meter.accept(3500));
+        assertTrue(meter.accept(3500, true));
         assertEquals(0, meter.current(3500));
     }
 
     @Test public void meterUsesRecentRmsPeakAndRateLimitsChangesBeforePosting() {
         float[] bars = {0.9f, 0.005f, 0, 0};
         GlassAssistantFeed.Meter meter = new GlassAssistantFeed.Meter(now -> bars);
-        assertTrue(meter.accept(1000));
+        assertTrue(meter.accept(1000, true));
         int quiet = meter.current(1000);
         assertTrue(quiet > 0 && quiet < 5);
         bars[2] = 0.05f;
-        assertFalse(meter.accept(1249));
+        assertFalse(meter.accept(1249, true));
         assertEquals(quiet, meter.current(1249));
-        assertTrue(meter.accept(1250));
+        assertTrue(meter.accept(1250, true));
         int speech = meter.current(1250);
         assertTrue(speech > quiet && speech < 10);
         bars[3] = 1f;
-        assertTrue(meter.accept(1500));
+        assertTrue(meter.accept(1500, true));
         assertEquals(10, meter.current(1500));
-        assertFalse(meter.accept(1300));
-        assertFalse(meter.accept(1750));
+        assertFalse(meter.accept(1300, true));
+        assertFalse(meter.accept(1750, true));
         assertEquals(-1, new GlassAssistantFeed.Meter(now -> bars).current(1800));
     }
 

@@ -9,6 +9,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink 0.3.159-dev (162) separates background transcription, live conversation and shared services. Try a preset or adjust the thresholds against recent or sample levels to see the estimated segment count before saving.
+
+- Android 0.3.158-dev (161) separates recording sensitivity from the transcription threshold. Android now uses the same noise-adjusted silence rule as PC. The glasses microphone follows each segment.
+
 - On slow connections, the Windows question widget gives Codex more time to receive answers. If delivery never started, you can retry with the original answer and delivery ID.
 
 - RabiLink 0.3.157-dev (160) restores a waiting session to the glasses’ running count when the computer confirms it has resumed. Stale records no longer reappear while the connection is recovering.

@@ -192,6 +192,11 @@ public final class RabiGlassPcBackend {
     private final com.rabi.link.RabiPhoneFileConnection phoneLocation;
     private final com.rabi.link.RabiPhoneFileConnection phoneScreen;
     private final com.rabi.link.recording.AudioEventSplitter eventSplitter;
+    private volatile String openSegmentCapture;
+
+    public boolean hasOpenSegment(String captureId) {
+        return captureId != null && captureId.equals(openSegmentCapture);
+    }
     // Writer-owned attribution for buffered speech; never use the current UI selection when sealing.
     private RabiBoundedAudioWriteQueue.Entry bufferedAudioOwner;
     private final RabiAudioSampleClock audioSampleClock = new RabiAudioSampleClock();
@@ -641,7 +646,10 @@ public final class RabiGlassPcBackend {
                 }
                 bufferedAudioOwner = item;
                 long referenceTime = audioSampleClock.accept(item.capturedAt, item.pcm.length);
-                persistAudioEvents(eventSplitter.accept(audioEventOwner(item), item.pcm), item, referenceTime);
+                java.util.List<com.rabi.link.recording.AudioEventSplitter.Part> parts =
+                        eventSplitter.accept(audioEventOwner(item), item.pcm);
+                openSegmentCapture = eventSplitter.isSegmentOpen() ? item.captureId : null;
+                persistAudioEvents(parts, item, referenceTime);
             }
         }
     }
@@ -674,6 +682,7 @@ public final class RabiGlassPcBackend {
     private void finishBufferedAudioEvent() {
         synchronized (audioWriteIoLock) {
             java.util.List<com.rabi.link.recording.AudioEventSplitter.Part> parts = eventSplitter.finish();
+            openSegmentCapture = null;
             if (bufferedAudioOwner != null) {
                 persistAudioEvents(parts, bufferedAudioOwner, audioSampleClock.endTime());
             }

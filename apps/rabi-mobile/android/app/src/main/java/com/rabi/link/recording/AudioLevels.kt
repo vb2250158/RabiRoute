@@ -30,8 +30,9 @@ object AudioLevels {
         }
     }
     @JvmStatic @Synchronized fun reset() { levels.fill(0f); written = 0; lastReceived = -1; energy = 0.0; samples = 0 }
+    @Synchronized fun isFresh(elapsedMs: Long) = lastReceived >= 0 && elapsedMs - lastReceived in 0L..1000L
     @Synchronized fun snapshot(elapsedMs: Long): FloatArray {
-        if(lastReceived < 0 || elapsedMs-lastReceived > 1000) return FloatArray(COUNT)
+        if(!isFresh(elapsedMs)) return FloatArray(COUNT)
         val partial = if(samples > 0) 1 else 0
         val count = minOf(written, (COUNT-partial).toLong()).toInt()
         return FloatArray(COUNT).also { result ->

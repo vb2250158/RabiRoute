@@ -2,7 +2,7 @@ package com.rabi.link;
 
 /** Main-thread projection of requests actually sent during the current live assistant capture. */
 final class GlassAssistantFeed {
-    /** One instance per microphone lease. A zero RMS bar is live silence, not a stopped microphone. */
+    /** One instance per microphone lease. Only an open segment, including its trailing pause, is visible. */
     static final class Meter {
         private static final long SAMPLE_MS = 250L, STALE_MS = 1500L;
         private final java.util.function.LongFunction<float[]> snapshot;
@@ -12,9 +12,15 @@ final class GlassAssistantFeed {
         Meter(java.util.function.LongFunction<float[]> snapshot) { this.snapshot = snapshot; }
 
         /** Called at PCM cadence. Read the existing 100 ms RMS bars at most four times per second. */
-        synchronized boolean accept(long elapsed) {
+        synchronized boolean accept(long elapsed, boolean segmentOpen) {
             if (elapsed < lastFrame) return false;
             lastFrame = elapsed;
+            if (!segmentOpen) {
+                nextSample = 0;
+                boolean changed = level >= 0;
+                level = -1;
+                return changed;
+            }
             if (elapsed < nextSample) return false;
             nextSample = elapsed + SAMPLE_MS;
             float[] bars = snapshot.apply(elapsed);

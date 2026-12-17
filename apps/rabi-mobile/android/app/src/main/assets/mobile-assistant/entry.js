@@ -49,7 +49,9 @@ function renderPreferences() {
   const status = !enabled ? (voiceSettings.shared && voiceSettings.global ? '已开启，本机未收音' : '已关闭')
     : !canReceive ? '麦克风占用中'
     : state === 'notice' && current !== 'paused' ? '正在收音' : ui.background.textContent || '等待收音';
-  const text = (voiceSettings.shared ? '全局 · ' : '本机 · ') + (status === '转写中' ? '常驻转写中' : status);
+  const segment = enabled && canReceive && current !== 'paused' && current !== 'starting'
+    && typeof native.assistantSegmentOpen === 'function';
+  const text = segment ? (native.assistantSegmentOpen() ? '正在录音' : '监听中，等待声音') : (voiceSettings.shared ? '全局 · ' : '本机 · ') + (status === '转写中' ? '常驻转写中' : status);
   if (ui.voiceState.textContent !== text) ui.voiceState.textContent = text;
   if (ui.voiceState.dataset.state !== state) ui.voiceState.dataset.state = state;
 }
@@ -507,7 +509,7 @@ function renderVoiceHint() {
 function standbyPrompt() {
   if (!enabled) return voiceSettings.shared && voiceSettings.global
     ? ['本机还未收音', '常驻转写已开启，请检查手机的麦克风权限']
-    : ['语音助手已关闭', '打开顶部开关，开启常驻转写'];
+    : ['语音助手已关闭', '打开总开关后可实时对话，也会开启后台转写'];
   if (!canReceive) return ['麦克风正在使用中', '其他应用释放麦克风后会自动重试'];
   if (ui.backgroundDock.dataset.phase === 'paused') return ['等待手机收音', '麦克风就绪后即可开始对话'];
   const role = profile?.personaLabel || ui.source.textContent;
@@ -529,7 +531,7 @@ function standbyPrompt() {
     if (!ui.keyboard.disabled) return ['可以先打字聊天', '点右侧键盘，继续当前对话'];
     return ['等待语音识别', phase === 'network' ? '联网后会自动恢复转写' : '在语音设置里检查识别模型'];
   }
-  if (!wakeAvailable(profile)) return ['点麦克风开始说话', '可在电脑的角色设置里添加唤醒词'];
+  if (!wakeAvailable(profile)) return ['点下方按钮开始对话', '可在电脑的角色设置里添加唤醒词'];
   return ['说「'+aliases[0]+'」唤醒', limit ? '唤醒后，首句会带上最近的前文' : '唤醒后不自动带入前文'];
 }
 
@@ -1494,6 +1496,8 @@ ui.limitChoices.addEventListener('click', event => {
   limitPreview();
 });
 ui.contextButton.addEventListener('click',openLimit);
+ui.recordingSetting.addEventListener('click', () => native.openRecordingSettings());
+ui.quickSensitivity.addEventListener('click', () => native.openRecordingSettings());
 ui.contextSetting.addEventListener('click',openLimit);
 ui.limitInput.addEventListener('input',limitPreview);
 ui.limitCancel.addEventListener('click',()=>ui.contextDialog.close());

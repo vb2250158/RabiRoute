@@ -1182,13 +1182,24 @@ public final class RabiConversationService extends Service {
 
     private volatile AssistantMeter assistantMeter;
 
+    public static boolean assistantSegmentOpen() {
+        RabiConversationService service = currentInstance;
+        if (service == null || service.assistantMeter == null) return false;
+        RabiGlassPcBackend target = service.backend;
+        return target != null && target.hasOpenSegment(service.captureRecordId);
+    }
+
     private final class AssistantMeter implements Runnable {
         private final GlassAssistantFeed.Meter meter =
                 new GlassAssistantFeed.Meter(com.rabi.link.recording.AudioLevels.INSTANCE::snapshot);
         private int shown = -1;
 
+        private final String capture = captureRecordId;
+
         void accept(long elapsed) {
-            if (meter.accept(elapsed)) notificationHandler.post(this);
+            RabiGlassPcBackend target = backend;
+            if (meter.accept(elapsed, target != null && target.hasOpenSegment(capture)))
+                notificationHandler.post(this);
         }
 
         @Override public void run() {

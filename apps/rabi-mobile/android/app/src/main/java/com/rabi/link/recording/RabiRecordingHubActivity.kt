@@ -171,7 +171,7 @@ class RabiRecordingHubActivity : Activity() {
                     setOnMenuItemClickListener { item ->
                         when(item.title.toString()) {
                             "设备" -> { page = "devices"; render() }
-                            "采集设置" -> showEventSplitSettings()
+                            "采集设置" -> showRecordingSettings()
                             "转写设置" -> AsrSettingsDialog.show(this@RabiRecordingHubActivity)
                             "存储管理" -> RecordingStorageDialog.show(this@RabiRecordingHubActivity)
                         }; true
@@ -188,7 +188,7 @@ class RabiRecordingHubActivity : Activity() {
         if(page == "devices") {
             val firstRow = LinearLayout(this)
             val secondRow = LinearLayout(this)
-            firstRow.addView(RabiMobileUi.labeledAction(this,R.drawable.ic_ui_tune,"记录设置") { showEventSplitSettings() },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd = dp(8) })
+            firstRow.addView(RabiMobileUi.labeledAction(this,R.drawable.ic_ui_tune,"记录设置") { showRecordingSettings() },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd = dp(8) })
             firstRow.addView(RabiMobileUi.labeledAction(this,R.drawable.ic_ui_add,"添加设备") {
                 showAddDevice(this)
             },LinearLayout.LayoutParams(0,-2,1f))
@@ -463,81 +463,6 @@ class RabiRecordingHubActivity : Activity() {
         }.show()
     }
 
-    private fun helpIcon(action: () -> Unit) = ImageButton(this).apply {
-        setImageResource(R.drawable.ic_recording_help)
-        imageTintList = android.content.res.ColorStateList.valueOf(RabiMobileUi.muted)
-        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-        setPadding(dp(14),dp(14),dp(14),dp(14))
-        setOnClickListener { action() }
-    }
-    private fun showEventSplitSettings() {
-        val policy = EventSplitSettings.load(this)
-        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20),dp(4),dp(20),dp(8)); setBackgroundColor(RabiMobileUi.surface) }
-        fun slider(title: String, minimum: Int, maximum: Int, step: Int, initial: Int, unit: String, hint: String, fractional: Boolean = false): SeekBar {
-            val heading = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
-            heading.addView(label(title,14f),LinearLayout.LayoutParams(0,-2,1f))
-            val current = label("",14f).apply { setTextColor(RabiMobileUi.secondary) }
-            heading.addView(current)
-            val range = if(fractional) "0.001–0.300" else "$minimum–$maximum $unit"
-            val explanation = label("$hint。范围 $range。保存后分段参数从下一段生效。",12f).apply {
-                setTextColor(RabiMobileUi.muted); visibility = View.GONE
-            }
-            heading.addView(helpIcon {
-                explanation.visibility = if(explanation.visibility == View.GONE) View.VISIBLE else View.GONE
-            }.apply { contentDescription = "${title}说明" },LinearLayout.LayoutParams(dp(48),dp(48)))
-            panel.addView(heading)
-            panel.addView(explanation)
-            val track = SeekBar(this).apply {
-                max = (maximum-minimum)/step
-                progress = (initial-minimum)/step
-                minimumHeight = dp(48)
-                progressTintList = android.content.res.ColorStateList.valueOf(RabiMobileUi.secondary)
-                thumbTintList = android.content.res.ColorStateList.valueOf(RabiMobileUi.secondary)
-                fun updateValue(value: Int) {
-                    current.text = if(fractional) String.format(Locale.ROOT,"%.3f",(minimum+value*step)/1000.0) else "${minimum+value*step} $unit"
-                    contentDescription = "$title，${current.text}"
-                }
-                updateValue(progress)
-                setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) { updateValue(value) }
-                    override fun onStartTrackingTouch(bar: SeekBar?) { }
-                    override fun onStopTrackingTouch(bar: SeekBar?) { }
-                })
-            }
-            panel.addView(track,LinearLayout.LayoutParams(-1,dp(48)))
-            return track
-        }
-        val threshold = slider("声音阈值",1,300,1,Math.round(policy.signalThreshold*1000).toInt(),"","越低越容易判为有效声音；参考线同步显示",true)
-        val silence = slider("静音收尾",200,3000,50,policy.silenceMs,"毫秒","连续静音多久后拆分事件")
-        val maximum = slider("最长语音",3,120,1,policy.maxMs/1000,"秒","达到上限时自动拆分，录音继续")
-        val thresholdLine = Switch(this).apply {
-            text = "显示转写参考线"
-            isChecked = EventSplitSettings.showTranscribeLine(this@RabiRecordingHubActivity)
-            minHeight = dp(48); textSize = 14f; setTextColor(RabiMobileUi.text)
-            thumbTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(RabiMobileUi.secondary,RabiMobileUi.muted))
-        }
-        val lineHelp = label("参考线标出当前声音阈值；达到时音柱变绿，不表示已完成转写。隐藏不影响录音与分段。",12f).apply { visibility = View.GONE; setTextColor(RabiMobileUi.muted) }
-        panel.addView(LinearLayout(this).apply {
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            addView(thresholdLine,LinearLayout.LayoutParams(0,-2,1f))
-            addView(helpIcon { lineHelp.visibility = if(lineHelp.visibility == View.GONE) View.VISIBLE else View.GONE }.apply { contentDescription = "参考线说明" },LinearLayout.LayoutParams(dp(48),dp(48)))
-        })
-        panel.addView(lineHelp)
-        panel.addView(button("电脑长期保存") { RecordingArchiveSettingsPanel.show(this) })
-        val dialog = AlertDialog.Builder(this).setTitle("记录设置").setView(ScrollView(this).apply { addView(panel) })
-            .setPositiveButton("保存",null).setNegativeButton("取消",null)
-            .setNeutralButton("恢复默认",null).create()
-        dialog.setOnShowListener {
-            listOf(AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_NEUTRAL).forEach { dialog.getButton(it).setTextColor(RabiMobileUi.secondary) }
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { threshold.progress = 14; silence.progress = 6; maximum.progress = 57; thresholdLine.isChecked = true }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                EventSplitSettings.save(this,200+silence.progress*50,(3+maximum.progress)*1000,threshold.progress+1)
-                EventSplitSettings.saveTranscribeLine(this,thresholdLine.isChecked)
-                toast("已保存，拆分参数从下一段生效"); dialog.dismiss()
-            }
-        }
-        dialog.show()
-    }
     private fun copy(value: String) { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("眼镜开播参数", value)); toast("已复制") }
     private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
     private fun date(value: Long) = if(value <= 0) "时间未知" else SimpleDateFormat("MM月dd日 HH:mm:ss", Locale.CHINA).format(Date(value))

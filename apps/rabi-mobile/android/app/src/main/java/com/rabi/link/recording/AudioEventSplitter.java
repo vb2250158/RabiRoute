@@ -82,6 +82,8 @@ public final class AudioEventSplitter {
 
     public AudioEventSplitter(Supplier<Policy> policies) { this.policies = Objects.requireNonNull(policies); }
 
+    public boolean isSegmentOpen() { return utterance != null; }
+
     /** Only complete acoustically valid events escape memory. Call finish BEFORE changing owner. */
     public List<Part> accept(String owner, byte[] pcm) {
         Objects.requireNonNull(owner); Objects.requireNonNull(pcm);
@@ -173,8 +175,11 @@ public final class AudioEventSplitter {
         int count = Math.min(pcm.length, policy.maxMs * BYTES_PER_MS - utterance.size());
         utterance.write(pcm, 0, count);
         peak = Math.max(peak, level);
-        if (level >= dynamicThreshold) voicedBytes += count;
-        if (level >= policy.transcribeThreshold) silenceBytes = 0; else silenceBytes += count;
+        // Use the same frozen gate as the PC. The peak check belongs to seal(), not the silence timer.
+        if (level >= dynamicThreshold) {
+            voicedBytes += count;
+            silenceBytes = 0;
+        } else silenceBytes += count;
         if (silenceBytes >= policy.silenceMs * BYTES_PER_MS || utterance.size() >= policy.maxMs * BYTES_PER_MS) {
             seal(origin, parts);
         }

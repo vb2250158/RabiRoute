@@ -105,8 +105,32 @@ public class AudioEventSplitterTest {
         AudioEventSplitter s = new AudioEventSplitter(() -> p);
         assertTrue(s.accept("a", pcm(2000, 400)).isEmpty()); assertTrue(s.finish().isEmpty());
         s = new AudioEventSplitter(() -> p);
-        // Lower-energy speech counts toward voiced time but not toward clearing the silence timer.
-        assertEquals(1, s.accept("a", join(pcm(600, 1000), pcm(500, 400))).size());
+        // As on the PC, a voiced frame must not also count as silence.
+        assertTrue(s.accept("a", join(pcm(600, 1000), pcm(500, 400))).isEmpty());
+        assertEquals(1, s.accept("a", pcm(500, 0)).size());
+    }
+    @Test public void backgroundAboveTranscriptionFloorCannotHoldSegmentOpen() {
+        AudioEventSplitter s = splitter();
+        for (int sample = 100; sample <= 600; sample += 50) s.accept("a", pcm(1000, sample));
+        assertFalse(s.isSegmentOpen());
+        s.accept("a", pcm(1000, 3000));
+        assertTrue(s.isSegmentOpen());
+        assertTrue(s.accept("a", pcm(400, 600)).isEmpty());
+        assertEquals(1, s.accept("a", pcm(100, 600)).size());
+        assertFalse(s.isSegmentOpen());
+        assertTrue(s.accept("a", pcm(60000, 600)).isEmpty());
+        assertFalse(s.isSegmentOpen());
+    }
+    @Test public void sensitivityControlsOpening() {
+        AtomicReference<AudioEventSplitter.Policy> p = new AtomicReference<>(acoustic(.04, .015, 1, false));
+        AudioEventSplitter s = new AudioEventSplitter(p::get);
+        s.accept("a", pcm(1000, 800));
+        assertFalse(s.isSegmentOpen());
+        p.set(acoustic(.01, .015, 1, false));
+        s.accept("a", pcm(100, 800));
+        assertTrue(s.isSegmentOpen());
+        s.finish();
+        assertFalse(s.isSegmentOpen());
     }
     @Test public void gainAffectsDetectionAndRetainedSamples() {
         AudioEventSplitter s = new AudioEventSplitter(() -> new AudioEventSplitter.Policy(500, 60000, 0, 1000, .01, .015, false, 2.5, .004, 2));

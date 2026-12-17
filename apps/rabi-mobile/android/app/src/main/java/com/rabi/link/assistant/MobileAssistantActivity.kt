@@ -23,6 +23,7 @@ import com.rabi.link.models.PhoneModelsActivity
 import com.rabi.link.models.PhoneSpeech
 import com.rabi.link.recording.AllDayRecordingSettings
 import com.rabi.link.recording.AssistantSpeech
+import com.rabi.link.recording.showRecordingSettings
 import com.rabi.link.recording.AsrSettingsDialog
 import com.rabi.link.recording.RabiRecordingHubActivity
 import com.rabi.link.recording.RecordingSignal
@@ -718,6 +719,7 @@ class MobileAssistantActivity : Activity() {
             return session.state?.let { JSONObject().put("state", JSONObject(it)).put("error", session.error).toString() }.orEmpty()
         }
         @JavascriptInterface fun transcriptionStatus(): String = runtime.getString("allDayStatus", "").orEmpty()
+        @JavascriptInterface fun assistantSegmentOpen() = inForeground && com.rabi.link.RabiConversationService.assistantSegmentOpen()
         @JavascriptInterface fun backgroundTranscriptionPhase(): String {
             if (!inForeground || runtime.getBoolean("callActive", false)) return "paused"
             val settings = AllDayRecordingSettings.load(applicationContext)
@@ -734,6 +736,9 @@ class MobileAssistantActivity : Activity() {
                         browser.evaluateJavascript("window.mobileBackgroundTranscripts?.(JSON.parse(" + JSONObject.quote(payload) + "))", null)
                 }
             }
+        }
+        @JavascriptInterface fun openRecordingSettings() = runOnUiThread {
+            if (!closed && inForeground && !isFinishing && !isDestroyed) showRecordingSettings()
         }
         @JavascriptInterface fun openRecordingHistory() = runOnUiThread {
             startActivity(Intent(this@MobileAssistantActivity, RabiRecordingHubActivity::class.java))
