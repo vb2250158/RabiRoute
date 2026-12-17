@@ -15,6 +15,7 @@ from PySide6.QtGui import QKeyEvent, QSurfaceFormat
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from rabiroute_tray.widget_position import Placement
+from session import MacPermissionError
 from viewer import Viewer, create_session_widget, create_viewer_application
 
 
@@ -275,6 +276,67 @@ class WindowTest(unittest.TestCase):
                 self.assertFalse(view.placement.moving)
                 view.maximize_window()
                 self.assertEqual(view.geometry(), before)
+
+    def test_mac_help_switches_permission_and_copies_only_the_application_path(self):
+        view = self.open()
+        view.setGeometry(QRect(10, 10, 400, 240))
+        for section in ("辅助功能", "屏幕与系统录音"):
+            view.failure(MacPermissionError(section))
+            self.app.processEvents()
+            guide = view.help
+            self.assertTrue(guide.isVisible())
+            self.assertTrue(guide.copy.isVisible())
+            self.assertTrue(guide.retry.isHidden())
+            self.assertIn(section, guide.body.toPlainText())
+            self.assertIn("RabiRoute 远程控制", guide.body.toPlainText())
+            self.assertEqual(guide.copy.text(), "~/Applications/RabiRoute 远程控制.app")
+            self.assertTrue(view.rect().contains(guide.geometry()))
+            self.assertFalse(view.bar.geometry().intersects(guide.geometry()))
+            self.assertFalse(guide.body.geometry().intersects(guide.copy.geometry()))
+            with patch("viewer.QApplication.clipboard") as clipboard:
+                QTest.mouseClick(guide.copy, Qt.LeftButton)
+                clipboard.return_value.setText.assert_called_once_with(guide.path)
+            with patch.object(view, "start_connection") as start:
+                view.retry_connection()
+                start.assert_not_called()
+        QTest.mouseClick(guide.dismiss, Qt.LeftButton)
+        self.assertTrue(view.closing)
+
+    def test_mac_retry_replaces_only_the_refused_session_once(self):
+        view = self.open()
+        old = view.session
+        old.source = None
+        old.stopped.set()
+        refusal = MacPermissionError("辅助功能")
+        refusal.can_retry = True
+        view.failure(refusal)
+        self.assertTrue(view.help.retry.isVisible())
+        with patch.object(view, "start_connection") as start:
+            QTest.mouseClick(view.help.retry, Qt.LeftButton)
+            view.retry_connection()
+            start.assert_called_once()
+        self.assertIsNot(view.session, old)
+        self.assertIsNone(view.session.control)
+        self.assertFalse(view.session.stopped.is_set())
+        self.assertFalse(view.failed)
+        self.assertFalse(view.connected)
+        self.assertTrue(view.help.isHidden())
+        self.assertTrue(view.stats.isActive())
+        self.assertTrue(view.pause.isEnabled())
+        self.assertIn("连接中", view.status)
+
+    def test_long_non_permission_failures_are_plain_text_with_vertical_scroll(self):
+        view = self.open()
+        view.setGeometry(QRect(12, 12, 400, 240))
+        message = "<a href='file:///test'>Mac</a>\n" + "x" * 900 + "结束"
+        view.failure(message)
+        self.app.processEvents()
+        self.assertEqual(view.help.body.toPlainText(), message)
+        self.assertGreater(view.help.body.verticalScrollBar().maximum(), 0)
+        self.assertEqual(view.help.body.horizontalScrollBar().maximum(), 0)
+        self.assertTrue(view.help.copy.isHidden())
+        self.assertTrue(view.help.retry.isHidden())
+        self.assertTrue(view.help.dismiss.isVisible())
 
     def test_disconnect_preserves_minimized_state(self):
         for full in (False, True):

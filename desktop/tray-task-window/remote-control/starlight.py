@@ -182,7 +182,7 @@ class Starlight:
         self.sparks = ()
         self.animation_region = QRegion()
 
-    def background(self, rect, colors, ratio):
+    def background(self, rect, colors, ratio, notice_top):
         base, accent = colors.surface, colors.accent
         self.light = base.lightnessF() > .56
         values = SCENE["light" if self.light else "dark"]
@@ -194,6 +194,10 @@ class Starlight:
         self.sparks = tuple(spark_image(color) for color in self.ink)
         self.scale = scale = min(1.55, rect.width()/586, rect.height()/382)
         self.origin = rect.center() - QPointF(0, 54*scale)
+        if notice_top is not None:
+            # Leave the lower part of the scene clear for the interactive instructions.
+            self.scale = scale = min(scale, 1.05, max(.3, (notice_top-rect.top()-38)/218))
+            self.origin = QPointF(rect.center().x(), notice_top-110*scale)
         self.backdrop = QPixmap(math.ceil(rect.width()*ratio), math.ceil(rect.height()*ratio))
         self.backdrop.setDevicePixelRatio(ratio)
         self.backdrop.fill(self.ink[0])
@@ -249,12 +253,12 @@ class Starlight:
             region += QRectF((x-r)*scale, (y-r)*scale, 2*r*scale, 2*r*scale).translated(self.origin).toAlignedRect()
         self.animation_region = region
 
-    def draw(self, p, rect, colors, phase, status, device, failed):
+    def draw(self, p, rect, colors, phase, status, device, notice_top=None):
         # Limit the cached background size on high-DPI / maximized displays.
         ratio = min(p.device().devicePixelRatioF(), 2560/rect.width(), 1600/rect.height())
-        key = (rect, ratio, self.effect, colors.surface.rgba(), colors.accent.rgba(), colors.text.rgba())
+        key = (rect, ratio, self.effect, colors.surface.rgba(), colors.accent.rgba(), colors.text.rgba(), notice_top)
         if self.cache_key != key:
-            self.background(rect, colors, ratio)
+            self.background(rect, colors, ratio, notice_top)
             self.cache_key = key
         p.save()
         clip = QPainterPath()
@@ -263,6 +267,7 @@ class Starlight:
         p.drawPixmap(rect.topLeft(), self.backdrop)
         p.translate(self.origin)
         p.scale(self.scale, self.scale)
+        failed = notice_top is not None
         moving = self.animate and not failed
         if not moving:
             phase = 0.
@@ -280,7 +285,8 @@ class Starlight:
             self.draw_orbit(p, phase, moving)
         self.draw_logo(p, phase, moving, failed)
         p.restore()
-        self.caption(p, rect, colors, status, device, failed)
+        if not failed:
+            self.caption(p, rect, colors, status, device)
 
     def draw_orbit(self, p, phase, moving):
         path = SCENE["orbit"]
@@ -320,7 +326,7 @@ class Starlight:
             q.end()
         p.drawImage(QRectF(-63, -63, 126, 126), image)
 
-    def caption(self, p, rect, colors, status, device, failed):
+    def caption(self, p, rect, colors, status, device):
         p.save()
         p.translate(self.origin)
         s = self.scale
@@ -336,7 +342,7 @@ class Starlight:
         p.setFont(font)
         p.setPen(colors.secondary)
         metrics = p.fontMetrics()
-        if device and not failed:
+        if device:
             tail = "  ·  "+status
             status = metrics.elidedText(device, Qt.ElideMiddle, width-metrics.horizontalAdvance(tail)-4) + tail
         p.drawText(QRectF(-width/2, 141*s, width, 36*s), Qt.AlignCenter,

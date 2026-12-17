@@ -21,6 +21,17 @@ def uid():
     return str(uuid.uuid4())
 
 
+class MacPermissionError(RuntimeError):
+    """Only a refused control.begin can offer a fresh connection in this window."""
+    sections = {"COMPUTER_MAC_INPUT_PERMISSION": "辅助功能",
+                "COMPUTER_MAC_SCREEN_PERMISSION": "屏幕与系统录音"}
+
+    def __init__(self, section):
+        super().__init__(f"请在 Mac 的「{section}」中允许「RabiRoute 远程控制」")
+        self.section = section
+        self.can_retry = False
+
+
 class Manager:
     def __init__(self, config):
         self.config = config
@@ -103,7 +114,17 @@ class Manager:
             response = con.getresponse()
             value = json.load(response)
             if response.status != 200 or value.get("code") != 0:
-                raise RuntimeError(str(value.get("message") or "远程请求失败")[:140])
+                message = str(value.get("message") or "远程请求失败")
+                if action == "control.begin":
+                    code = value.get("errorCode")
+                    section = MacPermissionError.sections.get(code) if isinstance(code, str) else None
+                    # Older relays forward the Mac helper's message without its code.
+                    if not section and not code:
+                        section = next((name for name in MacPermissionError.sections.values()
+                                        if f"隐私与安全性 → {name}中允许 「RabiRoute 远程控制」" in message), None)
+                    if section:
+                        raise MacPermissionError(section)
+                raise RuntimeError(message if len(message) <= 1024 else message[:1023] + "…")
             return value["data"]
         finally:
             con.close()
@@ -587,10 +608,18 @@ class Session:
         try:
             try:
                 opened = await self.manager.call("control.begin", requestId=begin, captureAfter=False)
-            except Exception:
-                state = await self.manager.call("control.status")
+            except Exception as failure:
+                try:
+                    state = await self.manager.call("control.status")
+                except Exception:
+                    # Preserve the original refusal. An unknown lease must not be replayed.
+                    state = {}
+                if not isinstance(state, dict):
+                    state = {}
                 if state.get("requestId") == begin:
                     self.control = state.get("controlSessionId")
+                if isinstance(failure, MacPermissionError):
+                    failure.can_retry = not self.control and state.get("state") in ("absent", "ended")
                 raise
             if opened.get("state") != "active" or not opened.get("controlSessionId"):
                 raise RuntimeError("未能进入远程控制")

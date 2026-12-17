@@ -17,7 +17,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtCore import QEvent, QPoint, Qt, QVariantAnimation
 from PySide6.QtWidgets import QApplication
 from viewer import Viewer, create_session_widget
-from session import (DesktopBuffer, DirectInput, Manager, Session, auto_rate, bound_source, display_request,
+from session import (DesktopBuffer, DirectInput, MacPermissionError, Manager, Session, auto_rate, bound_source, display_request,
                      negotiated_fps, offer)
 from aiortc import RTCConfiguration, RTCPeerConnection
 from aiortc.rtp import RtpPacket
@@ -39,6 +39,29 @@ class DiscoveryTest(unittest.TestCase):
         reply = self.http.return_value.getresponse.return_value
         reply.status = 200
         reply.read.return_value = json.dumps(dict(self.status, health=dict(live=True, state="degraded"))).encode()
+
+    def test_begin_preserves_mac_refusal_codes_and_legacy_helper_messages(self):
+        with patch.object(Manager, "discover", return_value=Mock(netloc="localhost", hostname="localhost", port=1)), \
+                patch("session.http.client.HTTPConnection") as http:
+            service = Manager(self.config)
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            for code, section in MacPermissionError.sections.items():
+                for data in (dict(errorCode=code, message="Permission required"),
+                             dict(message=f"请在 Mac 系统设置 → 隐私与安全性 → {section}中允许 「RabiRoute 远程控制」，然后重新连接。")):
+                    response.read.return_value = json.dumps(dict(code=-1, **data)).encode()
+                    with self.assertRaises(MacPermissionError) as denied:
+                        service.send("control.begin", {})
+                    self.assertEqual(denied.exception.section, section)
+                    self.assertFalse(denied.exception.can_retry)
+                    with self.assertRaises(RuntimeError) as other:
+                        service.send("input.execute", {})
+                    self.assertNotIsInstance(other.exception, MacPermissionError)
+            message = "无法连接。" * 40 + "请检查设备状态。"
+            response.read.return_value = json.dumps(dict(code=-1, message=message)).encode()
+            with self.assertRaises(RuntimeError) as other:
+                service.send("control.begin", {})
+            self.assertEqual(str(other.exception), message)
 
     def test_verified_cache_skips_process(self):
         self.cache.write_text(json.dumps(self.status), encoding="utf-8-sig")
@@ -373,6 +396,43 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(worker, 1)
             self.assertFalse(session.direct.pending)
             session.manager.call.assert_not_awaited()
+
+    async def test_mac_retry_requires_a_confirmed_empty_lease(self):
+        for status, retry in (({"state": "absent"}, True), ({"state": "ended"}, True),
+                              ({"state": "active", "controlSessionId": "another"}, False),
+                              (None, False), (TimeoutError(), False)):
+            with self.subTest(status=status):
+                session = Session({}, Mock())
+                denial = MacPermissionError("辅助功能")
+                manager = Mock(desktop_theme=Mock(return_value=("system", None)),
+                               call=AsyncMock(side_effect=[denial, status]))
+                with patch("session.Manager", return_value=manager), self.assertRaises(MacPermissionError) as caught:
+                    await session.run()
+                self.assertIs(caught.exception, denial)
+                self.assertEqual(denial.can_retry, retry)
+                self.assertTrue(session.stopped.is_set())
+                self.assertIsNone(session.control)
+                self.assertEqual([a.args[0] for a in manager.call.await_args_list], ["control.begin", "control.status"])
+
+    async def test_mac_denial_with_an_owned_lease_still_cleans_up_once(self):
+        session = Session({}, Mock())
+        denial = MacPermissionError("屏幕与系统录音")
+        requests = []
+
+        async def send(action, **body):
+            requests.append((action, body))
+            if action == "control.begin":
+                raise denial
+            if action == "control.status":
+                return dict(state="active", requestId=requests[0][1]["requestId"], controlSessionId="original")
+            return dict(state="ended")
+
+        manager = Mock(desktop_theme=Mock(return_value=("system", None)), call=send)
+        with patch("session.Manager", return_value=manager), self.assertRaises(MacPermissionError):
+            await session.run()
+        self.assertFalse(denial.can_retry)
+        self.assertEqual(len(requests), 3)
+        self.assertEqual(requests[-1], ("control.end", {"controlSessionId": "original"}))
 
     async def test_close_releases_control_before_slow_video_cleanup(self):
         session = Session({}, Mock())

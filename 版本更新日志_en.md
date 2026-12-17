@@ -11,6 +11,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Social publishing plugin `io.rabiroute.manager.social-media` 0.1.29 reuses the open YouTube Chrome window on Windows. After cancelling sign-in or restarting Rabi, start sign-in again. Rabi verifies the channel once all dedicated windows for that account have closed.
 
+- The Windows remote viewer now shows which Mac permission is missing and lets you copy the app’s full path. You can reconnect in the same window once the previous attempt is confirmed inactive.
+
 - Rabi Agent 0.4.62 reduces redundant encoding in Windows native remote desktop sessions. With the local cursor enabled, the sender reuses the last frame when only the system pointer moves. It still sends screen changes and recovery frames.
 
 - Social publishing plugin `io.rabiroute.manager.social-media` 0.1.28 opens a dedicated Chrome profile for each YouTube alias. Sign in, choose a channel and close the window. Rabi verifies and displays the channel ID and stops submission if the channel changes.

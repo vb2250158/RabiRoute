@@ -11,14 +11,14 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt, Signal, QSize, QTimer, QEvent, Slot, QRectF, QRect, QPoint, QVariantAnimation, QEasingCurve
-from PySide6.QtGui import QImage, QPainter, QCursor, QPainterPath, QIcon, QRegion, QSurfaceFormat
-from PySide6.QtWidgets import QApplication, QWidget, QAbstractButton, QMenu
+from PySide6.QtGui import QImage, QPainter, QCursor, QPainterPath, QIcon, QRegion, QSurfaceFormat, QPixmap, QTextCursor
+from PySide6.QtWidgets import QApplication, QWidget, QAbstractButton, QMenu, QLabel, QPushButton, QTextEdit
 from rabiroute_tray.desktop_widgets import create_session_widget
 from rabiroute_tray.widget_style import (DesktopSurface, ACTION_SIZE, APPEAR_MS, EXIT_MS, PRESS_MS,
                                           stroke, tint, widget_text, mix)
 from rabiroute_tray.theme import apply_menu_theme_for_application, apply_rabi_application_theme
 from rabiroute_tray.themes import register_custom_theme
-from session import Session, RATES, auto_rate
+from session import MacPermissionError, Session, RATES, auto_rate
 from starlight import SCENE, Starlight, artwork_path
 from window_layout import MINIMUM, ResizeFrame, WindowLayout
 from av.video.reformatter import VideoReformatter
@@ -282,12 +282,121 @@ class Hint(QWidget):
         p.end()
 
 
+class ConnectionHelp(QWidget):
+    """Local controls only. The Mac app is installed for the current user."""
+    path = "~/Applications/RabiRoute 远程控制.app"
+
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.art = self.can_retry = False
+        self.title = QLabel(self, alignment=Qt.AlignCenter)
+        self.body = QTextEdit(self, readOnly=True)
+        self.body.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.body.document().setDocumentMargin(0)
+        self.copy = QPushButton(self.path, self)
+        self.copy.setToolTip("复制应用路径到本机剪贴板")
+        self.copy.setAccessibleName("复制应用路径 " + self.path)
+        self.copy.clicked.connect(self.copy_path)
+        self.feedback = QTimer(self, interval=1600, singleShot=True)
+        self.feedback.timeout.connect(lambda: self.copy.setText(self.path))
+        self.dismiss = QPushButton("关闭窗口", self)
+        self.dismiss.clicked.connect(owner.close)
+        self.retry = QPushButton("重新连接", self)
+        self.retry.clicked.connect(owner.retry_connection)
+        for button in (self.dismiss, self.retry, self.copy):
+            button.setCursor(Qt.PointingHandCursor)
+        self.hide()
+
+    def copy_path(self):
+        QApplication.clipboard().setText(self.path)
+        self.copy.setText("已复制到本机")
+        self.feedback.start()
+
+    def display(self, problem):
+        mac = isinstance(problem, MacPermissionError)
+        self.can_retry = mac and problem.can_retry
+        self.feedback.stop()
+        self.copy.setText(self.path)
+        self.copy.setVisible(mac)
+        self.retry.setVisible(self.can_retry)
+        self.title.setText("远程连接已中断")
+        text = str(problem)
+        if mac:
+            self.title.setText("在 Mac 上允许键鼠控制" if problem.section == "辅助功能" else "在 Mac 上允许屏幕录制")
+            text = (f"系统设置  ›  隐私与安全性  ›  {problem.section}\n"
+                    "打开「RabiRoute 远程控制」的开关。\n"
+                    "找不到应用时，点「＋」，按 Shift + ⌘ + G 输入下方路径。")
+            if not self.can_retry:
+                text += "\n连接状态待确认，请关闭窗口后从设备列表重连。"
+        # Keep server text inert, selectable and scrollable, including long unbroken paths.
+        self.body.setPlainText(text)
+        self.body.selectAll()
+        self.body.setAlignment(Qt.AlignHCenter)
+        cursor = self.body.textCursor()
+        paragraph = cursor.blockFormat()
+        paragraph.setBottomMargin(4)
+        cursor.mergeBlockFormat(paragraph)
+        self.body.moveCursor(QTextCursor.Start)
+        self.body.verticalScrollBar().setValue(0)
+        self.arrange()
+        self.show()
+
+    def arrange(self):
+        owner = self.parent()
+        c = owner.colors
+        compact = owner.height() < 370
+        small = compact or owner.width() < 520
+        width = min(540, owner.width()-36)
+        height = 164 if compact else 228
+        if self.copy.isHidden():
+            height = 141 if len(self.body.toPlainText()) < 40 else 200
+        elif not self.can_retry:
+            height += 22
+        height = min(owner.height()-62, height)
+        self.art = owner.height() - height >= 154
+        top = (owner.height()-height)//2 + (min(118, (owner.height()-height-46)//2) if self.art else 15)
+        self.setGeometry((owner.width()-width)//2, top, width, height)
+        self.title.setStyleSheet(f"color:{c.text.name()};font-size:{18 if small else 25}px;font-weight:600")
+        self.body.setStyleSheet(f"QTextEdit {{background:transparent;border:0;padding:0;color:{c.secondary.name()};"
+                                f"font-size:{12 if small else 15}px}}")
+        self.title.setGeometry(0, 0, width, 26 if compact else 40)
+        y = self.title.height() + (3 if compact else 10)
+        h = 31 if compact else 38
+        gap = 6 if compact else 15
+        self.body.setGeometry(0, y, width, height-y-h-gap-(0 if self.copy.isHidden() else h+gap))
+        for button in (self.dismiss, self.retry, self.copy):
+            primary = button is self.retry or (button is self.dismiss and not self.can_retry)
+            bg, fg = (c.accent, c.ink) if primary else (c.surface, c.text)
+            border = c.accent if primary else mix(c.surface, c.text, .18)
+            button.setStyleSheet(
+                f"QPushButton {{color:{fg.name()};background:{bg.name()};border:1px solid {border.name()};"
+                f"border-radius:9px;font-size:{12 if small else 14}px}}"
+                f"QPushButton:hover,QPushButton:focus {{background:{mix(bg, fg, .09).name()};border-color:{c.accent.name()}}}"
+                f"QPushButton:pressed {{background:{mix(bg, fg, .17).name()}}}")
+        icon = QPixmap(32, 32)
+        icon.setDevicePixelRatio(2)
+        icon.fill(Qt.transparent)
+        p = QPainter(icon)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(stroke(c.secondary, 1.25))
+        p.drawRoundedRect(QRectF(2, 2, 8, 9), 1.6, 1.6)
+        p.setBrush(c.surface)
+        p.drawRoundedRect(QRectF(6, 5, 8, 9), 1.6, 1.6)
+        p.end()
+        self.copy.setIcon(QIcon(icon))
+        w = min(width, 316 if small else 364)
+        self.copy.setGeometry((width-w)//2, height-h*2-gap, w, h)
+        w = 96 if small else 116
+        self.dismiss.setGeometry((width-w)//2 if not self.can_retry else width//2-w-6, height-h, w, h)
+        self.retry.setGeometry(width//2+6, height-h, w, h)
+
+
 class Viewer(DesktopSurface):
     theme = Signal(str, object)
     ready = Signal()
     rate = Signal(int)
     monitors = Signal(list, object)
-    notice = Signal(str)
+    notice = Signal(object)
     input_reset = Signal(int)
 
     def __init__(self, config):
@@ -324,6 +433,7 @@ class Viewer(DesktopSurface):
         self.setMouseTracking(True)
         self.bar = Toolbar(self)
         self.hint = Hint(self)
+        self.help = ConnectionHelp(self)
         self.stall_hint = "画面停顿，键鼠已暂停"
         self.locked = False
         self.last_escape = 0.
@@ -454,6 +564,13 @@ class Viewer(DesktopSurface):
             self.surface.setMask(QRegion(clip.toFillPolygon().toPolygon()))
         self.border.sync()
         self.refresh_buttons()
+        if self.failed:
+            self.help.arrange()
+
+    def theme_changed(self):
+        super().theme_changed()
+        if getattr(self, "failed", False):
+            self.help.arrange()
 
     def refresh_buttons(self):
         width = min(self.width()-16, 680)
@@ -534,8 +651,10 @@ class Viewer(DesktopSurface):
         p.end()
 
     def startup(self, p):
+        if self.failed and not self.help.art:
+            return
         self.sky.draw(p, QRectF(self.surface.geometry()), self.colors, self.pulse.currentValue(),
-                      self.status, self.config.get("name"), self.failed)
+                      self.status, self.config.get("name"), self.help.y() if self.failed else None)
 
     def set_mode(self, mode):
         if self.exclusive or self.closing or self.motion.state() == QVariantAnimation.Running:
@@ -737,7 +856,7 @@ class Viewer(DesktopSurface):
         self.negotiated = value
         self.next_paint = 0.
 
-    @Slot(str)
+    @Slot(object)
     def failure(self, message):
         if self.closing:
             return
@@ -749,8 +868,7 @@ class Viewer(DesktopSurface):
         self.hint.hide()
         self.stats.stop()
         self.pulse.stop()
-        self.status = message
-        self.bar.setToolTip(message)
+        self.status = str(message)
         self.failed = True
         self.connected = False
         self.surface.hide()
@@ -766,9 +884,28 @@ class Viewer(DesktopSurface):
         self.setCursor(Qt.ArrowCursor)
         self.surface.setAttribute(Qt.WA_TransparentForMouseEvents, False)
         self.reposition()
+        self.help.display(message)
         self.refresh_buttons()
         self.update()
         self.pause.setEnabled(False)
+
+    def retry_connection(self):
+        # Only a pre-stream Mac permission denial with a confirmed empty lease reaches here.
+        if self.closing or not self.failed or not self.help.can_retry or not self.session.stopped.is_set():
+            return
+        self.failed = self.help.can_retry = False
+        self.help.hide()
+        self.session = Session(self.config, self)
+        self.input_epoch = self.session.input_epoch
+        self.status = "连接中…"
+        self.pause.setEnabled(True)
+        self.last = time.monotonic()
+        self.stats.start()
+        if self.sky.animate:
+            self.pulse.start()
+        self.refresh_buttons()
+        self.update()
+        self.start_connection()
 
     def report(self):
         now = time.monotonic()
@@ -926,17 +1063,24 @@ class Viewer(DesktopSurface):
         self.fade.finished.connect(self.close)
         self.fade.start()
 
+    def start_connection(self):
+        self.worker = threading.Thread(target=self.run)
+        self.worker.start()
+
     def run(self):
         async def work():
             self.loop = asyncio.get_running_loop()
             if not self.closing:
                 await self.session.run()
+        problem = None
         try:
             asyncio.run(work())
         except Exception as error:
-            self.notice.emit(str(error) if isinstance(error, RuntimeError) else "连接中断，请重新连接")
+            problem = error.with_traceback(None) if isinstance(error, RuntimeError) else "连接中断，请重新连接"
         finally:
             self.loop = None
+        if problem is not None:
+            self.notice.emit(problem)
 
 
 def create_viewer_application():
@@ -959,10 +1103,9 @@ def main():
     view.sky.load_design(directory)
     view.open_widget()
     print("READY", flush=True)
-    worker = threading.Thread(target=view.run)
-    worker.start()
+    view.start_connection()
     app.exec()
-    worker.join()
+    view.worker.join()
 
 
 if __name__ == "__main__":

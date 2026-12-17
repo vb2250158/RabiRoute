@@ -57,6 +57,8 @@ On the controlling Windows PC, use Python 3.13 and run the [installer](../../des
 - Mini shows a read-only preview, small or full-size. Hover to show its toolbar and drag anywhere on the picture to reposition it. Click a collapsed bubble to restore the window.
 - Exclusive full screen hides controls and confines the pointer. Entering shows your exit shortcut, Ctrl+Alt+Enter by default. Press Escape twice to see the hint again. Use the shortcut to disconnect. Switching to another application releases the pointer.
 
+When connecting from Windows to a Mac, open **System Settings → Privacy & Security** on the Mac if the viewer asks for permission. Enable **RabiRoute 远程控制** under **Accessibility** for keyboard and mouse input and **Screen & System Audio Recording** for video. If the app is missing, click **+**, press Shift + Command + G, enter `~/Applications/RabiRoute 远程控制.app`, click **Open**, and turn on its switch. Keep the leading `~` to select the current user’s home folder. After granting access, click **Reconnect** in the viewer. If the previous connection is still unconfirmed, close the window and reconnect from the device list once the device is free.
+
 With Windows Agent 0.4.60 or later, the local cursor indicator in the status tooltip means the viewer displays the pointer without adding another system cursor to the video. Switching displays or reconnecting video releases held keys and mouse buttons.
 
 Starting with Windows Agent 0.4.62, native capture reuses the last frame when only the system pointer moves and the local cursor is enabled. The reported receive rate can drop while the desktop is still. The pointer continues to move locally, and the stream sends changes as you drag a window or scroll.
