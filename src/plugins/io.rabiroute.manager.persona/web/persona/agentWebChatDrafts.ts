@@ -1,8 +1,9 @@
 import { inject, provide, reactive, type InjectionKey } from 'vue';
 import type { PersonaSessionAgent } from './agentSessionClient';
-import type { WebChatIntent } from './agentWebChatClient';
+import { createWebChatOutbox } from './agentWebChatOutbox';
 
-type Draft = { text: string; files: File[]; busy: boolean; status: 'editing' | 'uncertain' | 'retry'; message: string; intent?: WebChatIntent };
+type Draft = { text: string; files: File[]; message: string };
+const outbox: InjectionKey<ReturnType<typeof createWebChatOutbox>> = Symbol('agent-session-outbox');
 const key: InjectionKey<Map<string, Draft>> = Symbol('agent-session-drafts');
 const createDrafts = () => reactive(new Map<string, Draft>());
 
@@ -17,8 +18,13 @@ export function agentSessionDraftKey(
 // Scoped to one role and source. Switching tabs disposes the session view and its subscriptions.
 export function provideAgentSessionDrafts() {
   provide(key, createDrafts());
+  provide(outbox, createWebChatOutbox());
 }
 
 export function useAgentSessionDrafts() {
   return inject(key, createDrafts, true);
+}
+
+export function useAgentSessionOutbox() {
+  return inject(outbox, createWebChatOutbox, true);
 }

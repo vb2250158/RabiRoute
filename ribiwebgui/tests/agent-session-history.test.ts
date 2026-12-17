@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import ts from 'typescript';
 import { parse } from '@vue/compiler-sfc';
 import { renderToString } from 'vue/server-renderer';
-import { agentSessionDraftKey, provideAgentSessionDrafts, useAgentSessionDrafts } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatDrafts';
+import { agentSessionDraftKey, provideAgentSessionDrafts, useAgentSessionDrafts, useAgentSessionOutbox } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatDrafts';
 import { createSSRApp, h, computed, effectScope, nextTick, reactive, ref, watch } from 'vue';
 import { agentHistoryEvents, agentHistoryMessages, agentHistoryNextCursor, latestAgentConversationPage } from '../src/agentSessionHistory';
 import { createAgentSessionClient, personaSessionAgents, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
@@ -213,17 +213,23 @@ test('drafts never follow a reused thread ID to another source, provider or comp
   assert.notEqual(key, agentSessionDraftKey(entry, 'child'));
 });
 
-test('composers share pending receipts only within the same Agent page', async () => {
+test('composers share drafts and pending receipts only within the same Agent page', async () => {
   const stores: ReturnType<typeof useAgentSessionDrafts>[] = [];
-  const composer = { setup() { stores.push(useAgentSessionDrafts()); return () => null; } };
+  const outboxes: ReturnType<typeof useAgentSessionOutbox>[] = [];
+  const composer = { setup() {
+    stores.push(useAgentSessionDrafts());
+    outboxes.push(useAgentSessionOutbox());
+    return () => null;
+  } };
   const page = { setup() { provideAgentSessionDrafts(); return () => [h(composer), h(composer)]; } };
   await renderToString(createSSRApp({ render: () => [h(page), h(page)] }));
   const [original, returning, another] = stores;
+  assert.equal(outboxes[0], outboxes[1]);
+  assert.notEqual(outboxes[0], outboxes[2]);
   original!.set('node-agent-session', {
-    text: 'draft', files: [], busy: false, status: 'uncertain', message: '',
-    intent: { prompt: 'draft', deliveryId: 'original-delivery', webChatAttachments: [] }
+    text: 'draft', files: [], message: ''
   });
-  assert.equal(returning!.get('node-agent-session')?.intent?.deliveryId, 'original-delivery');
+  assert.equal(returning!.get('node-agent-session')?.text, 'draft');
   assert.equal(returning!.has('another-session'), false);
   assert.equal(another!.size, 0);
   returning!.delete('node-agent-session');

@@ -20,6 +20,11 @@ Built-in Manager plugin. Instance `manager:persona` provides `manager.persona@1`
 
 In **Agent Services → Agent Sessions**, select **Agent Capabilities** in the top right to see which plugins declare support for browsing sessions, reading message history, sending messages, viewing subagents, and reporting usage.
 
+Send a message at the bottom of a session and start typing the next one as soon as your message appears. By default, Enter sends and Alt+Enter inserts a line break. Drafts stay with their session. When reading older messages, choose **Back to latest messages** to jump to new replies.
+
+- **Received** confirms delivery. Agents that report queue progress also show when a message is queued, in progress or interrupted. Choose **Check progress** to refresh the history.
+- If delivery is unconfirmed, choose **Check delivery receipt**. **Retry original message** appears only after a confirmed delivery failure. Reloading the page never resends a message. If you need to retry an upload after a reload, select the files again.
+
 ## Persona Skills
 
 `GET /api/roles/:roleId/skills`, `/skills/:skillId` and `/download` retain the native catalog, content and complete archive reads. Editing uses `GET /api/roles/:roleId/skills/:skillId/source`, which returns the full `document`, supporting-file index and a strong ETag.

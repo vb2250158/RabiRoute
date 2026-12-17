@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { transformSync } from 'esbuild';
 import ts from 'typescript';
 import { parse } from '@vue/compiler-sfc';
-import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue';
+import { computed, effectScope, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import { endpointHistoryJoins, groupAdjacentMessages, historyConversationRows, taskHistoryJoins, type HistoryConversationItem } from '../src/historyConversationPresentation';
 import type { PersonaChatReply } from '../../src/shared/personaChatHistory';
 import type { MessageContextRecord } from '../../src/messageContextStore';
@@ -12,6 +12,9 @@ import { qqConfiguredRoute, qqConversationIdentity } from '../src/qqMessagePrese
 import { conversationListWidth, conversationPaneWidths, HISTORY_DEFAULT_WIDTH, HISTORY_DETAILS_WIDTH_KEY } from '../src/historyConversationLayout';
 import { readSessionDirectory, directoryAgent, displayTask, agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, publishedSessionManifests } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 import { sessionState } from '../src/historySessionState';
+import { createWebChatOutbox } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatOutbox';
+import { agentSessionDraftKey } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatDrafts';
+import { dshWebChatEvents, mergeBySequence, webChatHistory, webChatTimeline } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatHistory';
 import { historyTimeValue } from '../src/historyConversationPresentation';
 import { agentAvatarPresentation } from '../src/agentAdapters/agentAvatarPresentation';
 import { peerManagerPath } from '../src/peerManagerTarget';
@@ -93,6 +96,8 @@ function actualLayoutHandlers(hasDetails = () => true) {
 }
 function sfcSetup(name:string,bindings:Record<string,unknown>,expose:string) {
   bindings={defineExpose(){},onMounted(){},onBeforeUnmount(){},useRoute:()=>({query:{}}),
+    shallowRef, useAgentSessionOutbox:createWebChatOutbox, useAgentSessionDrafts:()=>new Map(), agentSessionDraftKey,
+    dshWebChatEvents, mergeBySequence, webChatHistory, webChatTimeline,
     bindChatHistoryScroll:()=>({dispose(){},restorePosition(){}}),...bindings};
   const parsed=parse(readFileSync(componentPath(name),'utf8'));assert.deepEqual(parsed.errors,[]);
   const source=ts.createSourceFile('fixture.ts',parsed.descriptor.scriptSetup!.content,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);

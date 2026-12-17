@@ -2,7 +2,7 @@
 import { useRoute } from 'vue-router';
 import ChatRow from '../../../../../ribiwebgui/src/components/ChatRow.vue';
 import ChatContent from '../../../../../ribiwebgui/src/components/ChatContent.vue';
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type VNodeRef } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch, type VNodeRef } from 'vue';
 import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning, publishedSessionManifests, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
 import { readAgentSessionOverview, readAgentSessionPins, readAgentSessionSelection, writeAgentSessionOverview, writeAgentSessionPins, writeAgentSessionSelection, type SessionSelection } from '../persona/agentSessionCache';
 import { usePersonaService } from '../persona/personaServiceClient';
@@ -10,11 +10,11 @@ import { readSessionDirectory, directoryAgent, displayTask, moreDirectoryTasks, 
 import { previewAccessDenied } from '../../../../../ribiwebgui/src/readPreviewCache';
 import type { HistoryConversationDevice, HistoryConversationItem } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { groupAdjacentMessages, sameMessageGroupTime } from '../../../../../ribiwebgui/src/historyConversationPresentation';
-import { agentHistoryMessages, latestAgentConversationPage, type AgentHistoryEvent, type AgentSessionMessage, type LoadOlderAgentHistory } from '../../../../../ribiwebgui/src/agentSessionHistory';
+import { latestAgentConversationPage, type AgentHistoryEvent, type LoadOlderAgentHistory } from '../../../../../ribiwebgui/src/agentSessionHistory';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogStore';
 import { userFacingError } from '../../../../../ribiwebgui/src/userFacingError';
-import { chatHistoryScroller, chatHistoryViewport, waitForChatHistoryFrame } from '../../../../../ribiwebgui/src/personaChatHistoryLayout';
+import { chatHistoryViewport } from '../../../../../ribiwebgui/src/personaChatHistoryLayout';
 import { renderMarkdownPreview } from '../../../../../ribiwebgui/src/markdownPreview';
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
 import { managerEventSource } from '../../../../../ribiwebgui/src/managerApi';
@@ -25,7 +25,10 @@ import { deviceSystemIcon } from '../../../../../ribiwebgui/src/deviceSystem';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 import HistoryConversationLayout from './HistoryConversationLayout.vue';
 import PersonaAgentSessionComposer from './PersonaAgentSessionComposer.vue';
-import { agentSessionDraftKey } from '../persona/agentWebChatDrafts';
+import { agentSessionDraftKey, useAgentSessionDrafts, useAgentSessionOutbox } from '../persona/agentWebChatDrafts';
+import { dshWebChatEvents, mergeBySequence, webChatHistory, webChatTimeline } from '../persona/agentWebChatHistory';
+import type { WebChatTarget } from '../persona/agentWebChatClient';
+import AgentWebChatReceipt from './AgentWebChatReceipt.vue';
 import ChatMessageBody from './ChatMessageBody.vue';
 import LoadOlderHistory from './LoadOlderHistory.vue';
 
@@ -241,19 +244,43 @@ function dayLabel(time: string) {
   return `${date.toLocaleDateString(locale.value, { year: 'numeric', month: 'long', day: 'numeric' })} ${date.toLocaleDateString(locale.value, { weekday: 'short' })}`;
 }
 
-const events = ref<AgentHistoryEvent[]>([]), expanded = ref(new Set<string>());
-const listElement = ref<HTMLElement>(), virtualList = ref<{scrollToIndex(index:number):void}>();
-const messages = computed(() => agentHistoryMessages(agent.value?.provider || '', events.value));
+const events = shallowRef<AgentHistoryEvent[]>([]), expanded = ref(new Set<string>());
+const listElement = ref<HTMLElement>();
+const layout = ref<{ scrollElement?: HTMLElement; restoreScroll(top: number): void }>();
+const outbox = useAgentSessionOutbox();
+const drafts = useAgentSessionDrafts();
+const sessionOwner = computed(() => selectedEntry.value && currentSessionId.value
+  ? JSON.stringify([personaSource, props.roleId, agentSessionDraftKey(selectedEntry.value, currentSessionId.value)]) : '');
+type HistoryQueue = ReturnType<typeof dshWebChatEvents>;
+const queue = shallowRef<HistoryQueue>([]);
+const pending = computed(() => sessionOwner.value ? outbox.rows(sessionOwner.value) : []);
+const history = computed(() => webChatHistory(agent.value?.provider || '', events.value, queue.value));
+const messages = computed(() => webChatTimeline(history.value, pending.value).messages);
+const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }));
+const unread = ref(false);
+const refreshing = ref(false);
+const nearBottom = (pane: HTMLElement) => pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 28;
+function showLatest() {
+  const pane = layout.value?.scrollElement;
+  if (pane) layout.value?.restoreScroll(pane.scrollHeight);
+  unread.value = false;
+}
+watch(() => layout.value?.scrollElement, (pane, _, onCleanup) => {
+  if (!pane) return;
+  const clear = () => { if (nearBottom(pane)) unread.value = false; };
+  pane.addEventListener('scroll', clear, { passive: true });
+  onCleanup(() => pane.removeEventListener('scroll', clear));
+}, { flush: 'post' });
 const grouping = computed(() => groupAdjacentMessages(messages.value, message => message.id, (previous, next) =>
   !previous.instructionHeading && !next.instructionHeading && previous.role === next.role
     && sameMessageGroupTime(Date.parse(previous.time) / 1000, Date.parse(next.time) / 1000)));
-const offset = ref<number | null>(null), olderHistory = ref<LoadOlderAgentHistory | null>(null);
+const olderHistory = ref<LoadOlderAgentHistory | null>(null);
 const loadingHistory = ref(false), loadingTasks = computed(() => !entries.size && nodeLoading.value);
 const historyError = ref(''), partialHistory = ref(false);
 
 const composerTarget = computed(() => props.active && selectedEntry.value?.live && agent.value && currentSession.value && !currentSession.value.archived && !currentSession.value.readOnly
   && (!agent.value.services || agent.value.services.sendMessages === true)
-  ? { key: agentSessionDraftKey(selectedEntry.value, currentSessionId.value), agent: agent.value, threadId: currentSessionId.value }
+  ? { key: sessionOwner.value, agent: agent.value, threadId: currentSessionId.value }
   : undefined);
 /** Remote sessions are sent through the owning computer, never through this Manager. */
 const composerRequest = computed<typeof fetch>(() => {
@@ -264,9 +291,91 @@ const composerRequest = computed<typeof fetch>(() => {
   }
   return rawFetch;
 });
-function refreshAfterSend(key: string) { if (composerTarget.value?.key === key) void loadHistory(); }
+function enqueue(target: WebChatTarget, text: string, files: File[]) {
+  void outbox.enqueue(target, text, files, composerRequest.value, messages.value.at(-1)?.id);
+  void nextTick(() => { if (sessionOwner.value === target.key) showLatest(); });
+}
 
-let nodeRequest: AbortController | undefined, historyRequest: AbortController | undefined, memberRequest: AbortController | undefined;
+function actOnMessage(id: string) {
+  const target = composerTarget.value;
+  if (target) void outbox.act(target, id, composerRequest.value);
+}
+function editUndelivered(id: string) {
+  const key = composerTarget.value?.key;
+  if (!key) return;
+  const row = outbox.rows(key).find(item => item.deliveryId === id);
+  if (!row || !['retry', 'failed'].includes(row.state)) return;
+  const draft = drafts.get(key);
+  if (draft?.text || draft?.files.length) {
+    draft.message = '请先处理输入框中的草稿。';
+    return;
+  }
+  drafts.set(key, { text: row.text, files: [], message: '请重新选择附件后发送。' });
+  outbox.remove(key, new Set([id]));
+}
+
+// When a delayed receipt gains a second line, keep a reader at the bottom only if already there.
+watch(() => pending.value.map(row => row.state).join(), () => {
+  const pane = layout.value?.scrollElement, key = sessionOwner.value;
+  if (pane && nearBottom(pane)) void nextTick(() => { if (key === sessionOwner.value) showLatest(); });
+});
+
+// One passive lookup for a missing response, including after a reload. Never retry here.
+watch([() => composerTarget.value?.key, () => pending.value.filter(row => row.state === 'uncertain').map(row => row.deliveryId).join(',')],
+  ([, ids], _, cleanup) => {
+  const target = composerTarget.value;
+  if (!target || !ids || typeof document === 'undefined') return;
+  const check = () => {
+    if (document.hidden || composerTarget.value?.key !== target.key) return;
+    document.removeEventListener('visibilitychange', check);
+    for (const id of ids.split(',')) void outbox.check(target, id, composerRequest.value);
+  };
+  const timer = setTimeout(() => {
+    if (document.hidden) document.addEventListener('visibilitychange', check);
+    else check();
+  }, 3000);
+  cleanup(() => {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', check);
+  });
+}, { immediate: true });
+
+// Follow only outstanding messages in the visible conversation. Slow replicas never trigger a resend.
+const followKey = computed(() => {
+  if (!props.active || !selectedEntry.value?.live || agent.value?.services && !agent.value.services.readMessageHistory) return '';
+  const ids = messages.value.flatMap(({ progress }) => progress &&
+    (progress.state === 'processing' || progress.state === 'queued' ||
+      progress.state === 'accepted' && !history.value.confirmed.has(progress.deliveryId))
+    ? [progress.deliveryId] : []);
+  return ids.length ? JSON.stringify([sessionOwner.value, ...ids]) : '';
+});
+watch(followKey, (key, _, onCleanup) => {
+  if (!key || typeof document === 'undefined') return;
+  const delays = [650, 1800, 4000, 8000, 16000, 30000, 60000];
+  let timer: ReturnType<typeof setTimeout>, index = 0, disposed = false;
+  const schedule = () => {
+    if (disposed || index === delays.length || document.hidden) return;
+    timer = setTimeout(async () => {
+      if (disposed || document.hidden) return;
+      if (!historyRequest) {
+        index++;
+        await loadHistory(false, true);
+      }
+      schedule();
+    }, delays[index]);
+  };
+  const visibility = () => { clearTimeout(timer); if (!document.hidden) schedule(); };
+  document.addEventListener('visibilitychange', visibility);
+  onCleanup(() => { disposed = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visibility); });
+  schedule();
+}, { immediate: true });
+watch(() => [currentSession.value?.updatedAt, currentSession.value?.active, currentSession.value?.lastMessageTime].join(':'),
+  (value, previous) => {
+    if (props.active && value && previous && !historyRequest && messages.value.length && typeof document !== 'undefined' && !document.hidden) void loadHistory(false, true);
+  }, { flush: 'post' });
+
+let nodeRequest: AbortController | undefined, memberRequest: AbortController | undefined;
+let historyRequest: (AbortController & { queue: HistoryQueue }) | undefined;
 /** One continuation per Agent endpoint; a refresh or a newer page cancels the previous one. */
 const moreRequests = new Map<string, AbortController>();
 let loadedRole = '';
@@ -502,52 +611,68 @@ function toggle(id: string) {
   expanded.value = next;
 }
 
-async function loadHistory(more = false) {
+async function loadHistory(more = false, background = false) {
   const owner = agent.value, sessionId = currentSessionId.value, loadOlder = olderHistory.value, node = selectedEntry.value?.node;
-  if (!owner || !sessionId || !node || !selectedEntry.value?.live || (more && (loadingHistory.value || !loadOlder))) return;
+  if (!owner || !sessionId || !node || !selectedEntry.value?.live || (more && (historyRequest || !loadOlder))) return;
   if (owner.services && owner.services.readMessageHistory !== true) {
     historyError.value = '该 Agent 端尚未提供会话历史读取能力。';
     return;
   }
-  historyRequest?.abort(); const request = new AbortController(); historyRequest = request;
-  loadingHistory.value = true; historyError.value = '';
+  historyRequest?.abort();
+  const request = Object.assign(new AbortController(), { queue: [] as HistoryQueue }), key = sessionOwner.value;
+  historyRequest = request;
+  loadingHistory.value = !background;
+  refreshing.value = true;
   try {
     const client = clientFor(node);
     const page = more && loadOlder ? await loadOlder(request.signal)
-      : await latestAgentConversationPage(owner.provider, (cursor, signal) => client.history(owner, sessionId, cursor, signal, true), request.signal);
-    if (request.signal.aborted) return;
-    const scroller = chatHistoryScroller(listElement.value), viewport = chatHistoryViewport(scroller);
-    const anchor = [...(listElement.value?.querySelectorAll<HTMLElement>('.session-message') ?? [])]
-      .find(element => element.getBoundingClientRect().bottom > viewport.top && element.getBoundingClientRect().top < viewport.bottom);
-    const anchorId = anchor?.dataset.entryId, anchorTop = anchor?.getBoundingClientRect().top ?? 0;
-    const followBottom = !more;
-    events.value = [...new Map([...page.events, ...(more ? events.value : [])].map(event => [event.id, event])).values()];
-    olderHistory.value = page.older;
-    partialHistory.value = page.partial || more && partialHistory.value;
-    await nextTick();
-    const interrupt = () => request.abort(), interruptionEvents = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
-    for (const event of interruptionEvents) scroller.addEventListener(event, interrupt, {passive:true});
-    try {
-      if (followBottom && messages.value.length) virtualList.value?.scrollToIndex(messages.value.length - 1);
-      let requestedAnchor = false;
-      for (let frame = 0; frame < 12; frame++) {
-        if (!await waitForChatHistoryFrame(request.signal)) break;
-        if (followBottom) scroller.scrollTop = scroller.scrollHeight;
-        else if (anchorId) {
-          const restored = [...(listElement.value?.querySelectorAll<HTMLElement>('.session-message') ?? [])]
-            .find(element => element.dataset.entryId === anchorId);
-          if (restored) scroller.scrollTop += restored.getBoundingClientRect().top - anchorTop;
-          else if (!requestedAnchor) {
-            virtualList.value?.scrollToIndex(messages.value.findIndex(message => message.id === anchorId));
-            requestedAnchor = true;
-          }
+      : await latestAgentConversationPage(owner.provider, async (cursor, signal) => {
+        const raw = await client.history(owner, sessionId, cursor, signal, true, background && !cursor);
+        // An older page uses its own signal, even though its reader was created on the first request.
+        if (historyRequest?.signal === signal && !signal.aborted && owner.provider === 'dsh') {
+          historyRequest.queue.push(...dshWebChatEvents(raw));
         }
+        return raw;
+      }, request.signal);
+    if (request.signal.aborted || key !== sessionOwner.value) return;
+    const pane = layout.value?.scrollElement;
+    const initial = !events.value.length && !queue.value.length;
+    const follow = !more && (!pane || initial || nearBottom(pane));
+    const prior = messages.value.at(-1)?.id;
+    const viewport = pane && chatHistoryViewport(pane);
+    const findRow = (match: (row: HTMLElement) => boolean) =>
+      [...(listElement.value?.querySelectorAll<HTMLElement>('.session-message') ?? [])].find(match);
+    const anchor = !follow && viewport ? findRow(row => row.getBoundingClientRect().bottom > viewport.top) : undefined;
+    const anchorId = anchor?.dataset.messageId, anchorTop = anchor?.getBoundingClientRect().top ?? 0;
+    // Read the viewport before changing either stream. Apply the history and the receipt together.
+    if (request.queue.length) queue.value = mergeBySequence(queue.value, request.queue);
+    events.value = mergeBySequence(events.value, page.events);
+    if (initial || more) olderHistory.value = page.older;
+    partialHistory.value = page.partial || (more || background) && partialHistory.value;
+    historyError.value = '';
+    outbox.reconcile(key, history.value);
+    await nextTick();
+    if (request.signal.aborted || key !== sessionOwner.value || !pane) return;
+    if (follow) showLatest();
+    else {
+      if (anchorId) {
+        const restored = findRow(row => row.dataset.messageId === anchorId);
+        if (restored) layout.value?.restoreScroll(pane.scrollTop + restored.getBoundingClientRect().top - anchorTop);
       }
-    } finally {
-      for (const event of interruptionEvents) scroller.removeEventListener(event, interrupt);
+      if (!more && prior !== messages.value.at(-1)?.id) unread.value = true;
     }
-  } catch (error) { if (!request.signal.aborted) historyError.value = userFacingError(error); }
-  finally { if (historyRequest === request) loadingHistory.value = false; }
+    return true;
+  } catch (error) {
+    if (request.signal.aborted || key !== sessionOwner.value) return;
+    const status = (error as { status?: number })?.status;
+    if (status === 401 || status === 403) {
+      events.value = []; queue.value = []; olderHistory.value = null;
+      outbox.remove(key, new Set(pending.value.map(row => row.deliveryId)));
+    }
+    if (!background || !messages.value.length) historyError.value = userFacingError(error);
+  } finally {
+    if (historyRequest === request) { historyRequest = undefined; loadingHistory.value = refreshing.value = false; }
+  }
 }
 
 watch(() => [route?.query.sessionSource, route?.query.thread], () => {
@@ -582,9 +707,12 @@ watch([() => selection.value?.entry, () => selection.value?.taskId, () => select
 watch([() => props.active, membersVisible, () => selection.value?.entry, () => selection.value?.taskId, () => selectedEntry.value?.live, membersAvailable], () => {
   if (props.active && membersVisible.value) void loadMembers();
 }, { flush: 'post' });
-watch([() => selection.value?.entry, currentSessionId, () => selectedEntry.value?.live], () => {
+watch([sessionOwner, () => selectedEntry.value?.live], ([key], [previous]) => {
   historyRequest?.abort();
-  events.value = []; olderHistory.value = null; historyError.value = ''; partialHistory.value = false; expanded.value = new Set();
+  if (key !== previous) {
+    events.value = []; queue.value = []; unread.value = false; olderHistory.value = null;
+  }
+  historyError.value = ''; partialHistory.value = false; expanded.value = new Set();
   if (currentSessionId.value && selectedEntry.value?.live) void loadHistory();
 });
 onBeforeUnmount(() => {
@@ -596,7 +724,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="agent-session-history">
-    <HistoryConversationLayout :items="visibleItems" flat-sessions search-label="搜索会话或任务"
+    <HistoryConversationLayout :items="visibleItems" flat-sessions ref="layout" search-label="搜索会话或任务"
       reveal-selected :selected="selection ? selection.entry + '\u0000' + selection.taskId : ''"
       v-model:search="query" :loading="loadingTasks" :detail-open="Boolean(selected)" :has-details="showMembers"
       details-title="子 Agent" v-model:info-open="membersOpen" @details-visible="membersVisible=$event" @select="chooseRoot" @back="back" @search="visibleItems.length === 1 && chooseRoot(visibleItems[0].key)">
@@ -636,7 +764,7 @@ onBeforeUnmount(() => {
           <span v-if="moreEntry.error" role="alert">{{ moreEntry.error }}</span>
         </div>
       </template>
-      <Transition name="session-swap" mode="out-in">
+      <Transition name="session-swap" mode="out-in" @after-enter="showLatest">
         <div v-if="currentSession" :key="sessionKey" class="session-body">
         <header class="session-heading">
           <v-btn class="session-list-back" icon="mdi-arrow-left" size="small" variant="text" :aria-label="t('返回会话')" @click="back" />
@@ -688,7 +816,7 @@ onBeforeUnmount(() => {
         </v-alert>
         <v-alert v-if="historyError" type="error" variant="tonal" density="compact" class="mb-4">{{ historyError }}</v-alert>
         <v-alert v-else-if="partialHistory" type="info" variant="tonal" density="compact" class="mb-4">{{ t('已读取最近一部分历史，可继续加载更早消息。') }}</v-alert>
-        <div class="session-messages">
+        <div ref="listElement" class="session-messages">
           <v-btn v-if="olderHistory" variant="text" size="small" class="mb-4" block :loading="loadingHistory" @click="loadHistory(true)">{{ t('加载更早的消息') }}</v-btn>
           <template v-for="(message, index) in messages" :key="message.id">
             <div v-if="dayBreak(index)" class="session-day"><span>{{ dayLabel(message.time) }}</span></div>
@@ -699,15 +827,19 @@ onBeforeUnmount(() => {
               </button>
               <Transition name="rr-rise"><div v-if="expanded.has(message.id)" class="session-instruction-body markdown-preview" data-no-i18n v-html="renderInstructionMarkdown(message.text)" /></Transition>
             </div>
-            <ChatRow v-else class="session-message" :style="{ '--message-index': Math.min(index, 10) }"
+            <ChatRow v-else class="session-message" :class="{ 'has-receipt': message.progress }" :data-message-id="message.id" :style="{ '--message-index': Math.min(index, 10) }"
               :data-message-role="message.role" :data-entry-id="message.id"
               :mine="message.role === 'user'" :self="message.role === 'user'"
-              :name="message.role === 'assistant' ? agent?.label || agent?.provider : undefined"
-              :provider="agent?.provider" :time="message.time ? new Date(message.time).toLocaleTimeString(locale, {hour:'2-digit',minute:'2-digit'}) : undefined"
+              :name="message.role === 'assistant' ? agent?.label || agent?.provider : t('我')"
+              :provider="agent?.provider" :time="message.time ? timeFormat.format(new Date(message.time)) : undefined"
               :previous="grouping.joinsPrevious.has(message.id)" :next="grouping.joinsNext.has(message.id)">
               <ChatMessageBody :expanded="expanded.has(message.id)" @toggle="toggle(message.id)">
                 <ChatContent :text="message.text" :attachments="message.attachments" />
               </ChatMessageBody>
+              <template v-if="message.progress" #actions>
+                <AgentWebChatReceipt :progress="message.progress" :enabled="!!composerTarget" :refreshing="refreshing"
+                  @act="actOnMessage(message.id)" @edit="editUndelivered(message.id)" :check-progress="loadHistory" />
+              </template>
             </ChatRow>
           </template>
           <p v-if="selectedEntry?.live && !loadingHistory && !messages.length && !historyError" class="text-center text-body-2 text-medium-emphasis pa-8">{{ t('这段会话还没有可显示的正文。') }}</p>
@@ -716,12 +848,15 @@ onBeforeUnmount(() => {
         <div v-else key="empty" class="session-placeholder"><span class="session-placeholder-icon"><v-icon icon="mdi-forum-outline" size="34" /></span><p>{{ t('选择会话查看用户输入和最终回复。') }}</p></div>
       </Transition>
       <template #composer>
+        <div v-if="unread" class="new-messages">
+          <v-btn size="small" color="secondary" variant="flat" prepend-icon="mdi-arrow-down" @click="showLatest">{{ t('回到最新消息') }}</v-btn>
+        </div>
         <div v-if="composerTarget && currentSession" class="session-destination">
           <v-icon icon="mdi-monitor" size="17" aria-hidden="true" />
           <span :title="destinationLabel" data-no-i18n>{{ destinationLabel }}</span>
-          <span>{{ t(sessionLabels[taskState(currentSession)]) }}</span>
+          <span>{{ t('Agent 状态') }} · {{ t(sessionLabels[taskState(currentSession)]) }}</span>
         </div>
-        <PersonaAgentSessionComposer :target="composerTarget" :request="composerRequest" @sent="refreshAfterSend" />
+        <PersonaAgentSessionComposer :target="composerTarget" :enqueue="enqueue" />
       </template>
       <template v-if="membersAvailable" #details>
         <div class="session-members-heading"><strong>{{ t('子 Agent') }}</strong>
@@ -797,6 +932,11 @@ onBeforeUnmount(() => {
 .session-swap-enter-from{opacity:0;transform:translateY(var(--rr-motion-distance));}
 .session-swap-leave-to{opacity:0;}
 .session-body{min-width:0;}
+.session-message.has-receipt{animation:none;}
+.session-message.has-receipt :deep(.line){flex-direction:column;align-items:flex-end;gap:3px;}
+.session-message.has-receipt :deep(.bubble){max-width:100%;background:var(--rr-accent-surface);}
+.new-messages{position:relative;display:flex;justify-content:center;z-index:1;height:0;}
+.new-messages .v-btn{position:absolute;bottom:8px;box-shadow:var(--rr-shadow-card);}
 .session-parent-link{gap:6px;margin:6px 12px 12px;color:var(--rr-muted);font-size:var(--rr-text-xs);}
 .session-remote-note{margin:0 12px 14px;}
 /* The heading floats over the messages: content scrolls beneath a blurred bar. */
