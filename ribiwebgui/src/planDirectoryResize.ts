@@ -11,19 +11,25 @@ export function directoryWidthFor(requested: number, maximum: number): number {
   return Math.min(maximum, Math.max(PLAN_DIRECTORY_SIZE.minimum, requested));
 }
 
-export function directoryKeyboardWidth(key: string, width: number, maximum: number, restored: number): number | null {
+type DirectorySide = "left" | "right";
+
+export function directoryKeyboardWidth(key: string, width: number, maximum: number, restored: number, side: DirectorySide = "left"): number | null {
   switch (key) {
     case "Home": return 0;
     case "End": return maximum;
     case "Enter": return width ? 0 : directoryWidthFor(restored, maximum);
-    case "ArrowLeft": return width <= PLAN_DIRECTORY_SIZE.minimum ? 0 : Math.max(PLAN_DIRECTORY_SIZE.minimum, width - PLAN_DIRECTORY_SIZE.step);
-    case "ArrowRight": return width ? Math.min(maximum, width + PLAN_DIRECTORY_SIZE.step) : PLAN_DIRECTORY_SIZE.minimum;
+    case "ArrowLeft":
+    case "ArrowRight": {
+      const expand = side === "right" ? key === "ArrowLeft" : key === "ArrowRight";
+      if (expand) return width ? Math.min(maximum, width + PLAN_DIRECTORY_SIZE.step) : PLAN_DIRECTORY_SIZE.minimum;
+      return width <= PLAN_DIRECTORY_SIZE.minimum ? 0 : Math.max(PLAN_DIRECTORY_SIZE.minimum, width - PLAN_DIRECTORY_SIZE.step);
+    }
     default: return null;
   }
 }
 
 // View-only state: resizing never changes plans, filters, or Manager data.
-export function usePlanDirectoryResize(enabled: Ref<boolean>) {
+export function usePlanDirectoryResize(enabled: Ref<boolean>, side: DirectorySide = "left") {
   const layout = ref<HTMLElement | null>(null);
   const preferredWidth = ref<number>(PLAN_DIRECTORY_SIZE.initial);
   const containerWidth = ref(960);
@@ -60,7 +66,8 @@ export function usePlanDirectoryResize(enabled: Ref<boolean>) {
   function move(event: PointerEvent) {
     if (!drag || drag.pointerId !== event.pointerId) return;
     event.preventDefault();
-    preferredWidth.value = directoryWidthFor(drag.startWidth + event.clientX - drag.startX, maximum.value);
+    const delta = side === "right" ? drag.startX - event.clientX : event.clientX - drag.startX;
+    preferredWidth.value = directoryWidthFor(drag.startWidth + delta, maximum.value);
   }
   function end(event: PointerEvent) {
     if (drag?.pointerId !== event.pointerId) return;
@@ -70,7 +77,7 @@ export function usePlanDirectoryResize(enabled: Ref<boolean>) {
   function keydown(event: KeyboardEvent) {
     if (event.key === "Escape" && drag) { event.preventDefault(); cancel(); return; }
     if (compact.value || !enabled.value || drag) return;
-    const next = directoryKeyboardWidth(event.key, width.value, maximum.value, restoredWidth);
+    const next = directoryKeyboardWidth(event.key, width.value, maximum.value, restoredWidth, side);
     if (next === null) return;
     event.preventDefault();
     if (width.value) restoredWidth = width.value;

@@ -5,9 +5,35 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>RabiSpeech 本地 TTS / ASR 性能报告</title>
   <style>
-    :root { color-scheme: dark; --bg:#080b13; --panel:#111827; --line:#283348; --text:#e7edf7; --muted:#98a5b8; --cyan:#48d6ca; --violet:#a78bfa; --orange:#fb923c; --green:#6ee7b7; }
+    :root {
+      color-scheme: light dark;
+      --bg: var(--rr-canvas, light-dark(#f6f8fb,#121a22));
+      --panel: var(--rr-surface, light-dark(#fff,#19242e));
+      --panel-strong: var(--rr-subtle, light-dark(#f5f8fa,#202c37));
+      --line: var(--rr-border, light-dark(#dbe5ea,#31414f));
+      --text: var(--rr-text, light-dark(#112033,#e9f2f7));
+      --muted: var(--rr-muted, light-dark(#52677a,#c4d3dd));
+      --cyan: var(--rr-accent-text, light-dark(#0b6f72,#88edef));
+      --blue: var(--rr-info-text, light-dark(#0e7490,#7dd3fc));
+      --violet: var(--rr-heading, light-dark(#0c2a4a,#f0f8fc));
+      --amber: var(--rr-warning-text, light-dark(#92400e,#fbbf24));
+      --orange: var(--amber);
+      --green: var(--rr-success-text, light-dark(#166534,#86efac));
+      --red: var(--rr-error-text, light-dark(#b42318,#fda4af));
+      --radius: var(--rr-radius-l,16px);
+      --shadow: 0 10px 24px color-mix(in srgb, var(--text) 7%,transparent);
+      font-family: Inter, "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    @supports not (color: light-dark(black,white)) {
+      :root { color-scheme:light; --bg:Canvas; --panel:Canvas; --panel-strong:ButtonFace; --line:GrayText;
+        --text:CanvasText; --muted:CanvasText; --cyan:LinkText; --blue:LinkText; --violet:LinkText;
+        --amber:CanvasText; --green:CanvasText; --red:CanvasText; }
+    }
+    @media screen and (prefers-reduced-motion:no-preference) { html { scroll-behavior:smooth; } }
+    a:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
+    h1 { text-wrap: balance; overflow-wrap: anywhere; }
     * { box-sizing:border-box }
-    body { margin:0; background:radial-gradient(circle at 12% 0,#132436 0,transparent 34%),var(--bg); color:var(--text); font:15px/1.65 Inter,"Segoe UI",sans-serif }
+    body { margin:0; background:radial-gradient(circle at 12% 0,color-mix(in srgb,var(--cyan) 8%,transparent) 0,transparent 34%),var(--bg); color:var(--text); font:15px/1.65 Inter,"Segoe UI",sans-serif }
     main { width:min(1180px,calc(100% - 32px)); margin:0 auto; padding:48px 0 72px }
     h1 { margin:0; font-size:clamp(30px,5vw,56px); letter-spacing:-.04em }
     h2 { margin:44px 0 14px; font-size:24px }
@@ -16,27 +42,53 @@
     .eyebrow { color:var(--cyan); text-transform:uppercase; letter-spacing:.16em; font-size:12px; font-weight:700 }
     .lead { max-width:860px; font-size:17px }
     .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:28px 0 }
-    .card { background:linear-gradient(155deg,rgba(24,34,52,.94),rgba(12,18,30,.94)); border:1px solid var(--line); border-radius:16px; padding:18px }
+    .card { background:var(--rr-surface-glass,var(--panel)); border:1px solid var(--line); border-radius: var(--radius); padding:18px }
     .card strong { display:block; font-size:25px; margin-top:3px }
     .card span { color:var(--muted); font-size:13px }
-    .callout { border-left:3px solid var(--cyan); background:rgba(72,214,202,.07); padding:14px 18px; border-radius:0 12px 12px 0 }
-    .table-wrap { overflow:auto; border:1px solid var(--line); border-radius:16px; background:rgba(12,18,30,.86) }
+    .callout { border-left:3px solid var(--cyan); background:var(--rr-accent-surface,var(--panel-strong)); padding:14px 18px; border-radius: 0 var(--radius) var(--radius) 0 }
+    .table-wrap { overflow:auto; border:1px solid var(--line); border-radius: var(--radius); background:var(--panel) }
     table { width:100%; border-collapse:collapse; min-width:820px }
     th,td { padding:12px 14px; text-align:left; border-bottom:1px solid var(--line); vertical-align:top }
-    th { position:sticky; top:0; background:#162033; color:#cbd5e1; font-size:12px; text-transform:uppercase; letter-spacing:.06em }
+    th { position:sticky; top:0; background:var(--panel-strong); color:var(--text); font-size:12px; text-transform:uppercase; letter-spacing:.06em }
     tr:last-child td { border-bottom:0 }
-    code { color:var(--cyan); background:#101827; border:1px solid #27334a; border-radius:6px; padding:2px 6px }
+    code { color:var(--cyan); background:var(--panel-strong); border:1px solid var(--line); border-radius:6px; padding:2px 6px }
     .good { color:var(--green); font-weight:700 }
     .warn { color:var(--orange) }
     .bars { display:grid; gap:12px; margin-top:16px }
     .bar-row { display:grid; grid-template-columns:220px 1fr 76px; gap:12px; align-items:center }
-    .bar-track { height:12px; background:#1b2436; border-radius:99px; overflow:hidden }
+    .bar-track { height:12px; background:var(--line); border-radius:99px; overflow:hidden }
     .bar { height:100%; border-radius:inherit; background:linear-gradient(90deg,var(--cyan),var(--violet)) }
     ul { color:var(--muted) }
     a { color:var(--cyan) }
     footer { margin-top:48px; color:var(--muted); border-top:1px solid var(--line); padding-top:20px }
-    @media (max-width:800px) { .grid{grid-template-columns:1fr 1fr}.bar-row{grid-template-columns:125px 1fr 62px} }
+    @media (max-width:460px) { .grid,.bar-row { grid-template-columns:1fr } .card { overflow-wrap:anywhere } }
+    @media (max-width:800px) and (min-width:461px) { .grid{grid-template-columns:1fr 1fr}.bar-row{grid-template-columns:125px 1fr 62px} }
   </style>
+  <script>
+    // A downloaded copy follows the OS. A hosted copy can also receive the active WebGUI palette.
+    if (location.origin !== "null" && typeof BroadcastChannel !== "undefined") {
+      const channelName = "rabiroute:report:" + new URL("../", location.href).pathname;
+      const root = document.documentElement;
+      let channel;
+      function connectTheme() {
+        channel = new BroadcastChannel(channelName);
+        channel.onmessage = ({ data }) => {
+          if (!["light", "dark"].includes(data?.scheme) || !data.values) return;
+          root.style.colorScheme = data.scheme;
+          for (const [key, value] of Object.entries(data.values)) {
+            if (!/^[a-z-]+$/.test(key) || typeof value !== "string") continue;
+            if (key.startsWith("radius-") ? /^\d+(?:\.\d+)?px$/.test(value) : /^(?:#[\da-f]{6,8}|rgba?\([\d., ]+\))$/i.test(value)) {
+              root.style.setProperty("--rr-" + key, value);
+            }
+          }
+        };
+        channel.postMessage("theme?");
+      }
+      connectTheme();
+      addEventListener("pagehide", () => channel.close());
+      addEventListener("pageshow", event => { if (event.persisted) connectTheme(); });
+    }
+  </script>
 </head>
 <body>
 <main>
@@ -103,7 +155,7 @@
   </table></div>
   <p>当前部署默认预热 faster-whisper small。首次真实音频仍会触发少量内核/路径热身，但已从 114.28 秒降到 2.87 秒；连续热态公网请求为 0.58 秒，Relay 重启重连后的首个请求为 2.46 秒。</p>
 
-  <h2>TTS：功能、模型体积与预热</h2>
+  <h2 id="tts">TTS：功能、模型体积与预热</h2>
   <div class="table-wrap"><table>
     <thead><tr><th>模型</th><th>能力定位</th><th>体积</th><th>冷请求</th><th>热请求</th><th>输出时长</th></tr></thead>
     <tbody>
@@ -126,7 +178,7 @@
   </div>
   <p class="warn">TTS 冒烟文本未全部统一，不能把这张表当成严格吞吐排名。六个模型都已用获授权的本地测试角色参考音生成有效 WAV；自然度、音色相似度和情绪需要同文本盲听。</p>
 
-  <h2>ASR：同一条 5.04 秒中文音频</h2>
+  <h2 id="asr">ASR：同一条 5.04 秒中文音频</h2>
   <div class="table-wrap"><table>
     <thead><tr><th>模型</th><th>能力</th><th>体积</th><th>冷请求/预热</th><th>热请求</th><th>CER</th></tr></thead>
     <tbody>

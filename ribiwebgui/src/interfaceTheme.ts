@@ -135,6 +135,10 @@ export function customVuetifyTheme(theme: CustomInterfaceTheme) {
     colors: {
       background: colors.canvas,
       surface: colors.surface,
+      // Shared by plain descriptions and Vuetify badges/tooltips, which may attenuate the foreground.
+      "surface-variant": colors.subtle,
+      "on-surface-variant": colors.text,
+      "outline-variant": colors.border,
       primary: colors.heading,
       secondary: colors.accent,
       accent: colors.accentStrong,

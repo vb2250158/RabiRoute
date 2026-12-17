@@ -16,7 +16,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.230",
+      "version": "0.2.231",
       "enabled": true,
       "config": {},
       "grants": [],
@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.201",
+      "version": "0.1.202",
       "enabled": true,
       "config": {},
       "grants": []
@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.187",
+      "version": "0.1.188",
       "enabled": true,
       "config": {},
       "grants": []
@@ -54,7 +54,7 @@
     {
       "id": "manager:performance",
       "package": "io.rabiroute.manager.performance",
-      "version": "0.1.13",
+      "version": "0.1.14",
       "enabled": true,
       "config": {},
       "grants": []
@@ -226,7 +226,7 @@
     {
       "id": "manager:diagnostics",
       "package": "io.rabiroute.manager.diagnostics",
-      "version": "0.1.25",
+      "version": "0.1.26",
       "enabled": true,
       "config": {},
       "grants": []
@@ -242,7 +242,7 @@
     {
       "id": "manager:desktop",
       "package": "io.rabiroute.manager.desktop",
-      "version": "0.1.23",
+      "version": "0.1.24",
       "enabled": true,
       "config": {},
       "grants": []
@@ -269,7 +269,7 @@
     {
       "id": "manager:xiaomi-home",
       "package": "io.rabiroute.manager.xiaomi-home",
-      "version": "0.1.20",
+      "version": "0.1.21",
       "enabled": true,
       "config": {
         "baseUrl": "http://127.0.0.1:8123",
@@ -449,7 +449,7 @@
     {
       "id": "manager:voice-assistant",
       "package": "io.rabiroute.manager.voice-assistant",
-      "version": "1.1.111",
+      "version": "1.1.112",
       "enabled": true,
       "config": {},
       "grants": []

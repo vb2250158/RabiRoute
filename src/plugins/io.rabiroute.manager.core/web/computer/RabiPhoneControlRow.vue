@@ -4,7 +4,7 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { requestPhoneFileOperation, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import AndroidDisplayRow from "./AndroidDisplayRow.vue";
 import DeviceSettingsDialog from "./DeviceSettingsDialog.vue";
-import DeviceCardPreview from "./DeviceCardPreview.vue";
+import DeviceControlCard from "./DeviceControlCard.vue";
 import RabiPhoneFilesDialog from "../components/RabiPhoneFilesDialog.vue";
 import RabiPhoneLocationControl from "./RabiPhoneLocationControl.vue";
 import RabiPhoneRemoteControl from "./RabiPhoneRemoteControl.vue";
@@ -12,8 +12,8 @@ import RabiPhoneScreenControl from "./RabiPhoneScreenControl.vue";
 import { deviceSystemIcon, deviceSystemName } from "./deviceSystem";
 import type { PhoneDevice } from "./phoneDevice";
 
-const props = defineProps<{ phone: PhoneDevice; settingsOpen: boolean; active: boolean; adbBridges?: AndroidDisplayDirectoryEntry[] }>();
-const emit = defineEmits<{ "update:settingsOpen": [open: boolean]; refreshAdb: [] }>();
+const props = defineProps<{ phone: PhoneDevice; settingsOpen: boolean; active: boolean; pinned?: boolean; adbBridges?: AndroidDisplayDirectoryEntry[] }>();
+const emit = defineEmits<{ "update:settingsOpen": [open: boolean]; refreshAdb: []; "toggle-pin": [] }>();
 const { t } = useI18n();
 const status = ref<{ enabled: boolean; permissionGranted: boolean }>();
 const busy = ref(false);
@@ -33,8 +33,8 @@ const detailsVisible = computed(() => props.active && props.settingsOpen);
 let fileStatusRequest: AbortController | undefined;
 onBeforeUnmount(() => fileStatusRequest?.abort());
 
-async function updateStatus(enabled?: boolean) {
-  if (!detailsVisible.value || !props.phone.online || !supportsFiles()) return;
+async function updateStatus(enabled?: boolean, openFiles = false) {
+  if (!props.active || (!detailsVisible.value && !openFiles) || !props.phone.online || !supportsFiles()) return;
   fileStatusRequest?.abort();
   const controller = new AbortController();
   fileStatusRequest = controller;
@@ -54,42 +54,56 @@ async function updateStatus(enabled?: boolean) {
   } finally {
     if (fileStatusRequest === controller) busy.value = false;
   }
+  if (openFiles && !controller.signal.aborted && fileStatusRequest === controller) {
+    if (status.value?.permissionGranted && status.value.enabled) showFiles.value = true;
+    else emit("update:settingsOpen", true);
+  }
 }
 
-watch(() => {
-  const phone = props.phone;
-  return detailsVisible.value ? JSON.stringify([phone.id, phone.guid, phone.online, supportsFiles()]) : "";
-}, () => {
+function resetFileAccess() {
   fileStatusRequest?.abort();
   status.value = undefined;
   busy.value = false;
   error.value = false;
   showFiles.value = false;
-  void updateStatus();
+}
+watch([() => props.active, () => props.phone.id, () => props.phone.guid, () => props.phone.online, supportsFiles], () => {
+  resetFileAccess();
+  if (detailsVisible.value) void updateStatus();
+}, { flush: "sync" });
+watch(detailsVisible, open => {
+  if (!open) resetFileAccess();
+  // A file shortcut can reveal the settings after it has already checked permission.
+  else if (!busy.value && !status.value && !error.value) void updateStatus();
 }, { immediate: true });
 </script>
 
 <template>
-  <article class="device-control-card" :data-phone-id="phone.id">
-    <DeviceCardPreview :icon="systemIcon" />
-    <header class="device-control-card__heading">
-      <span class="device-control-card__icon"><v-icon :icon="systemIcon" :title="systemLabel" size="17" /></span>
-      <h3 class="device-control-card__name" :title="phone.displayName">{{ phone.displayName }}</h3>
-      <slot name="deviceInfo" />
-    </header>
-    <div class="device-control-card__meta">
+  <DeviceControlCard kind="phone" :data-phone-id="phone.id" :name="phone.displayName"
+    :icon="systemIcon" :system="systemLabel" :status="phone.online ? 'online' : 'offline'"
+    :last-seen-at="phone.lastSeenAt" :pinned="pinned" configurable
+    @toggle-pin="emit('toggle-pin')" @open-settings="emit('update:settingsOpen', true)">
+    <template #deviceInfo><slot name="deviceInfo" /></template>
+    <template #label>
       <span>{{ t('手机') }}</span>
-      <span data-no-i18n>{{ systemLabel }}</span>
-    </div>
-    <div class="device-control-card__tags">
-      <v-chip size="x-small" :color="phone.online ? 'success' : 'default'" :variant="phone.online ? 'flat' : 'tonal'">{{ t(phone.online ? '在线' : '离线') }}</v-chip>
-      <v-chip v-if="adbBridges?.length" size="x-small" :color="adbBridges.some(bridge => bridge.online) ? 'success' : 'default'" variant="tonal">
+      <span v-if="phone.labels?.tags?.length" data-no-i18n>{{ phone.labels.tags[0] }}</span>
+    </template>
+    <template #tags>
+      <span v-if="adbBridges?.length" class="phone-adb-status">
         ADB · {{ t(adbBridges.some(bridge => bridge.online) ? '在线' : '离线') }}
-      </v-chip>
-    </div>
-    <footer class="device-control-card__actions">
-      <v-btn v-if="phone.online && supportsScreen" prepend-icon="mdi-remote-desktop" size="small" variant="tonal"
-        @click="showRemoteControl = true">{{ t('远程控制') }}</v-btn>
+      </span>
+    </template>
+    <template #actions>
+      <v-btn class="device-card-file" variant="outlined" prepend-icon="mdi-folder-outline"
+        :disabled="!active || !phone.online || !supportsFiles() || busy" :loading="busy && !detailsVisible"
+        @click="updateStatus(undefined, true)">{{ t('文件') }}</v-btn>
+      <v-btn v-if="phone.online && supportsScreen" class="device-card-primary" prepend-icon="mdi-remote"
+        variant="flat" :disabled="!active" @click="showRemoteControl = true">{{ t('远程控制') }}</v-btn>
+      <v-btn v-else variant="outlined" prepend-icon="mdi-connection" @click="emit('update:settingsOpen', true)">
+        {{ t(phone.online ? '查看设置' : '查看连接') }}
+      </v-btn>
+    </template>
+    <template #settings>
       <DeviceSettingsDialog :open="detailsVisible" :eager="!!adbBridges?.length" :name="phone.displayName" :icon="systemIcon"
       @update:open="emit('update:settingsOpen', $event)">
     <div v-if="detailsVisible" class="phone-details">
@@ -127,16 +141,20 @@ watch(() => {
     </div>
     <div v-if="adbBridges?.length" class="phone-adb">
       <AndroidDisplayRow v-for="entry in adbBridges" :key="JSON.stringify([entry.target.ownerDeviceId, entry.target.bridgeId])"
-        :entry="entry" :active="detailsVisible" @refresh="emit('refreshAdb')" />
+        :entry="entry" :active="detailsVisible" embedded @refresh="emit('refreshAdb')" />
     </div>
       </DeviceSettingsDialog>
-    </footer>
+    </template>
     <RabiPhoneFilesDialog v-if="showFiles" :device="phone" :title="phone.displayName" @close="showFiles = false" />
     <RabiPhoneRemoteControl v-if="showRemoteControl && props.active" :phone="phone" @close="showRemoteControl = false" />
-  </article>
+  </DeviceControlCard>
 </template>
 
 <style scoped>
+.phone-adb-status {
+  background: var(--rr-surface); color: var(--rr-text); border-radius: 100vmax;
+  font-size: var(--rr-text-xs); line-height: 17px; padding: 4px 10px;
+}
 .phone-details, .phone-adb { min-width: 0; display: grid; gap: 14px; }
 .phone-details + .phone-adb { margin-top: 14px; }
 .phone-refresh { justify-self: end; }

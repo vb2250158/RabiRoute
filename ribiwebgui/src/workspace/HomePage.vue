@@ -15,7 +15,7 @@ import { useDirectory } from "./directory";
 import HomeBanner from "./HomeBanner.vue";
 import HomeComputers from "./HomeComputers.vue";
 import HomeUpdates from "../updates/HomeUpdates.vue";
-import { readHome, defaultHome, type HomeLayout, type HomeBlock } from "./homeLayout";
+import { readHome, defaultHome, homeBlocks, type HomeLayout, type HomeBlock } from "./homeLayout";
 
 const HomeEditor = defineAsyncComponent(() => import("./HomeEditor.vue"));
 const { t, locale } = useI18n();
@@ -34,7 +34,7 @@ const dark = ref(document.documentElement.dataset.rabirouteTheme === "dark");
 const themeWatcher = new MutationObserver(() => { dark.value = document.documentElement.dataset.rabirouteTheme === "dark"; });
 const active = ref<SessionStatus | "all">("all");
 const filters = computed(() => (["all", "running", "waiting", "idle", "done", "offline", "stale"] as const)
-  .filter(key => ["all", "running", "waiting", "idle"].includes(key) || active.value === key || sessions.value.some(row => row.status === key)));
+  .filter(key => ["all", "running", "waiting"].includes(key) || active.value === key || sessions.value.some(row => row.status === key)));
 const pending = computed(() => sessions.value.filter(row => row.status === "waiting"));
 const results = computed(() => sessions.value.filter(row => active.value === "all" || row.status === active.value));
 const showMore = ref(false);
@@ -48,6 +48,8 @@ const intro = computed(() => !!layout.value.headline || !!hero.value);
 function visible(block: HomeBlock) { return !layout.value.hidden.includes(block); }
 function order(block: HomeBlock) { return layout.value.order.indexOf(block); }
 const hasAside = computed(() => (deviceAccess.value && visible("devices")) || (agentAccess.value && visible("pending")));
+const pendingFirst = computed(() => pending.value.length > 0 && visible("pending")
+  && layout.value.order.every((block, index) => block === homeBlocks[index]));
 let disposed = false;
 async function toggleTheme() {
   if (themeBusy.value) return;
@@ -77,13 +79,13 @@ onBeforeUnmount(() => { disposed = true; themeWatcher.disconnect(); });
 <template>
   <div class="rr-home">
     <header class="home-heading">
-      <v-btn v-if="!drawer || width < 960" icon="mdi-menu" variant="text" :aria-label="t('导航')" @click="drawer = !drawer" />
+      <v-btn v-if="!drawer || width < 960" icon="mdi-menu" variant="text" :aria-label="t('导航')" :aria-expanded="drawer" @click="drawer = !drawer" />
       <div class="home-welcome">
-        <h1>{{ greeting }}<span v-if="profile?.name" data-no-i18n>{{ locale === "en" ? ", " : "，" }}{{ profile.name }}</span></h1>
+        <h1>{{ greeting }}<span v-if="profile?.name" data-no-i18n>{{ locale === "en" ? ", " : locale === "ja" ? "、" : "，" }}{{ profile.name }}</span></h1>
         <time>{{ date }}</time>
       </div>
       <div class="home-tools">
-        <button type="button" v-if="!drawer" class="show-features" :aria-label="t('全部功能')" @click="panel = 'all'">
+        <button type="button" class="show-features" :aria-label="t('全部功能')" @click="panel = 'all'">
           <v-icon icon="mdi-view-grid-outline" /><span>{{ t("全部功能") }}</span>
         </button>
         <HomeUpdates v-if="links.has('plugins')" />
@@ -113,16 +115,21 @@ onBeforeUnmount(() => { disposed = true; themeWatcher.disconnect(); });
             <span>{{ providerLabel(last.provider) }}</span><i>/</i><span>{{ last.device }}</span>
             <template v-if="last.project"><i>/</i><span>{{ last.project }}</span></template>
           </div>
-          <router-link data-no-i18n class="hero-action" :to="selected">
-            {{ hero?.title || t(last ? '继续会话' : agentAccess ? '打开 Agent 服务' : '开始设置') }} <v-icon icon="mdi-arrow-right" size="small" />
-          </router-link>
+          <div class="hero-actions">
+            <router-link data-no-i18n class="hero-action" :to="selected">
+              {{ hero?.title || t(last ? '继续会话' : agentAccess ? '打开 Agent 服务' : '开始设置') }} <v-icon icon="mdi-arrow-right" size="small" />
+            </router-link>
+            <router-link v-if="deviceAccess && !intro" class="hero-remote" :to="deviceLink()" :aria-label="t('远程控制')">
+              <v-icon icon="mdi-remote-desktop" size="small" /><span>{{ t("远程控制") }}</span>
+            </router-link>
+          </div>
         </div>
         <button type="button" class="hero-edit" :aria-label="t('编辑卡片')" @click="editor = 'card'">
           <v-icon icon="mdi-palette-outline" /><span>{{ t("编辑卡片") }}</span>
         </button>
       </HomeBanner>
-      <div class="home-content" :class="{ 'no-aside': !hasAside, 'no-main': !visible('recent') || !agentAccess }">
-        <section v-if="visible('recent') && agentAccess" ref="recent" class="home-recent" :style="{ order: order('recent') }">
+      <div class="home-content" :class="{ 'no-aside': !hasAside, 'no-main': !visible('recent') || !agentAccess, 'pending-first': pendingFirst }">
+        <section v-if="visible('recent') && agentAccess" ref="recent" class="home-recent" :style="{ '--recent-order': order('recent') }">
           <header>
             <h2>{{ t("最近会话") }}</h2>
             <router-link :to="target('role.agent-sessions')" class="home-link">{{ t("查看全部") }} <v-icon icon="mdi-chevron-right" /></router-link>
@@ -130,14 +137,13 @@ onBeforeUnmount(() => { disposed = true; themeWatcher.disconnect(); });
           <div class="session-filters">
             <button type="button" v-for="key in filters" :key="key" :aria-pressed="active === key" @click="active = key; showMore = false">
               {{ t(key === "all" ? "全部" : sessionLabels[key]) }}
-              <small v-if="key === 'running' || key === 'waiting'">{{ sessions.filter(r => r.status === key).length }}</small>
             </button>
           </div>
           <div v-if="error || partial" class="home-warning" role="status">{{ error || t("部分会话正在同步") }}
             <button type="button" @click="refreshThreads" :disabled="loading">{{ t("重试") }}</button>
           </div>
           <router-link class="home-thread" v-for="row in results.slice(0, showMore ? 30 : 7)" :key="row.key" :to="sessionLink(row)">
-            <AgentAvatar :provider="row.provider" :size="width > 600 ? 33 : 27" />
+            <AgentAvatar :provider="row.provider" :size="width > 600 ? 36 : 28" />
             <div data-no-i18n>
               <strong :title="row.title">{{ row.title }}</strong>
               <span :title="[row.device, row.project, providerLabel(row.provider)].filter(Boolean).join(' · ')">

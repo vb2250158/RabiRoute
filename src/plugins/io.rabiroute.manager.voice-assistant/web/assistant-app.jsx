@@ -79,13 +79,35 @@ export function HostSettings({state,settingsTab,speechKind,command,modelOptions,
     nativeCapabilities),dirty&&h('p',null,'请先保存当前设置，再切换模型。'));
 }
 export function SettingsPage({children,title,onClose,open}){if(!open)return null;return h('section',{className:'rabi-assistant-settings'},h('div',{className:'rabi-settings-heading'},h('h2',null,title),h('button',{onClick:onClose},'返回对话')),children)}
+const LobbyContext=React.createContext(null);
 export function VoiceLobby({state,disabled,canStart,choose,start}){
   const [query,setQuery]=React.useState('');
   const details=React.useRef(null);
+  const portrait=React.useRef(null);
+  const setLobby=React.useContext(LobbyContext);
   const current=state?.hostSettings;
   const roles=current?.personas??[];
+  // Publish only the displayed labels. The existing panel owns all commands,
+  // voice state, settings and subscriptions, including reconnects.
+  React.useLayoutEffect(()=>{
+    if(!setLobby)return;
+    if(!state||!portrait.current){setLobby();return;}
+    const config=state.settings;
+    const label=key=>current?.models?.find(item=>item.id===key)?.name||key||'';
+    setLobby({
+      portrait:portrait.current,
+      personaId:current?.personaId||'',
+      name:current?.personaLabel||config.assistantName||'',
+      model:state.selectedModel?.name||state.selectedModel?.model||config.llmModel||'',
+      recognition:label(current?.asrModel||config.asrModel),
+      playback:label(current?.ttsModel||config.ttsModel),
+      enabled:config.voiceEnabled!==false
+    });
+  },[state,setLobby]);
+  React.useLayoutEffect(()=>()=>setLobby?.(),[setLobby]);
   const matches=roles.filter(role=>role.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return h('section',{className:'va-voice-lobby','aria-label':'发起语音'},
+    h('div',{ref:portrait,className:'va-lobby-portrait'}),
     h('details',{className:'va-persona-picker',ref:details,hidden:!current},
       h('summary',null,current?.personaLabel||(roles.length?'选择角色':'自定义人设')),
       h('div',{className:'va-persona-options'},
@@ -103,7 +125,7 @@ export function VoiceLobby({state,disabled,canStart,choose,start}){
 export const Panel=createAssistantPanel(React,{Modal:SettingsPage,HostSettings,BackgroundTranscript,VoiceLobby,settingsPresentation:'page'});
 // One in-memory preview per authenticated WebGUI target. Never put transcripts in browser storage.
 let preview;
-export function mountAssistantPanel(element,{fetcher=fetch,resolveAvatarUrl,setModelPicker,scope}={}){
+export function mountAssistantPanel(element,{fetcher=fetch,resolveAvatarUrl,setModelPicker,setLobby,scope}={}){
   const target=scope?.();
   if(!target||preview?.target!==target)preview={target};
   const cache=preview;
@@ -124,6 +146,6 @@ export function mountAssistantPanel(element,{fetcher=fetch,resolveAvatarUrl,setM
   },command:({action,...body})=>action==='model-service-select'
     ? request('/api/model-services/assistant-selection',body)
     : assistant('command',{action,...body}),resolveAvatarUrl,subscribeConversation(_id,listener,onError){let closed=false,timer;const poll=async()=>{try{const data=await assistant('messages');if(!closed)listener(data)}catch(error){if(!closed)onError(error)}finally{if(!closed)timer=setTimeout(poll,350)}};void poll();return()=>{closed=true;clearTimeout(timer)}}};
-  const root=createRoot(element);root.render(h(React.Fragment,null,h('style',null,'.rabi-host-setting{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}.rabi-setting-with-help{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}.rabi-toggle-with-help,.rabi-toggle-with-help label{display:flex;align-items:center;gap:8px}.rabi-toggle-with-help{margin-bottom:16px}.rabi-assistant-settings .rabi-setting-help{cursor:pointer;padding:0;min-height:28px;width:28px;height:28px}.rabi-assistant-settings{width:100%}.rabi-settings-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}'),h(Panel,{adapter,hostSettingsProps:{setModelPicker,modelOptions}})));
+  const root=createRoot(element);root.render(h(React.Fragment,null,h('style',null,'.rabi-host-setting{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}.rabi-setting-with-help{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}.rabi-toggle-with-help,.rabi-toggle-with-help label{display:flex;align-items:center;gap:8px}.rabi-toggle-with-help{margin-bottom:16px}.rabi-assistant-settings .rabi-setting-help{cursor:pointer;padding:0;min-height:28px;width:28px;height:28px}.rabi-assistant-settings{width:100%}.rabi-settings-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}'),h(LobbyContext.Provider,{value:setLobby},h(Panel,{adapter,hostSettingsProps:{setModelPicker,modelOptions}}))));
   return()=>{mounted=false;root.unmount()};
 }

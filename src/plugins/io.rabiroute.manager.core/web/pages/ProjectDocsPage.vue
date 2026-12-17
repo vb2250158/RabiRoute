@@ -579,9 +579,9 @@ function handleArticleClick(event: MouseEvent): void {
 .markdown-body :deep(pre) {
   overflow: auto;
   padding: 16px;
-  border-radius: 8px;
-  background: #071827;
-  color: #d7f8ff;
+  border-radius: var(--rr-radius-m);
+  background: var(--rr-subtle);
+  color: var(--rr-text);
 }
 
 .markdown-body :deep(pre code) {

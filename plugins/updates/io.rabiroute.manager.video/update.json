@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "io.rabiroute.manager.video",
+  "version": "0.2.231",
+  "host": ">=0.15.254 <0.16.0"
+}

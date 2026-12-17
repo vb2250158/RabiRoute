@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue';
-import {mountAssistantPanel} from './assistant-app';
+import {computed,defineAsyncComponent,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue';
+import {mountAssistantPanel,type VoiceLobbySummary} from './assistant-app';
 import {managerResourceUrl} from '../../../../ribiwebgui/src/managerApi';
+import {translateText as t} from '../../../../ribiwebgui/src/i18n/index';
+import {pluginCatalogStore} from '../../../../ribiwebgui/src/pluginCatalogStore';
+import {isWebPageRouteActive} from '../../../../ribiwebgui/src/pluginPages';
+import {roleServicesChatPath} from '../../../../ribiwebgui/src/roleServicesNavigation';
 import {managerAvatarUrl} from './avatar-resource-url.mjs';
 import ComputerModelPicker from '../../../../ribiwebgui/src/components/ComputerModelPicker.vue';
 import AssistantModelPicker from './AssistantModelPicker.vue';
@@ -12,6 +16,19 @@ import SpeechRecognitionDetails from '../../io.rabiroute.manager.speech/web/comp
 import {createSpeechControlClient,speechControlClient} from '../../io.rabiroute.manager.speech/web/speech/speechControlClient';
 
 const container=ref<HTMLElement>();let dispose:(()=>void)|undefined;
+const lobby=shallowRef<VoiceLobbySummary>();
+const setLobby=(value?: VoiceLobbySummary)=>{lobby.value=value;};
+const avatarFailed=ref("");
+const recordsOpen=ref(false);
+const SpeechRecordsAndSpeakers=defineAsyncComponent(()=>import('../../io.rabiroute.manager.speech/web/components/SpeechRecordsAndSpeakers.vue'));
+const modelPage=computed(()=>isWebPageRouteActive(pluginCatalogStore.pages.value,"global.model-services"));
+const chatPage=computed(()=>lobby.value?.personaId && isWebPageRouteActive(pluginCatalogStore.pages.value,"route.overview")
+  ? {path:roleServicesChatPath("/overview"),query:{role:lobby.value.personaId}} : undefined);
+const lobbyRows=computed(()=>[
+  {label:"对话模型",value:lobby.value?.model},
+  {label:"语音识别",value:lobby.value?.recognition},
+  {label:"语音播报",value:lobby.value?.playback}
+]);
 type PickerProps = InstanceType<typeof AssistantModelPicker>['$props'];
 const pickers=shallowRef<Record<string,{target:HTMLElement;props:PickerProps}>>({});
 function setModelPicker(id:string,target:HTMLElement|null,props?:PickerProps) {
@@ -82,23 +99,64 @@ watch(uploadOpen, open => {
   result.value = undefined;
   uploadError.value = "";
 });
-onMounted(()=>{if(container.value)dispose=mountAssistantPanel(container.value,{setModelPicker,scope:()=>managerResourceUrl('/api/voice-assistant/state'),resolveAvatarUrl:url=>managerAvatarUrl(url,managerResourceUrl,window.location.href)})});
+onMounted(()=>{if(container.value)dispose=mountAssistantPanel(container.value,{setModelPicker,setLobby,scope:()=>managerResourceUrl('/api/voice-assistant/state'),resolveAvatarUrl:url=>managerAvatarUrl(url,managerResourceUrl,window.location.href)})});
 onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
 </script>
 <template>
-  <section class="rabi-voice-assistant">
+  <section class="rabi-voice-assistant" :class="{ 'in-lobby': lobby }">
     <div class="assistant-page-heading">
       <h1>语音助手</h1>
-      <div class="d-flex flex-wrap ga-1">
-        <v-btn variant="text" icon="mdi-history" title="转写记录" aria-label="转写记录"
-          :to="{ path: '/model-services', query: { settings: '1', section: 'speech-diagnostics' } }" />
-        <v-btn variant="text" icon="mdi-file-music-outline" title="上传音频转写" aria-label="上传音频转写" @click="uploadOpen = true" />
+      <div class="assistant-page-actions">
+        <v-btn variant="outlined" prepend-icon="mdi-history" :aria-label="t('转写记录')" @click="recordsOpen = true">{{ t('转写记录') }}</v-btn>
+        <v-btn variant="text" prepend-icon="mdi-file-music-outline" :aria-label="t('上传音频转写')" @click="uploadOpen = true">{{ t('上传音频转写') }}</v-btn>
       </div>
     </div>
-    <div ref="container" class="rabi-voice-assistant-body" />
+    <div class="assistant-workspace">
+      <div ref="container" class="rabi-voice-assistant-body" />
+      <aside v-if="lobby" class="assistant-context">
+        <section>
+          <h2>{{ t('当前对话') }}</h2>
+          <dl>
+            <div v-for="item in lobbyRows" :key="item.label">
+              <dt>{{ t(item.label) }}</dt>
+              <dd v-if="item.value" data-no-i18n>{{ item.value }}</dd>
+              <dd v-else>{{ t('未选择') }}</dd>
+            </div>
+          </dl>
+        </section>
+        <section v-if="modelPage || chatPage">
+          <h2>{{ t('相关服务') }}</h2>
+          <router-link v-if="modelPage" to="/model-services">
+            <v-icon icon="mdi-cube-outline" /> {{ t('模型服务') }} <v-icon icon="mdi-chevron-right" />
+          </router-link>
+          <router-link v-if="modelPage" :to="{path:'/model-services',query:{settings:'1',section:'speech-diagnostics'}}">
+            <v-icon icon="mdi-pulse" /> {{ t('语音服务诊断') }} <v-icon icon="mdi-chevron-right" />
+          </router-link>
+          <router-link v-if="chatPage" :to="chatPage">
+            <v-icon icon="mdi-chat-outline" /> {{ t('返回角色聊天') }} <v-icon icon="mdi-chevron-right" />
+          </router-link>
+        </section>
+      </aside>
+    </div>
+    <Teleport v-if="lobby" :to="lobby.portrait">
+      <div class="assistant-avatar">
+        <img v-if="lobby.personaId && avatarFailed !== lobby.personaId" :key="lobby.personaId"
+          :src="managerResourceUrl('/api/roles/'+encodeURIComponent(lobby.personaId)+'/avatar')" alt=""
+          @error="avatarFailed = lobby.personaId" />
+        <span v-else-if="lobby.name" data-no-i18n>{{ Array.from(lobby.name)[0] }}</span>
+        <v-icon v-else icon="mdi-microphone-outline" />
+      </div>
+      <span>{{ t(lobby.enabled ? '实时语音' : '请先打开语音开关') }}</span>
+    </Teleport>
     <Teleport v-for="(picker,id) in pickers" :key="id" :to="picker.target">
       <AssistantModelPicker v-bind="picker.props" />
     </Teleport>
+    <v-dialog v-model="recordsOpen" max-width="1024" scrollable :aria-label="t('转写记录')">
+      <v-card v-if="recordsOpen" :title="t('转写记录')">
+        <template #append><v-btn icon="mdi-close" variant="text" :aria-label="t('关闭')" @click="recordsOpen = false" /></template>
+        <v-card-text><SpeechRecordsAndSpeakers /></v-card-text>
+      </v-card>
+    </v-dialog>
     <v-dialog v-model="uploadOpen" max-width="720">
       <v-card title="上传音频转写" class="app-card">
         <v-card-text class="assistant-upload-form">
@@ -134,7 +192,7 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 18px 24px;
+  container-type: inline-size;
 }
 .assistant-page-heading {
   display: flex;
@@ -144,10 +202,99 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
   gap: 8px;
   flex-shrink: 0;
   width: 100%;
-  max-width: 1000px;
-  margin: 0 auto 8px;
-  padding-inline: 16px;
+  margin: 0 auto 12px;
   box-sizing: border-box;
+}
+.assistant-page-actions { display:flex; flex-wrap:wrap; gap:6px; margin-inline-start:auto; }
+.assistant-workspace { display:grid; grid-template-columns:minmax(0,1fr); min-height:0; flex:1; gap:20px; }
+.in-lobby { height:auto; }
+.in-lobby .assistant-workspace { grid-template-columns:minmax(0,1fr) minmax(280px,35%); align-items:start; }
+.assistant-context { display:grid; gap:20px; min-width:0; }
+.assistant-context section, .in-lobby .rabi-voice-assistant-body {
+  padding:20px;
+  color:var(--rr-text);
+  background:var(--rr-surface);
+  border:1px solid var(--rr-border);
+  border-radius:var(--rr-radius-l);
+}
+.assistant-context h2 { margin-bottom:12px; font-size:var(--rr-text-lg); font-weight:var(--rr-weight-strong); color:var(--rr-heading); }
+.assistant-context dl { margin:0; }
+.assistant-context dl div, .assistant-context a {
+  display:flex;
+  gap:12px;
+  align-items:center;
+  min-height:52px;
+  padding-block:8px;
+  font-size:var(--rr-text-sm);
+}
+.assistant-context dl div + div, .assistant-context a + a { border-top:1px solid var(--rr-border-faint); }
+.assistant-context dt { flex:0 0 35%; color:var(--rr-muted); overflow-wrap:anywhere; }
+.assistant-context dd { margin-inline-start:auto; text-align:end; font-weight:var(--rr-weight-medium); overflow-wrap:anywhere; }
+.assistant-context a { color:var(--rr-text); text-decoration:none; font-weight:var(--rr-weight-medium); }
+.assistant-context a:hover,.assistant-context a:focus-visible { color:var(--rr-accent-text); background:var(--rr-subtle); }
+.assistant-context a:focus-visible { outline:2px solid var(--rr-accent-text); outline-offset:2px; }
+.assistant-context a .v-icon:first-child { color:var(--rr-accent-text); }
+.assistant-context a .v-icon:last-child { margin-inline-start:auto; color:var(--rr-muted); }
+.assistant-avatar {
+  width:84px;
+  height:84px;
+  display:grid;
+  place-items:center;
+  overflow:hidden;
+  border-radius:50%;
+  font-size:32px;
+  font-weight:var(--rr-weight-strong);
+  color:var(--rr-accent-text);
+  background:var(--rr-accent-surface);
+  box-shadow:0 0 0 8px var(--rr-surface);
+}
+.assistant-avatar img { width:100%; height:100%; object-fit:cover; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-panel) { height:auto; max-width:none; padding:0; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-voice-state[data-state="idle"]) { display:none; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-live-header) { flex-wrap:wrap; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-live-header>div:last-child) { flex-direction:row; margin-inline-start:auto; align-items:center; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-voice-lobby) {
+  width:100%;
+  flex-direction:column;
+  justify-content:center;
+  min-height:340px;
+  padding:36px 18px;
+  gap:18px;
+  border-radius:var(--rr-radius-m);
+  background:var(--rr-subtle);
+}
+.in-lobby .rabi-voice-assistant-body :deep(.va-lobby-portrait) {
+  display:grid;
+  justify-items:center;
+  gap:24px;
+  color:var(--rr-muted);
+  font-size:var(--rr-text-sm);
+}
+.in-lobby .rabi-voice-assistant-body :deep(.va-persona-picker) { flex:none; width:min(280px,100%); }
+.in-lobby .rabi-voice-assistant-body :deep(.va-persona-picker summary) {
+  text-align:center;
+  font-size:var(--rr-text-lg);
+  font-weight:var(--rr-weight-strong);
+  color:var(--rr-heading);
+  overflow-wrap:anywhere;
+}
+.in-lobby .rabi-voice-assistant-body :deep(.va-persona-options) { max-height:184px; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-voice-lobby .va-primary) { min-width:148px; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-background-transcript) { order:1; width:100%; margin-top:10px; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-background-transcript summary) { width:fit-content; margin-inline:auto; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-transcript-sheet) {
+  position:static;
+  transform:none;
+  width:100%;
+  margin-top:12px;
+  box-shadow:none;
+}
+@container (max-width: 810px) {
+  .in-lobby .assistant-workspace { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .assistant-context { gap:12px; }
+  .assistant-context section, .in-lobby .rabi-voice-assistant-body { padding:14px; }
+  .in-lobby .rabi-voice-assistant-body :deep(.va-voice-lobby) { min-height:300px; padding:24px 12px; }
+  .assistant-page-actions { margin-inline-start:0; }
 }
 .assistant-page-heading h1 {
   font-size: 22px;
@@ -177,28 +324,28 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
 }
 /* Supply the native controls that the standalone page normally styles. */
 :where(.rabi-voice-assistant-body) :deep(button) {
-  border: 1px solid var(--va-line, #31454f);
-  border-radius: 8px;
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-m);
   padding: 8px 12px;
-  background: var(--rr-surface-glass, #14242d);
+  background: var(--rr-surface-glass);
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
 :where(.rabi-voice-assistant-body) :deep(button:disabled) {
-  opacity: .5;
+  color: var(--rr-muted);
   cursor: not-allowed;
 }
 :where(.rabi-voice-assistant-body) :deep(button:focus-visible),
 .rabi-voice-assistant-body :deep(.va-compose input:focus-visible) {
-  outline: 2px solid var(--va-accent, #69d6bd);
+  outline: 2px solid var(--rr-accent-text);
   outline-offset: 2px;
 }
 .rabi-voice-assistant-body :deep(.va-compose input) {
-  border: 1px solid var(--va-line, #31454f);
-  border-radius: 8px;
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-m);
   padding: 10px 12px;
-  background: var(--rr-surface-glass, #14242d);
+  background: var(--rr-surface-glass);
   color: inherit;
   font: inherit;
 }

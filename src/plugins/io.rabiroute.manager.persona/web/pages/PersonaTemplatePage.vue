@@ -47,7 +47,8 @@ import { useRoleStore } from "../../../../../ribiwebgui/src/stores/roleStore";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { MESSAGE_ENDPOINT_TYPES } from "@shared/messageEndpointTypes";
 import { useRoute, useRouter } from "vue-router";
-import { roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
+import { isWebPageRouteActive } from "../../../../../ribiwebgui/src/pluginPages";
+import { roleKnowledgePath, roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import RoleManagementActions from "../../../../../ribiwebgui/src/components/RoleManagementActions.vue";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
 import type { CodexHookSettings, NotificationRule, NotificationScheduleDefinition, PersonaAutomationRuleDefinition } from "../../../../../ribiwebgui/src/types";
@@ -318,11 +319,18 @@ type RoleChatLedgerMessage = { id?: unknown; time?: unknown; direction?: unknown
 type RoleChatHistoryEntry = { id?: unknown; receivedAt?: unknown; kind?: unknown; text?: unknown; sourceLabel?: unknown; sessionTitle?: unknown };
 const roleChatPreview = ref<{ loading: boolean; error: boolean; source: "ledger" | "archive"; rows: RoleChatPreviewRow[] }>({ loading: false, error: false, source: "ledger", rows: [] });
 let roleChatRequest: AbortController | undefined;
-const roleChatLocation = computed(() => ({
+const roleKnowledgeLocation = computed(() => store.selectedRoleId && isWebPageRouteActive(pluginCatalogStore.pages.value, "route.knowledge") ? {
+  path: roleKnowledgePath(store.selectedRoleId),
+  query: store.sourceDeviceId ? { source: store.sourceDeviceId } : {}
+} : undefined);
+const liveRoleChatLocation = computed(() => ({
   path: roleServicesChatPath("/overview"),
+  query: { role: store.selectedRoleId, device: store.sourceDeviceId || undefined }
+}));
+const roleChatLocation = computed(() => ({
+  path: liveRoleChatLocation.value.path,
   query: {
-    role: store.selectedRoleId,
-    device: store.sourceDeviceId || undefined,
+    ...liveRoleChatLocation.value.query,
     tab: roleChatPreview.value.source === "archive" ? "archive" : undefined
   }
 }));
@@ -1791,43 +1799,30 @@ onBeforeUnmount(() => {
       <v-window v-model="activePersonaPageTab" class="persona-page-window" :touch="false">
         <v-window-item value="profile">
           <div v-if="hasPersona" class="persona-overview">
-            <v-card class="app-card section-card persona-hero-card">
-              <div class="persona-hero-header">
-                <div class="persona-hero-identity">
-                  <PersonaAvatar :role-id="gateway.agentRoleId || ''" :avatar-url="selectedRole?.avatarUrl" :size="88" rounded="xl" />
-                  <div class="persona-hero-name" data-no-i18n>
-                    <h2>{{ selectedRoleTitle }}</h2>
-                    <p v-if="selectedRoleTitle !== gateway.agentRoleId" class="section-note">{{ gateway.agentRoleId }}</p>
-                  </div>
-                </div>
-                <div class="persona-profile-actions">
-                  <v-btn :to="personaDocumentPath" color="secondary" variant="flat" prepend-icon="mdi-file-document-outline">
-                    查看完整正文
-                  </v-btn>
-                  <v-btn color="secondary" variant="tonal" prepend-icon="mdi-image-edit-outline" :loading="avatarSaving" @click="chooseAvatar">
-                    {{ selectedRole?.avatarConfigured ? "更换头像" : "设置头像" }}
-                  </v-btn>
-                  <v-btn v-if="selectedRole?.avatarConfigured" color="error" variant="text" prepend-icon="mdi-image-remove-outline" :disabled="avatarSaving" @click="removeAvatar">移除头像</v-btn>
-                  <input ref="avatarInput" class="d-none" type="file" :accept="PERSONA_AVATAR_ACCEPT" @change="uploadAvatar" />
-                </div>
-              </div>
-              <v-alert v-if="avatarError" type="error" variant="tonal" density="compact">{{ avatarError }}</v-alert>
-              <ul class="persona-stat-grid">
-                <li v-for="stat in personaOverviewStats" :key="stat.tab">
-                  <button type="button" class="persona-stat" :class="`is-${stat.tone}`" @click="activePersonaPageTab = stat.tab">
-                    <span class="persona-stat-head">
-                      <v-icon :icon="stat.icon" size="18" aria-hidden="true" />
-                      <span class="persona-stat-label">{{ stat.label }}</span>
-                    </span>
-                    <span class="persona-stat-value">{{ stat.value }}</span>
-                    <span v-if="stat.note" class="persona-stat-note">{{ stat.note }}</span>
-                  </button>
-                </li>
-              </ul>
-            </v-card>
-
             <div class="persona-profile-grid">
               <div class="persona-side-column">
+                <v-card class="app-card section-card persona-hero-card">
+                  <div class="persona-hero-header">
+                    <div class="persona-hero-identity">
+                      <PersonaAvatar :role-id="gateway.agentRoleId || ''" :avatar-url="selectedRole?.avatarUrl" :size="88" rounded="xl" />
+                      <div class="persona-hero-name" data-no-i18n>
+                        <h2>{{ selectedRoleTitle }}</h2>
+                        <p v-if="selectedRoleTitle !== gateway.agentRoleId" class="section-note">{{ gateway.agentRoleId }}</p>
+                      </div>
+                    </div>
+                    <div class="persona-profile-actions">
+                      <v-btn :to="liveRoleChatLocation" color="secondary" variant="flat" prepend-icon="mdi-message-text-outline">
+                        {{ label("进入聊天", "Open chat", "チャットを開く") }}
+                      </v-btn>
+                      <v-btn color="secondary" variant="tonal" prepend-icon="mdi-image-edit-outline" :loading="avatarSaving" @click="chooseAvatar">
+                        {{ selectedRole?.avatarConfigured ? "更换头像" : "设置头像" }}
+                      </v-btn>
+                      <v-btn v-if="selectedRole?.avatarConfigured" color="error" variant="text" prepend-icon="mdi-image-remove-outline" :disabled="avatarSaving" @click="removeAvatar">移除头像</v-btn>
+                      <input ref="avatarInput" class="d-none" type="file" :accept="PERSONA_AVATAR_ACCEPT" @change="uploadAvatar" />
+                    </div>
+                  </div>
+                  <v-alert v-if="avatarError" type="error" variant="tonal" density="compact">{{ avatarError }}</v-alert>
+                </v-card>
                 <v-card class="app-card glass-card section-card persona-profile-card">
                   <PersonaMessages v-if="activePersonaPageTab === 'profile'" primary-only />
                   <details :key="personaReferenceIdentity(gateway)" class="persona-profile-tools">
@@ -1851,7 +1846,55 @@ onBeforeUnmount(() => {
                     </div>
                   </details>
                 </v-card>
-
+                <v-card class="app-card glass-card section-card persona-profile-card persona-preview-card">
+                  <div class="persona-profile-header">
+                    <div>
+                      <h2 class="section-title">人格预览</h2>
+                      <p class="section-note" data-no-i18n>{{ gateway.agentRoleFile || "persona.md" }}</p>
+                    </div>
+                  </div>
+                  <v-alert v-if="personaMarkdownError" type="error" variant="tonal">{{ personaMarkdownError }}</v-alert>
+                  <div v-else-if="personaMarkdownLoading" class="persona-summary-loading" role="status">
+                    <v-progress-circular indeterminate color="secondary" size="24" />
+                    <span>正在读取正文摘要…</span>
+                  </div>
+                  <div v-else-if="personaMarkdownSummary.length" class="persona-profile-preview" data-no-i18n>
+                    <component v-for="(block, index) in personaMarkdownSummary" :key="index" :is="block.heading ? 'h3' : 'p'">
+                      {{ block.text }}
+                    </component>
+                  </div>
+                  <v-alert v-else type="info" variant="tonal" density="compact">角色文件为空或尚未刷新。</v-alert>
+                  <div class="persona-preview-footer">
+                    <v-btn :to="personaDocumentPath" variant="text" color="secondary" size="small" append-icon="mdi-chevron-right">
+                      查看完整正文
+                    </v-btn>
+                  </div>
+                </v-card>
+              </div>
+              <aside class="persona-side-column">
+                <v-card class="app-card section-card persona-profile-card">
+                  <h2 class="section-title">{{ label("角色能力", "Role capabilities", "ロールの機能") }}</h2>
+                  <ul class="persona-stat-grid">
+                    <li v-if="roleKnowledgeLocation">
+                      <router-link class="persona-stat" :to="roleKnowledgeLocation">
+                        <span class="persona-stat-icon"><v-icon icon="mdi-calendar-check-outline" size="18" aria-hidden="true" /></span>
+                        <span class="persona-stat-label">{{ t("计划与记忆") }}</span>
+                        <v-icon class="persona-stat-link" icon="mdi-chevron-right" size="18" aria-hidden="true" />
+                      </router-link>
+                    </li>
+                    <li v-for="stat in personaOverviewStats" :key="stat.tab">
+                      <button type="button" class="persona-stat" :class="`is-${stat.tone}`" @click="activePersonaPageTab = stat.tab">
+                        <span class="persona-stat-icon"><v-icon :icon="stat.icon" size="18" aria-hidden="true" /></span>
+                        <span class="persona-stat-copy">
+                          <span class="persona-stat-label">{{ stat.label }}</span>
+                          <span class="persona-stat-value">{{ stat.value }}</span>
+                          <span v-if="stat.note" class="persona-stat-note">{{ stat.note }}</span>
+                        </span>
+                        <v-icon class="persona-stat-link" icon="mdi-chevron-right" size="18" aria-hidden="true" />
+                      </button>
+                    </li>
+                  </ul>
+                </v-card>
                 <v-card class="app-card glass-card section-card persona-profile-card persona-chat-card">
                   <div class="persona-profile-header">
                     <h2 class="section-title">聊天记录</h2>
@@ -1879,32 +1922,7 @@ onBeforeUnmount(() => {
                     </li>
                   </ul>
                 </v-card>
-              </div>
-
-              <v-card class="app-card glass-card section-card persona-profile-card persona-preview-card">
-                <div class="persona-profile-header">
-                  <div>
-                    <h2 class="section-title">人格预览</h2>
-                    <p class="section-note" data-no-i18n>{{ gateway.agentRoleFile || "persona.md" }}</p>
-                  </div>
-                </div>
-                <v-alert v-if="personaMarkdownError" type="error" variant="tonal">{{ personaMarkdownError }}</v-alert>
-                <div v-else-if="personaMarkdownLoading" class="persona-summary-loading" role="status">
-                  <v-progress-circular indeterminate color="secondary" size="24" />
-                  <span>正在读取正文摘要…</span>
-                </div>
-                <div v-else-if="personaMarkdownSummary.length" class="persona-profile-preview" data-no-i18n>
-                  <component v-for="(block, index) in personaMarkdownSummary" :key="index" :is="block.heading ? 'h3' : 'p'">
-                    {{ block.text }}
-                  </component>
-                </div>
-                <v-alert v-else type="info" variant="tonal" density="compact">角色文件为空或尚未刷新。</v-alert>
-                <div class="persona-preview-footer">
-                  <v-btn :to="personaDocumentPath" variant="text" color="secondary" size="small" append-icon="mdi-chevron-right">
-                    查看完整正文
-                  </v-btn>
-                </div>
-              </v-card>
+              </aside>
             </div>
           </div>
           <div v-else class="two-column">
@@ -2861,7 +2879,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 18px;
   min-width: 0;
-  background: var(--rr-surface-route);
+  background: var(--rr-surface);
 }
 
 .persona-hero-header {
@@ -2893,23 +2911,24 @@ onBeforeUnmount(() => {
 
 .persona-stat-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.persona-stat-grid li + li { border-top: 1px solid var(--rr-border-faint); }
 .persona-stat {
   display: grid;
-  align-content: start;
-  gap: 4px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 10px;
   width: 100%;
-  min-height: 76px;
-  padding: 12px 14px;
-  border: 1px solid var(--rr-border);
+  min-height: 64px;
+  padding: 10px 6px;
   border-radius: var(--rr-radius-m);
-  background: var(--rr-subtle);
+  background: transparent;
+  text-decoration: none;
   color: var(--rr-text);
   font: inherit;
   text-align: start;
@@ -2927,24 +2946,33 @@ onBeforeUnmount(() => {
   box-shadow: var(--rr-ring-accent);
 }
 
-.persona-stat-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.persona-stat-copy {
+  display: grid;
+  gap: 3px;
   min-width: 0;
-  color: var(--rr-muted);
+  color: var(--rr-heading);
 }
 
+.persona-stat-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--rr-radius-m);
+  color: var(--rr-accent-text);
+  background: var(--rr-accent-surface);
+}
+.persona-stat-link { color: var(--rr-muted); }
 .persona-stat-label {
-  font-size: var(--rr-text-xs);
-  font-weight: var(--rr-weight-medium);
+  font-size: var(--rr-text-sm);
+  font-weight: var(--rr-weight-strong);
   overflow-wrap: anywhere;
 }
 
 .persona-stat-value {
-  color: var(--rr-heading);
-  font-size: var(--rr-text-md);
-  font-weight: var(--rr-weight-strong);
+  color: var(--rr-muted);
+  font-size: var(--rr-text-xs);
+  font-weight: var(--rr-weight-medium);
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -2959,19 +2987,15 @@ onBeforeUnmount(() => {
   color: var(--rr-warning-text);
 }
 
-@container (max-width: 840px) {
-  .persona-stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-
-@container (max-width: 480px) {
-  .persona-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
 .persona-profile-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(288px, 35%);
   align-items: start;
-  gap: 18px;
+  gap: 20px;
+}
+
+@container (max-width: 850px) {
+  .persona-profile-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 .persona-profile-card {

@@ -57,7 +57,8 @@ function save() {
 <template>
   <v-dialog :model-value="visible" :aria-labelledby="titleId" max-width="540" scrollable @update:model-value="toggle">
     <template #activator="{ props }">
-      <v-btn v-bind="props" size="small" prepend-icon="mdi-tune" variant="tonal" data-remote-settings>{{ t('远程控制设置') }}</v-btn>
+      <v-btn v-bind="props" prepend-icon="mdi-tune" variant="outlined" data-remote-settings
+        :aria-label="t('远程控制设置')" :title="t('远程控制设置')">{{ t('远控设置') }}</v-btn>
     </template>
     <v-card>
       <v-card-title class="d-flex align-center">

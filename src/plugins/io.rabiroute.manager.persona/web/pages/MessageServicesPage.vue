@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import MessageEndpointIcon from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import MessageServicesOverview from '../components/MessageServicesOverview.vue';
+import { messageInstanceKey as keyOf, resolveHistoryTarget, type MessageServiceInstance as Instance } from '../persona/messageServiceSelection';
 import MessageEndpointEditor from '../components/MessageEndpointEditor.vue';
 import EndpointConversationHistory from '../components/EndpointConversationHistory.vue';
 import NapcatConversationHistory from '../components/NapcatConversationHistory.vue';
@@ -11,8 +14,14 @@ import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogS
 import { useGatewayStore } from '../../../../../ribiwebgui/src/stores/gatewayStore';
 import { userFacingError } from '../../../../../ribiwebgui/src/userFacingError';
 
-type Instance = { gatewayId: string; adapter: string; instanceId?: string; name: string };
-const keyOf = (instance: Instance) => JSON.stringify([instance.gatewayId, instance.adapter, instance.instanceId]);
+const route = useRoute();
+const router = useRouter();
+const detail = ref(false);
+const query = ref('');
+const missing = ref(false);
+const heading = ref<HTMLElement>();
+let trigger: HTMLElement | undefined;
+let readTarget = true;
 const store = useGatewayStore();
 const service = providePersonaService('');
 const { t } = useI18n();
@@ -58,7 +67,13 @@ async function refreshInstances() {
       throw new Error(result.message || t('消息记录读取失败'));
     }
     if (controller.signal.aborted) return;
-    instances.value = result.data.instances;
+    const next: Instance[] = result.data.instances;
+    if (detail.value && !next.some(item => keyOf(item) === selectedKey.value)) {
+      detail.value = false;
+      missing.value = true;
+    }
+    instances.value = next;
+    if (readTarget) openTarget();
     error.value = '';
     version.value += 1;
   } catch (cause) {
@@ -67,6 +82,40 @@ async function refreshInstances() {
     if (request === controller) loading.value = false;
   }
 }
+
+function showAccount(item: Instance) {
+  trigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  viewHistory(item);
+  void nextTick(() => heading.value?.querySelector('button')?.focus());
+}
+function viewHistory(item: Instance) {
+  if (!instances.value.some(row => keyOf(row) === keyOf(item))) return;
+  selectAdapter(item.adapter);
+  selectInstance(keyOf(item));
+  missing.value = false;
+  detail.value = true;
+}
+function openTarget() {
+  readTarget = false;
+  const target = resolveHistoryTarget(instances.value, route.query);
+  if (target) viewHistory(target);
+  else {
+    detail.value = false;
+    missing.value = target === null;
+  }
+}
+function backToServices() {
+  detail.value = false;
+  missing.value = false;
+  if (trigger) void nextTick(() => trigger?.focus({ preventScroll: true }));
+  const rest = { ...route.query };
+  for (const key of ['gatewayId', 'routeId', 'adapter', 'instanceId']) delete rest[key];
+  if (Object.keys(rest).length !== Object.keys(route.query).length) void router.replace({ query: rest });
+}
+watch([() => route.query.gatewayId, () => route.query.routeId, () => route.query.adapter, () => route.query.instanceId], () => {
+  if (loading.value || error.value) readTarget = true;
+  else openTarget();
+});
 
 function selectAdapter(value: unknown) {
   if (typeof value !== 'string') return;
@@ -89,8 +138,17 @@ watch(activeInstances, list => {
 watch(() => store.routeCatalogRevisionHash, () => { void refreshInstances(); });
 onMounted(() => {
   void refreshInstances();
+  void store.ensureDiagnostics();
   events = service.events('/api/events');
-  for (const event of ['ready', 'route_catalog_startup_changed', 'plugin_catalog_changed']) {
+  let connected = false;
+  events.addEventListener('ready', () => {
+    if (connected) {
+      void refreshInstances();
+      void store.ensureDiagnostics(true);
+    }
+    connected = true;
+  });
+  for (const event of ['route_catalog_startup_changed', 'plugin_catalog_changed']) {
     events.addEventListener(event, () => { void refreshInstances(); });
   }
   events.addEventListener('message_endpoint_history_changed', raw => {
@@ -101,6 +159,7 @@ onMounted(() => {
   events.addEventListener('gateway_connection_changed', raw => {
     try {
       const { gatewayId } = JSON.parse((raw as MessageEvent).data);
+      if (instances.value.some(item => item.gatewayId === gatewayId)) void store.ensureDiagnostics(true);
       if (gatewayId === selected.value?.gatewayId) gatewayConnectionChange.value = { gatewayId };
     } catch { /* Refresh remains available. */ }
   });
@@ -110,18 +169,22 @@ onBeforeUnmount(() => { events?.close(); request?.abort(); });
 const editor = ref<InstanceType<typeof MessageEndpointEditor>>();
 async function focusCreatedEndpoint(routeId: string) {
   await refreshInstances();
-  const created = instances.value.find(item => item.gatewayId === routeId);
-  if (created) {
-    selectAdapter(created.adapter);
-    selectInstance(keyOf(created));
-  }
+  if (error.value) return;
+  void store.ensureDiagnostics(true);
+  // Saving a shared route gives no account ID. Keep the selected account intact.
+  const created = instances.value.filter(item => item.gatewayId === routeId);
+  if (detail.value && created.length === 1) viewHistory(created[0]);
 }
 </script>
 
 <template>
   <div class="page-shell message-services-shell">
-    <div class="message-services-heading">
-      <v-tabs v-if="installed.length" :model-value="selectedAdapter" show-arrows color="secondary"
+    <v-alert v-if="missing" type="warning" variant="tonal" closable @click:close="backToServices">{{ t('消息端实例已不可用') }}</v-alert>
+    <MessageServicesOverview v-show="!detail" v-model="query" :instances="instances" :catalog="catalog" :ready="!loading && !error"
+      @history="showAccount" @configure="editor?.openSettings($event)" @add="editor?.openAdd()" />
+    <div v-if="detail" ref="heading" class="message-services-heading">
+      <v-btn variant="text" icon="mdi-arrow-left" :title="t('返回消息服务')" :aria-label="t('返回消息服务')" @click="backToServices" />
+      <v-tabs v-if="installed.length" :model-value="selectedAdapter" show-arrows center-active color="secondary"
         :aria-label="t('消息端')" @update:model-value="selectAdapter">
         <v-tab v-for="item in installed" :key="item.type" :value="item.type">
           <MessageEndpointIcon :endpoint="item.type" :fallback="item.icon" :size="18" class="me-2" />{{ t(item.title) }}
@@ -130,35 +193,46 @@ async function focusCreatedEndpoint(routeId: string) {
       <v-btn color="secondary" variant="tonal" prepend-icon="mdi-plus" :disabled="!editor?.available"
         @click="editor?.openAdd()">{{ t('添加消息端') }}</v-btn>
     </div>
-    <div v-if="activeInstances.length" class="message-instance-row">
+    <div v-if="detail && activeInstances.length" class="message-instance-row">
       <v-tabs :key="selectedAdapter" :model-value="selectedKey" class="message-instance-tabs" density="compact" hide-slider show-arrows
         :aria-label="t('消息端实例')" @update:model-value="selectInstance">
         <v-tab v-for="(item, index) in activeInstances" :key="keyOf(item)" :value="keyOf(item)"
           :title="item.name">{{ activeInstances.filter(other => other.name === item.name).length > 1 ? `${item.name} · ${index + 1}` : item.name }}</v-tab>
       </v-tabs>
-      <v-btn variant="text" size="small" prepend-icon="mdi-cog-outline" :disabled="!selected || !editor?.available"
+      <v-btn class="message-instance-settings" variant="text" size="small" prepend-icon="mdi-cog-outline"
+        :aria-label="t('消息端配置')" :title="t('消息端配置')" :disabled="!selected || !editor?.available"
         @click="selected && editor?.openSettings(selected)">{{ t('消息端配置') }}</v-btn>
     </div>
     <v-progress-linear v-if="loading" indeterminate color="secondary" />
-    <v-alert v-if="error" type="warning" variant="tonal">{{ error }}</v-alert>
-    <div v-if="selected && historyScope" class="message-instance-content" role="tabpanel" :aria-label="selected.name" :key="selectedKey">
+    <v-alert v-if="error" type="warning" variant="tonal">{{ error }}
+      <v-btn variant="text" @click="refreshInstances">{{ t('重试') }}</v-btn>
+    </v-alert>
+    <div v-if="detail && selected && historyScope" class="message-instance-content" role="tabpanel" :aria-label="selected.name" :key="selectedKey">
       <NapcatConversationHistory v-if="activeType?.layout === 'group-chat'" role-id="" :history-scope="historyScope"
         :routes="qqRoutes" :version="version" :message-version="messageVersion" :gateway-connection-change="gatewayConnectionChange" active />
       <EndpointConversationHistory v-else role-id="" :history-scope="historyScope" :adapter="selected.adapter"
         :title="selected.name" :version="version" :message-version="messageVersion" active />
     </div>
-    <p v-else-if="!loading && !error" class="text-medium-emphasis">{{ t('尚未添加消息端') }}</p>
     <MessageEndpointEditor :instances="instances" ref="editor" @saved="focusCreatedEndpoint" />
   </div>
 </template>
 
 <style scoped>
-.message-services-shell { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; height: var(--rr-content-height, calc(100dvh - 64px)); padding-bottom: 16px; }
+.message-services-shell { container: message-services / inline-size; display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; height: var(--rr-content-height, calc(100dvh - 64px)); padding-bottom: 16px; }
 .message-services-heading, .message-instance-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .message-services-heading > .v-tabs, .message-instance-tabs { flex: 1; min-width: 0; }
-.message-services-heading > .v-btn { margin-inline-start: auto; flex-shrink: 0; }
+.message-services-heading > .v-btn:last-child { margin-inline-start: auto; flex-shrink: 0; }
 .message-instance-row { border-bottom: 1px solid var(--rr-border); }
 .message-instance-tabs :deep(.v-tab) { text-transform: none; letter-spacing: normal; margin-inline-end: 4px; border-radius: 8px 8px 0 0; }
 .message-instance-tabs :deep(.v-tab--selected) { background: var(--rr-surface); color: rgb(var(--v-theme-secondary)); }
 .message-instance-content { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+@container message-services (max-width: 560px) {
+  .message-services-heading { flex-wrap: wrap; gap: 4px; }
+  .message-services-heading > .v-tabs { order: 1; flex-basis: 100%; }
+  .message-instance-row .v-btn { padding-inline: 8px; }
+  .message-instance-tabs :deep(:is(.v-slide-group__prev, .v-slide-group__next)) { min-width: 26px; flex-basis: 26px; }
+  .message-instance-settings.v-btn { flex: none; width: 36px; min-width: 36px; height: 36px; }
+  .message-instance-settings :deep(.v-btn__prepend) { margin-inline: 0; }
+  .message-instance-settings :deep(.v-btn__content) { display: none; }
+}
 </style>

@@ -8,6 +8,9 @@ import { ComputerControlClient } from "./computerControlClient";
 import { createComputerControlState } from "./computerControlState";
 import { computerDeepLink, filterComputers, orderDeviceCards, withRegisteredComputerHosts, type ComputerTarget, type RegisteredComputerHost } from "./computerControlPresentation";
 import { deviceSystemName } from "./deviceSystem";
+import { pageRefreshEvent } from "../../../../../ribiwebgui/src/pageRefreshEvent";
+import { deviceViewKey, parseDeviceView, updateDevicePin, pinDevicesFirst, deviceMatches } from "./deviceWorkspace";
+import DeviceControlCard from "./DeviceControlCard.vue";
 import RemoteControlSettings from "./RemoteControlSettings.vue";
 import ComputerControlRow from "./ComputerControlRow.vue";
 import RabiPhoneControlRow from "./RabiPhoneControlRow.vue";
@@ -16,8 +19,8 @@ import { readAndroidDisplayDirectory, type AndroidDisplayDirectoryEntry } from "
 import { groupPhoneAdbBridges, type PhoneDevice } from "./phoneDevice";
 
 const { t } = useI18n();
-const props = defineProps<{ active?: boolean; hosts?: RegisteredComputerHost[]; phones?: PhoneDevice[]; glasses?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string; previewManagerId?: string }>();
-const emit = defineEmits<{ refresh: [] }>();
+const props = defineProps<{ active?: boolean; hosts?: RegisteredComputerHost[]; phones?: PhoneDevice[]; glasses?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string; previewManagerId?: string; hostGuid?: string; accountDeviceId?: string }>();
+const emit = defineEmits<{ refresh: []; enroll: [] }>();
 const events = createComputerControlEvents(managerEventSource);
 const route = useRoute(); const client = new ComputerControlClient(undefined, managerAccessToken());
 const controller = createComputerControlState(reactive); const state = controller.state;
@@ -41,25 +44,23 @@ function phoneStatus(phone: PhoneDevice): "online" | "offline" {
 const phones = computed(() => (props.phones ?? []).filter(phone => {
   if (!showPhones.value) return false;
   if (status.value !== "all" && status.value !== phoneStatus(phone)) return false;
-  const text = query.value.trim().toLocaleLowerCase();
-  if (!text) return true;
   const bridges = adbGroups.value.byPhone.get(phone.id) ?? [];
   const system = deviceSystemName({ deviceKind: "phone", platform: phone.platform, deviceModel: phone.deviceModel, name: phone.displayName, id: phone.id });
-  return [phone.displayName, phone.id, phone.guid, system, ...bridges.map(bridge => bridge.name)].some(value => value?.toLocaleLowerCase().includes(text));
+  return deviceMatches(query.value, [phone.displayName, phone.name, phone.id, phone.guid, system, phone.deviceModel,
+    phone.platform, ...(phone.labels?.tags ?? []), ...bridges.map(bridge => bridge.name)]);
 }));
 const visibleDisplays = computed(() => adbGroups.value.standalone.filter(entry => showPhones.value &&
   (status.value === "all" || status.value === (entry.online ? "online" : "offline")) &&
-  entry.name.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())));
+  deviceMatches(query.value, [entry.name, "Android", "ADB"])));
 const visibleGlasses = computed(() => {
   if (kind.value !== "all" && kind.value !== "glasses") return [];
-  const text = query.value.trim().toLocaleLowerCase();
   return (props.glasses ?? []).filter(device =>
     (status.value === "all" || status.value === (device.online ? "online" : "offline")) &&
-    [device.displayName, device.id, device.guid].some(value => value.toLocaleLowerCase().includes(text)));
+    deviceMatches(query.value, [device.displayName, device.name, device.id, device.guid, device.deviceModel, device.platform, ...(device.labels?.tags ?? [])]));
 });
 const deviceRows = computed(() => {
   const localHost = props.hosts?.find(host => host.isLocal);
-  return orderDeviceCards([
+  return pinDevicesFirst(orderDeviceCards([
     ...directoryRows.value.map(target => ({ kind: "computer" as const, key: `computer:${target.id}`, target, deviceId: target.kind === "host" ? (target.local ? localHost?.id : target.ownerDeviceId) : undefined, name: target.name, status: target.status,
       lastSeenAt: target.lastSeenAt ?? (target.local ? localHost?.lastSeenAt : undefined) })),
     ...phones.value.map(phone => ({ kind: "phone" as const, key: `phone:${phone.id}`, phone, name: phone.displayName,
@@ -70,13 +71,43 @@ const deviceRows = computed(() => {
       kind: "display" as const, key: `display:${JSON.stringify([entry.target.ownerDeviceId, entry.target.bridgeId, entry.target.surfaceId])}`,
       entry, name: entry.name, status: entry.online ? "online" as const : "offline" as const
     }))
-  ]);
+  ]), deviceView.value.pins);
 });
 const totalDevices = computed(() => directoryRows.value.length + (props.phones ?? []).length + (props.glasses?.length ?? 0) + adbGroups.value.standalone.length);
 const filteredCount = computed(() => visibleIds.value.size + phones.value.length + visibleDisplays.value.length + visibleGlasses.value.length);
 const filtering = computed(() => !!query.value.trim() || kind.value !== "all" || status.value !== "all");
-const kindItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('电脑'), value: 'computer' }, { title: t('手机'), value: 'phone' }, { title: t('眼镜'), value: 'glasses' }]);
-const statusItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('在线'), value: 'online' }, { title: t('离线'), value: 'offline' }, { title: t('状态未知'), value: 'unknown' }]);
+const hasTarget = ref(false);
+const viewStoreKey = computed(() => deviceViewKey(props.hostGuid, props.accountDeviceId));
+const deviceView = ref(parseDeviceView(null));
+const listMode = computed(() => deviceView.value.list);
+const pinnedKeys = computed(() => new Set(deviceView.value.pins));
+const isPinned = (key: string) => pinnedKeys.value.has(key);
+function setView(list: boolean, pins = deviceView.value.pins) {
+  deviceView.value = { list, pins };
+  try {
+    if (viewStoreKey.value) localStorage.setItem(viewStoreKey.value, JSON.stringify(deviceView.value));
+  } catch { /* Private windows can still change the layout for this visit. */ }
+}
+function togglePin(key: string) { setView(listMode.value, updateDevicePin(deviceView.value.pins, key)); }
+function readView(key: string | undefined) {
+  let raw: string | null = null;
+  try { if (key) raw = localStorage.getItem(key); } catch { /* Storage unavailable. */ }
+  deviceView.value = parseDeviceView(raw);
+}
+function syncView(event: StorageEvent) {
+  if (event.key === viewStoreKey.value || event.key === null) readView(viewStoreKey.value);
+}
+watch(viewStoreKey, readView, { immediate: true });
+const toggleLabel = computed(() => t(listMode.value ? "切换到卡片视图" : "切换到列表视图"));
+const kindItems = computed(() => [
+  { title: t('电脑'), value: 'computer' }, { title: t('手机'), value: 'phone' },
+  ...(props.glasses?.length || kind.value === "glasses" ? [{ title: t('眼镜'), value: 'glasses' }] : [])
+]);
+const statusItems = computed(() => [
+  { title: t('在线'), value: 'online' }, { title: t('离线'), value: 'offline' },
+  ...(directoryRows.value.some(row => row.status === "unknown") || status.value === "unknown"
+    ? [{ title: t('状态未知'), value: 'unknown' }] : [])
+]);
 const deviceLinkKey = computed(() => {
   if (props.phoneId) return JSON.stringify(["phone", props.phoneId]);
   const { deviceId, instanceId, view } = route.query;
@@ -150,8 +181,20 @@ function setSettings(key: string, open: boolean, target?: ComputerTarget) {
     settingsKey.value = undefined;
   }
 }
-onMounted(() => { void refresh(); });
+function refreshDevices() {
+  if (props.active === false) return;
+  previewRevision.value++;
+  void refresh();
+}
+onMounted(() => {
+  hasTarget.value = !!document.getElementById("page-topbar-controls");
+  window.addEventListener(pageRefreshEvent, refreshDevices);
+  window.addEventListener("storage", syncView);
+  void refresh();
+});
 onBeforeUnmount(() => {
+  window.removeEventListener(pageRefreshEvent, refreshDevices);
+  window.removeEventListener("storage", syncView);
   displayRead?.abort();
   clearHostRequests();
   events.dispose();
@@ -159,142 +202,154 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section ref="section" class="computer-page" aria-labelledby="computer-title">
-    <header class="computer-heading">
-      <div class="d-flex align-center flex-wrap ga-3">
-        <h2 id="computer-title">{{ t('设备列表') }}</h2>
+  <section ref="section" class="computer-page" :aria-label="t('设备列表')">
+    <Teleport :to="hasTarget ? '#page-topbar-controls' : 'body'" :disabled="!hasTarget">
+      <div v-if="props.active !== false" class="device-workspace-actions" :class="{ 'is-inline': !hasTarget }">
+        <v-btn :icon="listMode ? 'mdi-view-grid-outline' : 'mdi-view-list-outline'" :aria-label="toggleLabel"
+          :title="toggleLabel" variant="text" size="small" @click="setView(!listMode)" />
+        <slot name="management" />
         <RemoteControlSettings />
+        <v-btn class="device-enroll" variant="flat" prepend-icon="mdi-plus" :aria-label="t('接入节点')"
+          @click="emit('enroll')">{{ t('接入节点') }}</v-btn>
+        <v-btn v-if="!hasTarget" icon="mdi-refresh" variant="text" :loading="state.loading"
+          :aria-label="t('刷新状态')" :title="t('刷新状态')" @click="refreshDevices" />
       </div>
-      <v-btn prepend-icon="mdi-refresh" variant="text" :loading="state.loading" @click="previewRevision++; refresh()">{{ t('刷新状态') }}</v-btn>
-    </header>
-    <div v-if="totalDevices > 2" class="computer-filters">
-      <v-text-field v-model="query" :label="t('搜索设备名称')" prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" />
-      <v-autocomplete v-model="kind" :label="t('类型')" :items="kindItems" hide-details density="compact" />
-      <v-autocomplete v-model="status" :label="t('在线状态')" :items="statusItems" hide-details density="compact" />
+    </Teleport>
+    <div class="computer-filters">
+      <v-text-field :model-value="query" :placeholder="t('搜索设备名、标签或系统')" :aria-label="t('搜索设备名、标签或系统')"
+        prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" variant="outlined"
+        @update:model-value="value => { query = value || '' }" />
+      <div class="device-filter-segments" role="group" :aria-label="t('筛选设备')">
+        <button type="button" :aria-pressed="kind === 'all' && status === 'all'"
+          @click="kind = 'all'; status = 'all'">{{ t('全部') }}</button>
+        <button v-for="item in kindItems" :key="item.value" type="button" :aria-pressed="kind === item.value"
+          @click="kind = kind === item.value ? 'all' : item.value">{{ item.title }}</button>
+        <button v-for="item in statusItems" :key="item.value" type="button" :aria-pressed="status === item.value"
+          @click="status = status === item.value ? 'all' : item.value">{{ item.title }}</button>
+      </div>
     </div>
-    <p v-if="filtering && totalDevices > 2" class="computer-filter-count">
+    <p v-if="filtering" class="computer-filter-count" role="status">
       {{ t('显示的设备') }} {{ filteredCount }} / {{ totalDevices }}
-      <v-btn size="x-small" variant="text" @click="clearFilters">{{ t('清除筛选') }}</v-btn>
+      <v-btn size="x-small" variant="text" color="primary" @click="clearFilters">{{ t('清除筛选') }}</v-btn>
     </p>
     <v-alert v-if="state.error" type="warning" variant="tonal">{{ state.error }}{{ t(' · 保留最近读取的信息。') }}</v-alert>
     <v-alert v-if="props.phonesError" type="warning" variant="tonal">{{ props.phonesError }}</v-alert>
-    <v-progress-linear v-if="props.phonesLoading" indeterminate :aria-label="t('正在读取已连接设备')" />
-    <p v-if="!state.loading && !filteredCount" class="computer-empty">{{ t('没有匹配的设备。') }}</p>
-    <p v-else-if="!state.loading && kind === 'phone' && !phones.length && !visibleDisplays.length" class="computer-empty">{{ t('暂无已连接的手机') }}</p>
-    <div class="device-grid">
+    <v-progress-linear v-if="(props.phonesLoading || state.loading) && !totalDevices" indeterminate :aria-label="t('正在读取已连接设备')" />
+    <p v-if="!state.loading && !props.phonesLoading && !filteredCount" class="computer-empty" role="status">
+      {{ t(kind === 'phone' && !query && status === 'all' ? '暂无已连接的手机' : '没有匹配的设备。') }}
+    </p>
+    <div class="device-grid" :class="{ 'device-grid--list': listMode }">
       <template v-for="row in deviceRows" :key="row.key">
         <ComputerControlRow v-if="row.kind === 'computer'" v-show="visibleIds.has(row.target.id)" :target="row.target" :latest-version="state.latestVersion" :client="client" :events="events"
+          :last-seen-at="row.lastSeenAt" :pinned="isPinned(row.key)" @toggle-pin="togglePin(row.key)"
           :preview-manager-id="props.previewManagerId" :preview-revision="previewRevision"
-          :settings-open="settingsKey === row.key" :active="props.active !== false && visibleIds.has(row.target.id)" @update:settings-open="setSettings(row.key, $event, row.target)">
+          :settings-open="settingsKey === row.key" :page-active="props.active !== false"
+          :active="props.active !== false && visibleIds.has(row.target.id)" @update:settings-open="setSettings(row.key, $event, row.target)">
           <template #deviceInfo><slot v-if="row.deviceId" name="deviceInfo" :id="row.deviceId" /></template>
         </ComputerControlRow>
         <RabiPhoneControlRow v-else-if="row.kind === 'phone'" :phone="row.phone" :settings-open="settingsKey === row.key"
+          :pinned="isPinned(row.key)" @toggle-pin="togglePin(row.key)"
           :adb-bridges="adbGroups.byPhone.get(row.phone.id)" @refresh-adb="refreshDisplays"
           :active="props.active !== false" @update:settings-open="setSettings(row.key, $event)">
           <template #deviceInfo><slot name="deviceInfo" :id="row.phone.id" /></template>
         </RabiPhoneControlRow>
-        <article v-else-if="row.kind === 'glasses'" class="device-control-card">
-          <header class="device-control-card__heading">
-            <span class="device-control-card__icon"><v-icon icon="mdi-glasses" size="17" /></span>
-            <h3 class="device-control-card__name" :title="row.name">{{ row.name }}</h3>
-            <slot name="deviceInfo" :id="row.device.id" />
-          </header>
-          <div class="device-control-card__meta">{{ t('眼镜') }}</div>
-          <div class="device-control-card__tags">
-            <v-chip size="x-small" :color="row.device.online ? 'success' : 'default'">{{ t(row.device.online ? '在线' : '离线') }}</v-chip>
-          </div>
-        </article>
-        <AndroidDisplayRow v-else :entry="row.entry" :active="props.active !== false" @refresh="refreshDisplays" />
+        <DeviceControlCard v-else-if="row.kind === 'glasses'" kind="glasses" icon="mdi-glasses" :name="row.name"
+          :system="row.device.deviceModel || t('眼镜')" :status="row.status" :last-seen-at="row.lastSeenAt"
+          :pinned="isPinned(row.key)" @toggle-pin="togglePin(row.key)">
+          <template #deviceInfo><slot name="deviceInfo" :id="row.device.id" /></template>
+        </DeviceControlCard>
+        <AndroidDisplayRow v-else :entry="row.entry" :active="props.active !== false" @refresh="refreshDisplays"
+          :pinned="isPinned(row.key)" @toggle-pin="togglePin(row.key)" />
       </template>
     </div>
   </section>
 </template>
 <style scoped>
 .computer-page { min-width: 0; container: device-list / inline-size; }
-.device-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-@container device-list (max-width: 940px) {
-  .device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container device-list (max-width: 600px) {
-  .device-grid { grid-template-columns: minmax(0, 1fr); }
-}
-.computer-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin: 0 0 18px; }
-.computer-heading h2 { font-size: 1.15rem; margin: 0; }
-.computer-filters { display: grid; grid-template-columns: minmax(200px, 1fr) 160px 160px; gap: 12px; margin-bottom: 12px; }
-.computer-filter-count { display: flex; align-items: center; gap: 6px; color: var(--rr-muted); font-size: .82rem; margin: 0 0 14px; }
-.computer-empty { color: var(--rr-muted); font-size: .9rem; padding: 36px 12px; text-align: center; }
-@media (max-width: 650px) {
-  .computer-filters { grid-template-columns: 1fr 1fr; }
-  .computer-filters > :first-child { grid-column: 1 / -1; }
-  .computer-heading { gap: 8px; }
-}
-</style>
-<style>
-.device-control-card {
-  --device-card-preview-width: clamp(84px, 44%, 220px);
-  position: relative;
+.device-workspace-actions {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  container: device-toolbar / inline-size;
+  width: 100%;
+  justify-content: flex-end;
+  align-items: center;
+  gap: clamp(5px, calc(1vw - 4px), 10px);
   min-width: 0;
-  min-height: 152px;
-  padding: 12px 14px;
-  padding-inline-end: calc(var(--device-card-preview-width) + 22px);
-  background: var(--rr-surface);
-  border: 1px solid var(--rr-border);
-  border-radius: var(--rr-radius-l);
+  flex-wrap: wrap;
 }
-.device-control-card__heading {
+.device-workspace-actions.is-inline { margin-block-end: 16px; }
+.device-workspace-actions :deep(.v-btn) { min-height: 37px; font-size: .86rem; letter-spacing: normal; }
+.device-workspace-actions :deep(.v-btn--variant-outlined) {
+  border-color: var(--rr-border);
+  color: var(--rr-heading);
+  background: var(--rr-surface);
+}
+.device-workspace-actions :deep(.v-btn--icon) { width: 37px; height: 37px; }
+.device-workspace-actions .device-enroll.v-btn {
+  background: var(--rr-accent-strong);
+  color: var(--rr-on-accent-strong);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--rr-accent) 16%, transparent);
+}
+.computer-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  margin-block: 0 18px;
+}
+.computer-filters :deep(.v-text-field) { min-width: 0; flex: 1 1 255px; max-width: 430px; }
+.computer-filters :deep(.v-field) { background: var(--rr-surface); }
+.computer-filters :deep(.v-field__input) { font-size: .89rem; }
+.computer-filters :deep(input::placeholder) { color: var(--rr-muted); opacity: 1; }
+@container device-toolbar (max-width: 384px) {
+  .device-workspace-actions :deep(.v-btn[data-remote-settings] .v-btn__content) { display: none; }
+  .device-workspace-actions :deep(.v-btn[data-remote-settings]) { min-width: 38px; width: 38px; }
+  .device-workspace-actions :deep(.v-btn[data-remote-settings] .v-btn__prepend) { margin-inline: 0; }
+}
+.device-filter-segments {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 32px;
-}
-.device-control-card__icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 30px;
-  height: 30px;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px;
   border-radius: var(--rr-radius-m);
   background: var(--rr-subtle);
-  color: var(--rr-accent-strong);
 }
-.device-control-card__name {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  margin: 0;
-  color: var(--rr-heading);
-  font-size: 1.02rem;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-.device-control-card__meta {
-  overflow: hidden;
+.device-filter-segments button {
   color: var(--rr-muted);
-  font-size: .78rem;
-  line-height: 1.4;
-  text-overflow: ellipsis;
+  padding-inline: 12px;
+  min-height: 32px;
   white-space: nowrap;
+  line-height: 1.3;
+  font-size: .86rem;
+  font-weight: 500;
+  border-radius: var(--rr-radius-s);
 }
-.device-control-card__meta > span + span::before { content: " · "; }
-.device-control-card__tags { display: flex; align-items: center; gap: 6px; }
-.device-control-card__tags > .v-chip { flex: 0 0 auto; }
-.device-control-card__tags > .device-control-card__version { min-width: 0; flex-shrink: 1; }
-.device-control-card__version > .v-chip__content { display: block; overflow: hidden; text-overflow: ellipsis; }
-.device-control-card__actions {
-  display: grid;
-  grid-template-columns: minmax(0, max-content) max-content;
-  align-items: center;
-  gap: 4px 6px;
-  margin-top: auto;
+.device-filter-segments button:hover { color: var(--rr-heading); }
+.device-filter-segments button[aria-pressed="true"] {
+  background: var(--rr-surface);
+  color: var(--rr-accent-strong);
+  font-weight: 650;
+  box-shadow: 0 1px 5px color-mix(in srgb, var(--rr-heading) 12%, transparent);
 }
-.device-control-card__actions > .v-btn:not(.device-settings-trigger) { min-inline-size: 0; }
-.device-control-card__actions > .v-btn:not(.device-settings-trigger) > .v-btn__content {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.device-filter-segments button:focus-visible { outline: 2px solid var(--rr-accent-strong); outline-offset: 1px; }
+.computer-filter-count { display: flex; align-items: center; gap: 6px; color: var(--rr-muted); font-size: .82rem; margin: -6px 0 12px; }
+.computer-empty { color: var(--rr-muted); font-size: .9rem; padding: 36px 12px; text-align: center; }
+.computer-page > :is(.v-alert, .v-progress-linear) { margin-bottom: 14px; }
+@media (prefers-reduced-motion: no-preference) {
+  .device-filter-segments button { transition: background-color var(--rr-duration-base), color var(--rr-duration-base), box-shadow var(--rr-duration-base); }
 }
-.device-control-card__actions > :is(.current-work, .computer-note) { grid-column: 1 / -1; }
+@container device-list (max-width: 690px) {
+  .computer-filters :deep(.v-text-field) { flex-basis: 100%; max-width: none; }
+  .device-filter-segments { flex: 1 1 100%; }
+  .device-filter-segments button { padding-inline: clamp(4px, 1.4cqi, 7px); min-height: 36px; flex: 1 0 auto; }
+}
+@container device-list (max-width: 399px) {
+  .device-filter-segments button { font-size: .8rem; }
+  .device-filter-segments:has(> :nth-child(6)) button { flex-basis: calc(33.333% - 2px); }
+}
+@media (max-width: 650px) {
+  .device-workspace-actions { gap: 6px; justify-content: flex-start; }
+  .device-workspace-actions :deep(.v-btn:not(.v-btn--icon)) { padding-inline: 9px; font-size: .82rem; }
+}
 </style>

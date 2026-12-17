@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
-import { useRoleStore } from "../../../../../ribiwebgui/src/stores/roleStore";
 import ArchivedRoles from "../components/ArchivedRoles.vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 const currentSettingsRoute = useRoute();
-const settingsRoleStore = useRoleStore();
+const router = useRouter();
 import TimeoutSettings from "../components/TimeoutSettings.vue";
 import ResourceCacheSettings from "../components/ResourceCacheSettings.vue";
 import SelectionSpeechSettings from "../components/SelectionSpeechSettings.vue";
@@ -29,9 +28,12 @@ import {
 const store = useGatewayStore();
 const groups = [
   { id: "desktop", label: "桌面" },
+  { id: "appearance", label: "外观" },
+  { id: "workshop", label: "主题工坊" },
   { id: "widgets", label: "桌面小组件" },
   { id: "interaction", label: "交互" },
-  { id: "system", label: "系统" }
+  { id: "system", label: "系统" },
+  { id: "archived", label: "已归档角色" }
 ] as const;
 type Group = typeof groups[number]["id"];
 const tabPreviewKey = ["settings", "tab"];
@@ -44,11 +46,32 @@ const group = ref<Group>(groups.find(item => item.id === saved)?.id ??
 const settingsRenderers = computed(() => webRenderersAt(pluginCatalogStore.settingsRenderers.value, "global.settings.sections"));
 const desktopRenderers = computed(() => settingsRenderers.value.filter(item => item.slot !== "desktop-widgets"));
 const widgetRenderers = computed(() => settingsRenderers.value.filter(item => item.slot === "desktop-widgets"));
+// A previous Desktop bundle still owns its picker and dialog. Only offer inline tabs when it opts in.
+const appearanceOwner = ref("");
+const visibleGroups = computed(() => groups.filter(item =>
+  appearanceOwner.value || (item.id !== "appearance" && item.id !== "workshop")));
+const active = computed(() => visibleGroups.value.some(item => item.id === group.value) ? group.value : "desktop");
+const desktopSection = computed(() => ["desktop", "appearance", "workshop"].includes(active.value));
+const desktopSections = computed(() => desktopRenderers.value.map(renderer => ({
+  renderer,
+  context: renderer.slot === "desktop" ? {
+    get view() { return active.value; },
+    open: openTab,
+    registerAppearance() {
+      appearanceOwner.value = renderer.key;
+      return () => { if (appearanceOwner.value === renderer.key) appearanceOwner.value = ""; };
+    }
+  } : undefined
+})));
+const widgetsVisited = ref(false);
+watch(active, tab => { if (tab === "widgets") widgetsVisited.value = true; }, { immediate: true });
 
 const content = ref<HTMLElement>();
 const navigation = ref<HTMLElement>();
 const current = ref("");
 const anchors = shallowRef<HTMLElement[]>([]);
+const showAnchors = computed(() => anchors.value.length > 1 &&
+  (!appearanceOwner.value || !desktopSection.value || desktopRenderers.value.length > 1));
 const remembered = new Map<Group, string>();
 if (typeof saved === "string" && Object.hasOwn(previousGroups, saved)) remembered.set(group.value, saved);
 
@@ -110,9 +133,25 @@ function selectGroup(next: Group) {
   });
 }
 
+function openTab(next: Group) {
+  if (!visibleGroups.value.some(item => item.id === next)) return;
+  const { workshop: _oldDialog, ...query } = currentSettingsRoute.query;
+  void router.replace({ path: currentSettingsRoute.path, query: { ...query, tab: next }, hash: currentSettingsRoute.hash });
+}
+
 watch(() => currentSettingsRoute.query.tab, tab => {
+  if (typeof tab !== "string") return;
   const found = groups.find(item => item.id === tab);
   if (found) selectGroup(found.id);
+  else if (Object.hasOwn(previousGroups, tab)) {
+    const next = previousGroups[tab];
+    remembered.set(next, tab);
+    if (group.value !== next) selectGroup(next);
+    else {
+      const target = anchors.value.find(item => item.dataset.settingsAnchor === tab);
+      if (target) navigate(target);
+    }
+  }
 }, { immediate: true });
 
 watch(content, (element, _, cleanup) => {
@@ -360,20 +399,14 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
         <h1 class="page-title">{{ translateText('设置') }}</h1>
         <div class="page-subtitle">{{ translateText('按功能分类管理桌面、朗读、存储与网络设置。') }}</div>
       </div>
-      <div class="page-actions">
-        <v-btn :to="{ path: '/settings/archived-roles', query: settingsRoleStore.sourceDeviceId ? { source: settingsRoleStore.sourceDeviceId } : {} }"
-          prepend-icon="mdi-archive-outline" variant="tonal" size="small">
-          {{ translateText('已归档角色') }}
-        </v-btn>
-      </div>
     </header>
 
-    <v-tabs :model-value="group" class="settings-groups" color="primary" show-arrows
-      :aria-label="translateText('设置分类')" @update:model-value="selectGroup">
-      <v-tab v-for="item in groups" :key="item.id" :value="item.id">{{ translateText(item.label) }}</v-tab>
+    <v-tabs :model-value="active" class="settings-groups" color="primary" show-arrows height="44"
+      :aria-label="translateText('设置分类')" @update:model-value="openTab">
+      <v-tab v-for="item in visibleGroups" :key="item.id" :value="item.id">{{ translateText(item.label) }}</v-tab>
     </v-tabs>
     <div class="settings-layout">
-      <nav v-show="anchors.length > 1" ref="navigation" class="settings-nav" :aria-label="translateText('页内导航')">
+      <nav v-show="showAnchors" ref="navigation" class="settings-nav" :aria-label="translateText('页内导航')">
         <button v-for="item in anchors" :key="item.dataset.settingsAnchor" type="button" class="settings-nav-item"
           :class="{ active: current === item.dataset.settingsAnchor }"
           :aria-current="current === item.dataset.settingsAnchor ? 'location' : undefined" @click="navigate(item)">
@@ -384,14 +417,20 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
           </span>
         </button>
       </nav>
-      <div ref="content" class="settings-content" :class="{ 'settings-empty': anchors.length < 2 }">
-        <section v-show="group === 'desktop'" data-group="desktop" id="settings-panel-desktop">
-          <TrustedWebRendererHost :renderers="desktopRenderers" />
+      <div ref="content" class="settings-content" :class="{ 'settings-empty': !showAnchors }">
+        <section v-show="desktopSection" data-group="desktop" id="settings-panel-desktop" class="settings-stack">
+          <div v-for="{ renderer, context } in desktopSections" :key="renderer.key"
+            v-show="active === 'desktop' || renderer.key === appearanceOwner">
+            <TrustedWebRendererHost :renderers="[renderer]" :context="context" />
+          </div>
           <v-alert v-if="!desktopRenderers.length" type="info" variant="tonal">{{ translateText('桌面设置暂不可用') }}</v-alert>
         </section>
-        <section v-if="group === 'widgets'" data-group="widgets" class="settings-stack">
+        <section v-if="widgetsVisited" v-show="group === 'widgets'" data-group="widgets" class="settings-stack">
           <TrustedWebRendererHost :renderers="widgetRenderers" />
           <v-alert v-if="!widgetRenderers.length" type="info" variant="tonal">{{ translateText('暂无可用的桌面小组件') }}</v-alert>
+        </section>
+        <section v-if="group === 'archived'" data-group="archived" class="settings-archived">
+          <ArchivedRoles />
         </section>
         <section v-show="group === 'interaction'" data-group="interaction" id="settings-panel-selection"
           data-settings-anchor="selection" data-label="划词与朗读" data-icon="mdi-format-color-highlight">
@@ -551,13 +590,30 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
   display: none;
 }
 
+.settings-page {
+  gap: 24px;
+}
+
+.settings-archived :deep(.page-shell) { padding: 0; }
+.settings-archived :deep(.page-header) { display: none; }
+
 .settings-groups {
   position: sticky;
   top: 0;
   z-index: 4;
   background: var(--rr-surface);
-  border-bottom: 1px solid var(--rr-border-soft);
+  border-bottom: 1px solid var(--rr-border);
 }
+
+.settings-groups :deep(.v-slide-group__content) { gap: 26px; }
+.settings-groups :deep(.v-tab) {
+  min-width: auto;
+  padding-inline: 2px;
+  font-weight: var(--rr-weight-regular, 400);
+  color: var(--rr-muted);
+  text-transform: none;
+}
+.settings-groups :deep(.v-tab--selected) { font-weight: 650; color: var(--rr-accent-text); }
 
 .settings-content, .settings-content :deep([data-settings-anchor]) {
   scroll-margin-top: 60px;
@@ -659,8 +715,10 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
 }
 
 @media (max-width: 860px) {
+  .settings-page { gap: 14px; }
+  .settings-groups :deep(.v-slide-group__content) { gap: 18px; }
   .settings-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
 

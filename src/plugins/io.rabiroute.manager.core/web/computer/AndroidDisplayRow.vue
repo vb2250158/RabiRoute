@@ -7,10 +7,10 @@ import { requestDeviceScreenOperation, type AndroidDisplayDirectoryEntry } from 
 import AndroidAdbPanel from "./AndroidAdbPanel.vue";
 import RabiPhoneScreenControl from "./RabiPhoneScreenControl.vue";
 import DeviceSettingsDialog from "./DeviceSettingsDialog.vue";
-import DeviceCardPreview from "./DeviceCardPreview.vue";
+import DeviceControlCard from "./DeviceControlCard.vue";
 
-const props = defineProps<{ entry: AndroidDisplayDirectoryEntry; active?: boolean }>();
-const emit = defineEmits<{ refresh: [] }>();
+const props = defineProps<{ entry: AndroidDisplayDirectoryEntry; active?: boolean; embedded?: boolean; pinned?: boolean }>();
+const emit = defineEmits<{ refresh: []; "toggle-pin": [] }>();
 const { t } = useI18n();
 const settingsOpen = ref(false);
 const hasAdb = computed(() => props.entry.capabilities.includes("adb.status"));
@@ -54,23 +54,18 @@ async function action() {
 </script>
 
 <template>
-  <article class="device-control-card">
-    <DeviceCardPreview icon="mdi-android" />
-    <header class="device-control-card__heading">
-      <span class="device-control-card__icon"><v-icon icon="mdi-android" size="17" /></span>
-      <h3 class="device-control-card__name" :title="entry.name">{{ entry.name }}</h3>
-    </header>
-    <div v-if="hasDisplay || hasAdb" class="device-control-card__meta">
-      <span v-if="hasDisplay">{{ t('Android 独立屏') }}</span>
-      <span v-if="hasAdb">{{ t('ADB 调试') }}</span>
-    </div>
-    <div class="device-control-card__tags">
-      <v-chip size="x-small" :color="entry.online ? 'success' : 'default'" :variant="entry.online ? 'flat' : 'tonal'">{{ t(entry.online ? '在线' : '离线') }}</v-chip>
-    </div>
-    <footer v-if="hasDisplay || hasAdb" class="device-control-card__actions">
-      <v-btn v-if="hasDisplay" size="small" variant="tonal" :loading="busy" :disabled="!entry.online" @click="action">
+  <DeviceControlCard kind="display" icon="mdi-android" :name="entry.name" :embedded="embedded"
+    :status="entry.online ? 'online' : 'offline'" :pinned="pinned" @toggle-pin="emit('toggle-pin')"
+    :system="hasDisplay ? t('Android 独立屏') : t('ADB 调试')"
+    :configurable="hasAdb || !!entry.target.surfaceId" @open-settings="setSettings(true)">
+    <template #label><span v-if="hasAdb && hasDisplay">{{ t('ADB 调试') }}</span></template>
+    <template v-if="hasDisplay" #actions>
+      <v-btn class="device-card-primary" variant="flat" prepend-icon="mdi-monitor-cellphone"
+        :loading="busy" :disabled="!entry.online || active === false" @click="action">
         {{ t(entry.target.surfaceId ? '关闭独立屏' : '开启独立屏') }}
       </v-btn>
+    </template>
+    <template #settings>
       <DeviceSettingsDialog v-if="hasAdb || entry.target.surfaceId" :open="active !== false && settingsOpen" :eager="adbMounted"
         :name="entry.name" icon="mdi-android" @update:open="setSettings">
         <div class="display-details">
@@ -78,9 +73,9 @@ async function action() {
           <RabiPhoneScreenControl v-if="active !== false && settingsOpen && entry.target.surfaceId && entry.online" :display="entry.target" />
         </div>
       </DeviceSettingsDialog>
-    </footer>
-    <p v-if="message" role="status" class="display-message">{{ t(message) }}</p>
-  </article>
+    </template>
+    <template v-if="message" #feedback><p role="status" class="display-message">{{ t(message) }}</p></template>
+  </DeviceControlCard>
 </template>
 
 <style scoped>

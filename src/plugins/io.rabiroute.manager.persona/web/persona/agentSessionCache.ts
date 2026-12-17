@@ -13,6 +13,25 @@ const selectionKey = (source: string, role: string) =>
   'rabiroute:agent-session-selection:v1:' + JSON.stringify([window.__RABI_MANAGER_API_BASE__ || '', source, role]);
 const selectionStorage = () => window.sessionStorage.getItem(WEBGUI_TOKEN_SESSION_KEY) ? window.sessionStorage : window.localStorage;
 
+// Retain only the owner and native thread identities, never titles or history.
+const pinsKey = (source: string, role: string) =>
+  'rabiroute:agent-session-pins:v1:' + JSON.stringify([window.__RABI_MANAGER_API_BASE__ || '', source, role]);
+
+export function readAgentSessionPins(source: string, role: string): Set<string> {
+  try {
+    const rows: unknown = JSON.parse(selectionStorage().getItem(pinsKey(source, role)) ?? '[]');
+    if (Array.isArray(rows)) return new Set(rows.filter((key): key is string => typeof key === 'string'));
+  } catch { /* Storage is optional. */ }
+  return new Set();
+}
+
+export function writeAgentSessionPins(source: string, role: string, pins: ReadonlySet<string>): void {
+  try {
+    if (pins.size) selectionStorage().setItem(pinsKey(source, role), JSON.stringify([...pins]));
+    else selectionStorage().removeItem(pinsKey(source, role));
+  } catch { /* Keep the live list usable with storage disabled. */ }
+}
+
 export function readAgentSessionSelection(source: string, role: string, previous?: SessionSelection): SessionSelection | undefined {
   try {
     const stored = selectionStorage().getItem(selectionKey(source, role));

@@ -1,5 +1,15 @@
 export const pluginTranslations = {
   en: {
+    "当前对话": "Current conversation",
+    "相关服务": "Related services",
+    "转写记录": "Transcript history",
+    "上传音频转写": "Transcribe audio file",
+    "对话模型": "Chat model",
+    "语音播报": "Speech playback",
+    "实时语音": "Live voice",
+    "请先打开语音开关": "Turn on voice first",
+    "语音服务诊断": "Speech service diagnostics",
+    "返回角色聊天": "Back to persona chat",
     "三个模式沿用主页选择的角色。切换角色请先返回对话。": "All three modes use the persona on the home screen. Return to the chat to change personas.",
     "角色人设": "Persona instructions",
     "跟随当前角色": "Uses current persona",
@@ -104,6 +114,16 @@ export const pluginTranslations = {
     "说点什么": "Say something"
   },
   ja: {
+    "当前对话": "現在の会話",
+    "相关服务": "関連サービス",
+    "转写记录": "文字起こし履歴",
+    "上传音频转写": "音声ファイルを文字起こし",
+    "对话模型": "会話モデル",
+    "语音播报": "読み上げ",
+    "实时语音": "リアルタイム音声",
+    "请先打开语音开关": "まず音声をオンにしてください",
+    "语音服务诊断": "音声サービスの診断",
+    "返回角色聊天": "ペルソナとの会話に戻る",
     "三个模式沿用主页选择的角色。切换角色请先返回对话。": "3 つのモードはホーム画面で選んだペルソナを使用します。変更するには会話に戻ってください。",
     "角色人设": "ペルソナの設定",
     "跟随当前角色": "現在のペルソナに従う",

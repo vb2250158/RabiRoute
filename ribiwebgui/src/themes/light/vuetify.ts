@@ -3,6 +3,9 @@ export const RABI_LIGHT_THEME = {
   colors: {
     background: "#f6f8fb",
     surface: "#ffffff",
+    "surface-variant": "#f5f8fa",
+    "on-surface-variant": "#112033",
+    "outline-variant": "#dbe5ea",
     primary: "#0c2a4a",
     secondary: "#19bfc1",
     accent: "#0b6f72",

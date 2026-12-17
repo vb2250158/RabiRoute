@@ -12,7 +12,13 @@ The **Details** column shows available screenshot and recording thumbnails. The 
 
 RabiLink Home displays authorized devices as cards, three per row on wide screens. Select a device card to open its settings in Device list.
 
-Open **Connected services → Device control → Device list**. The local PC, connected RabiPC hosts, lightweight computer nodes and connected phones appear as cards, three per row on wide screens. Each icon reports Windows, Mac, Linux, Android or iOS, while a device without a reported system keeps a generic computer or phone icon. Select the gear in the top-right corner of a card to open its settings and read its work status. Failed reads retain recent information and show unknown status separately from offline devices.
+## Find devices and transfer files
+
+Open **Connected devices → Device list**. Switch between cards and a list in the toolbar. Combine a name, tag and operating system in the search box, such as “Design Mac”. Filter by device type and connection status together. Pin a device to keep it at the top. This browser remembers the view and your pins.
+
+Select a device name or its settings icon to inspect it. The preview shows a recent image from the device when available. A system illustration takes its place when there is no image. An illustration never shows a live desktop. A failed read keeps the most recent information and is shown separately from an offline device.
+
+For an online computer with file access enabled, select **File** and enter the path on that computer. For an upload, select a local file as well. Uploads leave existing files untouched. After a download passes verification, choose **Save verified file**. Use the original transfer ID to check or cancel an interrupted upload. You can close the dialog, but keep the device list open until the transfer finishes.
 
 Hosts and remote nodes show their remote control version. It appears green when it matches the current host's general release and yellow when it differs. Offline devices and devices with unknown status show their last reported version. The badge is gray if either version is unavailable. A device link locates the card and opens its settings. Refreshing the list preserves your browsing position and open settings.
 
@@ -47,7 +53,7 @@ Browsers that support keyboard capture try to enter full screen when you open re
 
 Press Ctrl+Alt+Enter to disconnect immediately. To change it, select **Disconnect shortcut** in the toolbar and press a new key or combination. This browser remembers your choice. Select **Reset disconnect shortcut** to restore the default.
 
-Before connecting, choose **Remote control settings** next to **Device list**. Rendering mode, target frame rate, maximum width and exit shortcut apply to every computer you connect to from this browser. **Auto** (default) uses the local desktop renderer when available and opens in the browser otherwise. **Desktop** requires the module. **Browser** always opens in the browser.
+Before connecting, choose **Remote settings** in the toolbar. Rendering mode, target frame rate, maximum width and exit shortcut apply to every computer you connect to from this browser. **Auto** (default) uses the local desktop renderer when available and opens in the browser otherwise. **Desktop** requires the module. **Browser** always opens in the browser.
 
 A temporary connection problem triggers one more check. You can also select **Retry**. Each connection checks again. **Auto** uses the browser if desktop rendering cannot be confirmed before launch. Leaving the page or losing the device during detection cancels the launch. If a desktop launch was requested but remains unconfirmed, clicking again prompts you to check the taskbar first.
 
@@ -67,7 +73,7 @@ Frame rate and width default to Auto. Windows desktop widget 1.1.0 starts with t
 
 When video arrives faster than the local display refreshes, the viewer draws the latest frame at the display’s refresh rate. A 60 Hz screen receiving a 144 FPS stream will normally draw about 60 FPS. If you move the window to a faster display, drawing follows that display up to the current session’s frame rate limit.
 
-If decoding falls behind, the Windows desktop viewer skips queued frames as soon as a new frame can be decoded on its own. It requests a keyframe if needed. If the picture still lags behind the pointer, lower the target frame rate or maximum width in **Remote control settings** and reconnect. Closing the window discards frames waiting to be decoded.
+If decoding falls behind, the Windows desktop viewer skips queued frames as soon as a new frame can be decoded on its own. It requests a keyframe if needed. If the picture still lags behind the pointer, lower the target frame rate or maximum width in **Remote settings** and reconnect. Closing the window discards frames waiting to be decoded.
 
 On Windows, rabi-agent 0.4.58 can capture, scale and encode a single display on the GPU. It adapts to the display refresh rate, packet loss, delay and queued frames. A still screen needs fewer frames. If the driver or display is unsupported, other video encoders are tried. The widget retries interrupted video, labels screenshot fallback at up to 15 FPS and periodically tries video again. Hover over the status area to check the rendering path and received and drawn frame rates. Input acknowledgement time excludes the time to capture, encode, transfer, decode and draw the result.
 

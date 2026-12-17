@@ -13,6 +13,10 @@ import RrAnimatedNumber from "../components/ui/RrAnimatedNumber.vue";
 import RrEmptyState from "../components/ui/RrEmptyState.vue";
 import RrStatusBadge from "../components/ui/RrStatusBadge.vue";
 import { summary as updateSummary } from "../updates/client";
+import AgentAvatar from "../components/AgentAvatar.vue";
+import MessageEndpointIcon from "../messageEndpoints/MessageEndpointIcon.vue";
+import PluginLibraryToolbar from "../components/PluginLibraryToolbar.vue";
+import { pluginFamily, pluginMatches, type PluginEnabledFilter, type PluginFamily } from "../pluginLibraryView";
 
 const UpdateCenter = defineAsyncComponent(() => import("../updates/UpdateCenter.vue"));
 
@@ -79,12 +83,43 @@ const otherVersions = computed(() => {
   return packages.value.filter(pack => pack.pluginId === plugin.pluginId
     && (pack.version !== plugin.manifest.version || plugin.error && pack.version !== plugin.runningVersion)).map(pack => pack.version);
 });
-const visiblePlugins = computed(() => filterManagedPlugins(plugins.value, query.value || "", status.value));
+const family = ref<PluginFamily | "all">("all");
+const enabled = ref<PluginEnabledFilter>("all");
+const families = [
+  { value: "all", label: "全部" }, { value: "agent", label: "Agent 端" },
+  { value: "endpoint", label: "消息端" }, { value: "service", label: "系统服务" },
+] as const;
+const enabledOptions = [
+  { value: "all", label: "全部" }, { value: "enabled", label: "已启用" }, { value: "disabled", label: "已停用" },
+] as const;
+function familyLabel(plugin: ManagedPlugin) {
+  const type = pluginFamily(plugin);
+  return t(families.find(item => item.value === type)!.label);
+}
+const agentTypes = computed(() => new Map(pluginCatalogStore.agentAdapters.value
+  .map(entry => [entry.renderer.pluginId, entry.type])));
+const endpointTypes = computed(() => new Map(pluginCatalogStore.settingsRenderers.value
+  .flatMap(entry => entry.endpointType ? [[entry.pluginId, entry.endpointType] as const] : [])));
+function endpointType(plugin: ManagedPlugin): string {
+  return endpointTypes.value.get(plugin.pluginId) || plugin.pluginId.replace(/^io\.rabiroute\.endpoint\./, "");
+}
+const filtering = computed(() => !!query.value?.trim() || status.value !== "all" || family.value !== "all" || enabled.value !== "all");
+const visiblePlugins = computed(() => {
+  const rows = filterManagedPlugins(plugins.value, query.value || "", status.value);
+  return family.value === "all" && enabled.value === "all"
+    ? rows : rows.filter(plugin => pluginMatches(plugin, family.value, enabled.value));
+});
+function clearFilters() {
+  query.value = "";
+  status.value = "all";
+  family.value = "all";
+  enabled.value = "all";
+}
 const activeCount = computed(() => plugins.value.filter(plugin => plugin.status === "active").length);
 const statusLabels: Record<string, string> = {
   initializing: "初始化中", preparing: "准备中", stopping: "正在停止", retiring: "正在停止", active: "运行中", inactive: "未运行", failed: "启动失败", waiting_dependency: "等待依赖", activating: "启动中", settings_error: "配置错误", retirement_unconfirmed: "停止未确认"
 };
-const statusOptions = computed(() => [{ title: t("全部状态"), value: "all" }, { title: t("未启用"), value: "disabled" }, ...Object.entries(statusLabels).map(([value, title]) => ({ title: t(title), value }))]);
+const statusOptions = computed(() => [{ title: t("全部状态"), value: "all" }, ...Object.entries(statusLabels).map(([value, title]) => ({ title: t(title), value }))]);
 function statusLabel(plugin: ManagedPlugin): string {
   if (plugin.initialization) return t(plugin.status === "active" && plugin.runningVersion !== plugin.initialization.identity.version ? "更新初始化中" : "初始化中");
   return t(plugin.status === "disabled" ? "未启用" : statusLabels[plugin.status] || plugin.status); }
@@ -270,6 +305,22 @@ async function uninstallPlugin(plugin: ManagedPlugin): Promise<void> {
   });
   await saveQueue;
 }
+async function refreshFromToolbar() {
+  if (tab.value === "updates") return;
+  if (tab.value === "market") void loadMarket();
+  const before = readSequence;
+  // Join the shell's catalog request. Its contributions watcher normally refreshes
+  // the instance list. Retry that read here only if the catalog did not change.
+  await refreshWebPluginCatalog();
+  if (live && before === readSequence && !loading.value && route.query.tab !== "updates") await refresh();
+}
+function acceptLocalPackages(available: readonly AvailablePluginPackage[]) {
+  if (!live || !loaded.value) return;
+  packages.value = available;
+  packageError.value = "";
+  packageNotice.value = "";
+  if (loading.value) refreshQueued = true;
+}
 // Reuse the shell's existing plugin catalog event refresh, without another timer or EventSource.
 watch(() => pluginCatalogStore.contributions.value, () => { if (live && tab.value !== "updates") void refresh(); });
 watch(() => selected.value?.instanceId, () => { versionChoice.value = ""; });
@@ -284,21 +335,44 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
   <div class="page-shell plugins-page">
     <header class="plugins-toolbar">
       <v-btn v-if="selected" variant="text" size="small" prepend-icon="mdi-chevron-left" @click="selectPlugin()">{{ t("返回插件") }}</v-btn>
-      <v-tabs v-else v-model="tab" class="plugin-tabs" height="38" hide-slider>
-        <v-tab value="installed" prepend-icon="mdi-puzzle-outline">{{ locale === "ja" ? "導入済み" : t("已安装") }}</v-tab>
-        <v-tab value="updates" prepend-icon="mdi-cloud-download-outline">{{ t("更新") }}<span v-if="updateSummary.count" class="update-count">{{ updateSummary.count }}</span></v-tab>
-        <v-tab value="market" prepend-icon="mdi-storefront-outline">{{ locale === "ja" ? "ストア" : locale === "en" ? "Market" : t("插件市场") }}</v-tab>
+      <v-tabs v-else v-model="tab" class="plugin-tabs" color="primary" show-arrows :aria-label="t('插件')">
+        <v-tab value="installed">{{ locale === "ja" ? "導入済み" : t("已安装") }}</v-tab>
+        <v-tab value="updates">{{ t("更新") }}<span v-if="updateSummary.count" class="update-count">{{ updateSummary.count }}</span></v-tab>
+        <v-tab value="market">{{ locale === "ja" ? "ストア" : locale === "en" ? "Market" : t("插件市场") }}</v-tab>
       </v-tabs>
-      <div v-if="tab !== 'updates'" class="plugin-filters">
-        <template v-if="!selected">
-          <v-text-field v-if="tab === 'installed'" v-model="query" :label="t('搜索插件')" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable />
-          <v-text-field v-else v-model="marketQuery" :label="t('搜索插件')" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable />
-          <v-autocomplete v-if="tab === 'installed'" v-model="status" :items="statusOptions" :label="t('运行状态')" variant="outlined" density="compact" hide-details class="plugin-status-filter" />
-        </template>
-        <v-btn variant="text" icon="mdi-refresh" density="comfortable" :aria-label="t('刷新')" :title="t('刷新')" @click="refresh(); if (tab === 'market') loadMarket()" />
-      </div>
+      <PluginLibraryToolbar v-if="tab !== 'updates'" :show-actions="!selected" :plugins="plugins" :packages="packages"
+        :removed="removedInstances" :ready="loaded && !loading && !error && !saving.size && !installing.size && !marketBusy.size"
+        :activate="togglePlugin" :install="installPackage" :package-error="packageError" :row-errors="rowErrors"
+        @refresh="refreshFromToolbar" @imported="acceptLocalPackages" @market="tab = 'market'" />
       <div v-else id="update-tools" />
     </header>
+    <div v-if="!selected && tab !== 'updates'" class="plugin-library">
+      <div v-if="tab === 'installed'" class="plugin-filter-row">
+        <div class="plugin-segments" :class="{ 'plugin-segments--long': locale !== 'zh-CN' }" role="group" :aria-label="t('插件类型')">
+          <button v-for="item in families" :key="item.value" type="button"
+            :aria-pressed="family === item.value" @click="family = item.value">{{ t(item.label) }}</button>
+        </div>
+        <div class="plugin-segments" role="group" :aria-label="t('启用状态')">
+          <button v-for="item in enabledOptions" :key="item.value" type="button"
+            :aria-pressed="enabled === item.value" @click="enabled = item.value">{{ t(item.label) }}</button>
+        </div>
+      </div>
+      <div class="plugin-filters">
+        <template v-if="tab === 'installed'">
+          <v-text-field v-model="query" class="plugin-search" :placeholder="t('查找插件、标识或能力')" :aria-label="t('搜索插件')"
+            prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable />
+          <v-autocomplete v-model="status" :items="statusOptions" :label="t('运行状态')" variant="outlined"
+            density="compact" hide-details class="plugin-status-filter" />
+          <v-btn v-if="filtering" variant="text" size="small" color="primary" @click="clearFilters">{{ t("清除筛选") }}</v-btn>
+          <div v-if="hasPluginList" class="plugin-list-heading" role="status">
+            <span>{{ locale === "ja" ? "導入済み" : t("已安装") }} <span v-if="filtering">{{ visiblePlugins.length }} / </span><RrAnimatedNumber :value="plugins.length" /></span>
+            <RrStatusBadge :label="t('运行中') + ' ' + activeCount" tone="running" size="small" />
+          </div>
+        </template>
+        <v-text-field v-else v-model="marketQuery" class="plugin-search" :placeholder="t('搜索插件')" :aria-label="t('搜索插件')"
+          prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable />
+      </div>
+    </div>
 
     <UpdateCenter v-if="tab === 'updates'" />
     <v-alert v-if="tab !== 'updates' && error" type="error" variant="tonal" class="mb-5" role="alert">{{ error }}</v-alert>
@@ -350,27 +424,37 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
     </template>
 
     <template v-else-if="hasPluginList && tab === 'installed'">
-      <div class="plugin-list-heading"><strong>{{ t("已安装") }} <b><RrAnimatedNumber :value="plugins.length" /></b></strong><RrStatusBadge :label="`${t('运行中')} ${activeCount}`" tone="running" pulse size="small" /></div>
       <ul class="plugin-list">
         <li v-for="plugin in visiblePlugins" :key="plugin.instanceId" class="plugin-list-row">
           <div class="card-heading">
-            <button class="plugin-open" type="button" :aria-label="`${t('查看插件')} ${pluginDisplayName(plugin)}`" @click="selectPlugin(plugin)">
-              <span class="plugin-icon"><v-icon :icon="plugin.manifest.icon || 'mdi-puzzle-outline'" size="22" /></span>
-              <strong class="plugin-name">{{ t(pluginDisplayName(plugin)) }}</strong>
+            <button class="plugin-open" type="button" :aria-label="t('查看插件') + ' ' + pluginDisplayName(plugin)" @click="selectPlugin(plugin)">
+              <AgentAvatar v-if="agentTypes.has(plugin.pluginId)" :provider="agentTypes.get(plugin.pluginId)" :size="32" />
+              <MessageEndpointIcon v-else-if="pluginFamily(plugin) === 'endpoint'" :endpoint="endpointType(plugin)"
+                :fallback="plugin.manifest.icon || 'mdi-message-outline'" :size="32" />
+              <span v-else class="plugin-icon"><v-icon :icon="plugin.manifest.icon || 'mdi-puzzle-outline'" size="22" /></span>
+              <span class="plugin-row-copy">
+                <strong class="plugin-name">{{ t(pluginDisplayName(plugin)) }}</strong>
+                <span class="plugin-version" :title="t('配置版本') + ' ' + plugin.manifest.version + ' · ' + t('运行版本') + ' ' + (plugin.runningVersion || '—')">
+                  {{ familyLabel(plugin) }} · {{ plugin.manifest.version || "—" }}
+                </span>
+              </span>
             </button>
-            <v-switch :model-value="plugin.enabled" :aria-label="`${t('启用插件')} ${pluginDisplayName(plugin)}`" color="success" hide-details density="compact" :loading="saving.has(plugin.instanceId)" :disabled="!loaded || saving.has(plugin.instanceId) || !plugin.installed" @update:model-value="togglePlugin(plugin, $event === true)" />
+            <RrStatusBadge :label="statusLabel(plugin)" :tone="statusTone(plugin)" :pulse="statusPulse(plugin)" size="small" />
           </div>
           <p class="card-description" :title="t(plugin.manifest.description || '')">{{ t(plugin.manifest.description || "") }}</p>
           <div class="card-footer">
-            <RrStatusBadge :label="statusLabel(plugin)" :tone="statusTone(plugin)" :pulse="statusPulse(plugin)" size="small" />
-            <button v-if="rowErrors[plugin.instanceId] || plugin.error || plugin.retiringActivations?.length" class="card-warning" type="button" :title="rowErrors[plugin.instanceId] || errorText(plugin.error) || t('旧运行实例正在停止')" @click="selectPlugin(plugin)">
-              <v-icon icon="mdi-alert-circle-outline" size="15" />{{ t("查看详情") }}
+            <button class="plugin-details" type="button" @click="selectPlugin(plugin)"
+              :aria-label="t('查看详情') + ' ' + pluginDisplayName(plugin)"
+              :title="rowErrors[plugin.instanceId] || errorText(plugin.error) || (plugin.retiringActivations?.length ? t('旧运行实例正在停止') : '')">
+              <v-icon v-if="rowErrors[plugin.instanceId] || plugin.error || plugin.retiringActivations?.length"
+                class="card-warning" icon="mdi-alert-circle-outline" size="16" />
+              {{ t("查看详情") }} <v-icon icon="mdi-chevron-right" size="15" />
             </button>
-            <span class="plugin-version" :title="`${t('配置版本')} ${plugin.manifest.version} · ${t('运行版本')} ${plugin.runningVersion || '—'}`">v{{ plugin.manifest.version }}</span>
+            <v-switch :model-value="plugin.enabled" :aria-label="`${t('启用插件')} ${pluginDisplayName(plugin)}`" color="primary" inset hide-details density="compact" :loading="saving.has(plugin.instanceId)" :disabled="!loaded || saving.has(plugin.instanceId) || !plugin.installed" @update:model-value="togglePlugin(plugin, $event === true)" />
           </div>
         </li>
       </ul>
-      <RrEmptyState v-if="!visiblePlugins.length" icon="mdi-puzzle-outline" :illustration="query || status !== 'all' ? 'search' : 'inbox'" :title="t(query || status !== 'all' ? '没有匹配的插件' : '没有可用的插件记录')" />
+      <RrEmptyState v-if="!visiblePlugins.length" icon="mdi-puzzle-outline" :illustration="filtering ? 'search' : 'inbox'" :title="t(filtering ? '没有匹配的插件' : '没有可用的插件记录')" />
     </template>
     <v-alert v-if="packageNotice" type="success" variant="tonal" class="mt-4" role="status">{{ packageNotice }}</v-alert>
     <v-alert v-if="packageError" type="error" variant="tonal" class="mt-4" role="alert">{{ packageError }}</v-alert>
@@ -400,49 +484,104 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 .plugin-import { display:flex; align-items:center; gap:12px; margin-block:16px; }
 .plugins-page { width: 100%; min-width: 0; max-width: 1480px; margin-inline: auto; container-type: inline-size; gap: 0; }
 .plugins-toolbar, .plugin-filters, .card-heading, .market-heading, .card-footer, .market-footer, .plugin-open, .plugin-list-heading, .plugin-name-line, .plugin-row-state { display: flex; align-items: center; }
-.plugins-toolbar { justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; padding-block: 4px 16px; border-bottom: 1px solid var(--rr-border-soft); }
-.plugin-tabs { flex: none; padding: 3px; height: auto; background: var(--rr-subtle); border-radius: 10px; }
-.plugin-tabs :deep(.v-tab) { border-radius: 7px; font-weight: 600; }
-.plugin-tabs :deep(.v-tab--selected) { color: var(--rr-accent-text); background: var(--rr-accent-surface); }
-.update-count { margin-inline-start: 6px; padding-inline: 6px; border-radius: 10px; background: var(--rr-accent-surface); color: var(--rr-accent-text); font-size: .75rem; }
-@container (max-width: 490px) {
-  .plugin-tabs { width: 100%; min-width: 0; }
-  .plugin-tabs :deep(.v-tab) { flex: 1; min-width: 0; padding-inline: 6px; }
-  .plugin-tabs :deep(.v-btn__prepend) { display: none; }
+.plugins-toolbar { justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; border-bottom: 1px solid var(--rr-border); }
+.plugin-tabs { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.plugin-tabs :deep(.v-tab) { font-weight: 500; text-transform: none; }
+.plugin-tabs :deep(.v-tab--selected) { color: var(--rr-accent-text); font-weight: 600; }
+.update-count { margin-inline-start: 6px; padding-inline: 6px; border-radius: var(--rr-radius-m); background: var(--rr-accent-surface); color: var(--rr-accent-text); font-size: .75rem; }
+.plugin-library { display: grid; gap: 18px; margin: 24px 0 18px; }
+.plugin-filter-row, .plugin-segments { display: flex; flex-wrap: wrap; align-items: center; }
+.plugin-filter-row { justify-content: space-between; gap: 12px; }
+.plugin-segments { padding: 3px; gap: 2px; background: var(--rr-subtle); border-radius: var(--rr-radius-m); }
+.plugin-segments button {
+  flex: 1 0 auto;
+  padding: 0 12px;
+  min-height: 34px;
+  color: var(--rr-muted);
+  font-size: 13px;
+  border-radius: var(--rr-radius-s);
 }
-.plugin-filters { flex: 1 1 330px; max-width: 520px; min-width: 0; gap: 10px; }
-.plugin-filters > :last-child { margin-left: auto; }
-.plugin-status-filter { flex: 0 1 150px; }
-.plugin-list-heading { gap: 14px; margin: 18px 0 12px; font-size: .84rem; color: var(--rr-muted-soft); }
-.plugin-list-heading strong { color: var(--rr-heading); font-weight: 600; }
-.plugin-list-heading b { margin-left: 4px; font-variant-numeric: tabular-nums; }
-.plugin-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 0; list-style: none; }
-.plugin-list-row { min-width: 0; display: flex; flex-direction: column; padding: 15px 17px 10px; border: 1px solid var(--rr-border-soft); border-radius: 12px; background: var(--rr-surface); }
+.plugin-segments button[aria-pressed="true"] {
+  background: var(--rr-surface);
+  color: var(--rr-accent-text);
+  font-weight: 600;
+  box-shadow: var(--rr-shadow-card);
+}
+.plugin-filters { flex-wrap: wrap; min-width: 0; gap: 12px; }
+.plugin-search { flex: 1 1 240px; min-width: 0; max-width: 430px; }
+.plugin-status-filter { flex: 0 1 184px; min-width: 0; }
+.plugin-list-heading { gap: 12px; margin-block: 0 10px; font-size: .8rem; color: var(--rr-muted); font-variant-numeric: tabular-nums; }
+.plugin-filters .plugin-list-heading { margin: 0 0 0 auto; }
+.plugin-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 0; list-style: none; }
+.plugin-list-row {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 14px;
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-l);
+  background: var(--rr-surface);
+}
 .plugin-list-row:focus-within { border-color: var(--rr-accent-border); }
-.card-heading, .market-heading { gap: 10px; min-height: 36px; }
-.plugin-open { flex: 1; min-width: 0; text-align: start; gap: 11px; border-radius: 7px; }
+.card-heading, .market-heading { gap: 10px; min-height: 42px; }
+.card-heading :deep(.rr-badge) { flex: 0 1 auto; max-width: 44%; min-width: 0; }
+.card-heading :deep(.rr-badge__label) { white-space: normal; text-align: start; overflow-wrap: anywhere; }
+.plugin-open { flex: 1; min-width: 0; text-align: start; gap: 10px; border-radius: var(--rr-radius-m); }
 .plugin-open:hover .plugin-name { color: var(--rr-accent-text); }
-.plugin-open:focus-visible, .card-warning:focus-visible { outline: 2px solid var(--rr-accent); outline-offset: 3px; }
-.plugin-icon { display: inline-grid; place-items: center; flex: 0 0 36px; height: 36px; border-radius: 9px; color: var(--rr-accent-text); background: var(--rr-accent-surface); }
-.plugin-icon-large { flex-basis: 56px; height: 56px; border-radius: 14px; }
-.plugin-name { color: var(--rr-heading); font-size: 1rem; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
-.plugin-row-copy { display: grid; gap: 2px; min-width: 0; }
-.card-heading .v-switch { flex: none; margin-left: auto; }
-.card-description { margin: 9px 0 12px; line-height: 1.5; font-size: .875rem; color: var(--rr-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.card-footer, .market-footer { margin-top: auto; min-height: 29px; gap: 10px; padding-top: 7px; border-top: 1px solid var(--rr-border-faint); font-size: .75rem; }
-.plugin-version, .plugin-identifier, .plugin-description, .plugin-count { font-size: .75rem; color: var(--rr-muted-faint); }
+.plugin-open:focus-visible, .plugin-details:focus-visible, .plugin-segments button:focus-visible {
+  outline: 2px solid var(--rr-accent-strong);
+  outline-offset: 2px;
+}
+.plugin-icon { display: inline-grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: var(--rr-radius-m); color: var(--rr-accent-text); background: var(--rr-accent-surface); }
+.plugin-icon-large { flex-basis: 56px; height: 56px; border-radius: var(--rr-radius-l); }
+.plugin-name { color: var(--rr-heading); font-size: .94rem; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.plugin-row-copy { display: grid; gap: 4px; min-width: 0; }
+.card-description {
+  margin: 14px 0 10px;
+  min-height: 3.25em;
+  line-height: 1.625;
+  font-size: .875rem;
+  color: var(--rr-muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.card-footer, .market-footer { margin-top: auto; min-height: 36px; gap: 10px; font-size: .8rem; }
+.plugin-details { display: inline-flex; align-items: center; min-height: 36px; gap: 4px; color: var(--rr-accent-text); font-weight: 600; }
+.plugin-version, .plugin-identifier, .plugin-description, .plugin-count { font-size: .75rem; color: var(--rr-muted); }
 .plugin-version, .plugin-identifier { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.card-footer .plugin-version, .market-footer > :last-child { margin-left: auto; }
-.card-warning { flex: none; }
-.card-warning { display: inline-flex; align-items: center; gap: 4px; color: var(--rr-warning-text); }
+.card-footer .v-switch, .market-footer > :last-child { flex: none; margin-inline-start: auto; }
+.card-warning { color: var(--rr-warning-text); }
 .plugin-row-state { gap: 14px; }
 .plugin-name-line { gap: 12px; }
-@container (max-width: 860px) { .plugin-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (hover: hover) {
+  .plugin-segments button:hover { background: var(--rr-accent-surface); color: var(--rr-accent-text); }
+  .plugin-list-row:hover { box-shadow: var(--rr-shadow-card); border-color: var(--rr-accent-border); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .plugin-list-row, .plugin-segments button, .plugin-details .v-icon {
+    transition: background-color var(--rr-duration-fast), border-color var(--rr-duration-fast), box-shadow var(--rr-duration-base),
+      transform var(--rr-duration-base) var(--rr-ease-out);
+  }
+  .plugin-segments button:active { transform: scale(var(--rr-motion-scale)); }
+  .plugin-details:hover .v-icon:last-child { transform: translateX(3px); }
+}
+@container (max-width: 960px) { .plugin-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; } }
 @container (max-width: 620px) {
   .plugin-list { grid-template-columns: minmax(0, 1fr); }
-  .plugin-filters { flex-basis: 100%; max-width: none; }
-  .plugin-status-filter { flex-basis: 115px; }
+  .plugin-list-row { padding: 14px 16px 10px; }
+  .plugin-search { flex-basis: 100%; max-width: none; }
+  .plugin-status-filter { flex: 1 1 180px; }
   .plugins-toolbar { gap: 10px; }
+  .plugin-segments { flex: 1 1 100%; }
+  .plugin-segments button { padding-inline: 8px; }
+  .plugin-tabs :deep(.v-tab) { min-width: 0; padding-inline: 10px; }
+  .card-heading .plugin-version { white-space: normal; overflow-wrap: anywhere; }
+}
+@container (max-width: 440px) {
+  .plugin-segments--long { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .plugin-detail-header { display: flex; align-items: flex-start; gap: 20px; margin-block: 14px 40px; }
 .plugin-detail-title { flex: 1; min-width: 0; }

@@ -353,7 +353,7 @@ onBeforeUnmount(deactivate);
         <p>关闭后停止新增样本；已有文件保留到设定期限。</p>
       </div>
       <div class="performance-config-fields">
-        <v-switch v-model="config.enabled" color="teal" inset label="开启性能记录" hide-details />
+        <v-switch v-model="config.enabled" color="success" inset label="开启性能记录" hide-details />
         <v-text-field v-model.number="config.sampleIntervalMs" type="number" min="1000" max="60000" label="采样间隔（毫秒）" density="compact" />
         <v-text-field v-model.number="config.retentionHours" type="number" min="1" max="720" label="保留时间（小时）" density="compact" />
         <v-text-field v-model.number="config.maxDiskMb" type="number" min="16" max="4096" label="最大空间（MB）" density="compact" />

@@ -38,7 +38,7 @@ Windows PC を 1 台用意し、既存の Codex Desktop タスクにテストメ
 ホームで会話の続きや返信待ちを開き、オンラインの PC に接続できます。実行する PC と Agent は元のままです。**Ctrl+K** で会話、プロジェクト、デバイス、機能を検索します。
 
 - [ホームとサイドバー](docs/user-guide/interface-and-status_ja.md)でメニューを並べ替えます。隠した項目は「すべての機能」から開けます。
-- [テーマとウィジェット](docs/user-guide/interface-theme_ja.md)で壁紙に色を合わせ、メモ、時計、記念日、写真フレームを作成できます。[テーマの共有（英語）](themes/README_en.md) · [ウィジェットの共有（英語）](widgets/README_en.md)
+- 「設定 → デスクトップ」でホームとメニューを編集できます。[テーマとウィジェット](docs/user-guide/interface-theme_ja.md)では、「外観」で壁紙に色を合わせる方法や「テーマ工房」でテーマを試す手順、メモや時計、記念日、写真フレームの作り方を紹介します。[テーマの共有（英語）](themes/README_en.md) · [ウィジェットの共有（英語）](widgets/README_en.md)
 
 ## 画面プレビュー
 

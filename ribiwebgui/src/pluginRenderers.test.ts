@@ -136,18 +136,23 @@ test("message-endpoint settings resolve only through their Route adapter surface
     dispose();
   }
 });
-test("system selection settings are owned by the Desktop settings renderer", () => {
+test("settings use separate speech, desktop and widget owners on a shared scrolling page", () => {
   const settingsPage = readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/pages/SettingsPage.vue", import.meta.url), "utf8");
   const desktopRenderer = readFileSync(new URL("../../src/plugins/io.rabiroute.manager.desktop/web/components/renderers/DesktopSettingsRenderer.vue", import.meta.url), "utf8");
   assert.doesNotMatch(settingsPage, /desktopSettingsClient|publishInterfaceTheme|selectionReaderSettings|updateSelectionReaderSettings|selectionSpeechEnabled|desktopScreenshotEnabled/);
   assert.match(settingsPage, /TrustedWebRendererHost/);
   assert.match(settingsPage, /pluginCatalogStore\.settingsRenderers/);
-  assert.match(desktopRenderer, /selectionReaderSettings/);
-  assert.match(desktopRenderer, /updateSelectionReaderSettings/);
-  assert.match(desktopRenderer, /selectionSpeechEnabled/);
+  const speech = readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/components/SelectionSpeechSettings.vue", import.meta.url), "utf8");
+  assert.match(speech, /selectionReaderSettings/);
+  assert.match(speech, /updateSelectionReaderSettings/);
+  assert.match(speech, /selectionSpeechEnabled/);
+  assert.match(speech, /dirty: selectionSpeechDirty, ready/);
+  assert.match(speech, /ready = computed\(\(\) => selectionSpeechLoaded\.value\)/);
   assert.match(desktopRenderer, /registerPageSaveAction/);
   assert.match(desktopRenderer, /desktopDirty/);
-  assert.match(desktopRenderer, /selectionSpeechDirty/);
-  assert.match(desktopRenderer, /!selectionSpeechDirty\.value \|\| selectionSpeechLoaded\.value/);
+  assert.doesNotMatch(desktopRenderer, /selectionReaderSettings|agent-overlay/);
+  assert.match(settingsPage, /slot === "desktop-widgets"/);
+  assert.match(settingsPage, /data-settings-anchor="chat"/);
+  assert.match(settingsPage, /data-settings-anchor="selection"/);
   assert.match(desktopRenderer, /onBeforeUnmount\(\(\) => \{[\s\S]*unregisterSaveAction\?\.\(\);[\s\S]*unregisterSaveAction = undefined;/);
 });

@@ -63,7 +63,7 @@ const rows = computed(() => marketRows(catalog.value, installed.value));
 const updates = computed(() => rows.value.filter(item => item.update));
 const tabs = computed(() => [
   { key: "discover", label: "发现主题", count: rows.value.length },
-  { key: "installed", label: "已安装", count: installed.value.length },
+  { key: "installed", label: "已安装主题", count: installed.value.length },
   { key: "updates", label: "可更新", count: updates.value.length }
 ] as const);
 const active = (item: ThemeEntry) => themeResourceId(item.sha256) === current.value;
@@ -120,6 +120,7 @@ async function act(task: () => Promise<void>, id = "action") {
   catch (error) { showError(error); }
   finally { busy.value = ""; }
 }
+defineExpose({ reloadLibrary: () => act(reloadLibrary) });
 async function reloadLibrary() {
   installed.value = await props.library.list();
   current.value = props.library.current();
@@ -326,7 +327,7 @@ onBeforeUnmount(() => { clearTimeout(feedback); controller.abort(); indexControl
           <label class="tw-search"><Icon name="search" /><input v-model="q" type="search" :aria-label="t('搜索主题')" :placeholder="t('搜索主题或作者')"></label>
         </div>
         <div class="tw-source">
-          <div v-if="section !== 'installed'" class="tw-line">
+          <div v-if="section !== 'installed'" class="tw-line tw-source-status">
             <span class="tw-dot" :class="'tw-' + status"></span>
             <span>{{ t(status === 'online' ? 'GitHub 主题目录' : status === 'loading' ? '正在同步 GitHub 目录' : 'GitHub 暂不可用，显示本地目录') }}</span>
             <a :href="THEME_INDEX" target="_blank" rel="noopener noreferrer" :aria-label="t('打开 GitHub 主题目录')"><Icon name="external" /></a>
@@ -459,3 +460,11 @@ onBeforeUnmount(() => { clearTimeout(feedback); controller.abort(); indexControl
     </div>
   </section>
 </template>
+
+<style scoped>
+.rr-workshop .tw-source .tw-source-status { flex-wrap: nowrap; }
+@container workshop (max-width: 480px) {
+  .rr-workshop .tw-tabs button { flex-shrink: 0; }
+  .rr-workshop .tw-source { padding-block: 8px; }
+}
+</style>

@@ -23,12 +23,12 @@ const kindLabels = { code: "代码", prefab: "预制体", art: "美术资源", c
 </template>
 
 <style scoped>
-.plan-implementation { margin: 10px 0; border: 1px solid rgba(128,160,170,.3); border-radius: 8px; min-width: 0; }
+.plan-implementation { margin: 10px 0; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-m); min-width: 0; }
 summary { cursor: pointer; padding: 10px 12px; font-weight: 600; }
-summary span { font-weight: 400; opacity: .7; margin-left: 8px; }
+summary span { font-weight: 400; color: var(--rr-muted); margin-left: 8px; }
 .plan-implementation-body { padding: 0 12px 12px; display: grid; gap: 12px; }
-article { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid rgba(128,160,170,.2); }
+article { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--rr-border); }
 code, b, p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
-.plan-implementation-kind { font-size: .8em; opacity: .7; }
+.plan-implementation-kind { font-size: .8em; color: var(--rr-muted); }
 h4 { margin: 0 0 6px; }
 </style>

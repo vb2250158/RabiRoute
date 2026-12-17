@@ -1,6 +1,6 @@
 import { sha256 as sha256Bytes } from "@noble/hashes/sha256";
 import { COMPUTER_LIMITS } from "@shared/agentInteractiveProtocol";
-export type ComputerFileCall = (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
+export type ComputerFileCall = (body: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown>>;
 export type ComputerFileProgress = { uploadId?: string; path: string; size: number; offset: number; state: string; sha256?: string };
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2,"0")).join("");
 async function sha256(bytes: Uint8Array): Promise<string> { return hex(sha256Bytes(bytes)); }

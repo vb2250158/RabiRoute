@@ -4,10 +4,12 @@ import { translateText } from "../../../../../../ribiwebgui/src/i18n/index";
 import { confirmDialog } from "../../../../../../ribiwebgui/src/components/ui/confirmDialog";
 import { browserUuid } from "../../../../../../ribiwebgui/src/browserUuid";
 import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingError";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { DesktopSettings, DesktopTheme } from "@shared/desktopSettingsContract";
 import DesktopThemePicker from "./DesktopThemePicker.vue";
 import ThemeWorkshop from "../../workshop/ThemeWorkshop.vue";
+import AppearancePanel from "../../workshop/AppearancePanel.vue";
+import type { ThemePack } from "../../workshop/market";
 import { desktopLibrary } from "../../workshop/client";
 import { WORKSHOP_PREFIX } from "../../../src/themePackage";
 import {
@@ -29,6 +31,33 @@ import {
   resolveWebThemeResource,
   type WebThemeId
 } from "../../../../../../ribiwebgui/src/pluginThemes";
+
+type SettingsContext = {
+  view: string;
+  open: (tab: "appearance" | "workshop") => void;
+  registerAppearance: () => () => void;
+};
+const props = defineProps<{ context?: SettingsContext }>();
+const tabs = typeof props.context?.registerAppearance === "function" ? props.context : undefined;
+const layout = inject<{
+  loading: boolean;
+  editHome(): void;
+  editMenu(): void;
+  collapsed: boolean | undefined;
+  collapse(value: boolean): void;
+} | null>("rr-workspace-settings", null);
+const view = computed(() => tabs?.view ?? "desktop");
+const visited = ref({ appearance: false, workshop: false });
+watch(view, tab => {
+  if (tab === "appearance" || tab === "workshop") visited.value[tab] = true;
+}, { immediate: true });
+const appearance = ref<InstanceType<typeof AppearancePanel>>();
+const libraryView = ref<InstanceType<typeof ThemeWorkshop>>();
+async function customize(pack: ThemePack) {
+  visited.value.appearance = true;
+  await nextTick();
+  if (await appearance.value?.customize(pack)) tabs?.open("appearance");
+}
 
 const desktopScreenshotEnabled = ref(false);
 const desktopScreenshotShortcut = ref("Ctrl+Shift+S");
@@ -56,6 +85,10 @@ const dirty = desktopDirty;
 const error = ref("");
 const themeOptions = computed(() => pluginCatalogStore.themes.value.options);
 const selectedCustomTheme = computed(() => customThemes.value.find(item => item.id === desktopTheme.value));
+const previewColors = computed(() => [...new Set([
+  selectedCustomTheme.value?.colors.accent ?? cloneBuiltinInterfaceTheme("light").colors.accent,
+  cloneBuiltinInterfaceTheme("dark").colors.surface, "var(--rr-accent-strong)"
+])]);
 const workshopOpen = ref(false);
 const workshopLocked = ref(false);
 const route = useRoute();
@@ -190,8 +223,8 @@ async function saveDesktopSettings(): Promise<void> {
         desktopScreenshotAutoCopy.value = settings.screenshot.autoCopy;
         desktopAutostart.value = settings.autostart;
         customThemes.value = [...replaceCustomWebThemeResources(settings.customThemes)];
-        desktopTheme.value = selectedTheme.themeId;
-        publishInterfaceTheme(selectedTheme.themeId);
+        desktopTheme.value = resolveWebThemeResource(pluginCatalogStore.themes.value, settings.webTheme).themeId;
+        publishInterfaceTheme(desktopTheme.value);
         await nextTick();
         desktopDirty.value = false;
       } finally { hydrating.value = false; }
@@ -383,40 +416,135 @@ watch(themeOptions, options => {
   publishInterfaceTheme(desktopTheme.value);
 });
 
+const stopAppearance = tabs?.registerAppearance();
 onMounted(() => {
   unregisterSaveAction = registerPageSaveAction({ dirty, ready, saving, save }, 350, settingsChanges);
   void load();
 });
 
 onBeforeUnmount(() => {
+  stopAppearance?.();
   unregisterSaveAction?.();
   unregisterSaveAction = undefined;
 });
 </script>
 
 <template>
-  <v-card class="app-card glass-card section-card">
-    <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-    <section data-settings-anchor="desktop" data-label="界面主题" data-icon="mdi-palette-outline" class="appearance-panel">
-      <header class="section-title-row compact-row">
+  <div class="desktop-sections">
+    <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
+    <button v-if="tabs && view !== 'appearance'" class="appearance-link" type="button" @click="tabs.open('appearance')">
+      <span class="appearance-stacks" aria-hidden="true">
+        <i v-for="color in previewColors" :key="color" :style="{ backgroundColor: color }"></i>
+      </span>
+      <strong>{{ translateText('查看换肤效果') }}</strong>
+      <span>{{ translateText('界面与启动画面') }}</span>
+      <v-icon icon="mdi-chevron-right" size="20" />
+    </button>
+    <AppearancePanel v-if="visited.appearance && loaded" v-show="view === 'appearance'" ref="appearance"
+      :active="view === 'appearance'" :library="workshop" :saving="saving || desktopDirty"
+      @installed="libraryView?.reloadLibrary()" @workshop="tabs?.open('workshop')" />
+    <ThemeWorkshop v-if="visited.workshop && loaded" v-show="view === 'workshop'" ref="libraryView"
+      :library="workshop" :translate="translateText" standalone @customize="customize" />
+    <v-progress-linear v-if="!loaded && !error" indeterminate color="primary" />
+    <div v-show="view === 'desktop'" class="desktop-overview">
+      <section v-if="tabs" class="desktop-card wallpaper-card">
+        <span class="wallpaper-icon"><v-icon icon="mdi-image-outline" size="20" /></span>
         <div>
-          <div class="section-title">界面主题</div>
-          <div class="section-note">同步 WebGUI、插件页面和桌面窗口。桌面小组件也可以单独配色。</div>
+          <h2>{{ translateText('全局壁纸与配色') }}</h2>
+          <small>{{ translateText('选择图片或 HTML，让界面配色跟随背景') }}</small>
         </div>
-        <div class="theme-actions">
-          <v-btn class="theme-action-button" prepend-icon="mdi-palette-plus-outline" variant="outlined" color="secondary" :disabled="!loaded || saving" @click="openCustomThemeEditor('clone')">
-            添加自定义主题
+        <v-btn variant="outlined" @click="tabs.open('appearance')">{{ translateText('编辑外观') }}</v-btn>
+      </section>
+      <section data-settings-anchor="desktop" data-label="界面主题" data-icon="mdi-palette-outline" class="desktop-card appearance-panel">
+        <header class="theme-actions">
+          <h2>{{ translateText('界面主题') }}</h2>
+          <v-btn v-if="selectedCustomTheme && !selectedCustomTheme.id.startsWith(WORKSHOP_PREFIX)" prepend-icon="mdi-pencil-outline"
+            size="small" variant="text" color="primary" :disabled="saving" @click="openCustomThemeEditor('edit')">
+            {{ translateText('编辑当前自定义主题') }}
           </v-btn>
-          <v-btn class="theme-action-button" prepend-icon="mdi-palette-swatch-outline" variant="flat" color="accent" :disabled="!loaded || saving" @click="workshopOpen = true">
-            主题工坊
+          <v-btn prepend-icon="mdi-palette-plus-outline" size="small" variant="text" color="primary" :disabled="!loaded || saving" @click="openCustomThemeEditor('clone')">
+            {{ translateText('添加自定义主题') }}
           </v-btn>
+          <v-btn append-icon="mdi-chevron-right" size="small" variant="text" color="primary" :disabled="!loaded || saving"
+            @click="tabs ? tabs.open('workshop') : workshopOpen = true">{{ translateText('主题工坊') }}</v-btn>
+        </header>
+        <DesktopThemePicker v-model="desktopTheme" :options="themeOptions" :disabled="!loaded || saving" />
+      </section>
+      <div class="desktop-preferences">
+        <section data-settings-anchor="screenshots" data-label="系统级截图" data-icon="mdi-crop-free" class="desktop-card">
+          <h2>{{ translateText('系统级截图') }}</h2>
+          <div class="desktop-row">
+            <div>
+              <strong>{{ translateText('启用截图') }}</strong>
+              <small>{{ translateText('框选截图后可复制到剪贴板、贴到屏幕或发送给已激活角色；在截图窗口按 F2 发送，按 < / > 切换上一张和下一张。') }}</small>
+            </div>
+            <v-switch v-model="desktopScreenshotEnabled" :aria-label="translateText('启用截图')" color="primary" density="compact" inset hide-details :disabled="!loaded" />
+          </div>
+          <v-text-field
+            v-model="desktopScreenshotShortcut"
+            label="截图快捷键"
+            placeholder="Ctrl+Shift+S"
+            :hint="desktopScreenshotShortcutCapturing ? '正在录入，按下要绑定的按键。' : '点击输入框后按下快捷键；可单独使用 F1-F12，或搭配 Ctrl、Alt、Shift、Win。'"
+            persistent-hint density="compact" readonly
+            :disabled="!loaded || !desktopScreenshotEnabled"
+            @click="desktopScreenshotShortcutCapturing = true"
+            @focus="desktopScreenshotShortcutCapturing = true"
+            @keydown="captureShortcut($event, 'capture')"
+            @blur="desktopScreenshotShortcutCapturing = false; normalizeScreenshotShortcut()"
+          />
+          <div class="desktop-row">
+            <div>
+              <strong>{{ translateText('自动复制选区') }}</strong>
+              <small>{{ translateText('确认选区时自动复制到剪贴板；关闭后可按 Ctrl+C 或点击“复制”。') }}</small>
+            </div>
+            <v-switch v-model="desktopScreenshotAutoCopy" :aria-label="translateText('自动复制')" color="primary" density="compact" inset hide-details :disabled="!loaded || !desktopScreenshotEnabled" />
+          </div>
+          <v-text-field
+            v-model="desktopScreenshotClipboardShortcut"
+            label="贴图快捷键"
+            placeholder="Ctrl+Alt+V"
+            :hint="desktopScreenshotClipboardShortcutCapturing ? '正在录入，按下要绑定的按键。' : '截图窗口打开时，直接贴出框选区域；其他时候贴出剪贴板图片。默认 Ctrl+Alt+V；也可以明确设置 F3。可单独使用 F1-F12，或搭配 Ctrl、Alt、Shift、Win。'"
+            persistent-hint density="compact" readonly
+            :disabled="!loaded || !desktopScreenshotEnabled"
+            @click="desktopScreenshotClipboardShortcutCapturing = true"
+            @focus="desktopScreenshotClipboardShortcutCapturing = true"
+            @keydown="captureShortcut($event, 'clipboard')"
+            @blur="desktopScreenshotClipboardShortcutCapturing = false; normalizeScreenshotClipboardShortcut()"
+          />
+        </section>
+        <div class="desktop-additional">
+          <section v-if="layout" class="desktop-card">
+            <h2>{{ translateText('界面布局') }}</h2>
+            <div class="desktop-row">
+              <div><strong>{{ translateText('首页') }}</strong><small>{{ translateText('卡片、背景与模块布局') }}</small></div>
+              <v-btn :loading="layout.loading" variant="text" color="primary" append-icon="mdi-chevron-right" @click="layout.editHome()">
+                {{ translateText('自定义首页') }}
+              </v-btn>
+            </div>
+            <div class="desktop-row">
+              <div><strong>{{ translateText('侧栏') }}</strong><small>{{ translateText('分组、顺序与常用入口') }}</small></div>
+              <v-btn variant="text" color="primary" append-icon="mdi-chevron-right" @click="layout.editMenu()">
+                {{ translateText('自定义菜单') }}
+              </v-btn>
+            </div>
+            <div v-if="layout.collapsed !== undefined" class="desktop-row">
+              <div><strong>{{ translateText('默认收起侧栏') }}</strong><small>{{ translateText('在这台电脑上生效') }}</small></div>
+              <v-switch :model-value="layout.collapsed" :aria-label="translateText('默认收起侧栏')" color="primary"
+                density="compact" inset hide-details @update:model-value="layout.collapse(!!$event)" />
+            </div>
+          </section>
+          <section data-settings-anchor="startup" data-label="Windows 登录启动" data-icon="mdi-power" class="desktop-card">
+            <div class="desktop-row">
+              <div>
+                <strong>{{ translateText('Windows 登录启动') }}</strong>
+                <small>{{ translateText('登录 Windows 后自动启动 RabiRoute Desktop；后台运行时保留系统托盘入口。') }}</small>
+              </div>
+              <v-switch v-model="desktopAutostart" :aria-label="translateText('登录后启动')" color="primary" density="compact" inset hide-details :disabled="!loaded" />
+            </div>
+          </section>
         </div>
-      </header>
-      <DesktopThemePicker v-model="desktopTheme" :options="themeOptions" :disabled="!loaded || saving">
-        <v-btn v-if="selectedCustomTheme && !selectedCustomTheme.id.startsWith(WORKSHOP_PREFIX)" icon="mdi-pencil-outline" variant="text" color="secondary"
-          :aria-label="translateText('编辑当前自定义主题')" @click="openCustomThemeEditor('edit')" />
-      </DesktopThemePicker>
-    </section>
+      </div>
+    </div>
     <v-dialog v-model="workshopOpen" max-width="1120" scrollable :persistent="workshopLocked">
       <v-card>
         <ThemeWorkshop v-if="workshopOpen" :library="workshop" :translate="translateText" @lock="workshopLocked = $event" @close="workshopOpen = false" />
@@ -504,63 +632,57 @@ onBeforeUnmount(() => {
         </v-card-actions>
       </v-card>
     </v-dialog>
-    <v-divider class="my-4" />
-    <div data-settings-anchor="screenshots" data-label="系统级截图" data-icon="mdi-crop-free" class="section-title-row compact-row mb-2">
-      <div>
-        <div class="section-title">系统级截图</div>
-        <div class="section-note">框选截图后可复制到剪贴板、贴到屏幕或发送给已激活角色；在截图窗口按 F2 发送，按 &lt; / &gt; 切换上一张和下一张。</div>
-      </div>
-      <v-switch v-model="desktopScreenshotEnabled" label="启用截图" color="success" density="compact" inset hide-details :disabled="!loaded" />
-    </div>
-    <v-text-field
-      v-model="desktopScreenshotShortcut"
-      label="截图快捷键"
-      placeholder="Ctrl+Shift+S"
-      :hint="desktopScreenshotShortcutCapturing ? '正在录入，按下要绑定的按键。' : '点击输入框后按下快捷键；可单独使用 F1-F12，或搭配 Ctrl、Alt、Shift、Win。'"
-      persistent-hint density="compact" readonly
-      :disabled="!loaded || !desktopScreenshotEnabled"
-      @click="desktopScreenshotShortcutCapturing = true"
-      @focus="desktopScreenshotShortcutCapturing = true"
-      @keydown="captureShortcut($event, 'capture')"
-      @blur="desktopScreenshotShortcutCapturing = false; normalizeScreenshotShortcut()"
-    />
-    <div class="section-title-row compact-row mb-2">
-      <div>
-        <div class="section-title small-title">自动复制选区</div>
-        <div class="section-note">确认选区时自动复制到剪贴板；关闭后可按 Ctrl+C 或点击“复制”。</div>
-      </div>
-      <v-switch v-model="desktopScreenshotAutoCopy" label="自动复制" color="success" density="compact" inset hide-details :disabled="!loaded || !desktopScreenshotEnabled" />
-    </div>
-    <v-text-field
-      v-model="desktopScreenshotClipboardShortcut"
-      label="贴图快捷键"
-      placeholder="Ctrl+Alt+V"
-      :hint="desktopScreenshotClipboardShortcutCapturing ? '正在录入，按下要绑定的按键。' : '截图窗口打开时，直接贴出框选区域；其他时候贴出剪贴板图片。默认 Ctrl+Alt+V；也可以明确设置 F3。可单独使用 F1-F12，或搭配 Ctrl、Alt、Shift、Win。'"
-      persistent-hint density="compact" readonly
-      :disabled="!loaded || !desktopScreenshotEnabled"
-      @click="desktopScreenshotClipboardShortcutCapturing = true"
-      @focus="desktopScreenshotClipboardShortcutCapturing = true"
-      @keydown="captureShortcut($event, 'clipboard')"
-      @blur="desktopScreenshotClipboardShortcutCapturing = false; normalizeScreenshotClipboardShortcut()"
-    />
-    <v-divider class="my-4" />
-    <div data-settings-anchor="startup" data-label="Windows 登录启动" data-icon="mdi-power" class="section-title-row compact-row">
-      <div>
-        <div class="section-title">Windows 登录启动</div>
-        <div class="section-note">登录 Windows 后自动启动 RabiRoute Desktop；后台运行时保留系统托盘入口。</div>
-      </div>
-      <v-switch v-model="desktopAutostart" label="登录后启动" color="success" density="compact" inset hide-details :disabled="!loaded" />
-    </div>
-  </v-card>
+  </div>
 </template>
 
 <style scoped>
-.appearance-panel { display: grid; min-width: 0; gap: 16px; padding-block: 2px 6px; }
-.appearance-panel header { flex-wrap: wrap; gap: 12px; }
-.appearance-panel header > div:first-child { flex: 1 1 280px; }
-.theme-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.theme-action-button { min-height: 40px; }
-
+.desktop-sections, .desktop-overview, .desktop-additional { display: grid; gap: 18px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.desktop-sections { container-type: inline-size; gap: 16px; }
+.desktop-card {
+  background: var(--rr-surface); border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l);
+  padding: 20px; min-width: 0; color: var(--rr-text); font-size: var(--rr-text-sm);
+}
+.desktop-card h2 { color: var(--rr-heading); font-size: 16px; line-height: 1.5; font-weight: 650; }
+.desktop-card small { display: block; font-size: 13px; color: var(--rr-muted); line-height: 1.55; margin-top: 4px; overflow-wrap: anywhere; }
+.appearance-link, .wallpaper-card, .theme-actions, .desktop-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.appearance-link {
+  padding: 12px 16px; text-align: start; background: var(--rr-accent-surface); border: 1px solid var(--rr-accent-border);
+  border-radius: var(--rr-radius-l); color: var(--rr-accent-text); font-size: 13px; min-height: 52px;
+}
+.appearance-link strong { color: var(--rr-heading); }
+.appearance-link:hover { border-color: var(--rr-accent-text); }
+.appearance-link:focus-visible { outline: 2px solid var(--rr-accent-text); outline-offset: 2px; }
+.appearance-stacks { display: inline-flex; padding-left: 6px; }
+.appearance-stacks i { margin-left: -6px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--rr-surface); }
+.appearance-link .v-icon, .wallpaper-card .v-btn { margin-inline-start: auto; }
+.wallpaper-card { padding-block: 17px; }
+.wallpaper-card .v-btn { border-color: var(--rr-border); }
+.wallpaper-icon { display: grid; place-items: center; background: var(--rr-accent-surface); color: var(--rr-accent-text); border-radius: var(--rr-radius-m); width: 36px; height: 36px; }
+.wallpaper-card > div { flex: 1 1 200px; }
+.wallpaper-card h2 { font-size: 14px; }
+.wallpaper-card small { margin-top: 0; }
+.theme-actions { margin-bottom: 14px; gap: 6px; }
+.theme-actions h2 { margin-inline-end: auto; }
+.desktop-preferences { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+.desktop-row { padding-block: 16px; justify-content: space-between; }
+.desktop-row:first-child { padding-top: 0; }
+.desktop-row:last-child { padding-bottom: 0; }
+.desktop-row + .desktop-row { border-top: 1px solid var(--rr-border-soft); }
+.desktop-row > div:first-child { flex: 1 1 140px; }
+.desktop-row .v-switch { flex: none; }
+@container (max-width: 760px) {
+  .desktop-preferences { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .desktop-sections, .desktop-overview, .desktop-additional { gap: 14px; }
+  .desktop-card { padding: 14px; }
+}
+@container (max-width: 480px) {
+  .appearance-link { gap: 7px; padding: 10px; }
+  .appearance-link > span:nth-child(3) { display: none; }
+  .theme-actions h2 { width: 100%; }
+  .desktop-row { gap: 6px; }
+  .desktop-card :deep(.v-btn) { max-width: 100%; min-height: 36px; height: auto; }
+  .desktop-card :deep(.v-btn__content) { white-space: normal; overflow-wrap: anywhere; }
+}
 
 .custom-theme-dialog {
   border: 1px solid var(--rr-border-soft);

@@ -39,7 +39,7 @@ defineProps<{ context: PerformanceStatusContext }>();
 <style scoped>
 .performance-grid { display: grid; gap: 16px; }
 .performance-overview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.performance-stat { min-width: 0; border: 1px solid rgba(15, 139, 141, .18); border-radius: 22px; padding: 22px; background: var(--rr-surface); box-shadow: var(--rr-shadow-card); }
+.performance-stat { min-width: 0; border: 1px solid var(--rr-accent-border); border-radius: var(--rr-radius-l); padding: 22px; background: var(--rr-surface); box-shadow: var(--rr-shadow-card); }
 .performance-stat.primary { border-color: var(--rr-accent-border); background: var(--rr-accent-surface); color: var(--rr-heading); }
 .performance-stat span { color: var(--rr-muted); font-size: 12px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
 .performance-stat.primary span, .performance-stat.primary p { color: var(--rr-accent-text); }

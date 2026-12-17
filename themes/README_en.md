@@ -2,7 +2,7 @@ English | [简体中文](README.md)
 
 # RabiRoute Theme Workshop
 
-Open **Settings → Interface theme → Theme Workshop**. Select a card to preview it. Install adds the theme to the local library. Apply changes the interface. Installed keeps each version, so you can apply an earlier version to roll back. Switch to another theme or the system theme before removing the active version.
+Open **Settings → Theme workshop**. Select a card to preview it. Install adds the theme to the local library. Apply changes the interface. Installed keeps each version, so you can apply an earlier version to roll back. Switch to another theme or the system theme before removing the active version.
 
 ## Create and share
 

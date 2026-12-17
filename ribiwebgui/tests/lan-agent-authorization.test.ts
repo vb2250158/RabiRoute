@@ -47,7 +47,8 @@ function settings(responses: Reply[], local = false, agentId = "agent-fixture") 
 function page(responses: Reply[], deviceId = "") {
   const transport = requests(responses);
   const state = evaluate(pageSource, "instances, error, connectionToken, refresh, prepareEnrollment, enrollmentError", {
-    ...transport, window: { location: { origin: "https://manager.test", hostname: "manager.test" } }, useGatewayStore: () => ({ gateways: [], meta: {} }),
+    ...transport, defineExpose: (actions: { openEnrollment: unknown }) => assert.equal(typeof actions.openEnrollment, "function"),
+    window: { location: { origin: "https://manager.test", hostname: "manager.test" } }, useGatewayStore: () => ({ gateways: [], meta: {} }),
     readPersistentPreview: () => undefined, writePersistentPreview: () => {},
     previewAccessDenied: (status: number) => [401, 403, 404].includes(status),
     getTimeoutMs: (_key: string, fallback: number) => fallback,

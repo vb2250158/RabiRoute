@@ -1,3 +1,5 @@
+import { deviceSystem, deviceSystemName } from "./deviceSystem";
+import { deviceMatches } from "./deviceWorkspace";
 import { DEFAULT_COMPUTER_SETTINGS } from "@shared/agentInteractiveProtocol";
 
 export function cloneComputerValue<T>(value:T):T { return value === undefined ? value : JSON.parse(JSON.stringify(value)) as T; }
@@ -6,10 +8,10 @@ export type ComputerTarget = {
   id: string; instanceId: string; ownerDeviceId?: string; name: string; address?: string;
   kind: "host" | "node"; local: boolean; status: "online" | "offline" | "unknown";
   lastSeenAt?: string; version?: string;
-  enabled?:boolean; computerSettings?:Record<string,unknown>; platform?: string; ownerName?: string; capabilities?: string[]; terminalShells?: string[]; issue?: string;
+  enabled?:boolean; computerSettings?:Record<string,unknown>; platform?: string; ownerName?: string; tags?: string[]; capabilities?: string[]; terminalShells?: string[]; issue?: string;
 };
 export type RegisteredComputerHost = {
-  id: string; name: string; lastSeenAt?: string; labels?: { alias: string };
+  id: string; name: string; lastSeenAt?: string; labels?: { alias: string; tags?: string[] };
   isLocal?: boolean; online?: boolean; platform?: string;
 };
 export function computerTargetKey(target: Pick<ComputerTarget, "ownerDeviceId" | "instanceId">): string {
@@ -25,21 +27,21 @@ export function withRegisteredComputerHosts(rows: readonly ComputerTarget[], hos
   const registered = new Map(hosts.filter(host => !host.isLocal).map(host => [host.id, host]));
   const localHost = hosts.find(host => host.isLocal);
   const merged = rows.map(row => {
-    if (row.kind === "host" && row.local && localHost?.labels?.alias) {
-      return { ...row, name: localHost.labels.alias, ownerName: localHost.name };
+    if (row.kind === "host" && row.local && localHost?.labels) {
+      return { ...row, name: localHost.labels.alias || row.name, ownerName: localHost.name, tags: localHost.labels.tags };
     }
     if (row.kind !== "host" || !row.ownerDeviceId) return row;
     const host = registered.get(row.ownerDeviceId);
     if (!host) return row;
     registered.delete(host.id);
     const current = row.status === "unknown" && !row.instanceId ? queriedHosts?.get(host.id) ?? row : row;
-    return { ...current, name: host.labels?.alias || current.name, ownerName: host.name,
+    return { ...current, name: host.labels?.alias || current.name, ownerName: host.name, tags: host.labels?.tags,
       lastSeenAt: current.lastSeenAt ?? host.lastSeenAt };
   });
   for (const host of registered.values()) {
     const current = queriedHosts?.get(host.id);
     merged.push({ ...current, id: `peer:${host.id}`, ownerDeviceId: host.id, instanceId: current?.instanceId ?? "",
-      name: host.labels?.alias || current?.name || host.name, ownerName: host.name, kind: "host", local: false,
+      name: host.labels?.alias || current?.name || host.name, ownerName: host.name, tags: host.labels?.tags, kind: "host", local: false,
       status: current?.status ?? (host.online === false ? "offline" : "unknown"), lastSeenAt: current?.lastSeenAt ?? host.lastSeenAt,
       platform: current?.platform ?? host.platform });
   }
@@ -48,7 +50,8 @@ export function withRegisteredComputerHosts(rows: readonly ComputerTarget[], hos
 export function filterComputers(rows: readonly ComputerTarget[], query: string, kind: string, status: string): ComputerTarget[] {
   const text = query.trim().toLocaleLowerCase();
   return rows.filter(row => (kind === "all" || row.kind === kind) && (status === "all" || row.status === status)
-    && (!text || [row.name, row.ownerName, row.platform].some(value => value?.toLocaleLowerCase().includes(text))));
+    && (!text || deviceMatches(text, [row.name, row.ownerName, row.platform, deviceSystem(row),
+      deviceSystemName(row), ...(row.tags ?? [])])));
 }
 const deviceNameOrder = new Intl.Collator("zh-Hans-CN", { numeric: true, sensitivity: "base" });
 const deviceStatusOrder = { online: 0, offline: 1, unknown: 2 };

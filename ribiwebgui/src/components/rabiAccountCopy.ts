@@ -20,6 +20,8 @@ const labels = {
   changeAvatar: ["更换头像","Change avatar","画像を変更"],
   change: ["更换","Replace","変更"],
   upload: ["上传","Upload","アップロード"],
+  preparingAvatar: ["正在处理头像…","Preparing avatar…","画像を処理中…"],
+  uploadingAvatar: ["头像上传中…","Uploading avatar…","プロフィール画像をアップロード中…"],
   avatar: ["头像","Avatar","プロフィール画像"],
   chooseImage: ["选择图片","Choose image","画像を選択"],
   undo: ["撤销更换","Undo change","変更を取り消す"],

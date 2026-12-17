@@ -6,16 +6,25 @@ English | <a href="./interface-theme.md">简体中文</a> | <a href="./interface
 
 # Interface theme
 
+## Match colors to your wallpaper
+
+Under **Settings → Appearance**, select **Choose image** or **Import HTML**. Drag an image to frame it. Turn on **Match wallpaper colors** to adjust the strength of the palette. Switch between **Interface preview** and **Startup screen** to check the result, then choose **Apply theme**. WebGUI uses the wallpaper and colors. The Windows desktop app uses the same palette.
+
+Applying another edit to the same draft keeps the previous version. To switch back, open **Settings → Theme workshop → Installed**, select the earlier version and apply it.
+
 ## Install and share themes
 
-Open Theme Workshop under Interface theme in Settings. Choose a theme in the GitHub catalog, preview it and install it. Apply theme changes the active appearance. WebGUI uses the background and palette. Windows desktop surfaces share the palette. Installed keeps older versions for rollback. Switch to another theme before removing the active version.
+1. Open **Settings → Theme workshop → Discover**. Search the GitHub catalog by theme or author and select a card to preview it. If GitHub is unavailable, you can still browse the local catalog. Some previews require a download.
+2. Choose **Install** to add the theme to the local library. Choose **Apply theme** when you want to switch. To remove the active version, switch to another theme first.
+3. To make your own, choose **Create theme**, then **Save to installed themes**. Open **Share → Export package** in the theme details. The JSON includes author information and original assets. Check the images, HTML and usage rights before publishing.
 
-Choose Create theme to import an image, animated image or HTML. Drag to position the artwork or adjust automatic color matching. Save it and use Share to export JSON. Upload the file to a public GitHub repository you control and verify its link in the share panel. Recipients can paste the link or choose a local file in Import theme. See the [author and submission guide](../../themes/README_en.md).
+For private sharing, send the JSON file directly. The recipient can open it in **Import theme**. Packages can be up to 12 MB. To create a public link, upload the unchanged file to a public GitHub repository, paste its HTTPS file URL into the sharing panel and choose **Verify and create share link**. The workshop checks the file and adds a SHA-256 checksum to the link. If verification fails, ask the author for a matching link. To list a theme in the public catalog, [submit a separate catalog entry](../../themes/README_en.md).
 
 ## Personalize Home and the sidebar
 
-- On Home, choose **Edit card**. Keep the landscape, follow the theme, or use a picture, GIF, video or HTML. Images can be up to 16 MB and videos up to 64 MB. HTML can contain static markup and CSS animations up to 96 KB. Scripts and external assets are disabled. Leave the title empty to use the conversation name, or choose another destination for the card.
-- In **Customize Home → Home sections**, reorder the card, recent conversations, pending replies and devices. Keep at least one section. Choose **Customize menu** next to **All features** to rename groups and reorder or hide links. Hidden links remain in **All features**.
+- On Home, choose **Edit card**, or open **Settings → Desktop → Customize Home → Featured card**. Keep the landscape, follow the theme, or use a picture, GIF, video or HTML. Images can be up to 16 MB and videos up to 64 MB. HTML can contain static markup and CSS animations up to 96 KB. Scripts and external assets are disabled. Leave the title empty to use the conversation name, or choose another destination for the card.
+- In **Customize Home → Home sections**, reorder the card, recent conversations, pending replies and devices. Keep at least one section and choose **Save changes**.
+- Choose **Customize menu** under **Settings → Desktop** or next to **All features**. Rename groups, drag links between them or hide links, then choose **Save menu**. Home stays visible. Hidden links remain in **All features**.
 - **Reset card** restores the background, text and click action. **Reset layout** restores the order and visibility of Home sections. **Reset menu** restores the sidebar. Save to apply a change or cancel to keep your previous settings.
 - When you drag a menu item, a line shows where it will land. To reorder items with the keyboard, press Tab to reach Move up or Move down, then press Enter. Focus stays on the moved item.
 - This browser stores the layout, media and sidebar preferences. Keep the original media before clearing site data or moving browsers. The host saves its theme and widgets separately.
@@ -23,7 +32,7 @@ Choose Create theme to import an image, animated image or HTML. Drag to position
 ## Edit, create and share desktop widgets
 
 1. Open **Settings → Desktop widgets**. Search by name, type or author, filter by enabled, pinned or user-created widgets, or switch to the compact list.
-2. Edit Agent activity, pending questions or completion notifications. You can also add a clock, note, countdown or photo frame. The appearance panel lets you follow the theme, fix only the accent or choose independent colors. Pick a nine-point anchor under Position. Save and enable the widget, then check the Windows desktop running the tray. Notifications need a matching event.
+2. Edit Agent activity, pending questions or completion notifications. You can also add a clock, note, countdown or photo frame. In the widget’s **Appearance** panel, **Follow app theme** uses the host palette. **Override accent only** keeps your accent while other colors follow the host. **Custom colors** gives the widget its own palette. To restore automatic updates, select **Follow app theme** and save. Pick a nine-point anchor under Position. Save and enable the widget, then check the Windows desktop running the tray. Notifications need a matching event.
 3. Browse examples or import a local JSON file or public GitHub file link. Imported personal widgets start as disabled copies. Saving an imported built-in design updates its appearance and keeps the local position and click behavior.
 4. In **Share**, review the text, date, author and photo for private information. Export the JSON, put the original file in a public GitHub repository, paste its file URL and copy the link with its checksum. The recipient can open that link in **Import**. Visibility, click actions, device and position stay on your PC. If verification fails, ask the author for a link that matches the file.
 
@@ -33,9 +42,16 @@ A highlight identifies the card you pinned, toggled or saved. With reduced motio
 
 On Windows, changing the theme preserves your draft and caret in an Agent question card. You can retry a failed reply there. The card shows Delivered only after a delivery receipt arrives.
 
+## Change themes while working
+
+- Apply a theme in **Settings → Desktop → Interface theme**. The tray menu, paw bubbles and open tools update together. The role panel keeps your approval draft, caret and scroll position. Capture selections, sampled colors, pinned image zoom and unfinished annotations stay in place.
+- If one card looks different, check its appearance under **Desktop widgets**. A custom card derives text and icon colors from its own background. Its corner radius and opacity take precedence when set. To restore the pet’s theme color, select **Restore theme text** in the bubble settings.
+- Audio selections, timeline ticks, chart labels and map controls use the page palette. Photos, screen contents and map artwork keep their original colors.
+- On Windows, the remote viewer, standalone voice client and desktop assistant read your local theme. The viewer updates its controls while keeping your connection and remote content intact. The voice windows keep your input and connection settings. If a standalone window was open during a software update, reopen it once after finishing your work.
+
 ## Customize the startup screen
 
-In Settings → Interface theme → Theme Workshop → Startup screen, choose or drop a PNG, JPG, WebP or ICO file up to 9 MB. A transparent PNG preserves the silhouette. The editor fits the image onto a transparent 256 × 256 canvas without stretching it. Choose Orbit, Aurora, Pulse or Still and preview both PC startup and Remote connection.
+In **Settings → Theme workshop → Startup screen**, choose or drop a PNG, JPG, WebP or ICO file up to 9 MB. A transparent PNG preserves the silhouette. The editor fits the image onto a transparent 256 × 256 canvas without stretching it. Choose Orbit, Aurora, Pulse or Still and preview both PC startup and Remote connection.
 
 - Save on this PC applies to the next Windows app launch or desktop remote session. Your choice survives theme changes and stays out of theme exports.
 - Restore default icon keeps the effect. Select Use theme settings and save to restore both. Themes without a startup design use the Rabi icon and Orbit. System reduced motion pauses animation.
@@ -43,14 +59,14 @@ In Settings → Interface theme → Theme Workshop → Startup screen, choose or
 
 ## Use it
 
-Choose one option on the WebGUI **Settings** page:
+Open **Settings → Desktop** and select a preview under **Interface theme**. If you have more themes than the row can show, search **Installed themes**.
 
-- **Follow system**: RabiRoute follows the current light or dark appearance of the browser and Windows.
+- **System** follows the light or dark mode of your browser and Windows.
 - **Light**: always use the light interface.
 - **Dark**: always use the dark interface.
 - **Add custom theme**: clone every parameter from the current theme, then edit its name, light/dark base, semantic colors, corner radius, surface opacity, and shadow. Page, card, and input surfaces must match the selected base mode. **Save and apply** makes it active immediately and keeps it as a selectable theme.
 
-Built-in choices are persisted by the page save action. A custom theme is persisted directly by **Save and apply**. The current WebGUI changes immediately. The tray changes on its next settings refresh, usually within ten seconds, and also reads the saved choice on restart.
+Built-in choices save automatically. For a custom palette, choose **Save and apply**. WebGUI and the tray keep your choice when you reopen them.
 
 ## Page layout and motion
 

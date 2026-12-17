@@ -32,6 +32,14 @@ test("keyboard can resize, collapse and restore the directory", () => {
   assert.equal(directoryKeyboardWidth("Tab", 360, 600, 420), null);
 });
 
+test("a right-hand directory follows the direction of the separator on both arrow keys", () => {
+  assert.equal(directoryKeyboardWidth("ArrowLeft", 360, 600, 420, "right"), 380);
+  assert.equal(directoryKeyboardWidth("ArrowRight", 360, 600, 420, "right"), 340);
+  assert.equal(directoryKeyboardWidth("ArrowRight", 260, 600, 420, "right"), 0);
+  assert.equal(directoryKeyboardWidth("ArrowLeft", 0, 600, 420, "right"), 260);
+  assert.equal(directoryKeyboardWidth("Enter", 0, 600, 420, "right"), 420);
+});
+
 test("drag can cross the collapse threshold and return in the same gesture", () => {
   const start = PLAN_DIRECTORY_SIZE.initial;
   assert.deepEqual([0, -100, -201, -250, -199, 50].map(delta => directoryWidthFor(start + delta, 600)), [360, 260, 0, 0, 260, 410]);

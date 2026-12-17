@@ -66,7 +66,7 @@ function displayValue(value: number): string {
       <svg :viewBox="`0 0 ${width} ${height}`" role="img" :aria-label="title">
         <defs>
           <pattern :id="gridPatternId" width="38" height="38" patternUnits="userSpaceOnUse">
-            <path d="M 38 0 L 0 0 0 38" fill="none" stroke="rgba(129, 219, 221, .11)" stroke-width="1" />
+            <path d="M 38 0 L 0 0 0 38" fill="none" stroke="var(--rr-grid-line)" stroke-width="1" />
           </pattern>
         </defs>
         <rect width="100%" height="100%" :fill="`url(#${gridPatternId})`" />
@@ -110,7 +110,7 @@ function displayValue(value: number): string {
 .perf-chart header span { color: var(--rr-accent-text); font-size: 10px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
 .perf-chart h3 { margin: 3px 0 0; font-family: var(--rr-font-sans); font-size: 18px; font-weight: 600; }
 .perf-chart header strong { color: var(--rr-warning-text); font-size: 12px; font-variant-numeric: tabular-nums; }
-.perf-chart-canvas { overflow: hidden; border-radius: 14px; background: var(--rr-subtle); }
+.perf-chart-canvas { overflow: hidden; border-radius: var(--rr-radius-l); background: var(--rr-subtle); }
 .perf-chart svg { display: block; width: 100%; height: 220px; }
 .axis { stroke: var(--rr-border); stroke-width: 1; }
 .data-point { stroke: var(--rr-surface); stroke-width: 2; animation: rr-chart-point var(--rr-duration-base) var(--rr-ease-out) both; }

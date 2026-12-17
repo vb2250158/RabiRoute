@@ -497,7 +497,7 @@ const {
   cancel: cancelDirectoryResize,
   finish: finishDirectoryResize,
   keydown: directoryResizeKeydown
-} = usePlanDirectoryResize(hasPlanDirectory);
+} = usePlanDirectoryResize(hasPlanDirectory, "right");
 const showsMemoryList = computed(() => memoryModule.value && ["recent_memory", "consolidated_memory", "archived"].includes(activeView.value));
 const totalMemoryForView = computed(() => activeView.value === "consolidated_memory"
   ? memoryPageCounts.value.consolidated
@@ -765,7 +765,8 @@ watch(activeView, () => {
 });
 
 watch([activeView, query, planListSortMode, () => planListHiddenStatuses.value.join("\u001f"), () => planListSelectedTags.value.join("\u001f")], () => {
-  cancelPlanListWork();
+  // The query watcher and refreshKnowledge cancel the previous request. This
+  // batched watcher runs after a filter click has already started the new one.
   resetPlanCollectionDiagnostics();
   planRenderStart.value = 0;
   planRenderLimit.value = 8;
@@ -2066,6 +2067,13 @@ function planListSortIconFor(mode: PlanListSortMode): string {
 }
 
 const planListSortLabel = computed(() => planListSortLabelFor(planListSortMode.value));
+const quickSortTarget = computed<PlanListSortMode>(() => planListSortMode.value === "updated" ? "importance" : "updated");
+const quickStatuses = computed(() => planListStatusOptions.value.filter(option => option.count > 0));
+const singleStatus = computed(() => {
+  if (!planListHiddenStatuses.value.length) return;
+  const visible = planListStatusOptions.value.filter(option => !planListHiddenStatuses.value.includes(option.status));
+  return visible.length === 1 ? visible[0].status : undefined;
+});
 const planListHasFilters = computed(() => planListHiddenStatuses.value.length > 0 || planListSelectedTags.value.length > 0);
 const planListDraftSortLabel = computed(() => planListSortLabelFor(planListDraftSortMode.value));
 const planListDraftHasFilters = computed(() => planListDraftHiddenStatuses.value.length > 0 || planListDraftSelectedTags.value.length > 0);
@@ -2103,6 +2111,23 @@ function applyPlanListDialog(): void {
   planListHiddenStatuses.value = [...planListDraftHiddenStatuses.value];
   planListSelectedTags.value = [...planListDraftSelectedTags.value];
   planListDialogOpen.value = false;
+  refreshPlanFilters();
+}
+
+function selectPlanStatus(status?: string): void {
+  const reset = !status || singleStatus.value === status;
+  if (reset && !planListHiddenStatuses.value.length) return;
+  planListHiddenStatuses.value = reset ? [] : planListStatusOptions.value
+    .filter(option => option.status !== status).map(option => option.status);
+  refreshPlanFilters();
+}
+
+function switchQuickSort(): void {
+  planListSortMode.value = quickSortTarget.value;
+  refreshPlanFilters();
+}
+
+function refreshPlanFilters(): void {
   if (knowledgeFilterTimer) {
     window.clearTimeout(knowledgeFilterTimer);
     knowledgeFilterTimer = 0;
@@ -2994,6 +3019,19 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
         </v-text-field>
         <v-btn v-else class="feedback-refresh-icon" icon="mdi-refresh" variant="text" :aria-label="t('刷新')" :title="t('刷新')" :loading="loading || memoryLoading" @click="refreshKnowledge" />
       </div>
+      <div v-if="hasPlanDirectory" class="knowledge-quick-filters">
+        <div v-if="quickStatuses.length > 1 || planListHiddenStatuses.length" role="group" :aria-label="t('计划状态')" class="knowledge-status-options">
+          <button type="button" :aria-pressed="!planListHiddenStatuses.length" @click="selectPlanStatus()">{{ t('全部') }}</button>
+          <button v-for="option in quickStatuses" :key="option.status" type="button"
+            :aria-pressed="singleStatus === option.status" :title="planStatusOptionDescription(option)"
+            @click="selectPlanStatus(option.status)">
+            {{ planStatusOptionLabel(option) }} <span>{{ option.count }}</span>
+          </button>
+        </div>
+        <v-btn size="small" class="knowledge-quick-sort" variant="text" prepend-icon="mdi-swap-vertical"
+          :title="planListSortLabelFor(quickSortTarget)" :aria-label="planListSortLabelFor(quickSortTarget)"
+          @click="switchQuickSort">{{ planListSortLabelFor(quickSortTarget) }}</v-btn>
+      </div>
     </div>
 
     <div
@@ -3230,6 +3268,9 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
               <b class="knowledge-plan-directory-title" :title="plan.title" data-no-i18n>
                 <span>{{ planTitleForDirectory(plan.title) }}</span>
               </b>
+              <small v-if="planStepCount(plan)" class="knowledge-plan-directory-progress">
+                {{ t("步骤进度") }} {{ completedSteps(plan) }} / {{ planStepCount(plan) }}
+              </small>
             </span>
             <span
               class="knowledge-plan-directory-sort-label"
@@ -3254,12 +3295,12 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
         tabindex="0"
         aria-orientation="vertical"
         aria-controls="knowledge-plan-directory"
-        :aria-label="isEnglish ? 'Resize plan directory' : '调整计划目录宽度'"
+        :aria-label="t('调整计划目录宽度')"
         :aria-valuemin="0"
         :aria-valuemax="directoryMaximumWidth"
         :aria-valuenow="directoryWidth"
-        :aria-valuetext="directoryCollapsed ? (isEnglish ? 'Collapsed' : '已折叠') : directoryWidth + 'px'"
-        :title="isEnglish ? 'Drag to resize; drag left to collapse, right to restore. Arrow keys resize; Enter toggles.' : '拖动调整宽度；向左缩窄折叠，向右拖出。方向键调整，Enter 折叠或展开。'"
+        :aria-valuetext="directoryCollapsed ? t('目录已折叠') : directoryWidth + 'px'"
+        :title="t('拖动或按方向键调整目录宽度，按 Enter 折叠或展开。')"
         @pointerdown="startDirectoryResize"
         @pointermove="moveDirectoryResize"
         @pointerup="endDirectoryResize"
@@ -3363,7 +3404,7 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
           <div class="knowledge-plan-main">
             <div class="knowledge-plan-head">
               <div class="knowledge-plan-title-copy">
-                <div class="knowledge-kicker" data-no-i18n>{{ plan.project?.name || plan.kind || "PLAN" }}</div>
+                <div v-if="plan.project?.name || plan.kind" class="knowledge-kicker" data-no-i18n>{{ plan.project?.name || plan.kind }}</div>
                 <h2 data-no-i18n>{{ plan.title }}</h2>
               </div>
               <div class="knowledge-plan-head-actions">
@@ -4402,7 +4443,92 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
   min-width: min(180px, 100%);
 }
 
+.knowledge-quick-filters,
+.knowledge-status-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.knowledge-quick-filters {
+  flex: 1 0 100%;
+  border-top: 1px solid var(--rr-border);
+  padding-block: 8px;
+}
+
+.knowledge-status-options {
+  flex: 1 1 360px;
+}
+
+.knowledge-status-options button {
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: var(--rr-radius-m);
+  color: var(--rr-muted);
+  font-size: var(--rr-text-sm);
+  font-weight: var(--rr-weight-medium);
+  transition: background-color var(--rr-duration-fast) var(--rr-ease-out);
+}
+
+.knowledge-status-options button span {
+  font-size: var(--rr-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.knowledge-status-options button:hover {
+  background: var(--rr-subtle);
+  color: var(--rr-text);
+}
+
+.knowledge-status-options button[aria-pressed="true"] {
+  color: var(--rr-accent-text);
+  background: var(--rr-accent-surface);
+  font-weight: var(--rr-weight-strong);
+}
+
+.knowledge-status-options button:focus-visible {
+  outline: 2px solid var(--rr-accent-text);
+  outline-offset: -2px;
+}
+
+.knowledge-quick-sort {
+  margin-inline-start: auto;
+}
+
+.knowledge-plan-directory-progress {
+  display: block;
+  margin-top: 4px;
+  color: var(--rr-muted);
+  font-size: var(--rr-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.knowledge-plan-card,
+.knowledge-memory-card {
+  border-radius: var(--rr-radius-l);
+  box-shadow: none;
+  background: var(--rr-surface);
+}
+
 @media (min-width: 961px) {
+  .knowledge-browser-layout.has-plan-directory {
+    grid-template-columns: minmax(0, 1fr) 1px var(--plan-directory-width, 360px);
+  }
+
+  .knowledge-browser-layout.has-plan-directory > .knowledge-browser {
+    grid-column: 1;
+    grid-row: 1;
+    border-radius: var(--rr-radius-l) 0 0 var(--rr-radius-l);
+  }
+
+  .knowledge-browser-layout.has-plan-directory > .knowledge-plan-directory {
+    grid-column: 3;
+    border-radius: 0 var(--rr-radius-l) var(--rr-radius-l) 0;
+    box-shadow: none;
+  }
+
   .knowledge-plan-directory {
     top: max(80px, calc(var(--v-layout-top, 64px) + var(--knowledge-toolbar-height, 0px) + 8px));
     max-height: calc(100dvh - max(104px, var(--v-layout-top, 64px) + var(--knowledge-toolbar-height, 0px) + 24px));

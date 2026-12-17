@@ -116,6 +116,7 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
     readSessionDirectory, directoryAgent, displayTask, publishedSessionManifests, agentSessionMembersAvailable,
     agentSessionRunning, agentNodeLabel, agentSessionProject, deviceSystemIcon:()=>'',
     readAgentSessionSelection:()=>undefined, writeAgentSessionSelection(){},
+    readAgentSessionPins:()=>new Set(), writeAgentSessionPins(){},
     readAgentSessionOverview:()=>({nodes:[node],pages:[cached]}),
     writeAgentSessionOverview:(_s:string,_r:string,v:unknown)=>snapshots.push(v),
     previewAccessDenied:(s:number)=>s===403, userFacingError:()=> 'denied',

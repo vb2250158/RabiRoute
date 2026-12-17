@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { DESKTOP_PET_BASE_HEIGHT_PX, normalizeDesktopPetWorkScopes, type DesktopPetBinding } from "@shared/desktopSettingsContract";
+import { DEFAULT_DESKTOP_PET_BUBBLE_STYLE, DESKTOP_PET_BASE_HEIGHT_PX, normalizeDesktopPetWorkScopes, type DesktopPetBinding } from "@shared/desktopSettingsContract";
 import type { CompanionSession } from "@shared/companionActivity";
 import { createDesktopPetClient } from "../../../../../ribiwebgui/src/desktopPetClient";
 import { createDesktopPetLibraryClient, type DesktopPetLibrarySnapshot } from "../../../../../ribiwebgui/src/desktopPetLibrary";
@@ -393,7 +393,7 @@ onBeforeUnmount(() => {
           <h4>气泡样式</h4>
           <div class="desktop-pet-slider-grid mt-3">
             <v-autocomplete v-model="binding.bubbleStyle.skin" label="外观"
-              :items="[{ title: '猫爪', value: 'cat-paw' }, { title: '纯色', value: 'plain' }]" density="compact" hide-details :disabled="!binding.enabled" />
+              :items="[{ title: '猫爪 · 跟随主题', value: 'cat-paw' }, { title: '纯色 · 自定义', value: 'plain' }]" density="compact" hide-details :disabled="!binding.enabled" />
             <v-text-field v-model="binding.bubbleStyle.fontFamily" label="字体" placeholder="系统默认" maxlength="80"
               density="compact" hide-details :disabled="!binding.enabled" />
             <v-number-input v-model="binding.bubbleStyle.fontSize" label="字号（px）" :min="12" :max="24"
@@ -403,6 +403,11 @@ onBeforeUnmount(() => {
           </div>
           <div class="pet-bubble-colors">
             <label>文字颜色 <input v-model="binding.bubbleStyle.textColor" type="color" :disabled="!binding.enabled"></label>
+            <template v-if="binding.bubbleStyle.skin === 'cat-paw'">
+              <span v-if="binding.bubbleStyle.textColor === DEFAULT_DESKTOP_PET_BUBBLE_STYLE.textColor" class="section-note">文字跟随电脑端主题</span>
+              <v-btn v-else variant="text" size="small" :disabled="!binding.enabled"
+                @click="binding.bubbleStyle.textColor = DEFAULT_DESKTOP_PET_BUBBLE_STYLE.textColor">恢复主题文字</v-btn>
+            </template>
             <template v-if="binding.bubbleStyle.skin === 'plain'">
               <label>背景 <input v-model="binding.bubbleStyle.backgroundColor" type="color" :disabled="!binding.enabled"></label>
               <label>描边 <input v-model="binding.bubbleStyle.borderColor" type="color" :disabled="!binding.enabled"></label>

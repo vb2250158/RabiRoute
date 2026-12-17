@@ -44,7 +44,7 @@ const visible=computed(()=>{
 .qq-member-row {display:flex;align-items:center;gap:8px;min-height:34px;font-size:13px;padding:3px 4px;border-radius:4px;}
 .qq-member-row:hover {background:rgba(var(--v-theme-on-surface),.05);}
 .qq-member-name {min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.qq-member-badge {flex:none;font-size:10px;line-height:16px;padding:0 3px;border-radius:3px;color:rgb(var(--v-theme-secondary));background:rgba(var(--v-theme-secondary),.12);}
-.qq-member-badge.qq-owner {color:#e9a45c;background:rgba(233,164,92,.12);}
+.qq-member-badge {flex:none;font-size:10px;line-height:16px;padding:0 3px;border-radius:3px;color:var(--rr-accent-text);background:var(--rr-accent-surface);}
+.qq-member-badge.qq-owner {color:var(--rr-warning-text);background:var(--rr-warning-surface);}
 .qq-member-empty {padding:12px;color:rgba(var(--v-theme-on-surface),.6);font-size:12px;}
 </style>

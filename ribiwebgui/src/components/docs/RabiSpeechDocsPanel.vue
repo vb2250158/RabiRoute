@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { webAssetUrl } from "../../webRelease";
+
 type SpeechDocsMode = "tts" | "asr" | "benchmark";
 
 defineProps<{ mode: SpeechDocsMode }>();
 
-const reportUrl = "reports/rabispeech-model-benchmark.html";
+const reportUrl = webAssetUrl("reports/rabispeech-model-benchmark.html");
 
 const ttsModels = [
   {

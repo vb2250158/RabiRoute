@@ -40,7 +40,7 @@ function mountDock(fetchImpl: (path: string, init: any) => Promise<any>, relay =
   const content = load(child);
   const wrapper = load(parent, true);
   const scope = vue.effectScope();
-  const dock = scope.run(() => {
+  const dock = vue.createApp({}).runWithContext(() => scope.run(() => {
     const render = wrapper.setup({}, { expose() {} });
     const cache: unknown[] = [];
     const vnode = render({}, cache);
@@ -54,7 +54,7 @@ function mountDock(fetchImpl: (path: string, init: any) => Promise<any>, relay =
         Object.assign(props, render({}, cache).props);
       }
     });
-  });
+  }));
   return { dock, scope, vue };
 }
 
@@ -175,6 +175,30 @@ test("the profile dialog keeps the nickname field disabled on a server without n
     assert.equal(dock.nameUnavailable.value, "更新服务器后可编辑昵称。");
     dock.draft.value = "data:image/png;base64,AAAA";
     assert.equal(dock.profileDirty.value, true);
+  } finally {
+    scope.stop();
+  }
+});
+
+test("avatar feedback distinguishes preparing from uploading and clears after a failed upload", async () => {
+  const { dock, scope } = mountDock(async (path: string, init: any) => {
+    assert.equal(path, "/api/rabilink/host-account/avatar");
+    assert.equal(init.method, "POST");
+    return { ok: false, status: 503, json: async () => ({ message: "retry" }) };
+  });
+  try {
+    dock.account.value = { id: "fixture-id", username: "fixture-login" };
+    dock.choosingImage.value = true;
+    assert.equal(dock.avatarStatus.value, dock.copy.value.preparingAvatar);
+    dock.choosingImage.value = false;
+    dock.draft.value = "data:image/png;base64,AAAA";
+    assert.equal(dock.avatarStatus.value, "");
+    const saving = dock.saveProfile();
+    assert.equal(dock.avatarStatus.value, dock.copy.value.uploadingAvatar);
+    await saving;
+    assert.equal(dock.avatarStatus.value, "");
+    assert.equal(dock.error.value, "retry");
+    assert.equal(dock.draft.value, "data:image/png;base64,AAAA");
   } finally {
     scope.stop();
   }

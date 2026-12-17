@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createVuetify } from "vuetify";
 import { cloneBuiltinInterfaceTheme, interfaceThemeContrastFailures, INTERFACE_THEME_TEXT_SURFACE_KEYS } from "../../src/shared/interfaceThemeContract";
 import { RABI_DARK_THEME } from "../src/themes/dark/vuetify";
 import { RABI_LIGHT_THEME } from "../src/themes/light/vuetify";
@@ -91,6 +92,38 @@ function contrastRatio(foreground: string, background: string): number {
   const b = luminance(background);
   return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
 }
+
+test("Vuetify descriptions, tooltips, snackbars and translucent badge text remain readable", () => {
+  const vuetify = createVuetify({
+    theme: { themes: { RabiLight: RABI_LIGHT_THEME, RabiDark: RABI_DARK_THEME } }
+  });
+  for (const base of ["light", "dark"] as const) {
+    const original = cloneBuiltinInterfaceTheme(base);
+    const custom = {
+      id: "custom:contrast-fixture" as const, name: "对比度", ...original,
+      colors: { ...original.colors, ...(base === "dark"
+        ? { subtle: "#242139", text: "#fbf6ff", border: "#403d66" }
+        : { subtle: "#f5eee1", text: "#382411", border: "#e2ceac", accentStrong: "#7a3608" }) }
+    };
+    assert.deepEqual(interfaceThemeContrastFailures(custom), []);
+    for (const override of [undefined, custom]) {
+      applyVuetifyInterfaceTheme(vuetify.theme, base, override);
+      const { colors: palette, variables } = vuetify.theme.current.value;
+      const colors = (override ?? original).colors;
+      const ink = palette["on-surface-variant"]!;
+      const surface = palette["surface-variant"]!;
+      assert.equal(ink, colors.text);
+      assert.equal(surface, colors.subtle);
+      assert.equal(palette["outline-variant"], colors.border);
+      for (const key of INTERFACE_THEME_TEXT_SURFACE_KEYS) {
+        assert.ok(contrastRatio(ink, colors[key]) >= 4.5, base + " description on " + key);
+      }
+      assert.ok(contrastRatio(ink, surface) >= 4.5, base + " tooltip / snackbar");
+      const badgeInk = mixHex(ink, surface, Number(variables["high-emphasis-opacity"]));
+      assert.ok(contrastRatio(badgeInk, surface) >= 4.5, base + " Vuetify badge");
+    }
+  }
+});
 
 test("semantic status text colors remain readable on their generated surfaces", () => {
   for (const baseTheme of ["light", "dark"] as const) {

@@ -309,3 +309,10 @@ test("dark identity cards and disabled controls keep readable theme colors", () 
   assert.doesNotMatch(video, /--rr-(?:text|muted|border):\s*#/);
   assert.match(video, /background:var\(--rr-canvas\)/);
 });
+
+test("reduced motion keeps Vuetify overlay geometry synchronous", () => {
+  const css = fs.readFileSync(new URL("../src/motion.css", import.meta.url), "utf8");
+  const reduced = css.split("@media (prefers-reduced-motion: reduce) {")[1]?.split("\n}")[0] ?? "";
+  assert.match(reduced, /\.v-overlay__content\s*\{[^}]*transition-duration:\s*0ms !important;/);
+  assert.match(reduced, /transition-duration:\s*\.01ms !important;/);
+});

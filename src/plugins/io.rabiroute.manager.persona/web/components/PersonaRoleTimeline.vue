@@ -233,18 +233,18 @@ const listStart = computed(() => Math.max(0, Math.floor(scrollTop.value / rowStr
 const listRows = computed(() => rows.value.slice(listStart.value, listStart.value + 24));
 const channelInfo = computed(() => {
   const info = new Map([...channelCatalog.value.values()].map(channel => [channel.id, {
-    title: t(channel.label), icon: channel.icon, color: channel.category ? "#8cbbeb" : "#ba9deb",
+    title: t(channel.label), icon: channel.icon, color: channel.category ? "var(--rr-info-text)" : "var(--rr-heading)",
   }]));
-  info.set("capture", { title: t("画面采集"), icon: "mdi-monitor-screenshot", color: "#65cde4" });
+  info.set("capture", { title: t("画面采集"), icon: "mdi-monitor-screenshot", color: "var(--rr-accent-text)" });
   if (rows.value.some(row => row.channel === "saved") || props.sourceFilter === "saved") {
-    info.set("saved", { title: t("已保存的记录"), icon: "mdi-history", color: "#65cde4" });
+    info.set("saved", { title: t("已保存的记录"), icon: "mdi-history", color: "var(--rr-accent-text)" });
   }
   for (const row of rows.value) {
     if (info.has(row.channel)) continue;
     const [type, id] = row.channel.split(":");
     info.set(row.channel, type === "chat"
-      ? { title: t(chatHistoryLabels[id as ChatHistoryCategory] ?? id), icon: "mdi-message-outline", color: "#8cbbeb" }
-      : { title: t(adapterLabel(id)), icon: "mdi-message-outline", color: "#ba9deb" });
+      ? { title: t(chatHistoryLabels[id as ChatHistoryCategory] ?? id), icon: "mdi-message-outline", color: "var(--rr-info-text)" }
+      : { title: t(adapterLabel(id)), icon: "mdi-message-outline", color: "var(--rr-heading)" });
   }
   return info;
 });
@@ -393,7 +393,7 @@ onBeforeUnmount(() => {
               <img :src="selected.image" :alt="t('画面采集')" :key="selected.id" @error="unavailableImage = selected.image" />
             </a>
             <div v-else-if="selected" class="event-preview">
-              <v-icon :icon="channelInfo.get(selected.channel)?.icon" :color="channelInfo.get(selected.channel)?.color" size="38" />
+              <v-icon :icon="channelInfo.get(selected.channel)?.icon" size="38" />
               <strong>{{ selected.label }}</strong>
               <p v-if="selected.text">{{ selected.text }}</p>
               <p v-if="selected.image">{{ t("画面暂不可用") }}</p>

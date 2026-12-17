@@ -303,7 +303,11 @@ test("knowledge page requests bounded plan pages and progressively renders plans
   assert.match(page, /visibleMemoryForView\.value\.slice\(0, memoryRenderLimit\.value\)/);
   assert.match(page, /当前内容已加载/);
   assert.doesNotMatch(page, /query\.value\.trim\(\)/);
-  assert.match(page, /function applyPlanListDialog\(\): void[\s\S]{0,500}planListDialogOpen\.value = false;[\s\S]{0,500}void refreshKnowledge\(\);/);
+  const applyFilters = page.slice(page.indexOf("function applyPlanListDialog(): void"), page.indexOf("function selectPlanStatus("));
+  assert.match(applyFilters, /planListDialogOpen\.value = false;\s*refreshPlanFilters\(\);/);
+  const refreshFilters = page.slice(page.indexOf("function refreshPlanFilters(): void"), page.indexOf("function togglePlanListStatus("));
+  assert.match(refreshFilters, /window\.clearTimeout\(knowledgeFilterTimer\);[\s\S]*void refreshKnowledge\(\);/);
+  assert.equal(refreshFilters.match(/refreshKnowledge\(\)/g)?.length, 1);
   assert.match(page, /watch\(\[activeView, query\], \(\) => \{[\s\S]{0,300}requestVersion \+= 1;/);
   assert.doesNotMatch(page, /refreshPlanAgentStatuses\(plans\.value\.map\(\(plan\) => plan\.id\)\)/);
   assert.match(page, /function refreshExpandedPlanAgentStatuses\(\): void \{[\s\S]{0,300}expandedPlans\[plan\.id\][\s\S]{0,300}refreshPlanAgentStatuses\(ids\)/);

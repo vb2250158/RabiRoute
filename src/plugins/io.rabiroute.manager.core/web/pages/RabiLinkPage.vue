@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
@@ -28,7 +28,14 @@ const DeviceControlHistory = defineAsyncComponent(() => import("../../../io.rabi
 const route = useRoute();
 const router = useRouter();
 const store = useGatewayStore();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const nodes = ref<{ openEnrollment: () => void }>();
+async function enroll() {
+  // Start at this Manager. A previously opened phone or peer must not select a different host.
+  await router.push({ path: "/device-link", query: { tab: "agents" } });
+  await nextTick();
+  if (tab.value === "agents") nodes.value?.openEnrollment();
+}
 const tab = computed(() => rabiLinkTab(route.query.tab));
 watch(() => [route.path, route.query.tab], ([path, value]) => {
   if (path === "/rabilink" || (path === "/device-link" && value === "home")) {
@@ -227,8 +234,8 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
 
 <template>
   <div class="page-shell rabilink-page">
-    <div class="rabilink-tab-bar mb-4">
-      <v-tabs :model-value="tab" color="primary" show-arrows class="rabilink-tabs" :aria-label="t('设备互联')"
+    <div class="rabilink-tab-bar" :class="{ 'is-computer': computerActive }">
+      <v-tabs :model-value="tab" color="accent" height="42" :show-arrows="computerActive && locale === 'zh-CN' ? 'never' : true" class="rabilink-tabs" :aria-label="t('设备互联')"
         @update:model-value="value => router.replace({ query: { ...route.query, tab: String(value) } })">
         <v-tab v-for="item in rabiLinkTabs" :key="item.id" :value="item.id">{{ t(item.label) }}</v-tab>
       </v-tabs>
@@ -274,11 +281,17 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
         </v-form>
       </v-card>
     </v-dialog>
-    <LanAgentsPage v-if="tab === 'agents'" />
+    <LanAgentsPage v-if="tab === 'agents'" ref="nodes" />
     <ComputerControlPage v-if="computerVisited" v-show="computerActive" class="rr-panel-enter" :active="computerActive"
+      @enroll="enroll" :host-guid="store.meta.rabiGuid" :account-device-id="store.meta.rabiLinkRelay?.deviceId"
       :preview-manager-id="ready ? store.meta.managerInstanceId : undefined"
       :hosts="hosts" :phones="phones" :glasses="glasses" :phones-loading="home.phase === 'loading' || !ready"
       :phones-error="home.phase === 'error' ? home.error : ''" :phone-id="selectedPhoneId" @refresh="ready ? refreshHome() : refresh()">
+      <template #management>
+        <v-btn v-if="managementUrl" class="device-mobile-manager" size="small" icon="mdi-open-in-new"
+          :href="managementUrl" target="_blank" rel="noopener noreferrer" variant="text"
+          :aria-label="t('服务器管理')" :title="t('服务器管理')" />
+      </template>
       <template #deviceInfo="{ id }">
         <v-btn v-if="devicesById.has(id)" icon="mdi-information-outline" size="x-small" variant="text"
           :title="t('设备信息')" :aria-label="t('设备信息') + ' · ' + devicesById.get(id)?.displayName"
@@ -294,17 +307,43 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
 <style scoped>
 :deep(.device-history-filter .v-field__input) { flex-wrap: nowrap; }
 :deep(.device-history-filter .v-autocomplete__selection) { min-width: 0; }
-.rabilink-page { min-width: 0; }
-.rabilink-tab-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rabilink-page { min-width: 0; row-gap: 16px; }
+.rabilink-tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border-bottom: 1px solid var(--rr-border);
+  container: connection-tabs / inline-size;
+  margin-bottom: 8px;
+}
+.rabilink-tabs :deep(.v-tab.v-btn) { padding-inline: 14px; min-width: auto; font-size: .89rem; }
+.rabilink-tabs :deep(.v-tab.v-btn:first-child) { padding-inline-start: 0; }
+.rabilink-tabs :deep(.v-tab.v-tab--selected) { color: var(--rr-accent-strong); font-weight: 700; }
+.rabilink-tabs :deep(.v-tab__slider) { background-color: var(--rr-accent-strong); }
+.rabilink-toolbar-actions :deep(.v-btn) { border-color: var(--rr-border); }
 .rabilink-tabs { flex: 1; min-width: 0; }
 .rabilink-toolbar-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .rabilink-device-details { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 8px; }
 .rabilink-device-details dd { margin: 0; overflow-wrap: anywhere; }
+.device-mobile-manager.v-btn { display: none; }
 @media (max-width: 760px) {
+  .device-mobile-manager.v-btn { display: inline-grid; }
+  .rabilink-tab-bar.is-computer .rabilink-toolbar-actions { display: none; }
   .rabilink-tab-bar, .rabilink-toolbar-actions { gap: 4px; }
+  .rabilink-tab-bar { margin-bottom: 0; }
+  .rabilink-tabs :deep(.v-tab.v-btn) { padding-inline: 10px; }
   .rabilink-action-label { display: none; }
   .rabilink-toolbar-actions :deep(.v-btn) { min-width: 36px; width: 36px; padding: 6px; }
   .rabilink-toolbar-actions :deep(.v-btn__prepend) { margin-inline: 0; }
+}
+@container connection-tabs (max-width: 445px) {
+  .rabilink-tabs :deep(.v-tab.v-btn) { padding-inline: 5px; font-size: .81rem; }
+  .rabilink-tabs :deep(.v-tab.v-btn:last-child) { padding-inline-end: 0; }
+  .rabilink-tabs :deep(:is(.v-slide-group__prev, .v-slide-group__next)) { min-width: 26px; flex-basis: 26px; }
+}
+@container connection-tabs (max-width: 339px) {
+  .rabilink-tabs :deep(.v-tab.v-btn) { padding-inline: 3px; font-size: .76rem; }
 }
 @media (max-width: 600px) { .rabilink-device-details { grid-template-columns: 1fr; } }
 </style>

@@ -554,7 +554,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
   <div class="page-shell model-management-page">
     <v-tabs :model-value="settings ? 'settings' : apiManagement ? 'api' : callsOpen ? 'calls' : servicesOpen ? 'services' : 'library'" color="primary" show-arrows
       :aria-label="isEnglish ? 'Model services' : '模型服务'" @update:model-value="selectView">
-      <v-tab value="services" aria-controls="model-services-panel" prepend-icon="mdi-server-outline">{{ serviceLabel }}</v-tab>
+        <v-tab value="services" aria-controls="model-services-panel" prepend-icon="mdi-server-outline">{{ t("服务列表") }}</v-tab>
       <v-tab value="library" aria-controls="model-library-panel" prepend-icon="mdi-cube-outline">{{ copy.modelLibrary }}</v-tab>
       <v-tab value="api" aria-controls="model-api-panel" prepend-icon="mdi-api">{{ apiManagementLabel }}</v-tab>
       <v-tab value="calls" aria-controls="model-calls-panel" prepend-icon="mdi-history">{{ t('调用记录') }}</v-tab>
@@ -701,17 +701,17 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
           />
           <PeerServerSelect class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
           <div v-if="servicesOpen && !deviceId" class="service-actions">
+            <v-btn variant="outlined" prepend-icon="mdi-import" @click="importApi()">{{ t("从其他电脑导入") }}</v-btn>
             <v-menu location="bottom end">
               <template #activator="{ props }">
-                <v-btn v-bind="props" variant="tonal" color="primary" prepend-icon="mdi-plus" append-icon="mdi-chevron-down">
-                  {{ isEnglish ? "Add service" : "添加服务" }}
+                <v-btn v-bind="props" variant="flat" color="secondary" prepend-icon="mdi-plus" append-icon="mdi-chevron-down">
+                  {{ t("添加服务") }}
                 </v-btn>
               </template>
               <v-list density="compact">
                 <v-list-item prepend-icon="mdi-api" :disabled="!canAddApi" @click="addApi()"
                   :title="isEnglish ? 'Add API model' : '添加 API 模型'" />
-                <v-list-item prepend-icon="mdi-import" @click="importApi()"
-                  :title="isEnglish ? 'Import from another computer' : '从其他电脑导入'" />
+                <v-list-item prepend-icon="mdi-import" @click="importApi()" :title="t('从其他电脑导入')" />
                 <v-list-item prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts()"
                   :title="isEnglish ? 'Manage Codex accounts' : '管理 Codex 账号'" />
               </v-list>
@@ -723,8 +723,24 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
           <template v-if="servicesOpen">
             <v-btn v-if="focusedService" style="justify-self: start" variant="text" size="small" prepend-icon="mdi-arrow-left"
               @click="selectView('services')">{{ isEnglish ? "All services" : "全部服务" }}</v-btn>
-            <ModelLibraryTable services :rows="[]" :api-rows="apiRows" :labels="{ ...copy, modelLibrary: serviceLabel }"
-              :loading="apiLoading" :device-id="deviceId" :codex-quota-revision="codexQuotaRevision" @api-details="editApiModel" />
+            <section class="model-connections">
+              <h2>{{ t('已连接的服务') }} <span v-if="!apiLoading">{{ apiRows.length }}</span></h2>
+              <ModelLibraryTable services :rows="[]" :api-rows="apiRows" :labels="{ ...copy, modelLibrary: serviceLabel }"
+                :loading="apiLoading" :device-id="deviceId" :codex-quota-revision="codexQuotaRevision" @api-details="editApiModel" />
+            </section>
+            <div class="model-shortcuts">
+              <button type="button" @click="selectView('library')">
+                <v-icon icon="mdi-cube-outline" />
+                <span><strong>{{ copy.modelLibrary }}</strong>{{ t("按用途查找和添加模型") }}</span>
+                <v-icon icon="mdi-chevron-right" />
+              </button>
+              <button v-if="!deviceId" type="button" aria-haspopup="dialog"
+                @click="router.replace({ query: { ...route.query, section: 'local-cli' } })">
+                <v-icon icon="mdi-console-line" />
+                <span><strong>{{ t("本机 CLI") }}</strong>{{ t("查看登录状态和用量") }}</span>
+                <v-icon icon="mdi-chevron-right" />
+              </button>
+            </div>
           </template>
           <WorkbenchModels v-else-if="mediaKind" v-model:add-open="addOpen" :kind="mediaKind" :labels="copy" :english="isEnglish" :search="search ?? ''"
             :api-rows="apiRows" :api-loading="apiLoading" @api-details="viewService" />
@@ -803,7 +819,32 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
 .model-search { flex: 1 1 200px; min-width: 120px; max-width: 390px; margin-inline-end: auto; }
 .library-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; padding: 5px; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-input); }
 .capability-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 42rem; min-width: 0; }
-.service-actions { margin-inline-start: auto; }
+.service-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-inline-start:auto; }
+.model-connections, .model-shortcuts button {
+  min-width:0;
+  padding:clamp(12px, 1.5vw, 20px);
+  background:var(--rr-surface);
+  border:1px solid var(--rr-border);
+  border-radius:var(--rr-radius-l);
+}
+.model-connections h2 { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; font-size:var(--rr-text-lg); color:var(--rr-heading); }
+.model-connections h2 span { font-size:var(--rr-text-xs); background:var(--rr-subtle); color:var(--rr-muted); border-radius:var(--rr-radius-m); padding:2px 8px; }
+.model-connections :deep(.model-table-shell) { border:0; }
+.model-shortcuts { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.model-shortcuts button {
+  display:flex;
+  gap:12px;
+  align-items:center;
+  text-align:start;
+  font-size:var(--rr-text-sm);
+  color:var(--rr-muted);
+  transition:background-color var(--rr-duration-fast) var(--rr-ease-out);
+}
+.model-shortcuts button:hover, .model-shortcuts button:focus-visible { background:var(--rr-subtle); }
+.model-shortcuts button:focus-visible { outline:2px solid var(--rr-accent-text); outline-offset:1px; }
+.model-shortcuts span { display:grid; gap:4px; flex:1; min-width:0; overflow-wrap:anywhere; }
+.model-shortcuts strong { font-size:var(--rr-text-md); color:var(--rr-heading); }
+.model-shortcuts button .v-icon:first-child { color:var(--rr-accent-text); background:var(--rr-accent-surface); width:36px; height:36px; border-radius:var(--rr-radius-m); }
 .library-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: 100%; margin-inline-start: auto; }
 @media (max-width: 640px) {
   .model-search { flex-basis: 100%; max-width: none; }
@@ -812,6 +853,6 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .model-row { transition: none; }
+  .model-row, .model-shortcuts button { transition: none; }
 }
 </style>

@@ -208,7 +208,8 @@ test("runtime log tab contains log output and refresh without connection or exec
   assert.match(source, /selectedRuntime\.log/);
   assert.match(source, /store\.ensureDiagnostics\(true\)/);
   assert.match(source, /v-for="log in visibleLogs" :key="log\.key"/);
-  assert.match(source, /data-no-i18n>\{\{ log\.message \}\}/);
+  assert.match(source, /data-no-i18n>\{\{ log\.summary \}\}/);
+  assert.match(source, /<pre class="runtime-body" data-no-i18n>\{\{ log\.raw \}\}<\/pre>/);
   assert.doesNotMatch(source, /诊断摘要|消息端连接|Codex Desktop 任务|手动触发|stat-card|status-row/);
   assert.doesNotMatch(source, /manualTriggerGateway|actionGateway|deleteGateway|napcatAddress|webhookAddress/);
 });

@@ -791,9 +791,10 @@
         "0.1.197",
         "0.1.198",
         "0.1.199",
-        "0.1.200"
+        "0.1.200",
+        "0.1.201"
       ],
-      "toVersion": "0.1.201"
+      "toVersion": "0.1.202"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -819,9 +820,10 @@
         "0.1.19",
         "0.1.20",
         "0.1.21",
-        "0.1.22"
+        "0.1.22",
+        "0.1.23"
       ],
-      "toVersion": "0.1.23"
+      "toVersion": "0.1.24"
     },
     {
       "packageId": "io.rabiroute.manager.desktop-pet",
@@ -863,9 +865,10 @@
         "0.1.21",
         "0.1.22",
         "0.1.23",
-        "0.1.24"
+        "0.1.24",
+        "0.1.25"
       ],
-      "toVersion": "0.1.25"
+      "toVersion": "0.1.26"
     },
     {
       "packageId": "io.rabiroute.manager.gateway-runtime",
@@ -988,9 +991,10 @@
         "0.1.10",
         "1.0.0",
         "0.1.11",
-        "0.1.12"
+        "0.1.12",
+        "0.1.13"
       ],
-      "toVersion": "0.1.13"
+      "toVersion": "0.1.14"
     },
     {
       "packageId": "io.rabiroute.manager.persona",
@@ -1165,9 +1169,10 @@
         "0.1.183",
         "0.1.184",
         "0.1.185",
-        "0.1.186"
+        "0.1.186",
+        "0.1.187"
       ],
-      "toVersion": "0.1.187"
+      "toVersion": "0.1.188"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1353,9 +1358,10 @@
         "1.1.107",
         "1.1.108",
         "1.1.109",
-        "1.1.110"
+        "1.1.110",
+        "1.1.111"
       ],
-      "toVersion": "1.1.111"
+      "toVersion": "1.1.112"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
@@ -1599,9 +1605,10 @@
         "0.2.226",
         "0.2.227",
         "0.2.228",
-        "0.2.229"
+        "0.2.229",
+        "0.2.230"
       ],
-      "toVersion": "0.2.230"
+      "toVersion": "0.2.231"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",
@@ -1636,9 +1643,10 @@
         "1.0.0",
         "0.1.17",
         "0.1.18",
-        "0.1.19"
+        "0.1.19",
+        "0.1.20"
       ],
-      "toVersion": "0.1.20"
+      "toVersion": "0.1.21"
     },
     {
       "packageId": "io.rabiroute.manager.yeyu-gamer",

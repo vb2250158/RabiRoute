@@ -164,7 +164,7 @@ If a reply never arrives, follow the incoming event, the delivery receipt and th
 
 #### Settings
 
-Choose desktop shortcuts, storage locations and LAN access for the current host. Match the interface to your wallpaper or import a theme. Under Desktop widgets, edit built-in notifications or add a note, clock, countdown or photo frame.
+Choose desktop shortcuts, storage locations and LAN access for the current host. Use **Desktop** to customize Home and the sidebar, **Appearance** to match colors to your wallpaper, and **Theme workshop** to preview, install or share themes. Under Desktop widgets, edit built-in notifications or add a note, clock, countdown or photo frame.
 
 [Themes and desktop widgets](docs/user-guide/interface-theme_en.md) · [Widget examples](widgets/README_en.md)
 

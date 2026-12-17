@@ -6,7 +6,12 @@ import { ComputerControlRequestError, type ComputerControlClient } from "./compu
 import type { ComputerTarget } from "./computerControlPresentation";
 import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 
-const props = defineProps<{ icon: string; previewKey?: string; revision?: number; target?: ComputerTarget; client?: ComputerControlClient }>();
+import DevicePreviewArtwork from "./DevicePreviewArtwork.vue";
+
+const props = defineProps<{
+  icon: string; kind?: "computer" | "phone" | "display" | "glasses"; node?: boolean;
+  previewKey?: string; revision?: number; target?: ComputerTarget; client?: ComputerControlClient;
+}>();
 const url = ref("");
 const element = ref<HTMLElement>();
 const visible = ref(false);
@@ -78,44 +83,25 @@ watch([() => props.previewKey, () => !!props.target, () => props.revision, visib
 
 <template>
   <div ref="element" class="device-card-preview" aria-hidden="true">
-    <img v-if="url" :src="url" alt="" decoding="async" />
-    <span v-else class="device-card-preview__cover">
-      <v-icon :icon="icon" size="28" />
-    </span>
+    <template v-if="url">
+      <div class="device-card-preview__backdrop" :style="{ backgroundImage: 'url(' + url + ')' }" />
+      <img :src="url" alt="" decoding="async" />
+    </template>
+    <DevicePreviewArtwork v-else :kind="kind" :icon="icon" :node="node" />
   </div>
 </template>
 
 <style scoped>
 .device-card-preview {
-  position: absolute;
-  inset-inline-end: 10px;
-  inset-block: 10px;
-  inline-size: var(--device-card-preview-width);
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  pointer-events: none;
-  border: 1px solid var(--rr-border-soft);
-  border-radius: var(--rr-radius-m);
-  color: var(--rr-accent-strong);
-  background:
-    radial-gradient(ellipse at 78% 14%, rgba(var(--v-theme-primary), .16), transparent 74%),
-    var(--rr-subtle);
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+  background: var(--rr-subtle);
 }
-.device-card-preview__cover {
-  display: grid;
-  place-items: center;
-  inline-size: 54px;
-  block-size: 54px;
-  border: 1px solid var(--rr-border);
-  border-radius: var(--rr-radius-l);
-  background: var(--rr-surface);
+.device-card-preview__backdrop {
+  position: absolute; inset: -20px; background-size: cover; background-position: center;
+  filter: blur(14px); opacity: .38;
 }
 .device-card-preview img {
-  position: absolute;
-  inset: 0;
-  inline-size: 100%;
-  block-size: 100%;
-  object-fit: contain;
+  display: block; position: relative; width: 100%; height: 100%; object-fit: contain;
 }
+[data-status="offline"] > .device-control-card__media > .device-card-preview { filter: grayscale(1); }
 </style>

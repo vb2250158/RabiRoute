@@ -6,6 +6,19 @@ import VacuumRemoteControl from "./VacuumRemoteControl.vue";
 import { rankDevices, readDeviceUsage, recordDeviceOpen, type DeviceUsage } from "../../../../../../ribiwebgui/src/homeDeviceUsage";
 import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingError";
 import RrSkeleton from "../../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
+import { useFrameTheme } from "../../../../../../ribiwebgui/src/components/documentTheme";
+const mapFrame = ref<HTMLIFrameElement>();
+const applyMapTheme = useFrameTheme(mapFrame, `
+  body { background: var(--rr-canvas); color: var(--rr-text); }
+  main { background: var(--rr-surface); }
+  small, #freshness { color: var(--rr-muted); }
+  #mapstage { background: var(--rr-subtle); border-color: var(--rr-border); border-radius: var(--rr-radius-l); }
+  button, select { color: var(--rr-text); background: var(--rr-input); border-color: var(--rr-border); border-radius: var(--rr-radius-m); }
+  #connect, #map { color: var(--rr-on-accent-strong); background: var(--rr-accent-strong); border-color: var(--rr-accent-strong); }
+  button:enabled:hover, select:enabled:hover { border-color: var(--rr-accent-text); text-decoration: underline; }
+  button:disabled, select:disabled { opacity: 1; color: var(--rr-muted); background: var(--rr-subtle); cursor: not-allowed; }
+  :is(button, select, summary):focus-visible { outline: 2px solid var(--rr-accent-text); outline-offset: 2px; }
+`);
 const directory = ref<DeviceDirectory>();
 const loading = ref(false), busy = ref(false), error = ref(""), search = ref(""), detailOpen = ref(false), detailTab = ref("abilities");
 const selectedId = ref(""), resourceId = ref(""), actionId = ref(""), parameters = ref("{}");
@@ -86,14 +99,14 @@ onMounted(()=>{
      </template>
      <v-alert v-if="result" :type="uncertain?'warning':result.receipt?.status==='failed'||result.state==='failed'?'error':'info'" variant="tonal" class="mt-4"><strong>{{resultLabel}}</strong><p>服务受理不代表物理动作已完成。</p><v-btn size="small" variant="text" :disabled="busy" @click="queryReceipt">查询原回执</v-btn><details><summary>回执详情</summary><pre>{{JSON.stringify(result,null,2)}}</pre></details></v-alert>
     </div>
-    <div v-else-if="detailTab==='map' && vacuum"><p>自动刷新地图和轨迹位置，定位时间尚未验证；点击地图选择目标并预览路径，预览不会移动机器人。</p><div class="vacuum-map-layout"><iframe v-if="detailOpen" :src="mapUrl" title="扫地机地图与坐标" class="vacuum-map-frame" /><VacuumVideoPreview v-if="detailOpen" class="vacuum-video-overlay" :active="detailOpen && detailTab==='map'" :resource-id="videoSwitch?.resourceId" :device-id="cloudDeviceId" /></div><VacuumRemoteControl v-if="detailOpen" :active="detailOpen" :resource-id="vacuum.resourceId" /><v-btn disabled variant="tonal" class="mt-3" prepend-icon="mdi-map-marker-path">移动机器人到目标点</v-btn><v-alert type="info" variant="tonal" class="mt-3">到点移动尚未接通，当前点击地图可预览路径，不发送移动动作。已接通动作可在“能力与测试”中执行。</v-alert></div>
+    <div v-else-if="detailTab==='map' && vacuum"><p>自动刷新地图和轨迹位置，定位时间尚未验证；点击地图选择目标并预览路径，预览不会移动机器人。</p><div class="vacuum-map-layout"><iframe v-if="detailOpen" :src="mapUrl" ref="mapFrame" @load="applyMapTheme" title="扫地机地图与坐标" class="vacuum-map-frame" /><VacuumVideoPreview v-if="detailOpen" class="vacuum-video-overlay" :active="detailOpen && detailTab==='map'" :resource-id="videoSwitch?.resourceId" :device-id="cloudDeviceId" /></div><VacuumRemoteControl v-if="detailOpen" :active="detailOpen" :resource-id="vacuum.resourceId" /><v-btn disabled variant="tonal" class="mt-3" prepend-icon="mdi-map-marker-path">移动机器人到目标点</v-btn><v-alert type="info" variant="tonal" class="mt-3">到点移动尚未接通，当前点击地图可预览路径，不发送移动动作。已接通动作可在“能力与测试”中执行。</v-alert></div>
     <dl v-else><dt>设备 ID</dt><dd>{{selected.deviceId}}</dd><dt>型号</dt><dd>{{selected.model || '未提供'}}</dd><dt>厂商</dt><dd>{{selected.manufacturer || '未提供'}}</dd><dt>房间</dt><dd>{{selected.areaName || '未分配'}}</dd><dt>实体数</dt><dd>{{selected.resources.length}}</dd></dl>
    </v-card-text>
   </v-card></v-dialog>
  </div>
 </template>
 <style scoped>
-.device-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px}.device-toolbar h3{font-size:19px;margin:0}.device-toolbar p{margin:6px 0;color:rgb(var(--v-theme-on-surface-variant))}.device-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:14px}.device-card{display:flex;flex-direction:column;gap:7px;align-items:flex-start;padding:20px;text-align:left;border:1px solid var(--rr-border);border-radius:var(--rr-radius-m);background:var(--rr-surface);color:var(--rr-text);transition:border-color var(--rr-duration-fast) var(--rr-ease-out),box-shadow var(--rr-duration-fast) var(--rr-ease-out)}.device-card:hover,.device-card:focus-visible{border-color:var(--rr-accent);box-shadow:var(--rr-shadow-card)}.device-card-title{font-size:16px;font-weight:700}.device-card small{opacity:.7;overflow-wrap:anywhere}.device-card-link{color:rgb(var(--v-theme-primary));margin-top:8px}.capability-tags,.test-buttons,.resource-state{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.capability-tags{margin-top:12px}.test-buttons{margin:18px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:rgba(var(--v-theme-on-surface),.04);border-radius:8px;font-size:12px}.vacuum-map-frame{border:0;width:100%;height:clamp(300px,calc(100dvh - 350px),650px);border-radius:12px}dl{display:grid;grid-template-columns:100px 1fr;gap:12px}dd{overflow-wrap:anywhere;margin:0}
+.device-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px}.device-toolbar h3{font-size:19px;margin:0}.device-toolbar p{margin:6px 0;color:var(--rr-muted)}.device-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:14px}.device-card{display:flex;flex-direction:column;gap:7px;align-items:flex-start;padding:20px;text-align:left;border:1px solid var(--rr-border);border-radius:var(--rr-radius-m);background:var(--rr-surface);color:var(--rr-text);transition:border-color var(--rr-duration-fast) var(--rr-ease-out),box-shadow var(--rr-duration-fast) var(--rr-ease-out)}.device-card:hover,.device-card:focus-visible{border-color:var(--rr-accent);box-shadow:var(--rr-shadow-card)}.device-card-title{font-size:16px;font-weight:700}.device-card small{color:var(--rr-muted);overflow-wrap:anywhere}.device-card-link{color:rgb(var(--v-theme-primary));margin-top:8px}.capability-tags,.test-buttons,.resource-state{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.capability-tags{margin-top:12px}.test-buttons{margin:18px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:rgba(var(--v-theme-on-surface),.04);border-radius:8px;font-size:12px}.vacuum-map-frame{border:0;width:100%;height:clamp(300px,calc(100dvh - 350px),650px);border-radius:var(--rr-radius-l);background:var(--rr-surface)}dl{display:grid;grid-template-columns:100px 1fr;gap:12px}dd{overflow-wrap:anywhere;margin:0}
 </style>
 <style scoped>
 .vacuum-map-layout{position:relative;line-height:0;container-type:inline-size}.vacuum-video-overlay{position:absolute;right:16px;bottom:72px;line-height:normal;z-index:1;max-width:calc(100% - 32px);max-height:calc(100% - 88px);overflow-y:auto}

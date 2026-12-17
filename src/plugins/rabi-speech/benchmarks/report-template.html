@@ -7,29 +7,39 @@
   <title>RabiSpeech 本机 TTS / ASR 模型性能报告</title>
   <style>
     :root {
-      --bg: #07111f;
-      --panel: rgba(15, 28, 46, .88);
-      --panel-strong: #11243c;
-      --line: rgba(148, 181, 218, .2);
-      --text: #eaf2ff;
-      --muted: #9fb2c9;
-      --cyan: #47d7d0;
-      --blue: #65a9ff;
-      --violet: #ad8cff;
-      --amber: #ffc96b;
-      --red: #ff7f91;
-      --green: #7de2a6;
-      --shadow: 0 22px 70px rgba(0, 0, 0, .28);
+      color-scheme: light dark;
+      --bg: var(--rr-canvas, light-dark(#f6f8fb,#121a22));
+      --panel: var(--rr-surface, light-dark(#fff,#19242e));
+      --panel-strong: var(--rr-subtle, light-dark(#f5f8fa,#202c37));
+      --line: var(--rr-border, light-dark(#dbe5ea,#31414f));
+      --text: var(--rr-text, light-dark(#112033,#e9f2f7));
+      --muted: var(--rr-muted, light-dark(#52677a,#c4d3dd));
+      --cyan: var(--rr-accent-text, light-dark(#0b6f72,#88edef));
+      --blue: var(--rr-info-text, light-dark(#0e7490,#7dd3fc));
+      --violet: var(--rr-heading, light-dark(#0c2a4a,#f0f8fc));
+      --amber: var(--rr-warning-text, light-dark(#92400e,#fbbf24));
+      --orange: var(--amber);
+      --green: var(--rr-success-text, light-dark(#166534,#86efac));
+      --red: var(--rr-error-text, light-dark(#b42318,#fda4af));
+      --radius: var(--rr-radius-l,16px);
+      --shadow: 0 10px 24px color-mix(in srgb, var(--text) 7%,transparent);
       font-family: Inter, "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
     }
+    @supports not (color: light-dark(black,white)) {
+      :root { color-scheme:light; --bg:Canvas; --panel:Canvas; --panel-strong:ButtonFace; --line:GrayText;
+        --text:CanvasText; --muted:CanvasText; --cyan:LinkText; --blue:LinkText; --violet:LinkText;
+        --amber:CanvasText; --green:CanvasText; --red:CanvasText; }
+    }
+    @media screen and (prefers-reduced-motion:no-preference) { html { scroll-behavior:smooth; } }
+    a:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
+    h1 { text-wrap: balance; overflow-wrap: anywhere; }
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
     body {
       margin: 0;
       color: var(--text);
       background:
-        radial-gradient(circle at 12% 5%, rgba(71, 215, 208, .12), transparent 34rem),
-        radial-gradient(circle at 92% 8%, rgba(101, 169, 255, .12), transparent 32rem),
+        radial-gradient(circle at 12% 5%, color-mix(in srgb,var(--cyan) 12%,transparent), transparent 34rem),
+        radial-gradient(circle at 92% 8%, color-mix(in srgb,var(--blue) 12%,transparent), transparent 32rem),
         var(--bg);
       line-height: 1.65;
     }
@@ -40,8 +50,8 @@
       overflow: hidden;
       padding: clamp(28px, 5vw, 58px);
       border: 1px solid var(--line);
-      border-radius: 28px;
-      background: linear-gradient(135deg, rgba(19, 43, 68, .96), rgba(10, 22, 38, .9));
+      border-radius: var(--radius);
+      background: var(--rr-surface-glass,var(--panel));
       box-shadow: var(--shadow);
     }
     .hero::after {
@@ -51,9 +61,9 @@
       height: 260px;
       right: -70px;
       top: -90px;
-      border: 1px solid rgba(71, 215, 208, .3);
+      border: 1px solid color-mix(in srgb,var(--cyan) 30%,transparent);
       border-radius: 50%;
-      box-shadow: 0 0 0 34px rgba(71, 215, 208, .04), 0 0 0 74px rgba(101, 169, 255, .025);
+      box-shadow: 0 0 0 34px color-mix(in srgb,var(--cyan) 4%,transparent), 0 0 0 74px color-mix(in srgb,var(--blue) 2.5%,transparent);
     }
     .eyebrow { color: var(--cyan); font-size: 12px; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
     h1 { max-width: 980px; margin: 12px 0 10px; font-size: clamp(34px, 6vw, 68px); line-height: 1.06; letter-spacing: -.045em; }
@@ -66,14 +76,14 @@
       padding: 6px 11px;
       border: 1px solid var(--line);
       border-radius: 999px;
-      background: rgba(8, 18, 31, .5);
+      background: var(--panel-strong);
       color: var(--muted);
       font-size: 12px;
       white-space: nowrap;
     }
     .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
     .toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; }
-    .toc a { padding: 7px 11px; border-radius: 10px; background: rgba(101, 169, 255, .09); text-decoration: none; font-size: 13px; }
+    .toc a { padding: 7px 11px; border-radius: 10px; background: color-mix(in srgb,var(--blue) 9%,transparent); text-decoration: none; font-size: 13px; }
     .section { margin-top: 48px; scroll-margin-top: 20px; }
     .section-head { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 17px; }
     h2 { margin: 0; font-size: clamp(26px, 3.4vw, 39px); letter-spacing: -.03em; }
@@ -82,9 +92,9 @@
     .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 22px; }
     .metric, .card {
       border: 1px solid var(--line);
-      border-radius: 18px;
+      border-radius: var(--radius);
       background: var(--panel);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, .13);
+      box-shadow: var(--shadow);
     }
     .metric { padding: 19px; }
     .metric-label { color: var(--muted); font-size: 12px; }
@@ -93,34 +103,34 @@
     .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
     .card { padding: 20px; overflow: hidden; }
     .pipeline { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
-    .pipeline-step { position: relative; min-height: 122px; padding: 16px; border: 1px solid var(--line); border-radius: 15px; background: rgba(101, 169, 255, .065); }
+    .pipeline-step { position: relative; min-height: 122px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-strong); }
     .step-number { color: var(--cyan); font-size: 12px; font-weight: 800; }
     .pipeline-step strong { display: block; margin: 6px 0; }
     .pipeline-step span { color: var(--muted); font-size: 13px; }
-    .table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); }
+    .table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
     table { width: 100%; border-collapse: collapse; min-width: 760px; font-size: 13px; }
     th, td { padding: 12px 13px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
-    th { position: sticky; top: 0; color: #c8ddf6; background: var(--panel-strong); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
+    th { position: sticky; top: 0; color: var(--text); background: var(--panel-strong); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
     tr:last-child td { border-bottom: 0; }
-    tbody tr:hover { background: rgba(101, 169, 255, .045); }
-    code { padding: 2px 6px; border-radius: 6px; background: rgba(101, 169, 255, .12); color: #d9e9ff; }
+    tbody tr:hover { background: color-mix(in srgb,var(--blue) 4.5%,transparent); }
+    code { padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb,var(--blue) 12%,transparent); color: var(--cyan); }
     .yes { color: var(--green); }
     .no { color: var(--muted); }
     .warn { color: var(--amber); }
     .chart { display: grid; gap: 12px; }
     .bar-row { display: grid; grid-template-columns: minmax(150px, 1.1fr) minmax(220px, 3fr) 86px; gap: 12px; align-items: center; }
     .bar-label { overflow-wrap: anywhere; font-size: 13px; }
-    .bar-track { height: 16px; overflow: hidden; border-radius: 999px; background: rgba(148, 181, 218, .1); }
+    .bar-track { height: 16px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb,var(--blue) 10%,transparent); }
     .bar-fill { height: 100%; min-width: 2px; border-radius: inherit; background: linear-gradient(90deg, var(--blue), var(--cyan)); }
     .bar-fill.quality { background: linear-gradient(90deg, var(--violet), var(--red)); }
-    .bar-value { color: #d6e6fa; font-variant-numeric: tabular-nums; text-align: right; }
+    .bar-value { color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
     .chart-legend { margin-bottom: 12px; color: var(--muted); font-size: 12px; }
     .case-list { display: grid; gap: 12px; }
-    .case { padding: 16px; border-left: 3px solid var(--cyan); border-radius: 0 13px 13px 0; background: rgba(71, 215, 208, .055); }
+    .case { padding: 16px; border-left: 3px solid var(--cyan); border-radius: 0 var(--radius) var(--radius) 0; background: color-mix(in srgb,var(--cyan) 5.5%,transparent); }
     .case strong { display: block; margin-bottom: 4px; }
     .case p { margin: 4px 0; }
     .case small { color: var(--muted); }
-    .callout { padding: 15px 17px; border: 1px solid rgba(255, 201, 107, .28); border-radius: 14px; background: rgba(255, 201, 107, .07); color: #f7dba6; }
+    .callout { padding: 15px 17px; border: 1px solid var(--rr-warning-border,var(--line)); border-radius: var(--radius); background: var(--rr-warning-surface,var(--panel)); color: var(--amber); }
     .list { margin: 0; padding-left: 20px; }
     .list li + li { margin-top: 8px; }
     .footer { margin-top: 52px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
@@ -131,7 +141,7 @@
     }
     @media (max-width: 620px) {
       .shell { width: min(100% - 18px, 1440px); padding-top: 12px; }
-      .hero { border-radius: 20px; padding: 24px 20px; }
+      .hero { border-radius: var(--radius); padding: 24px 20px; }
       .metric-grid, .pipeline { grid-template-columns: 1fr; }
       .bar-row { grid-template-columns: 1fr; gap: 5px; }
       .bar-value { text-align: left; }
@@ -146,6 +156,31 @@
       .section { break-inside: avoid; }
     }
   </style>
+  <script>
+    // A downloaded copy follows the OS. A hosted copy can also receive the active WebGUI palette.
+    if (location.origin !== "null" && typeof BroadcastChannel !== "undefined") {
+      const channelName = "rabiroute:report:" + new URL("../", location.href).pathname;
+      const root = document.documentElement;
+      let channel;
+      function connectTheme() {
+        channel = new BroadcastChannel(channelName);
+        channel.onmessage = ({ data }) => {
+          if (!["light", "dark"].includes(data?.scheme) || !data.values) return;
+          root.style.colorScheme = data.scheme;
+          for (const [key, value] of Object.entries(data.values)) {
+            if (!/^[a-z-]+$/.test(key) || typeof value !== "string") continue;
+            if (key.startsWith("radius-") ? /^\d+(?:\.\d+)?px$/.test(value) : /^(?:#[\da-f]{6,8}|rgba?\([\d., ]+\))$/i.test(value)) {
+              root.style.setProperty("--rr-" + key, value);
+            }
+          }
+        };
+        channel.postMessage("theme?");
+      }
+      connectTheme();
+      addEventListener("pagehide", () => channel.close());
+      addEventListener("pageshow", event => { if (event.persisted) connectTheme(); });
+    }
+  </script>
 </head>
 <body>
   <main class="shell">
@@ -166,7 +201,7 @@
       </nav>
     </header>
 
-    <div class="callout" style="margin:18px 0 0;border-color:rgba(255,188,86,.42);background:rgba(255,188,86,.09)"><strong>适用范围：</strong>本报告只代表下方“测试硬件”所列目标测试机、当次软件版本、模型、声线与测试语料。不同电脑的显卡、CPU、内存、驱动、并发和角色参考音不同，实际性能与效果请以该电脑重新运行同一基准的结果为准。</div>
+    <div class="callout" style="margin:18px 0 0"><strong>适用范围：</strong>本报告只代表下方“测试硬件”所列目标测试机、当次软件版本、模型、声线与测试语料。不同电脑的显卡、CPU、内存、驱动、并发和角色参考音不同，实际性能与效果请以该电脑重新运行同一基准的结果为准。</div>
 
     <section id="conclusions" class="section">
       <div class="section-head"><div><div class="eyebrow">Decision summary</div><h2>结论先行</h2></div></div>

@@ -9,7 +9,7 @@ import { dismissToast, notify } from "./components/ui/toast";
 import { confirmDialog } from "./components/ui/confirmDialog";
 import { createDataUpgradeController, type DataUpgradeView } from "./dataUpgradeClient";
 import { DATA_UPGRADE_STATUS_EVENT, type DataUpgradeStatus } from "../../src/shared/dataUpgradeContract";
-import { useTheme } from "vuetify";
+import { useDisplay, useTheme } from "vuetify";
 import { useRoute, useRouter } from "vue-router";
 import { findFirstAvailableRole, useRoleStore } from "./stores/roleStore";
 import { isRolePage, rolePathForSelection } from "./roleScopedNavigation";
@@ -31,6 +31,7 @@ import { useGatewayStore } from "./stores/gatewayStore";
 import { configNameFor } from "./utils/gatewayHelpers";
 import { pageSaveAction, pageSaveFailure } from "./pageSaveAction";
 import { desktopSettingsClient } from "./desktopSettingsClient";
+import { useReportTheme } from "./components/documentTheme";
 import { applyCatalogInterfaceTheme, applyVuetifyInterfaceTheme, INTERFACE_THEME_CHANGED } from "./interfaceTheme";
 import {
   clearStoredWebThemePreference,
@@ -59,6 +60,7 @@ import {
 import { arrangeMenu, menuKey, readMenu, workspaceKey, type MenuPreferences, type NavLink, type WorkspacePanel } from "./workspace/navigation";
 
 const WorkspaceDialog = defineAsyncComponent(() => import("./workspace/WorkspaceDialog.vue"));
+const HomeEditor = defineAsyncComponent(() => import("./workspace/HomeEditor.vue"));
 const store = useGatewayStore();
 provide("rr-chat-profile", reactive({ name: "", avatar: "" }));
 const route = useRoute();
@@ -77,6 +79,7 @@ watch(() => Boolean(store.meta?.applicationGenerationId) || bootstrapManagerConn
 const { t } = useI18n();
 const vuetifyTheme = useTheme();
 const interfaceThemePreference = ref<WebThemeId>("system");
+useReportTheme();
 const systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
 let managerEvents: EventSource | null = null;
 
@@ -160,6 +163,9 @@ function ensurePageDiagnostics(force = false): Promise<void> {
 
 const drawerPreferences = readDrawerPreferences();
 const sidebarDesktop = window.matchMedia("(min-width: 960px)");
+const { width: viewportWidth } = useDisplay();
+const compactNavigation = computed(() => viewportWidth.value >= 960 && viewportWidth.value <= 1230);
+const drawerWidth = computed(() => viewportWidth.value < 960 ? 236 : compactNavigation.value ? 201 : 224);
 const drawer = ref(sidebarDesktop.matches && (route.path === "/docs" ? drawerPreferences.docs : drawerPreferences.default));
 function syncDrawerSize() {
   drawer.value = sidebarDesktop.matches && (route.path === "/docs" ? drawerPreferences.docs : drawerPreferences.default);
@@ -272,6 +278,26 @@ const workspaceLinks = computed(() => new Map<string, NavLink>([
     .map(tab => ({ ...tab, routeId: tab.id === "chat" ? "role.chat" : tab.routeId, title: t(tab.title) }))
 ].map(link => [link.routeId, link])));
 provide(workspaceKey, { links: workspaceLinks, panel: workspacePanel, drawer, refresh });
+// Settings plugins are built separately. Keep user data and the actual editors in the shell.
+const homeSettings = ref<import("./workspace/homeLayout").HomeLayout>();
+const openingHome = ref(false);
+provide("rr-workspace-settings", {
+  get loading() { return openingHome.value; },
+  async editHome() {
+    if (openingHome.value) return;
+    openingHome.value = true;
+    const page = route.path;
+    try {
+      const { readHome } = await import("./workspace/homeLayout");
+      const layout = await readHome();
+      if (route.path === page) homeSettings.value = layout;
+    } catch (error) { showToast(userFacingError(error), "error"); }
+    finally { openingHome.value = false; }
+  },
+  editMenu() { workspacePanel.value = "menu"; },
+  get collapsed() { return viewportWidth.value >= 960 ? !drawer.value : undefined; },
+  collapse(value: boolean) { if (sidebarDesktop.matches) drawer.value = !value; }
+});
 function onWorkspaceKey(event: KeyboardEvent): void {
   if (event.defaultPrevented || embeddedPlanView.value || event.isComposing || event.altKey || event.shiftKey
       || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k") return;
@@ -649,8 +675,8 @@ async function selectGateway(id: string): Promise<void> {
 </script>
 
 <template>
-  <v-app>
-    <v-navigation-drawer v-if="!embeddedPlanView" v-model="drawer" width="236" :mobile-breakpoint="960" class="app-sidebar">
+  <v-app :class="{ 'compact-navigation': compactNavigation }">
+    <v-navigation-drawer v-if="!embeddedPlanView" v-model="drawer" :width="drawerWidth" :mobile-breakpoint="960" class="app-sidebar">
       <div class="sidebar-brand">
         <img :src="brandIconUrl" alt="" />
         <div class="sidebar-identity" data-no-i18n>
@@ -659,8 +685,11 @@ async function selectGateway(id: string): Promise<void> {
         </div>
         <v-btn class="sidebar-close" variant="text" size="small" icon="mdi-dock-left" :aria-label="t('收起导航')" v-rr-tip="t('收起导航')" @click="drawer = false" />
       </div>
-      <button type="button" class="sidebar-search" aria-keyshortcuts="Control+k Meta+k" @click="workspacePanel = 'search'">
-        <v-icon icon="mdi-magnify" size="18" />{{ t("全局搜索") }}<kbd>Ctrl K</kbd>
+      <button type="button" class="sidebar-search" aria-keyshortcuts="Control+k Meta+k"
+        :aria-label="t('全局搜索')" @click="workspacePanel = 'search'">
+        <v-icon icon="mdi-magnify" size="18" />
+        <span class="text-truncate" :title="t('全局搜索')">{{ t("全局搜索") }}</span>
+        <kbd class="text-no-wrap">Ctrl K</kbd>
       </button>
       <div v-if="showRoleSwitcher || showRouteSwitcher" class="sidebar-context">
         <RoleSourcePicker @select="selectRole" />
@@ -747,11 +776,14 @@ async function selectGateway(id: string): Promise<void> {
 
     <WorkspaceDialog v-if="workspacePanel" v-model="workspacePanel" :menu="menu" :items="allNavItems"
       @save="saveMenu" @setup="store.openQuickSetup()" />
+    <HomeEditor v-if="homeSettings" :layout="homeSettings" start="modules" @close="homeSettings = undefined"
+      @save="homeSettings = undefined; notify(t('首页已保存'))" />
     <v-main class="shell-main" :style="{ '--rr-content-height': `calc(100dvh - ${embeddedPlanView ? 0 : pageHeaderHeight}px)` }"
       :class="{ 'is-home': isHome, 'navigation-collapsed': !drawer, 'is-embedded': embeddedPlanView, 'has-role-services-tabs': showRoleServicesTabs }">
     <div v-if="!embeddedPlanView && !isHome" ref="pageHeader">
     <header class="page-bar">
-      <v-btn icon="mdi-menu" variant="text" :aria-label="t('导航')" v-rr-tip="t('导航')" :aria-expanded="drawer" @click="drawer = !drawer" />
+      <v-btn v-if="!drawer || viewportWidth < 960" class="page-bar-navigation" icon="mdi-menu" variant="text"
+        :aria-label="t('导航')" v-rr-tip="t('导航')" :aria-expanded="drawer" @click="drawer = !drawer" />
       <div class="page-bar-heading">
         <div v-if="pageContext" class="page-bar-context" data-no-i18n>{{ pageContext }}</div>
         <Transition name="page-bar-title" mode="out-in">
@@ -765,7 +797,7 @@ async function selectGateway(id: string): Promise<void> {
         <v-btn v-if="store.saveState === 'conflict' && pageNeedsRouteConfig" variant="text" color="error"
           icon="mdi-file-refresh-outline" :aria-label="t('重新加载当前路线')" v-rr-tip="t('重新加载当前路线')"
           @click="reloadConflictingRoute" />
-        <v-btn icon="mdi-refresh" variant="text" :loading="store.loading" aria-label="刷新状态" v-rr-tip="t('刷新状态')" @click="refresh" />
+        <v-btn icon="mdi-refresh" variant="text" :loading="store.loading" :aria-label="t('刷新状态')" v-rr-tip="t('刷新状态')" @click="refresh" />
         <template v-for="command in pageCommands" :key="command.key">
           <v-btn
             class="desktop-action"
@@ -814,6 +846,8 @@ async function selectGateway(id: string): Promise<void> {
             @click="executeCommand(command)"
           />
         </template>
+        <v-btn class="desktop-action" icon="mdi-magnify" variant="text"
+          :aria-label="t('全局搜索')" v-rr-tip="t('全局搜索')" @click="workspacePanel = 'search'" />
       </div>
     </header>
     <div v-if="showRoleServicesTabs" class="role-services-tabs">

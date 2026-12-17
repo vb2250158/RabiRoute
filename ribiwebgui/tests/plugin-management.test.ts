@@ -3,6 +3,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
+import { defineAsyncComponent } from "vue";
 import { filterManagedPlugins, parsePluginManagementCatalog, parsePluginInstances, pluginDisplayName, readPluginManagementCatalog, updateManagedPlugin, parseAvailablePluginPackages, readAvailablePluginPackages, importPluginPackage, installManagedPlugin, uninstallManagedPlugin } from "../src/pluginManagementClient";
 
 const plugin = (instanceId = "speech", status = "active") => ({ instanceId, pluginId: "io.test.speech", status,
@@ -107,7 +108,7 @@ function pageFixture(previews = new Map<string, unknown>(), readPackages = async
     return parsePluginInstances({ ...value, data: { ...value.data, removedInstances: lifecycle.removed } });
   };
   const state = vm.runInNewContext(`(function(){${code}})()`, {
-    watch: () => {}, browserUuid: () => "synthetic-install-id",
+    defineAsyncComponent, watch: () => {}, browserUuid: () => "synthetic-install-id",
     ref: (value: unknown) => ({ value }), computed: (getter: () => unknown) => ({ get value() { return getter(); } }),
     useI18n: () => ({ t: (value: string) => value }), useRoute: () => route,
     useRouter: () => ({ push: (to: { query: Record<string, string> }) => { route.query = to.query; } }),

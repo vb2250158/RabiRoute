@@ -32,6 +32,9 @@ const confirmation = ref("");
 const error = ref("");
 const busy = ref(false);
 const choosingImage = ref(false);
+const uploadingAvatar = ref(false);
+const avatarStatus = computed(() => choosingImage.value ? copy.value.preparingAvatar
+  : uploadingAvatar.value ? copy.value.uploadingAvatar : "");
 const menu = ref(false);
 const configuredServer = computed(() => props.relay?.url?.trim() || "");
 const emit = defineEmits<{ relayChanged: [relay: { url?: string; enabled?: boolean }] }>();
@@ -258,6 +261,7 @@ async function saveProfile() {
       draftNickname.value = originalNickname.value = data.nickname ?? "";
     }
     if (uploadAvatar) {
+      uploadingAvatar.value = true;
       const response = await fetch(`${accountPath}/avatar`, {
         method: "POST",
         signal: AbortSignal.timeout(props.timeout?.() ?? 30000),
@@ -275,6 +279,7 @@ async function saveProfile() {
   } catch (failure) {
     error.value = failure instanceof Error ? failure.message : "保存失败，请重试。";
   } finally {
+    uploadingAvatar.value = false;
     busy.value = false;
   }
 }
@@ -432,16 +437,18 @@ onBeforeUnmount(() => {
         </div>
         <v-card-text class="rabi-profile-fields">
           <div class="rabi-profile-row">
-            <button type="button" class="rabi-profile-avatar" :class="{ 'is-busy': choosingImage }"
+            <button type="button" class="rabi-profile-avatar" :class="{ 'is-busy': avatarStatus }" :aria-busy="Boolean(avatarStatus)"
               :disabled="busy || choosingImage || Boolean(avatarUnavailable)" :aria-label="copy.changeAvatar"
               @click="pickImage" @dragover.prevent @dragenter.prevent @drop.prevent="dropImage">
               <img v-if="previewAvatar" :src="previewAvatar" alt="">
               <span v-else class="rabi-profile-initial">{{ initial }}</span>
-              <span class="rabi-profile-mask">
-                <v-icon icon="mdi-camera-outline" size="18" />
-                <span>{{ previewAvatar ? copy.change : copy.upload }}</span>
+              <span class="rabi-profile-mask" aria-hidden="true">
+                <v-progress-circular v-if="avatarStatus" indeterminate size="26" width="3" />
+                <template v-else>
+                  <v-icon icon="mdi-camera-outline" size="18" />
+                  <span>{{ previewAvatar ? copy.change : copy.upload }}</span>
+                </template>
               </span>
-              <v-progress-circular v-if="choosingImage" indeterminate size="26" width="3" class="rabi-profile-spinner" />
             </button>
             <div class="rabi-profile-avatar-copy">
               <div class="text-body-2 font-weight-medium mb-2">{{ copy.avatar }}</div>
@@ -450,7 +457,7 @@ onBeforeUnmount(() => {
                   :disabled="busy || choosingImage || Boolean(avatarUnavailable)" @click="pickImage">{{ copy.chooseImage }}</v-btn>
                 <v-btn v-if="draft" size="small" variant="text" :disabled="busy" @click="clearDraft">{{ copy.undo }}</v-btn>
               </div>
-              <p class="rabi-profile-note">{{ avatarUnavailable || copy.imageHint }}</p>
+              <p class="rabi-profile-note" role="status" aria-atomic="true">{{ avatarStatus || avatarUnavailable || copy.imageHint }}</p>
             </div>
           </div>
           <input ref="fileInput" class="rabi-profile-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif"
@@ -613,7 +620,7 @@ onBeforeUnmount(() => {
 }
 .rabi-profile-avatar:hover:not(:disabled) .rabi-profile-mask,
 .rabi-profile-avatar:focus-visible .rabi-profile-mask { opacity: 1; }
-.rabi-profile-spinner { position: absolute; color: #fff; }
+.rabi-profile-avatar.is-busy .rabi-profile-mask { opacity: 1; transition: none; }
 .rabi-profile-avatar-copy { min-width: 0; flex: 1; }
 .rabi-profile-file { display: none; }
 </style>

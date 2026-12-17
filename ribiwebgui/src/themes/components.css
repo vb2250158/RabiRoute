@@ -15,6 +15,11 @@
   --rr-duration-spin: 900ms;
   --rr-qr-paper: white;
 }
+/* The built-in light workspace uses a paper canvas. Custom themes keep their own canvas. */
+html:not([data-workshop-wallpaper]) .v-application.v-theme--RabiLight {
+  --rr-app-fill: var(--rr-surface);
+  --rr-nav-fill: color-mix(in srgb, var(--rr-canvas) 70%, var(--rr-accent-surface));
+}
 html[data-workshop-wallpaper] {
   --rr-app-fill: color-mix(in srgb, var(--rr-canvas) 58%, transparent);
   --rr-nav-fill: color-mix(in srgb, var(--rr-page-canvas) 86%, transparent);

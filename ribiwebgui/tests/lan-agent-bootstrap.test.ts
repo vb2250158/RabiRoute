@@ -61,10 +61,12 @@ test("the enrollment dialog offers separate copy and download buttons", () => {
 function page(fetcher: typeof fetch, clipboard: (value: string) => Promise<void>, previews = new Map<string, unknown>()) {
   const source = fs.readFileSync(new URL("../src/pages/LanAgentsPage.vue", import.meta.url), "utf8");
   const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)![1].replace(/^import .*;\r?\n/gm, "");
-  const code = ts.transpileModule(script + "\nreturn { refresh, loading, instances, displayedInstances, hasLiveInstances, nodes, tasks, hosts, hostError, invalidRows, incompleteCatalog, prepareEnrollment, requestUpdate, error, connectionToken, releasePublicKeySha256, managerGuid, managerUrl, addressOverride, completedEnrollment, issuingTicket, enrollmentError, manualCopy };",
+  const code = ts.transpileModule(script + "\nreturn { enrollmentOpen, refresh, loading, instances, displayedInstances, hasLiveInstances, nodes, tasks, hosts, hostError, invalidRows, incompleteCatalog, prepareEnrollment, requestUpdate, error, connectionToken, releasePublicKeySha256, managerGuid, managerUrl, addressOverride, completedEnrollment, issuingTicket, enrollmentError, manualCopy };",
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   const downloads: Array<{ filename: string; blob: Blob }> = [];
+  let exposed!: { openEnrollment: () => void };
   const state = vm.runInNewContext(`(function() { ${code} })()`, {
+    defineExpose: (actions: typeof exposed) => { exposed = actions; },
     computed: (read: () => unknown) => ({ get value() { return read(); } }),
     ref: (value: unknown) => ({ value }), watch: () => {}, onMounted: () => {}, onBeforeUnmount: () => {},
     useRoute: () => ({ query: {} }), useRouter: () => ({}), useGatewayStore: () => ({ meta: {} }), peerManagerPath, useI18n,
@@ -87,8 +89,16 @@ function page(fetcher: typeof fetch, clipboard: (value: string) => Promise<void>
   state.releasePublicKeySha256.value = publicKeySha256;
   state.managerGuid.value = input.managerGuid;
   state.managerUrl.value = input.managerUrl;
-  return { ...state, downloads };
+  return { ...state, downloads, exposed };
 }
+
+test("the device toolbar opens enrollment without issuing a ticket or changing the clipboard", () => {
+  const f = page(async () => assert.fail("unexpected request"), async () => assert.fail("unexpected clipboard write"));
+  assert.equal(f.enrollmentOpen.value, false);
+  f.exposed.openEnrollment();
+  assert.equal(f.enrollmentOpen.value, true);
+  assert.equal(f.downloads.length, 0);
+});
 
 const ticketResponse = () => new Response(JSON.stringify({ code: 0, data: { ticket: input.token, expiresAt: Date.now() + 30 * 60_000 } }));
 

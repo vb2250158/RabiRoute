@@ -12,7 +12,7 @@ const titleId = useId();
   <v-dialog :model-value="open" :aria-labelledby="titleId" :aria-hidden="!open || undefined" :eager="eager" max-width="1120" scrollable
     @update:model-value="emit('update:open', $event)">
     <template #activator="{ props }">
-      <v-btn v-bind="props" class="device-settings-trigger" icon="mdi-cog-outline" size="small" density="compact" variant="tonal"
+      <v-btn v-bind="props" class="device-settings-trigger" icon="mdi-tune-variant" size="small" variant="text"
         :aria-label="`${t('设置')} · ${name}`" :title="t('设置')" />
     </template>
     <v-card class="device-settings-dialog">

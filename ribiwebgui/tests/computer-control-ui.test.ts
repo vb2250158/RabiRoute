@@ -21,6 +21,22 @@ import { computerSettingsSchema, DEFAULT_COMPUTER_SETTINGS, COMPUTER_ACTIONS, co
 import { COMPUTER_CAPTURE_TRANSPORT_HEADER } from "../../src/shared/peerTunnelContract";
 import { drawingObject, drawingPoint, windowPreviewPointers } from "../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlDrawing";
 import * as phoneFeedback from "../../src/plugins/io.rabiroute.manager.core/web/computer/phoneScreenFeedback";
+// Render the actual shared shell. Only the image loader is stubbed to keep SSR free of device reads.
+function deviceCardFixture(vue: typeof import("vue")) {
+  const component = new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/DeviceControlCard.vue", import.meta.url);
+  const script = compileScript(parse(fs.readFileSync(component, "utf8")).descriptor, { id: "device-card", inlineTemplate: true });
+  const code = transformSync(script.content, { loader: "ts", format: "cjs" }).code;
+  const module = { exports: {} as any };
+  vm.runInNewContext(code, {
+    module, exports: module.exports, require(name: string) {
+      if (name === "vue") return vue;
+      if (name.endsWith("/i18n/index")) return i18n;
+      if (name === "./DeviceCardPreview.vue") return { __esModule: true, default: () => vue.h("div", { class: "device-card-preview" }) };
+      throw new Error("Unexpected device card dependency: " + name);
+    }
+  });
+  return { __esModule: true, default: module.exports.default };
+}
 function fixture(t:import("node:test").TestContext, blockedCapture=false) {
  const component=new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlRow.vue",import.meta.url);const require=createRequire(component);const vue=require("vue");const cleanup:Array<()=>void>=[];const calls:Record<string,unknown>[]=[];const saves:Record<string,unknown>[]=[];
  let resolveCapture!:(value:Record<string,unknown>)=>void;const captured=new Promise<Record<string,unknown>>(yes=>resolveCapture=yes);let settings=structuredClone(DEFAULT_COMPUTER_SETTINGS);
@@ -28,7 +44,7 @@ function fixture(t:import("node:test").TestContext, blockedCapture=false) {
  const eventListeners=new Set<()=>void>();
  const props=vue.reactive({latestVersion:undefined as string | undefined,events:{subscribe:(_target:unknown,callback:()=>void)=>{eventListeners.add(callback);return ()=>eventListeners.delete(callback);}},target:{id:"stable",instanceId:"local",name:"电脑",kind:"host",local:true,status:"online",capabilities:["files","windows","screenshots","input","annotation","tracking"],terminalShells:["cmd"]},settingsOpen:false,active:true,client});
  const code=transformSync(compileScript(parse(fs.readFileSync(component,"utf8")).descriptor,{id:"computer-row"}).content,{loader:"ts",format:"cjs"}).code;const module={exports:{} as any};
- vm.runInNewContext(code,{module,exports:module.exports,structuredClone,AbortController,queueMicrotask,Set,Map,Date,console,require(name:string){if(name==="vue")return {...vue,onBeforeUnmount:(fn:()=>void)=>cleanup.push(fn)};if(name.endsWith("/i18n/index"))return i18n;if(name==="@shared/agentInteractiveProtocol")return {COMPUTER_ACTIONS,computerActionDefinition,isComputerReadOnlyAction};if(name==="./computerControlState")return state;if(name==="./computerControlPresentation")return presentation;if(name.endsWith("browserUuid"))return {browserUuid:()=>"fixture-request"};if(name.endsWith("managerApi"))return {managerAccessToken:()=>"fixture-token"};if(name.endsWith("userFacingError"))return {userFacingError:(error:Error)=>error.message};if(name==="./DeviceSettingsDialog.vue")return {__esModule:true,default:vue.defineComponent({props:{open:Boolean},setup(props,{slots}){return ()=>props.open?slots.default?.():null;}})};if(name.endsWith(".vue"))return {__esModule:true,default:vue.defineComponent({props:{disabled:Boolean},setup(props:any){return ()=>vue.h("div",{"data-computer-component":name.split("/").pop(),"data-disabled":String(props.disabled)});}})};return require(name);}});
+ vm.runInNewContext(code,{module,exports:module.exports,structuredClone,AbortController,queueMicrotask,Set,Map,Date,console,require(name:string){if(name==="./DeviceControlCard.vue")return deviceCardFixture(vue);if(name==="vue")return {...vue,onBeforeUnmount:(fn:()=>void)=>cleanup.push(fn)};if(name.endsWith("/i18n/index"))return i18n;if(name==="@shared/agentInteractiveProtocol")return {COMPUTER_ACTIONS,computerActionDefinition,isComputerReadOnlyAction};if(name==="./computerControlState")return state;if(name==="./computerControlPresentation")return presentation;if(name.endsWith("browserUuid"))return {browserUuid:()=>"fixture-request"};if(name.endsWith("managerApi"))return {managerAccessToken:()=>"fixture-token"};if(name.endsWith("userFacingError"))return {userFacingError:(error:Error)=>error.message};if(name==="./DeviceSettingsDialog.vue")return {__esModule:true,default:vue.defineComponent({props:{open:Boolean},setup(props,{slots}){return ()=>props.open?slots.default?.():null;}})};if(name.endsWith(".vue"))return {__esModule:true,default:vue.defineComponent({props:{disabled:Boolean},setup(props:any){return ()=>vue.h("div",{"data-computer-component":name.split("/").pop(),"data-disabled":String(props.disabled)});}})};return require(name);}});
  const scope=vue.effectScope();const model=scope.run(()=>module.exports.default.setup(props,{expose(){},emit(){}}));const dispose=()=>{for(const fn of cleanup)fn();scope.stop();};t.after(dispose);const flush=async()=>{await vue.nextTick();await new Promise(yes=>setImmediate(yes));};return {props,model,calls,saves,resolveCapture,flush,dispose,notify:()=>eventListeners.forEach(callback=>callback()),eventListeners,vue};
 }
 test("opening settings reads original work; closing does not launch or stop work",async t=>{
@@ -92,10 +108,16 @@ test("a background-only target reads live activity without foreground control", 
 });
 test("all computer SFC templates compile and small-screen layout remains intrinsic",()=>{
  for(const name of ["Page","Row","SchemaFields","ActionForm","Files","Canvas","Input","Observation"]){const filename=`ComputerControl${name}.vue`;const source=fs.readFileSync(new URL(`../../src/plugins/io.rabiroute.manager.core/web/computer/${filename}`,import.meta.url),"utf8");const parsed=parse(source);assert.equal(parsed.errors.length,0,filename);const script=compileScript(parsed.descriptor,{id:name});const compiled=compileTemplate({source:parsed.descriptor.template!.content,filename,id:name,compilerOptions:{bindingMetadata:script.bindings}});assert.deepEqual(compiled.errors,[],filename);}
- const page=fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlPage.vue",import.meta.url),"utf8");assert.match(page,/v-show="visibleIds.has\(row.target.id\)"/);assert.match(page,/@media\s*\(max-width:\s*650px\)/);assert.match(page,/v-autocomplete/);assert.doesNotMatch(page,/setInterval|screen.capture|control.begin|v-select/);
+ const page=fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlPage.vue",import.meta.url),"utf8");
+ const card=fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/DeviceControlCard.vue",import.meta.url),"utf8");
+ assert.match(page,/v-show="visibleIds.has\(row.target.id\)"/);
+ assert.match(page,/device-filter-segments/);
+ assert.match(page,/device-grid--list/);
+ assert.match(card,/@container device-list/);
+ assert.doesNotMatch(page,/setInterval|screen.capture|control.begin|v-select/);
 });
 test("the merged device list compiles with one icon-led row per device system",()=>{
- for(const file of ["pages/RabiLinkPage.vue","computer/RabiPhoneControlRow.vue","computer/AndroidDisplayRow.vue"]){const filename=file.split("/").pop()!;const parsed=parse(fs.readFileSync(new URL(`../../src/plugins/io.rabiroute.manager.core/web/${file}`,import.meta.url),"utf8"));assert.equal(parsed.errors.length,0,filename);const script=compileScript(parsed.descriptor,{id:filename});const compiled=compileTemplate({source:parsed.descriptor.template!.content,filename,id:filename,compilerOptions:{bindingMetadata:script.bindings}});assert.deepEqual(compiled.errors,[],filename);}
+ for(const file of ["pages/RabiLinkPage.vue","computer/RabiPhoneControlRow.vue","computer/AndroidDisplayRow.vue","computer/DeviceControlCard.vue","computer/DeviceCardPreview.vue","computer/DevicePreviewArtwork.vue"]){const filename=file.split("/").pop()!;const parsed=parse(fs.readFileSync(new URL(`../../src/plugins/io.rabiroute.manager.core/web/${file}`,import.meta.url),"utf8"));assert.equal(parsed.errors.length,0,filename);const script=compileScript(parsed.descriptor,{id:filename});const compiled=compileTemplate({source:parsed.descriptor.template!.content,filename,id:filename,compilerOptions:{bindingMetadata:script.bindings}});assert.deepEqual(compiled.errors,[],filename);}
  const page=fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlPage.vue",import.meta.url),"utf8");assert.match(page,/<template v-for="row in deviceRows"/);assert.match(page,/<RabiPhoneControlRow v-else-if="row.kind === 'phone'"/);assert.doesNotMatch(page,/手机控制|电脑控制/);
 });
 
@@ -887,14 +909,55 @@ test("a phone card keeps its system icon and phone tag with settings closed",asy
  const component=new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/RabiPhoneControlRow.vue",import.meta.url);const require=createRequire(component);const vue=require("vue");const source=fs.readFileSync(component,"utf8");const descriptor=parse(source).descriptor;const cleanup:Array<()=>void>=[];
  const script=compileScript(descriptor,{id:"merged-phone-row"});const template=compileTemplate({source:descriptor.template!.content,filename:component.pathname,id:"merged-phone-row",compilerOptions:{bindingMetadata:script.bindings}});assert.deepEqual(template.errors,[]);
  const code=transformSync(script.content,{loader:"ts",format:"cjs"}).code;const module={exports:{} as any};
- vm.runInNewContext(code,{module,exports:module.exports,structuredClone,AbortController,Set,Map,Date,console,require:(name:string)=>{if(name==="vue")return {...vue,onBeforeUnmount:(fn:()=>void)=>cleanup.push(fn)};if(name.endsWith("/i18n/index"))return i18n;if(name.endsWith("rabiLinkHomeClient"))return {requestPhoneFileOperation:async()=>({enabled:true,permissionGranted:true})};if(name.endsWith(".vue"))return {__esModule:true,default:vue.defineComponent({props:{device:Object,title:String},setup(){return ()=>vue.h("div",{"data-component":"RabiPhoneFilesDialog"});}})};return require(name);}});
- const props=vue.reactive({phone:{id:"phone-1",guid:"guid-1",name:"我的手机",online:true,capabilities:["phone-file-control-v1"],displayName:"我的手机"},settingsOpen:false});
- const scope=vue.effectScope();const model=scope.run(()=>module.exports.default.setup(props,{expose(){},emit(){}}));t.after(()=>{for(const fn of cleanup)fn();scope.stop();});await vue.nextTick();
+ const operations: string[] = [];
+ const changes: boolean[] = [];
+ let grant = true;
+ vm.runInNewContext(code, {module, exports:module.exports, structuredClone, AbortController, Set, Map, Date, console,
+   require(name:string) {
+     if (name === "./DeviceControlCard.vue") return deviceCardFixture(vue);
+     if (name === "vue") return {...vue, onBeforeUnmount:(fn:()=>void)=>cleanup.push(fn)};
+     if (name.endsWith("/i18n/index")) return i18n;
+     if (name.endsWith("rabiLinkHomeClient")) return {
+       async requestPhoneFileOperation(_phone:unknown, body:{action:string}) {
+         operations.push(body.action);
+         return { enabled:true, permissionGranted:grant };
+       }
+     };
+     if (name.endsWith(".vue")) return { __esModule:true, default:vue.defineComponent({
+       props:{device:Object,title:String}, setup(){return ()=>vue.h("div",{"data-component":name});}
+     }) };
+     return require(name);
+   }
+ });
+ const props=vue.reactive({phone:{id:"phone-1",guid:"guid-1",name:"我的手机",online:true,capabilities:["phone-file-control-v1"],displayName:"我的手机"},settingsOpen:false,active:true});
+ const scope=vue.effectScope();const model=scope.run(()=>module.exports.default.setup(props,{expose(){},emit(event:string,value:boolean){if(event==='update:settingsOpen') changes.push(value);}}));t.after(()=>{for(const fn of cleanup)fn();scope.stop();});await vue.nextTick();
  const renderCode=transformSync(template.code,{loader:"ts",format:"cjs"}).code;const renderModule={exports:{} as any};
  vm.runInNewContext(renderCode,{module:renderModule,exports:renderModule.exports,require:(name:string)=>name==="vue"?vue:require(name)});
- const app=vue.createSSRApp({props:["phone","settingsOpen"],setup:()=>model,render:renderModule.exports.render},props);
+ const app=vue.createSSRApp({props:["phone","settingsOpen","active"],setup:()=>model,render:renderModule.exports.render},props);
  for(const name of new Set(source.match(/<v-[a-z-]+/g)?.map(value=>value.slice(1))||[]))app.component(name,{inheritAttrs:false,setup(_p:unknown,{slots,attrs}:any){return ()=>vue.h("div",attrs,slots.default?.());}});app.config.warnHandler=()=>{};
  const html=await renderToString(app);assert.ok(html.includes("我的手机"),html);assert.ok(html.includes("mdi-android"),html);assert.ok(html.includes("手机"),html);assert.equal(html.includes("刷新状态"),false);
+ assert.match(html, /device-control-card__status/);
+ assert.match(html, /device-card-file/);
+ assert.deepEqual(operations, []);
+ await model.updateStatus(undefined, true);
+ assert.equal(model.showFiles.value, true);
+ assert.deepEqual(operations, ["file.settings.read"]);
+ props.phone.guid = "guid-2";
+ assert.equal(model.showFiles.value, false);
+ grant = false;
+ await model.updateStatus(undefined, true);
+ assert.deepEqual(changes,[true]);
+ assert.equal(model.showFiles.value, false);
+ props.settingsOpen = true;
+ await vue.nextTick();
+ assert.deepEqual(operations, ["file.settings.read","file.settings.read"]);
+ props.settingsOpen = false;
+ await vue.nextTick();
+ grant = true;
+ const pending = model.updateStatus(undefined, true);
+ props.phone.guid = "guid-3";
+ await pending;
+ assert.equal(model.showFiles.value, false);
 });
 test("six graphical objects retain capture-space coordinates without input dispatch",()=>{const point=drawingPoint(150,100,{left:50,top:50,width:200,height:100},1000,500);assert.deepEqual(point,{x:500,y:250});for(const type of ["rect","ellipse","arrow","path","text","highlight"]){const object=drawingObject("same",type,[{x:20,y:30},{x:10,y:5}],"plain",{});assert.equal(object.type,type);if(type==="path"||type==="arrow")assert.equal(object.points?.length,2);else assert.deepEqual(object.bounds,{x:10,y:5,width:10,height:25});}});
 

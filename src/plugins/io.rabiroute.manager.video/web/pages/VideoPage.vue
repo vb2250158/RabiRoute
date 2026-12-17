@@ -2,6 +2,9 @@
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, useId, watch } from "vue";
 import { useRouter } from "vue-router";
+import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+import WorkbenchProjectLibrary from "./WorkbenchProjectLibrary.vue";
+import type { NewProject, ProjectCard, ProjectFilter } from "./workbenchProjectLibrary";
 import AutoDlFields from './AutoDlFields.vue';
 import { workflowDefaults } from './workflowParameters';
 import { autodlVideoModels, sharedAutodlVideoModels, autodlCommand } from './autodlVideo';
@@ -55,6 +58,9 @@ import { loadWorkbenchDefinition } from "./workbenchDefinition";
 import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
 const serviceDeviceId = ref("");
 const homeTab = ref<"projects" | "settings">("projects");
+const { t } = useI18n();
+const projectQuery = ref("");
+const projectFilter = ref<ProjectFilter>("all");
 const defaultsDeviceId = ref("");
 const nodeDefaults = ref(readWorkbenchNodeDefaults());
 const suggestedTextModel = ref(openCodeTextDefault(cachedWorkbenchChatModels() ?? []));
@@ -2127,12 +2133,6 @@ function mediaPrompt(id: string, value: string) {
   const upstream = linkedText(textSources.value, workspaceGraph.value?.mediaLinks ?? [], id);
   return upstream ? [upstream, value.trim()].filter(Boolean).join("\n\n") : value;
 }
-type ProjectCard = {
-  id: string; title: string; updatedAt: string; cardCount: number;
-  version?: number; mediaEditor?: boolean;
-  preview?: CanvasPreview;
-
-};
 const projectPreviewKey = ["workbench", "projects"];
 const projectPreview = readWorkbenchPreview<ProjectCard[]>(projectPreviewKey);
 const projects = ref<ProjectCard[]>(projectPreview ?? []);
@@ -3764,9 +3764,9 @@ function endGroupGesture() {
   void saveGroupLayout(gesture.id, rect, gesture.mode === "move" ? Object.keys(gesture.members) : [], gesture.base);
   applyDeferredWorkflowLayouts();
 }
-async function createProject() {
+async function createProject(input: NewProject) {
   const project = await request<{ id: string }>("/v2/projects", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: browserUuid() })
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input)
   });
   await openProject(project.id);
 }
@@ -4205,35 +4205,26 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
     <p v-if="!draftLoaded && !mediaCanvasId" class="video-hint ma-4" role="status">正在打开工作台…</p>
     <section v-if="projectHome" class="page-shell project-home">
       <div class="workbench-project-heading">
-        <v-tabs v-model="homeTab" color="primary" show-arrows aria-label="工作台">
-          <v-tab id="workbench-projects-tab" value="projects" aria-controls="workbench-projects-panel">项目</v-tab>
-          <v-tab id="workbench-settings-tab" value="settings" aria-controls="workbench-settings-panel">工作台设置</v-tab>
+        <v-tabs v-model="homeTab" color="primary" show-arrows :aria-label="t('工作台')">
+          <v-tab id="workbench-projects-tab" value="projects" aria-controls="workbench-projects-panel">{{ t("项目") }}</v-tab>
+          <v-tab id="workbench-settings-tab" value="settings" aria-controls="workbench-settings-panel">{{ t("工作台设置") }}</v-tab>
         </v-tabs>
         <div v-if="homeTab === 'projects'" class="project-heading-actions">
-          <v-btn variant="text" size="small" prepend-icon="mdi-refresh" aria-label="刷新项目列表" @click="loadProjects">刷新</v-btn>
-          <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
+          <v-btn variant="text" size="small" prepend-icon="mdi-refresh" :loading="projectsLoading" :aria-label="t('刷新项目列表')" @click="loadProjects">{{ t("刷新") }}</v-btn>
+          <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">{{ t("模型服务") }}</v-btn>
         </div>
       </div>
       <div v-if="homeTab === 'projects'" id="workbench-projects-panel" role="tabpanel" aria-labelledby="workbench-projects-tab">
-      <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
-      <p v-if="projectsLoading && !projectsLoaded" role="status" class="video-hint">正在加载项目…</p>
-      <v-alert v-if="projectsError" type="error" variant="tonal">
-        {{ projectsError }} <v-btn variant="text" @click="loadProjects">重试</v-btn>
-      </v-alert>
-      <p v-if="projectsLoaded && !projectsLoading && !projectsError && !projects.length" class="video-hint">还没有项目。</p>
-      <div class="project-grid">
-        <button class="project-tile project-new" :disabled="busy" @click="action(createProject)"><v-icon icon="mdi-plus" size="30" /><span>新建项目</span></button>
-        <button v-for="project in projects" :key="project.id" class="project-tile" :disabled="busy"
-          @click="action(() => openProject(project.id))">
-          <div class="project-cover">
-            <img v-if="projectPreviews.get(project.id)?.kind === 'image'" :src="projectPreviews.get(project.id)?.url" alt="" loading="lazy" @error="failProjectPreview(project.id)"/>
-            <video v-else-if="projectPreviews.get(project.id)?.kind === 'video'" :src="projectPreviews.get(project.id)?.url" muted playsinline preload="metadata" aria-hidden="true" @error="failProjectPreview(project.id)"/>
-            <v-icon v-else :icon="project.version === 2 && !project.mediaEditor && project.cardCount ? 'mdi-sitemap-outline' : 'mdi-movie-open-outline'" size="44"/>
-          </div>
-          <strong>{{project.title}}</strong>
-          <small>{{ project.version === 2 && !project.mediaEditor && project.cardCount ? `${project.cardCount} 个节点` : `${project.cardCount} 张卡片` }} · {{ new Date(project.updatedAt).toLocaleString() }}</small>
-        </button>
-      </div>
+        <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
+        <p v-if="projectsLoading && !projectsLoaded" role="status" class="video-hint">{{ t("正在加载项目…") }}</p>
+        <v-alert v-if="projectsError" type="error" variant="tonal">
+          {{ projectsError }} <v-btn variant="text" @click="loadProjects">{{ t("重试") }}</v-btn>
+        </v-alert>
+        <WorkbenchProjectLibrary v-model:query="projectQuery" v-model:filter="projectFilter"
+          :projects="projects" :covers="projectPreviews" :loaded="projectsLoaded && !projectsError"
+          :busy="busy" :error="error" @preview-error="failProjectPreview"
+          @open="(id: string) => action(() => openProject(id))"
+          @create="(input: NewProject) => action(() => createProject(input))" />
       </div>
       <div v-else id="workbench-settings-panel" class="workbench-defaults" role="tabpanel" aria-labelledby="workbench-settings-tab">
         <h2>节点默认模型</h2>
@@ -4674,7 +4665,7 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
             <v-card class="parameter-popover"><v-card-text>
           <div class="duration-control">
             <div class="field-label"><span>时长</span><output>{{ duration }} 秒</output></div>
-            <v-slider v-model="frames" :min="22" :max="260" :step="17" aria-label="视频时长" :aria-valuetext="`${duration} 秒`" color="white" track-color="grey-darken-2" thumb-size="14" hide-details thumb-label><template #thumb-label="{ modelValue }">{{ (modelValue / 24).toFixed(2) }} 秒</template></v-slider>
+            <v-slider v-model="frames" :min="22" :max="260" :step="17" aria-label="视频时长" :aria-valuetext="`${duration} 秒`" color="accent" track-color="primary" thumb-size="14" hide-details thumb-label><template #thumb-label="{ modelValue }">{{ (modelValue / 24).toFixed(2) }} 秒</template></v-slider>
             <div class="duration-bounds"><span>0.92 秒</span><span>10.83 秒</span></div>
           </div>
           <div><div class="field-label">比例 <span>{{ width }} × {{ height }}</span></div><div class="ratio-options"><button v-for="ratio in ratios" :key="ratio.label" :class="{active:selectedRatio?.label===ratio.label}" :aria-pressed="selectedRatio?.label===ratio.label" @click="applyRatio(ratio)"><span class="ratio-shape" :style="{aspectRatio:`${ratio.width}/${ratio.height}`}" />{{ ratio.label }}</button></div></div>
@@ -5335,7 +5326,7 @@ summary { cursor:pointer; }
 .node-editor { width:640px; margin:14px 0 0 -130px; padding:16px; cursor:default; }
 .node-editor textarea { border:none;field-sizing:content;display:block; width:100%; min-height:64px;max-height:30vh;resize:none; padding:8px; background:transparent; color:var(--rr-text); outline:none; cursor:text; }
 .node-editor audio { display:block; width:100%; margin:0; color-scheme:inherit; }
-.audio-node-editor {width:560px;margin-left:-90px;padding:12px;border-radius:20px;background:var(--rr-surface);}
+.audio-node-editor {width:560px;margin-left:-90px;padding:12px;border-radius:var(--rr-radius-l);background:var(--rr-surface);}
 .audio-node-editor .audio-prompt-editor {min-height:90px;}
 .audio-node-editor .media-picker {padding:5px 7px;}
 .audio-node-editor .audio-text-tools {margin:0 0 8px;}
@@ -5420,16 +5411,7 @@ summary { cursor:pointer; }
 .workbench-default-controls { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .workbench-default-controls :deep(.text-model-trigger) { display: flex; align-items: center; gap: 8px; background: var(--rr-surface); border: 1px solid var(--rr-border); border-radius: 8px; padding: 6px 10px; }
 .project-heading-actions { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
-.project-grid { display:grid; width:100%; grid-template-columns:repeat(auto-fill,minmax(min(100%,232px),1fr)); gap:clamp(12px,1.3vw,20px); }
-.project-tile { box-sizing:border-box; min-width:0; min-height:0; border:1px solid var(--rr-border-strong); border-radius:16px; background:var(--rr-surface); padding:12px; text-align:left; display:flex; flex-direction:column; gap:8px; color:var(--rr-text); transition:border-color .16s ease, box-shadow .16s ease; }
-.project-tile:hover,.project-tile:focus-visible { border-color:var(--rr-accent); box-shadow:0 6px 20px rgb(0 0 0 / 18%); }
-.project-tile:focus-visible { outline:2px solid var(--rr-accent); outline-offset:2px; }
-.project-new { border-style:dashed; align-items:center; justify-content:center; min-height:176px; color:var(--rr-accent); }
-.project-cover { aspect-ratio:16 / 9; border-radius:10px; display:grid; place-items:center; overflow:hidden; background:var(--rr-subtle); color:var(--rr-muted); }
-.project-cover > img, .project-cover > video { display:block; width:100%; height:100%; object-fit:cover; border-radius:inherit; pointer-events:none; }
-.project-tile strong, .project-tile small { display:block; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.project-tile strong { padding:2px 2px 0; }
-.project-tile small { color:var(--rr-muted); font-size:12px; padding:0 2px; }
+.workbench-project-heading :deep(.v-tabs) { min-width: 0; max-width: 100%; }
 .project-title { color:inherit; max-width:210px; padding:8px; outline:none; }
 </style>
 
@@ -5468,10 +5450,14 @@ summary { cursor:pointer; }
 
 </style>
 
-<style src="./canvas-parameter-panels.css">
-.note-hint { margin: 0 0 8px; font-size: 12px; opacity: .72; }
-.note-input { width: 100%; box-sizing: border-box; resize: vertical; padding: 10px 12px; border-radius: 8px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); background: rgba(var(--v-theme-surface-variant), .35);
-  color: inherit; font: inherit; font-size: 13px; line-height: 1.6; }
-.note-input:focus { outline: none; border-color: rgb(var(--v-theme-primary)); }
+<style src="./canvas-parameter-panels.css"></style>
+<style scoped>
+.note-hint { margin: 0 0 8px; font-size: 12px; color: var(--rr-muted); }
+.note-input {
+  width: 100%; box-sizing: border-box; resize: vertical; padding: 10px 12px; border-radius: var(--rr-radius-m);
+  border: 1px solid var(--rr-border-strong); background: var(--rr-input);
+  color: var(--rr-text); font: inherit; font-size: 13px; line-height: 1.6;
+}
+.note-input::placeholder { color: var(--rr-muted); opacity: 1; }
+.note-input:focus-visible { outline: 2px solid var(--rr-accent-text); outline-offset: 2px; }
 </style>

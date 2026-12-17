@@ -54,3 +54,27 @@ test("module and plugin filters each match any selection and combine by intersec
   assert.deepEqual(filterRuntimeLogs(logs, ["QQ"], [napcatPlugin, unmarkedPlugin]), [logs[0]]);
   assert.deepEqual(filterRuntimeLogs(logs, ["Gateway"], [napcatPlugin]), []);
 });
+
+test("runtime filters search hidden lines and reported source names without guessing failures from payload text", () => {
+  const rows = [
+    parseRuntimeLog("[2026/12/8 01:57:01] ERR [QQ 1] Delivery failed\nreceipt: R124", new Set(["QQ 1"])),
+    parseRuntimeLog("WARN [Gateway] Waiting for a connection"),
+    parseRuntimeLog("[Gateway] ERROR Cannot connect"),
+    parseRuntimeLog("[Gateway] Recovered from ERROR"),
+    parseRuntimeLog('RABIROUTE_GATEWAY_LISTENERS {"error":null}'),
+  ];
+  assert.equal(rows[0].summary, "Delivery failed…");
+  assert.equal(rows[0].sourceName, "QQ 1");
+  assert.equal(rows[0].message, "ERR [QQ 1] Delivery failed\nreceipt: R124");
+  assert.equal(rows[2].summary, "Cannot connect");
+  assert.equal(rows[1].isWarning, true);
+  assert.equal(rows[1].module, "Gateway");
+  assert.equal(rows[2].isError, true);
+  assert.deepEqual(filterRuntimeLogs(rows, [], [], "attention"), rows.slice(0, 3));
+  assert.deepEqual(filterRuntimeLogs(rows, [], [], "normal"), rows.slice(3));
+  assert.deepEqual(filterRuntimeLogs(rows, [], [], "all", "  r124  "), [rows[0]]);
+  assert.deepEqual(filterRuntimeLogs(rows, ["QQ"], [napcatPlugin], "attention", "OneBot", id =>
+    id === napcatPlugin ? "NapCat / OneBot" : id), [rows[0]]);
+  assert.deepEqual(filterRuntimeLogs(rows, ["Gateway"], [], "attention", "r124"), []);
+  assert.deepEqual(filterRuntimeLogs(rows, [], [], "all", "01:57"), [rows[0]]);
+});

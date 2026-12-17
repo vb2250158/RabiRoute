@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "io.rabiroute.manager.performance",
+  "version": "0.1.14",
+  "host": ">=0.15.254 <0.16.0"
+}

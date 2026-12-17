@@ -52,9 +52,18 @@ onMounted(render);defineExpose({insert});
 </script>
 <template><div ref="editor" class="audio-prompt-editor" :contenteditable="!disabled" role="textbox" aria-multiline="true" :aria-label="label" :aria-disabled="disabled" data-placeholder="输入要合成的文字…" @input="changed" @keyup="remember" @mouseup="remember" @blur="remember" @paste="paste" @drop.prevent @compositionstart="startComposition" @compositionend="endComposition" /></template>
 <style scoped>
-.audio-prompt-editor {min-height:110px;padding:8px 0;color:#ddd;font-size:13px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;outline:none;cursor:text;}
-.audio-prompt-editor:empty:before {content:attr(data-placeholder);color:#777;pointer-events:none;}
-.audio-prompt-editor :deep(.pause-chip) {display:inline-flex;align-items:center;gap:4px;vertical-align:baseline;padding:0 7px;margin:2px 3px 2px 0;border:1px solid #ffffff20;border-radius:12px;background:#242424;color:#bbb;font-size:12px;line-height:19px;user-select:none;}
-.audio-prompt-editor :deep(.pause-chip button) {font-size:13px;color:#888;cursor:pointer;}
-.audio-prompt-editor :deep(.pause-chip button:hover) {color:white;}
+.audio-prompt-editor {
+  min-height: 110px; padding: 8px 0; color: var(--rr-text); font-size: 13px; line-height: 1.8;
+  white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; border-radius: var(--rr-radius-s);
+}
+.audio-prompt-editor:focus-visible { outline: 2px solid var(--rr-accent-text); outline-offset: 2px; }
+.audio-prompt-editor[aria-disabled=true] { color: var(--rr-muted); cursor: not-allowed; }
+.audio-prompt-editor:empty:before { content: attr(data-placeholder); color: var(--rr-muted); pointer-events: none; }
+.audio-prompt-editor :deep(.pause-chip) {
+  display: inline-flex; align-items: center; gap: 4px; vertical-align: baseline; padding: 0 7px; margin: 2px 3px 2px 0;
+  border: 1px solid var(--rr-accent-border); border-radius: var(--rr-radius-l);
+  background: var(--rr-accent-surface); color: var(--rr-accent-text); font-size: 12px; line-height: 19px; user-select: none;
+}
+.audio-prompt-editor :deep(.pause-chip button) { font-size: 13px; color: inherit; cursor: pointer; border-radius: var(--rr-radius-s); }
+.audio-prompt-editor :deep(.pause-chip button:is(:hover,:focus-visible)) { color: var(--rr-on-accent-strong); background: var(--rr-accent-strong); }
 </style>

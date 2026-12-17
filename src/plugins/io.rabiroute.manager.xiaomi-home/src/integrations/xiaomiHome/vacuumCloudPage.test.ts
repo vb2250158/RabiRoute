@@ -3,16 +3,16 @@ import test from "node:test";
 import vm from "node:vm";
 import { vacuumCloudConnectPage } from "./vacuumCloudPage.js";
 
-function fixture(mapData?: Record<string, unknown>, pathReply?: Promise<unknown>, feedbackData?: (read: number) => Record<string, unknown>) {
+function fixture(mapData?: Record<string, unknown>, pathReply?: Promise<unknown>, feedbackData?: (read: number) => Record<string, unknown>, browser?: { BroadcastChannel: unknown; location: URL; style: unknown }) {
  const nodes = new Map<string, any>();
  const fills:unknown[]=[],urls:string[]=[],ctx:any={fillRect(){fills.push(ctx.fillStyle);}};
  const context2d = new Proxy(ctx, { get: (t,k) => k in t ? t[k] : () => {} });
  const node = (id: string) => { if (!nodes.has(id)) nodes.set(id, { value: id === "region" ? "cn" : id === "interval" ? "5" : "test-device", hidden: false, textContent: "", style: {}, clientWidth: 400, clientHeight: 300, append() {}, replaceChildren() {}, getContext: () => context2d, getBoundingClientRect() { return {left:10,top:20,width:parseFloat(this.style.width),height:parseFloat(this.style.height)}; } }); return nodes.get(id); };
  const timers = new Map<number, () => unknown>(); let next = 0, reads = 0, reject = false;
- const document: any = { hidden: false, getElementById: node, createElement: () => ({ append() {} }), addEventListener(name: string, cb: () => unknown) { this[name] = cb; } };
+ const document: any = { documentElement: { style: browser?.style }, body: { classList: { add() {} } }, hidden: false, getElementById: node, createElement: () => ({ append() {} }), addEventListener(name: string, cb: () => unknown) { this[name] = cb; } };
  const window: any = { addEventListener(name: string, cb: () => unknown) { this[name] = cb; } };
  const fakeURL = Object.assign(URL, { createObjectURL: () => "blob:test", revokeObjectURL() {} });
- const context = vm.createContext({ document, window, location: { pathname: "/api/agent/xiaomi-home/vacuum-cloud/connect" }, URL: fakeURL, URLSearchParams, Blob, Uint8Array, AbortController, AbortSignal, Date, Number, JSON, atob, console,
+ const context = vm.createContext({ document, window, BroadcastChannel: browser?.BroadcastChannel, location: browser?.location ?? { pathname: "/api/agent/xiaomi-home/vacuum-cloud/connect" }, URL: fakeURL, URLSearchParams, Blob, Uint8Array, AbortController, AbortSignal, Date, Number, JSON, atob, console,
   setTimeout(cb: () => unknown) { const id = ++next; timers.set(id, cb); return id; }, clearTimeout(id: number) { timers.delete(id); },
   fetch: async (url: string) => { urls.push(url);if(url.includes("/path?"))return {ok:true,json:async()=>({code:0,data:await pathReply})};if (url.endsWith("/status")) return { ok: true, json: async () => ({ code: 0, data: { connected: false } }) };
    reads++; if (reject) throw Error("cloud unreachable"); return { ok: true, json: async () => ({ code: 0, data: {
@@ -93,4 +93,37 @@ test("verified cell colors and map-click preview share the displayed hash; hidde
  assert.equal(query.get("mapHash"),"a".repeat(64));assert.equal(query.get("targetX"),"1100");assert.equal(query.get("targetY"),"2050");
  f.document.hidden=true;resolve({waypoints:[{x:1100,y:2050}],target:{x:1100,y:2050},lengthMm:123,clearanceMm:250});await click;
  assert.match(f.node("point").textContent,/路径预览，不移动/);assert.ok(!f.node("point").textContent.includes("0.12"));
+});
+
+test("standalone map follows its own WebGUI palette without redrawing the map or reloading a device", async () => {
+ const messages: string[] = [], styles = new Map<string, string>();
+ const style = { colorScheme: "", setProperty: (key: string, value: string) => styles.set(key, value) };
+ let receive: (event: { data: unknown }) => void;
+ class Channel {
+  constructor(name: string) { assert.equal(name, "rabiroute:report:/manage/example/"); }
+  set onmessage(handler: typeof receive) { receive = handler; }
+  postMessage(message: string) { messages.push(message); }
+  close() { messages.push("closed"); }
+ }
+ const location = new URL("https://example.test/manage/example/api/agent/xiaomi-home/vacuum-cloud/connect");
+ const f = fixture(undefined, undefined, undefined, { location, style, BroadcastChannel: Channel });
+ await settle();
+ assert.deepEqual(messages, ["theme?"]);
+ const requests = f.urls.length;
+ f.node("device").value = "chosen";
+ receive!({ data: { scheme: "dark", values: { text: "#e9f2f7", "radius-l": "18px", surface: "url(example)", other: "#ffffff" } } });
+ assert.equal(style.colorScheme, "dark");
+ assert.deepEqual([...styles], [["--rr-text", "#e9f2f7"], ["--rr-radius-l", "18px"]]);
+ receive!({ data: { scheme: "light", values: { text: "#112033" } } });
+ assert.equal(styles.get("--rr-text"), "#112033");
+ assert.equal(f.node("device").value, "chosen");
+ assert.equal(f.urls.length, requests);
+ assert.equal(f.fills.length, 0);
+ f.window.pagehide();
+ f.window.pageshow({ persisted: true });
+ assert.deepEqual(messages, ["theme?", "closed", "theme?"]);
+ location.search = "?view=embedded";
+ fixture(undefined, undefined, undefined, { location, style, BroadcastChannel: Channel });
+ await settle();
+ assert.equal(messages.length, 3, "embedded map receives themes from the parent, without another subscription");
 });

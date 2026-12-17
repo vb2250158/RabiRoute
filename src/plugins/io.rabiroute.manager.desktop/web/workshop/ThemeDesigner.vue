@@ -8,7 +8,7 @@ import StartupEditor from "./StartupEditor.vue";
 import StartupPreview from "./StartupPreview.vue";
 import Icon from "./WorkshopIcon.vue";
 
-const props = defineProps<{ t: (value: string) => string; initial?: ThemePack | null; busy: boolean }>();
+const props = defineProps<{ t: (value: string) => string; initial?: ThemePack | null; busy: boolean; applyOnSave?: boolean; applied?: boolean }>();
 const emit = defineEmits<{ dirty: []; save: [file: VerifiedTheme] }>();
 const initial = props.initial;
 const original = initial?.theme;
@@ -33,10 +33,16 @@ watch(() => [d.value.mode, d.value.manual, d.value.source, d.value.auto], () => 
   // Preserve a native custom palette until the author changes its color model.
   if (d.value.native) d.value.native = undefined;
 }, { flush: "sync" });
+type Version = Pick<ThemePack, "themeId" | "version">;
+let saved: Version | undefined;
+let revision = 0;
+let submitted = -1;
+let advancing = false;
 function nextVersion() {
-  if (!initial) return;
-  id.value = initial.themeId;
-  const parts = initial.version.split(".").map(Number);
+  const source = saved ?? initial;
+  if (!source) return;
+  id.value = source.themeId;
+  const parts = source.version.split(".").map(Number);
   version.value = [parts[0], parts[1], parts[2] + 1].join(".");
 }
 const color = computed(() => d.value.auto ? d.value.colors[0] : d.value.manual);
@@ -45,7 +51,20 @@ const preview = computed<ThemePack>(() => ({
   type: THEME_FORMAT, name: title.value || props.t("我的主题"), author: author.value || props.t("匿名作者"), themeId: id.value, version: version.value,
   description: description.value, theme: d.value
 }));
-watch([preview, code], () => emit("dirty"), { deep: true });
+watch([preview, code], () => {
+  if (advancing) return;
+  revision++;
+  emit("dirty");
+}, { deep: true, flush: "sync" });
+// Keep the live draft intact. Only a confirmed application reserves its version.
+function advance(pack: Version) {
+  if (id.value !== pack.themeId || version.value !== pack.version) return false;
+  saved = pack;
+  advancing = true;
+  try { nextVersion(); } finally { advancing = false; }
+  return revision === submitted;
+}
+defineExpose({ advance });
 const modes = [{ key: "light", label: "浅色" }, { key: "dark", label: "深色" }, { key: "auto", label: "跟随系统" }] as const;
 const settings = [
   { key: "zoom", label: "缩放", min: 1, max: 4, step: .05, unit: "×" },
@@ -129,7 +148,7 @@ function end() {
   void resample();
 }
 async function save() {
-  if (loadingIcon.value || waiting.value || props.busy) return;
+  if (loadingIcon.value || waiting.value || props.busy || props.applied) return;
   waiting.value = true;
   problem.value = "";
   try {
@@ -138,6 +157,7 @@ async function save() {
       if (problem.value) return;
     }
     await resample();
+    submitted = revision;
     const pack = parseThemePack(preview.value);
     const record = await verifyTheme(JSON.stringify(pack, null, 2) + "\n");
     emit("save", record);
@@ -211,7 +231,7 @@ onBeforeUnmount(() => { sequence++; });
         <label>{{ t('简介') }}<input v-model.trim="description" class="tw-input" maxlength="200"></label>
       </details>
       <p v-if="problem" role="alert" class="tw-danger">{{ problem }}</p>
-      <button class="tw-btn tw-primary" type="submit" :disabled="busy || waiting || loadingIcon">{{ t('保存到已安装') }}</button>
+      <button class="tw-btn tw-primary" type="submit" :disabled="busy || waiting || loadingIcon || applied">{{ t(applyOnSave ? '应用主题' : '保存到已安装') }}</button>
     </form>
   </div>
 </template>

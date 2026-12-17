@@ -43,8 +43,8 @@ function update(value: unknown): void {
     </div>
     <v-slider
       class="speech-parameter-track"
-      color="secondary"
-      track-color="grey-lighten-2"
+      color="accent"
+      track-color="primary"
       :model-value="numericValue"
       :min="min"
       :max="max"
@@ -82,7 +82,7 @@ function update(value: unknown): void {
   min-height: 58px;
   padding: 8px 12px;
   border: 1px solid var(--rr-border);
-  border-radius: 12px;
+  border-radius: var(--rr-radius-l);
   background: var(--rr-subtle);
 }
 .speech-parameter-copy { display: grid; gap: 2px; }

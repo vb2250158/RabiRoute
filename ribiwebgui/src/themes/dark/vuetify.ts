@@ -3,6 +3,9 @@ export const RABI_DARK_THEME = {
   colors: {
     background: "#121a22",
     surface: "#19242e",
+    "surface-variant": "#202c37",
+    "on-surface-variant": "#e9f2f7",
+    "outline-variant": "#31414f",
     primary: "#f0f8fc",
     secondary: "#43d4d7",
     accent: "#88edef",

@@ -40,21 +40,62 @@ function reset(){voiceTab.value="system";emit("update:modelValue",normalizeTtsPa
   </template>
  </div>
  <h3 v-if="caps.speed || caps.language" class="section-title">基础调节</h3>
- <div v-if="caps.speed" class="slider-row"><label>语速</label><v-slider :model-value="values.speed" @update:model-value="update({speed:$event})" :min="caps.speed.min" :max="caps.speed.max" :step="0.05" color="white" track-color="grey-darken-2" thumb-size="14" hide-details :disabled="disabled" aria-label="音频语速" /><output>{{ values.speed?.toFixed(2) }}</output></div>
+ <div v-if="caps.speed" class="slider-row"><label>语速</label><v-slider :model-value="values.speed" @update:model-value="update({speed:$event})" :min="caps.speed.min" :max="caps.speed.max" :step="0.05" color="accent" track-color="primary" thumb-size="14" hide-details :disabled="disabled" aria-label="音频语速" /><output>{{ values.speed?.toFixed(2) }}</output></div>
  <div v-if="caps.language" class="language-field"><label>语言</label><v-menu location="bottom start" offset="6"><template #activator="{props:activator}"><button v-bind="activator" :disabled="disabled">{{ values.language ? languageName(values.language) : '自动识别' }}<v-icon icon="mdi-chevron-down" size="14" /></button></template><div class="language-menu" role="menu"><button role="menuitemradio" :aria-checked="!values.language" @click="update({language:undefined})">自动识别</button><button v-for="language in caps.languages" :key="language" role="menuitemradio" :aria-checked="values.language===language" @click="update({language})">{{ languageName(language) }}</button></div></v-menu></div>
  <template v-if="caps.emotion"><h3 class="section-title" title="控制整段语音的情绪基调；上方语气词标签用于局部表达。">整体情绪</h3><div class="emotions" role="group" aria-label="整体情绪"><button v-for="emotion in ttsEmotions" :key="emotion" :disabled="disabled" :class="{active:values.emotion===emotion}" :aria-pressed="values.emotion===emotion" @click="update({emotion})">{{ emotion }}</button></div></template>
  <template v-if="caps.instructions && !caps.emotion"><h3 class="section-title">说话风格</h3><div class="emotions" role="group" aria-label="说话风格"><button v-for="style in styles" :key="style.label" :disabled="disabled" :class="{active:(values.instructions || '')===style.value}" :aria-pressed="(values.instructions || '')===style.value" @click="update({instructions:style.value})">{{ style.label }}</button></div></template>
  </template>
 </section></template>
 <style scoped>
-.voice-search {position:sticky;top:0;display:block;width:100%;background:#242424;color:#eee;padding:9px;border-radius:8px;margin-bottom:4px;outline:none;}
-.voice-tabs {display:flex;gap:4px;margin:0 0 8px;}
-.voice-tabs button {padding:3px 10px;border-radius:5px;background:#242424;color:#888;font-size:12px;line-height:16px;cursor:pointer;}
-.voice-tabs button.active {background:#f4f4f4;color:#222;}
-.voice-empty {display:flex;min-height:76px;flex-direction:column;justify-content:space-between;gap:14px;padding:12px;border-radius:8px;background:#222;color:#888;font-size:12px;}
-.voice-empty button {align-self:center;color:#ddd;font-size:12px;cursor:pointer;}
-.voice-list {width:280px;}.voice-list>button {display:flex;justify-content:space-between;gap:12px;}
-.voice-picker span {flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.voice-picker {display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;background:#242424;border-radius:8px;color:#ddd;font-size:12px;cursor:pointer;}.voice-picker .v-icon:last-child {margin-left:auto;}
-.tts-parameters {padding:0 0 4px;color:#ddd;font-size:12px;}header {display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;}h3 {font-size:12px;font-weight:600;margin:0;}header button {display:flex;align-items:center;gap:4px;color:#777;font-size:11px;cursor:pointer;}.section-title {margin:16px 0 7px;}.voice-setting>label {display:block;color:#999;font-size:11px;margin-bottom:6px;}.voice-setting input,.tts-parameters textarea {width:100%;border:0;border-radius:8px;background:#242424;color:#ddd;padding:8px 10px;font-size:12px;outline:none;}.voice-setting small,.hint {display:block;color:#888;font-size:11px;margin-top:5px;}.slider-row {display:flex;align-items:center;gap:8px;height:25px;color:#999;}.slider-row .v-slider {flex:1;margin:0;}.slider-row output {min-width:32px;text-align:right;font-variant-numeric:tabular-nums;}.emotions {display:flex;flex-wrap:wrap;gap:6px;}.emotions button {padding:1px 8px;border:1px solid #ffffff28;border-radius:14px;color:#bbb;font-size:12px;cursor:pointer;}.emotions button.active {background:#eee;color:#222;border-color:#eee;}.tts-parameters textarea {min-height:56px;resize:vertical;}.language-field {display:flex;align-items:center;gap:12px;margin-top:10px;}.language-field button {background:#242424;border-radius:6px;padding:4px 10px;color:#ddd;}.language-menu {background:#191919;border:1px solid #ffffff22;border-radius:16px;padding:6px;max-height:260px;overflow:auto;min-width:140px;}.language-menu button {display:block;width:100%;text-align:left;padding:7px 10px;border-radius:8px;color:#ddd;font-size:12px;}.language-menu button:hover {background:#333;}button:disabled {opacity:.4;cursor:not-allowed;}
+.tts-parameters { padding: 0 0 4px; color: var(--rr-text); font-size: 12px; }
+header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+h3 { color: var(--rr-heading); font-size: 12px; font-weight: 600; margin: 0; }
+header button { display: flex; align-items: center; gap: 4px; color: var(--rr-muted); font-size: 11px; }
+.section-title { margin: 16px 0 7px; }
+.voice-setting > label { display: block; color: var(--rr-muted); font-size: 11px; margin-bottom: 6px; }
+.voice-setting small, .hint { display: block; color: var(--rr-muted); font-size: 11px; margin-top: 5px; }
+.voice-search, .voice-setting input, .tts-parameters textarea, .voice-picker, .language-field button {
+  padding: 8px 10px; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-m);
+  background: var(--rr-input); color: var(--rr-text); font-size: 12px;
+}
+.voice-search, .voice-setting input, .tts-parameters textarea { width: 100%; }
+.voice-search { position: sticky; top: 0; display: block; margin-bottom: 4px; }
+.voice-tabs { display: flex; gap: 4px; margin: 0 0 8px; }
+.voice-tabs button { padding: 3px 10px; font-size: 12px; line-height: 16px; }
+.voice-empty {
+  display: flex; min-height: 76px; flex-direction: column; justify-content: space-between; gap: 14px;
+  padding: 12px; border-radius: var(--rr-radius-m); background: var(--rr-subtle); color: var(--rr-muted); font-size: 12px;
+}
+.voice-empty button { align-self: center; color: var(--rr-accent-text); font-size: 12px; }
+.voice-picker { display: flex; align-items: center; gap: 8px; width: 100%; }
+.voice-picker span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-picker .v-icon:last-child { margin-left: auto; }
+.slider-row { display: flex; align-items: center; gap: 8px; height: 25px; color: var(--rr-muted); }
+.slider-row .v-slider { flex: 1; margin: 0; }
+.slider-row output { min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
+.emotions { display: flex; flex-wrap: wrap; gap: 6px; }
+.emotions button { padding: 1px 8px; font-size: 12px; }
+.emotions button, .voice-tabs button {
+  border: 1px solid var(--rr-border); border-radius: var(--rr-radius-m); color: var(--rr-text); background: var(--rr-subtle);
+}
+.tts-parameters textarea { min-height: 56px; resize: vertical; }
+.language-field { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.language-field button { padding: 4px 10px; }
+.language-menu {
+  background: var(--rr-surface); border: 1px solid var(--rr-border); box-shadow: var(--rr-shadow-menu);
+  border-radius: var(--rr-radius-l); padding: 6px; max-height: 260px; overflow: auto; min-width: 140px;
+}
+.language-menu button {
+  display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: var(--rr-radius-m); color: var(--rr-text); font-size: 12px;
+}
+.voice-list { width: min(280px, calc(100vw - 32px)); }
+.voice-list > button { display: flex; justify-content: space-between; gap: 12px; }
+button { cursor: pointer; }
+button:not(:disabled):hover, .language-menu button[aria-checked=true] { color: var(--rr-accent-text); background: var(--rr-accent-surface); }
+:is(.voice-tabs,.emotions) button.active:not(:disabled) {
+  background: var(--rr-accent-strong); color: var(--rr-on-accent-strong); border-color: var(--rr-accent-strong);
+}
+:is(input,textarea,button):focus-visible { outline: 2px solid var(--rr-accent-text); outline-offset: -2px; }
+button.active:focus-visible { outline-color: var(--rr-on-accent-strong); }
+:is(.tts-parameters,.language-menu) button:disabled { color: var(--rr-muted); background: var(--rr-subtle); border-color: var(--rr-border); cursor: not-allowed; }
 </style>

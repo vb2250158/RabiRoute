@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "io.rabiroute.manager.xiaomi-home",
+  "version": "0.1.21",
+  "host": ">=0.15.254 <0.16.0"
+}

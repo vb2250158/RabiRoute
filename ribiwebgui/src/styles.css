@@ -175,7 +175,7 @@ html[data-rabiroute-theme="light"] .vad-meter .bg-warning {
   width: 100%;
   max-width: min(1480px, 100%);
   margin: 0 auto;
-  padding: 26px 32px 32px;
+  padding: 26px var(--rr-page-gutter, 32px) 32px;
   min-width: 0;
 }
 
@@ -6311,7 +6311,7 @@ button.knowledge-plan-attachment.file {
 
 @media (max-width: 960px) {
   .page-shell {
-    padding: 20px 24px;
+    padding: 20px var(--rr-page-gutter, 24px);
   }
 
   .page-actions,
@@ -6370,7 +6370,7 @@ button.knowledge-plan-attachment.file {
 
 @media (max-width: 720px) {
   .page-shell {
-    padding: 14px 16px;
+    padding: 14px var(--rr-page-gutter, 16px);
     gap: 12px;
   }
 

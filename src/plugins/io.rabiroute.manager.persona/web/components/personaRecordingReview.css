@@ -27,8 +27,9 @@ h2 { font-size: 22px; } .muted { color: rgb(var(--v-theme-on-surface)); opacity:
 .virtual-events { position: relative; flex: 0 0 auto; }
 .recording-event-row { position: absolute; height: 80px; overflow: hidden; cursor: pointer; }
 .event-heading { min-width: 0; flex-wrap: wrap; } .event-heading h3 { flex: 1; white-space: nowrap; } .event-heading .v-select { max-width: 200px; }
-.recording-event-row { display: flex; align-items: center; gap: 18px; width: 100%; padding: 14px 18px; border: 1px solid #829aaa22; border-radius: 12px; text-align: left; }
-.recording-event-row.active { background: #65cde412; border-color: #65cde470; }
+.recording-event-row { display: flex; align-items: center; gap: 18px; width: 100%; padding: 14px 18px; border: 1px solid var(--rr-border-soft); border-radius: 12px; text-align: left; }
+.recording-event-row.active { background: var(--rr-accent-surface); border-color: var(--rr-accent-text); }
+.recording-event-row:focus-visible { outline: 2px solid var(--rr-text); outline-offset: -3px; }
 .recording-event-row time { font-size: 12px; opacity: .65; font-variant-numeric: tabular-nums; }
 .recording-event-row div { flex: 1; min-width: 0; } .recording-event-row p { opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; margin-top: 4px; }
 .no-events { text-align: center; padding: 32px; opacity: .55; }

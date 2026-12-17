@@ -93,6 +93,8 @@ const invalidRows = computed(() => invalidInstanceRows.value + invalidNodeRows.v
 type EnrollmentAction = "copy" | "script";
 const completedEnrollment = ref<EnrollmentAction>();
 const enrollmentOpen = ref(false);
+function openEnrollment() { enrollmentOpen.value = true; }
+defineExpose({ openEnrollment });
 const issuingTicket = ref<EnrollmentAction>();
 const ticketExpiresAt = ref("");
 const managerUrl = ref("");
@@ -469,12 +471,12 @@ onBeforeUnmount(() => {
         </p>
       </div>
       <div class="d-flex flex-wrap ga-2">
-        <v-btn prepend-icon="mdi-plus" color="primary" @click="enrollmentOpen = true">接入节点</v-btn>
+        <v-btn prepend-icon="mdi-plus" color="primary" @click="openEnrollment">接入节点</v-btn>
         <v-btn :loading="loading && !displayedInstances.length" prepend-icon="mdi-refresh" variant="tonal" @click="refresh">刷新</v-btn>
       </div>
     </div>
 
-    <v-select :model-value="ownerDeviceId" :items="hostItems" label="电脑主机" density="compact" :disabled="savingName || !!updatingNodeId || !!issuingTicket" @update:model-value="value => router.replace({ query: { ...route.query, deviceId: value || undefined } })" />
+    <v-autocomplete :model-value="ownerDeviceId" :items="hostItems" label="电脑主机" density="compact" :disabled="savingName || !!updatingNodeId || !!issuingTicket" @update:model-value="value => router.replace({ query: { ...route.query, deviceId: value || undefined } })" />
     <v-alert v-if="hostError" type="info" variant="tonal" class="mb-3">{{ hostError }}</v-alert>
 
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>

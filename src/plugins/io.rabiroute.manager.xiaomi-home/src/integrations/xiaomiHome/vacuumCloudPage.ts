@@ -2,7 +2,22 @@ import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
 // Presentation only: all sessions, cloud calls and persistence belong to the provider.
 export function vacuumCloudConnectPage(nonce: string): string {
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>扫地机地图连接</title>
-<style>body{font:16px system-ui;background:#f4f6fa;color:#19232e;margin:0}main{max-width:700px;margin:40px auto;padding:28px;background:white;border-radius:20px}h1{font-size:26px}p{line-height:1.7}button,select{font:inherit;padding:10px 18px;border-radius:9px;border:1px solid #bec8d5;margin:8px 8px 8px 0}button{background:#1468c8;color:white;cursor:pointer}button:disabled{opacity:.5}body.embedded main{margin:0;padding:12px;max-width:none;border-radius:0}body.embedded.connected h1,body.embedded.connected #intro,body.embedded.connected #connect{display:none}img{max-width:320px;width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#5c6876}#mapstage{height:clamp(240px,calc(100dvh - 320px),700px);overflow:auto;background:#f3f5f8;border:1px solid #dbe2eb;border-radius:12px}#mapstage-inner{display:grid;place-items:center;min-width:100%;min-height:100%;width:max-content;height:max-content}#mapview{display:block;max-width:none;flex:none}#mapview[hidden]{display:none}#map-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px}#map-tools button{margin:0;padding:7px 12px}#freshness,#point,#feedback{font-size:13px;margin:6px 0;line-height:1.4}#point:empty{display:none}details{margin-top:12px}summary{cursor:pointer}body.embedded #status{margin:0 0 6px;font-size:13px}body.embedded #devices>label,body.embedded #refresh{display:none}body.embedded #devices p{margin:0}body.embedded button,body.embedded select{padding:6px 10px;margin:0 5px 6px 0;font-size:13px}body.embedded #mapstage{height:calc(100dvh - 176px);min-height:180px}body.embedded small{display:none}@media(max-width:600px){main{margin:0;padding:14px;border-radius:0}#mapstage{height:calc(100dvh - 350px)}body.embedded #mapstage{height:calc(100dvh - 220px)}#device{display:block;width:100%;max-width:100%;box-sizing:border-box;margin-right:0}button,select{max-width:calc(100% - 8px);box-sizing:border-box}#freshness,#point,#feedback{overflow-wrap:anywhere}} </style>
+<style>
+:root{color-scheme:light dark}
+body{font:16px system-ui;background:var(--rr-canvas,Canvas);color:var(--rr-text,CanvasText);margin:0}
+main{max-width:700px;margin:40px auto;padding:28px;background:var(--rr-surface,Canvas);border-radius:var(--rr-radius-l,20px)}
+h1{font-size:26px}p{line-height:1.7}
+button,select{font:inherit;padding:10px 18px;border-radius:var(--rr-radius-m,9px);border:1px solid var(--rr-border,ButtonBorder);margin:8px 8px 8px 0;background:var(--rr-input,ButtonFace);color:var(--rr-text,ButtonText);max-width:100%}
+button{cursor:pointer}
+#connect,#map{background:var(--rr-accent-strong,Highlight);color:var(--rr-on-accent-strong,HighlightText);border-color:var(--rr-accent-strong,Highlight)}
+button:enabled:hover,select:enabled:hover{border-color:var(--rr-accent-text,LinkText);text-decoration:underline}
+:is(button,select,summary):focus-visible{outline:2px solid var(--rr-accent-text,LinkText);outline-offset:2px}
+:is(#map,#connect,button,select):disabled{opacity:1;color:var(--rr-muted,GrayText);background:var(--rr-subtle,ButtonFace);cursor:not-allowed}
+small,#freshness{color:var(--rr-muted,CanvasText)}
+#mapstage{height:clamp(240px,calc(100dvh - 320px),700px);overflow:auto;background:var(--rr-subtle,Canvas);border:1px solid var(--rr-border,ButtonBorder);border-radius:var(--rr-radius-l,12px)}
+body.embedded main{margin:0;padding:12px;max-width:none;border-radius:0}body.embedded.connected h1,body.embedded.connected #intro,body.embedded.connected #connect{display:none}img{max-width:320px;width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#mapstage-inner{display:grid;place-items:center;min-width:100%;min-height:100%;width:max-content;height:max-content}#mapview{display:block;max-width:none;flex:none}#mapview[hidden]{display:none}#map-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px}#map-tools button{margin:0;padding:7px 12px}#freshness,#point,#feedback{font-size:13px;margin:6px 0;line-height:1.4}#point:empty{display:none}details{margin-top:12px}summary{cursor:pointer}body.embedded #status{margin:0 0 6px;font-size:13px}body.embedded #devices>label,body.embedded #refresh{display:none}body.embedded #devices p{margin:0}body.embedded button,body.embedded select{padding:6px 10px;margin:0 5px 6px 0;font-size:13px}body.embedded #mapstage{height:calc(100dvh - 176px);min-height:180px}body.embedded small{display:none}@media(max-width:600px){main{margin:0;padding:14px;border-radius:0}#mapstage{height:calc(100dvh - 350px)}body.embedded #mapstage{height:calc(100dvh - 220px)}#device{display:block;width:100%;max-width:100%;box-sizing:border-box;margin-right:0}button,select{max-width:calc(100% - 8px);box-sizing:border-box}#freshness,#point,#feedback{overflow-wrap:anywhere}}
+</style>
 <main><h1>连接扫地机地图</h1><p id="intro">用米家 App 扫描小米提供的二维码。登录后可读取云端扫地机和地图文件。账号凭据只由本机 Rabi 连接组件保存，不会发给 Agent。</p>
 <button id="connect">生成登录二维码</button><p id="status">正在读取连接状态…</p><img id="qr" alt="米家登录二维码" hidden><section id="devices" hidden><label>地区 <select id="region"><option value="cn">中国大陆</option><option value="de">欧洲</option><option value="us">美国</option><option value="sg">新加坡</option><option value="tw">台湾</option><option value="ru">俄罗斯</option><option value="in">印度</option><option value="i2">印度 i2</option></select></label><button id="refresh">查询扫地机</button><p><select id="device"></select><button id="map">获取并显示地图</button></p></section><div id="map-tools"><button id="fit">适应窗口</button><button id="zoom-out" aria-label="缩小地图">−</button><span id="zoom-value">100%</span><button id="zoom-in" aria-label="放大地图">＋</button></div><div id="mapstage"><div id="mapstage-inner"><canvas id="mapview" hidden aria-label="扫地机地图云快照"></canvas></div></div><p id="freshness" aria-live="polite"></p><p id="point"></p><p id="feedback" aria-live="polite"></p><details><summary>地图详情与原始文件</summary><pre id="result"></pre></details><small>支持的 version-2 文件可解密显示；机器人位置来自云文件快照，时效未验证。点击地图选择坐标并预览路径，不移动机器人。到点导航、机器人收音和任意语音播放尚未接通。</small></main>
 <script nonce="${nonce}">
@@ -35,5 +50,32 @@ el('map').onclick=()=>refreshMap();
 document.addEventListener('visibilitychange',()=>{if(document.hidden)abortMap();else if(mapStarted)void refreshMap();});window.addEventListener('pagehide',()=>{pathEpoch++;abortMap();if(downloadHref)URL.revokeObjectURL(downloadHref);downloadHref='';});
 el('fit').onclick=()=>changeZoom(1);el('zoom-in').onclick=()=>changeZoom(mapZoom*1.25);el('zoom-out').onclick=()=>changeZoom(mapZoom/1.25);window.addEventListener('resize',fitMap);if(typeof ResizeObserver!=='undefined')new ResizeObserver(fitMap).observe(el('mapstage'));
 state().catch(error=>el('status').textContent=error.message);
+// Embedded views receive variables from the frame host. Standalone tabs use the same
+// WebGUI-scoped presentation channel as reports; the OS palette also works offline.
+if (!embedded && typeof BroadcastChannel !== 'undefined') {
+  const channelName = 'rabiroute:report:' + prefix + '/';
+  const colors = ['canvas','surface','text','input','subtle','border','muted','accent-text','accent-strong','on-accent-strong'];
+  let channel;
+  function connectTheme() {
+    channel = new BroadcastChannel(channelName);
+    channel.onmessage = ({ data }) => {
+      if (!['light','dark'].includes(data?.scheme) || !data.values) return;
+      const style = document.documentElement.style;
+      style.colorScheme = data.scheme;
+      for (const key of colors) {
+        const value = data.values[key];
+        if (typeof value === 'string' && /^(?:#[\\da-f]{6,8}|rgba?\\([\\d., ]+\\))$/i.test(value)) style.setProperty('--rr-' + key, value);
+      }
+      for (const key of ['radius-l','radius-m']) {
+        const value = data.values[key];
+        if (typeof value === 'string' && /^\\d+(?:\\.\\d+)?px$/.test(value)) style.setProperty('--rr-' + key, value);
+      }
+    };
+    channel.postMessage('theme?');
+  }
+  connectTheme();
+  window.addEventListener('pagehide', () => channel.close());
+  window.addEventListener('pageshow', event => { if (event.persisted) connectTheme(); });
+}
 </script></html>`;
 }
