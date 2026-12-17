@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::Out.Flush()
@@ -14,12 +14,53 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 public sealed class RabiAgentPresentation : ApplicationContext {
+    sealed class StatusWindow : Form {
+        public Action RefreshColors;
+        protected override void WndProc(ref Message message) {
+            base.WndProc(ref message);
+            // Windows sends these to the hidden dispatch window as well.
+            if ((message.Msg == 0x001a || message.Msg == 0x0015 || message.Msg == 0x031a) && RefreshColors != null)
+                RefreshColors();
+        }
+    }
+    sealed class MenuColors : ProfessionalColorTable {
+        public readonly Color Surface, Text, Selection, Border, Muted;
+        public MenuColors(bool dark) {
+            Surface = dark ? Color.FromArgb(25,36,46) : Color.White;
+            Text = dark ? Color.FromArgb(233,242,247) : Color.FromArgb(17,32,51);
+            Selection = dark ? Color.FromArgb(27,58,64) : Color.FromArgb(234,248,249);
+            Border = dark ? Color.FromArgb(49,65,79) : Color.FromArgb(219,229,234);
+            Muted = dark ? Color.FromArgb(177,195,207) : Color.FromArgb(82,103,122);
+        }
+        public override Color ToolStripDropDownBackground { get { return Surface; } }
+        public override Color MenuBorder { get { return Border; } }
+        public override Color MenuItemSelected { get { return Selection; } }
+        public override Color MenuItemBorder { get { return Border; } }
+        public override Color ImageMarginGradientBegin { get { return Surface; } }
+        public override Color ImageMarginGradientMiddle { get { return Surface; } }
+        public override Color ImageMarginGradientEnd { get { return Surface; } }
+        public override Color SeparatorDark { get { return Border; } }
+        public override Color SeparatorLight { get { return Surface; } }
+        public override Color CheckBackground { get { return Selection; } }
+        public override Color CheckSelectedBackground { get { return Selection; } }
+        public override Color CheckPressedBackground { get { return Border; } }
+    }
+    sealed class MenuRenderer : ToolStripProfessionalRenderer {
+        readonly MenuColors colors;
+        public MenuRenderer(MenuColors colors) : base(colors) { this.colors = colors; }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
+            e.TextColor = e.Item.Enabled ? colors.Text : colors.Muted;
+            base.OnRenderItemText(e);
+        }
+    }
     public static string IconPath { get; set; }
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     readonly Icon windowIcon;
     readonly Icon trayIcon;
     readonly NotifyIcon tray = new NotifyIcon();
-    readonly Form window = new Form();
+    readonly StatusWindow window = new StatusWindow();
+    readonly ContextMenuStrip menu = new ContextMenuStrip();
+    readonly Label heading = new Label();
     readonly TextBox details = new TextBox();
     readonly ToolStripMenuItem state = new ToolStripMenuItem("正在启动");
     readonly ToolStripMenuItem start = new ToolStripMenuItem("启动连接器");
@@ -38,14 +79,21 @@ public sealed class RabiAgentPresentation : ApplicationContext {
         window.Icon = windowIcon;
         window.Text = "Rabi 节点端 · 状态与日志";
         window.Size = new Size(640, 480);
+        window.MinimumSize = new Size(360, 260);
+        window.Padding = new Padding(14);
         window.StartPosition = FormStartPosition.CenterScreen;
         window.ShowInTaskbar = true;
+        heading.Dock = DockStyle.Top; heading.Height = 42;
+        heading.AutoEllipsis = true; heading.TextAlign = ContentAlignment.MiddleLeft;
+        heading.Text = state.Text;
         details.Multiline = true; details.ReadOnly = true;
+        details.BorderStyle = BorderStyle.None;
         details.ScrollBars = ScrollBars.Vertical; details.Dock = DockStyle.Fill;
         details.Font = new Font("Microsoft YaHei UI", 10);
+        heading.Font = details.Font;
         window.Controls.Add(details);
+        window.Controls.Add(heading);
         window.FormClosing += (s, e) => { if (ownerAlive) { e.Cancel = true; window.Hide(); } };
-        var menu = new ContextMenuStrip();
         state.Enabled = false;
         menu.Items.Add(state);
         menu.Items.Add("状态与日志", null, (s, e) => ShowDetails());
@@ -59,6 +107,8 @@ public sealed class RabiAgentPresentation : ApplicationContext {
         manager.Click += (s,e) => Send("open-manager");
         startup.Click += (s,e) => Send("startup", !startup.Checked);
         exit.Click += (s,e) => Send("exit");
+        window.RefreshColors = ApplySystemTheme;
+        ApplySystemTheme();
         tray.Icon = trayIcon; tray.Text = "Rabi 节点端 · 正在启动";
         tray.ContextMenuStrip = menu; tray.Visible = true;
         tray.DoubleClick += (s,e) => ShowDetails();
@@ -69,6 +119,46 @@ public sealed class RabiAgentPresentation : ApplicationContext {
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern bool ShowWindow(IntPtr handle, int command);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam);
+
+    void ApplySystemTheme() {
+        bool dark = SystemColors.Window.GetBrightness() < .5f;
+        try {
+            var setting = Microsoft.Win32.Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", null);
+            if (setting is int) dark = (int)setting == 0;
+        } catch (System.IO.IOException) {} catch (UnauthorizedAccessException) {} catch (System.Security.SecurityException) {}
+        PaintChrome(window, heading, details, menu, dark, SystemInformation.HighContrast);
+    }
+    static void PaintChrome(Form form, Label header, TextBox log, ContextMenuStrip context, bool dark, bool contrast) {
+        var colors = new MenuColors(dark);
+        form.BackColor = log.BackColor = contrast ? SystemColors.Window : colors.Surface;
+        form.ForeColor = log.ForeColor = contrast ? SystemColors.WindowText : colors.Text;
+        header.BackColor = contrast ? SystemColors.Highlight : colors.Selection;
+        header.ForeColor = contrast ? SystemColors.HighlightText : colors.Text;
+        context.BackColor = contrast ? SystemColors.Menu : colors.Surface;
+        context.ForeColor = contrast ? SystemColors.MenuText : colors.Text;
+        context.Renderer = contrast ? (ToolStripRenderer)new ToolStripSystemRenderer() : new MenuRenderer(colors);
+        context.Invalidate();
+    }
+    static void SetDetails(TextBox log, string text) {
+        text = text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
+        if (log.Text == text) return;
+        // Retain a visible selection and scroll anchor across owner snapshots.
+        if (!log.IsHandleCreated) { log.Text = text; return; }
+        const int FirstVisibleLine = 0x00ce, LineScroll = 0x00b6;
+        int first = SendMessage(log.Handle, FirstVisibleLine, IntPtr.Zero, IntPtr.Zero).ToInt32();
+        int start = log.SelectionStart;
+        string selected = log.SelectedText;
+        log.Text = text;
+        int found = selected.Length == 0 ? -1 : text.IndexOf(selected, StringComparison.Ordinal);
+        if (found >= 0 && start + selected.Length <= text.Length && text.Substring(start, selected.Length) == selected)
+            found = start;
+        log.Select(found < 0 ? Math.Min(start, text.Length) : found, found < 0 ? 0 : selected.Length);
+        int current = SendMessage(log.Handle, FirstVisibleLine, IntPtr.Zero, IntPtr.Zero).ToInt32();
+        if (current != first) SendMessage(log.Handle, LineScroll, IntPtr.Zero, new IntPtr(first - current));
+    }
     void ShowDetails() {
         window.Show();
         // A hidden Windows launch can override the first ShowWindow call.
@@ -100,6 +190,7 @@ public sealed class RabiAgentPresentation : ApplicationContext {
     bool Flag(Dictionary<string,object> data, string key) { return data.ContainsKey(key) && data[key] is bool && (bool)data[key]; }
     void Render(Dictionary<string,object> data) {
         state.Text = Text(data, "summary");
+        heading.Text = state.Text;
         var nodeLabel = Text(data, "nodeLabel");
         window.Text = string.IsNullOrEmpty(nodeLabel) ? "Rabi 节点端 · 状态与日志" : "Rabi 节点端 · " + nodeLabel;
         var tooltip = string.IsNullOrEmpty(nodeLabel) ? "Rabi 节点端 · " + state.Text : "Rabi 节点端 · " + nodeLabel;
@@ -113,11 +204,12 @@ public sealed class RabiAgentPresentation : ApplicationContext {
         checkUpdate.Enabled = running && !busy;
         manager.Enabled = Flag(data, "canOpenManager");
         startup.Checked = Flag(data, "startup");
-        details.Text = Text(data, "details").Replace("\n", Environment.NewLine);
+        SetDetails(details, Text(data, "details"));
         Emit(new { type = "rendered", summary = state.Text, nodeLabel, startup = startup.Checked, running, visible = tray.Visible, checkUpdate = checkUpdate.Enabled });
     }
     protected override void ExitThreadCore() {
-        ownerAlive = false; tray.Visible = false; tray.Dispose(); window.Dispose();
+        ownerAlive = false; window.RefreshColors = null; tray.Visible = false; tray.Dispose();
+        menu.Dispose(); window.Dispose();
         trayIcon.Dispose(); windowIcon.Dispose(); base.ExitThreadCore();
     }
     [STAThread] public static void Run() { Application.EnableVisualStyles(); Application.Run(new RabiAgentPresentation()); }

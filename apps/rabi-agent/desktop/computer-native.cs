@@ -221,6 +221,11 @@ public static class RabiComputer {
         else Event("control-ended",new{controlSessionId=id,reason});
     }
     static void UpdateAgentPresentation(Dictionary<string,object> request){
+        if(Get(request,"presentationTheme")!=null){
+            presentationTheme=Obj(Get(request,"presentationTheme"));
+            RefreshPresentationTheme();
+            return;
+        }
         if(Get(request,"participants")!=null){
             if(session==null||session!=Str(request,"controlSessionId"))return;
             primaryAgent=null;otherAgents.Clear();
@@ -2117,7 +2122,7 @@ public static class RabiComputer {
     }
     public static void Run(){
         SetProcessDpiAwarenessContext((IntPtr)(-4));var ready=new ManualResetEvent(false);
-        var gui=new Thread(()=>{Application.EnableVisualStyles();overlay=new Overlay();bar=new ControlBar();recordingBar=new RecordingBar();var ignored=overlay.Handle;ignored=bar.Handle;ui=new WindowsFormsSynchronizationContext();overlay.Show();ShowWindow(overlay.Handle,4);
+        var gui=new Thread(()=>{Application.EnableVisualStyles();overlay=new Overlay();bar=new ControlBar();recordingBar=new RecordingBar();RefreshPresentationTheme();var ignored=overlay.Handle;ignored=bar.Handle;ui=new WindowsFormsSynchronizationContext();overlay.Show();ShowWindow(overlay.Handle,4);
             keyboardHook=(code,message,data)=>{if(code>=0){var value=(KeyHookData)Marshal.PtrToStructure(data,typeof(KeyHookData));if((value.flags&0x10)==0&&value.extra!=injectionMarker){RememberPhysical(PhysicalKeyCode(value),(value.flags&0x80)==0);Interlocked.Increment(ref physicalInputEpoch);Interlocked.Increment(ref physicalKeyboardEpoch);if(session==null)return CallNextHookEx(keyboardHandle,code,message,data);if((value.flags&0x80)!=0){initialPhysicalKeys.Remove(value.key);physicalExitPending=false;}else if(initialPhysicalKeys.Contains(value.key))return CallNextHookEx(keyboardHandle,code,message,data);if(value.key==exitKey&&(message.ToInt32()==0x100||message.ToInt32()==0x104))physicalExitPending=true;if(ExitsOnPhysical(false))EndControl(session,"local-input");}}return CallNextHookEx(keyboardHandle,code,message,data);};
             mouseHook=(code,message,data)=>{if(code>=0){var value=(MouseHookData)Marshal.PtrToStructure(data,typeof(MouseHookData));if((value.flags&1)==0&&value.extra!=injectionMarker){switch(message.ToInt32()){case 0x201:RememberPhysical(1,true);break;case 0x202:RememberPhysical(1,false);break;case 0x204:RememberPhysical(2,true);break;case 0x205:RememberPhysical(2,false);break;case 0x207:RememberPhysical(4,true);break;case 0x208:RememberPhysical(4,false);break;}bool moved=lastPhysicalX==int.MinValue||value.x!=lastPhysicalX||value.y!=lastPhysicalY;lastPhysicalX=value.x;lastPhysicalY=value.y;if(moved||message.ToInt32()!=0x200){Interlocked.Increment(ref physicalInputEpoch);Interlocked.Increment(ref physicalMouseEpoch);if(session!=null&&ExitsOnPhysical(true))EndControl(session,"local-input");}}}return CallNextHookEx(mouseHandle,code,message,data);};
             keyboardHandle=SetWindowsHookExW(13,keyboardHook,GetModuleHandleW(null),0);mouseHandle=SetWindowsHookExW(14,mouseHook,GetModuleHandleW(null),0);
@@ -2147,11 +2152,103 @@ public static class RabiComputer {
             else ThreadPool.QueueUserWorkItem(_=>Handle(request));}}
         finally{stopping=true;foreach(string id in detachedJobs.Keys)CancelDetached(id);VirtualXboxPad.Shutdown();lock(screenWaitLock){if(screenWaitCancellation!=null)screenWaitCancellation.Cancel();}inputRequests.CompleteAdding();recoveryReplies.CompleteAdding();try{EndControl(session,"owner-disconnected");ReleaseOwned();}finally{lock(tracking)foreach(var item in tracking.Values)item.stopped=true;if(ui!=null)ui.Post(_=>{layers.Clear();Application.ExitThread();},null);gui.Join(5000);lock(frameLock){foreach(var frame in frames.Values)frame.Dispose();frames.Clear();}}}
     }
+    // All theme changes run on the presentation thread. Do not restart a
+    // notice, rebuild activity rows, move a window or publish a render revision.
+    static Dictionary<string,object> presentationTheme;
+    static ToolbarTheme toolbarTheme=ToolbarTheme.Resolve(null,false,false);
+    static void RefreshPresentationTheme(){
+        bool systemDark=SystemColors.Window.GetBrightness()<.5f;
+        if(Str(presentationTheme,"theme","system")=="system"){
+            try{
+                var preference=Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",null);
+                if(preference is int)systemDark=(int)preference==0;
+            }catch(IOException){}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}
+        }
+        toolbarTheme=ToolbarTheme.Resolve(presentationTheme,systemDark,SystemInformation.HighContrast);
+        if(bar!=null)bar.ApplyTheme();
+        if(recordingBar!=null)recordingBar.ApplyTheme();
+        if(overlay!=null)overlay.Invalidate();
+    }
+    sealed class ToolbarTheme {
+        public Color surface,text,accent,recording,paused;
+        public int radius;
+
+        static Color Token(Dictionary<string,object> colors,string key,Color fallback){
+            string hex=Str(colors,key);int rgb;
+            if(hex.Length!=7||hex[0]!='#'||!Int32.TryParse(hex.Substring(1),
+                System.Globalization.NumberStyles.AllowHexSpecifier,System.Globalization.CultureInfo.InvariantCulture,out rgb))return fallback;
+            return Color.FromArgb(255,Color.FromArgb(rgb));
+        }
+        static int SizeToken(Dictionary<string,object> styles,string key,int fallback,int min,int max){
+            double value;
+            return Double.TryParse(Str(styles,key),out value)&&value>=min&&value<=max?(int)Math.Round(value):fallback;
+        }
+        static Color Blend(Color baseColor,Color ink,double amount){
+            return Color.FromArgb((int)Math.Round(baseColor.R+(ink.R-baseColor.R)*amount),
+                (int)Math.Round(baseColor.G+(ink.G-baseColor.G)*amount),(int)Math.Round(baseColor.B+(ink.B-baseColor.B)*amount));
+        }
+        static double Linear(byte channel){
+            double value=channel/255d;
+            return value<=.04045?value/12.92:Math.Pow((value+.055)/1.055,2.4);
+        }
+        static double Luminance(Color c){return .2126*Linear(c.R)+.7152*Linear(c.G)+.0722*Linear(c.B);}
+        static Color Ink(Color background,Color preferred){
+            double a=Luminance(background),b=Luminance(preferred);
+            if((Math.Max(a,b)+.05)/(Math.Min(a,b)+.05)>=4.5)return preferred;
+            return a>.179?Color.Black:Color.White;
+        }
+        public static ToolbarTheme Resolve(Dictionary<string,object> snapshot,bool systemDark,bool highContrast){
+            if(highContrast)return new ToolbarTheme{surface=SystemColors.Window,text=SystemColors.WindowText,
+                accent=SystemColors.Highlight,recording=SystemColors.Highlight,paused=SystemColors.Highlight};
+            string name=Str(snapshot,"theme","system");
+            var custom=Obj(Get(snapshot,"customTheme"));
+            if(!name.StartsWith("custom:",StringComparison.Ordinal)||Str(custom,"id")!=name)custom=null;
+            var colors=Obj(Get(custom,"colors"));var styles=Obj(Get(custom,"styles"));
+            bool dark=name=="dark"||name=="system"&&systemDark;
+            Color canvas=Token(colors,"canvas",dark?Color.FromArgb(18,26,34):Color.FromArgb(246,248,251));
+            Color surface=Token(colors,"surface",colors.ContainsKey("canvas")?canvas:dark?Color.FromArgb(25,36,46):Color.White);
+            // Blend against the selected canvas, never against a captured desktop.
+            surface=Blend(canvas,surface,SizeToken(styles,"glassOpacity",100,70,100)/100d);
+            return new ToolbarTheme{
+                surface=surface,text=Ink(surface,Token(colors,"text",dark?Color.FromArgb(233,242,247):Color.FromArgb(17,32,51))),
+                accent=Token(colors,"accent",dark?Color.FromArgb(67,212,215):Color.FromArgb(25,191,193)),
+                recording=Token(colors,"error",dark?Color.FromArgb(253,164,175):Color.FromArgb(180,35,24)),
+                paused=Token(colors,"warning",dark?Color.FromArgb(251,191,36):Color.FromArgb(146,64,14)),
+                radius=SizeToken(styles,"cornerRadius",8,0,24)
+            };
+        }
+        public void PaintControls(Control parent,Color action){
+            parent.BackColor=surface;parent.ForeColor=text;
+            foreach(Control child in parent.Controls){
+                var button=child as Button;
+                if(button!=null){
+                    button.FlatStyle=FlatStyle.Flat;button.UseVisualStyleBackColor=false;
+                    button.BackColor=action;button.ForeColor=Ink(action,text);
+                    button.FlatAppearance.BorderSize=1;
+                    button.FlatAppearance.BorderColor=Blend(action,button.ForeColor,.38);
+                    Color feedback=Luminance(action)>Luminance(button.ForeColor)?Color.White:Color.Black;
+                    button.FlatAppearance.MouseOverBackColor=Blend(action,feedback,.13);
+                    button.FlatAppearance.MouseDownBackColor=Blend(action,feedback,.27);
+                }else if(child is ControlAgentBadge){
+                    child.BackColor=Blend(surface,accent,.18);child.ForeColor=Ink(child.BackColor,text);
+                }else if(child is Panel)PaintControls(child,action);
+            }
+        }
+        public void RoundCorners(Form form){
+            int d=Math.Min(2*radius,Math.Min(form.Width,form.Height));
+            if(d<=0){form.Region=null;return;}
+            using(var path=new System.Drawing.Drawing2D.GraphicsPath()){
+                path.AddArc(0,0,d,d,180,90);path.AddArc(form.Width-d,0,d,d,270,90);
+                path.AddArc(form.Width-d,form.Height-d,d,d,0,90);path.AddArc(0,form.Height-d,d,d,90,90);
+                path.CloseFigure();form.Region=new Region(path);
+            }
+        }
+    }
     class ControlAgentBadge:Label {
         string encoded;
         public ControlAgentBadge(){
             Size=new Size(28,28);TextAlign=ContentAlignment.MiddleCenter;
-            BackColor=Color.FromArgb(57,70,80);ForeColor=Color.White;
         }
         public void SetIcon(string data){
             if(encoded==data)return;
@@ -2179,13 +2276,14 @@ public static class RabiComputer {
         string noticeKey,dismissedKey,activityLayoutKey;readonly Stopwatch noticeClock=new Stopwatch();
         readonly List<Panel> activityRows=new List<Panel>();
         Font standardActivityFont,largeActivityFont;
-        public ControlBar(){FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;Size=new Size(410,70);BackColor=Color.FromArgb(26,39,49);ForeColor=Color.White;
+        public ControlBar(){FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;Size=new Size(410,70);
             label=new Label{Left=12,Top=10,Width=300,Height=52};Controls.Add(label);close=new Button{Text="退出控制",Left=314,Top=14,Width=86,Height=40};close.Click+=(s,e)=>{if(primaryAgent!=null)ExitAgent(primaryAgent,"user-exit");else if(activeInputRequest!=null)MarkInputCancelled(new Dictionary<string,object>{{"requestId",activeInputRequest},{"controlSessionId",activeInputSession}});else if(session!=null)EndControl(session,"user-exit");else{dismissedKey=presentationRequestId+":"+presentationPhase;Hide();}};Controls.Add(close);
             Controls.Add(badge);
             Point start=Point.Empty;label.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left)start=e.Location;};label.MouseMove+=(s,e)=>{if(e.Button==MouseButtons.Left)Location=new Point(Left+e.X-start.X,Top+e.Y-start.Y);};}
         protected override bool ShowWithoutActivation{get{return true;}}
         protected override CreateParams CreateParams{get{var value=base.CreateParams;value.ExStyle|=0x08000000|0x80;return value;}}
         protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);SetWindowDisplayAffinity(Handle,ExcludeFromCapture);}
+        public void ApplyTheme(){toolbarTheme.PaintControls(this,toolbarTheme.accent);toolbarTheme.RoundCorners(this);}
         void RefreshActivityRows(List<DesktopActivity> extraRows,int primaryHeight,bool large){
             var key=new StringBuilder().Append(primaryHeight).Append(large);
             foreach(var item in extraRows)key.Append('|').Append(item.order).Append(':').Append(item.phase).Append(':').Append(item.presentationVersion);
@@ -2210,9 +2308,10 @@ public static class RabiComputer {
                     if(item.mode=="agent"){button.Text="退出";button.Click+=(s,e)=>ExitAgent(id,"user-exit");}
                     else button.Click+=(s,e)=>CancelDetached(id);row.Controls.Add(button);
                 }
+                toolbarTheme.PaintControls(row,toolbarTheme.accent);
                 Controls.Add(row);activityRows.Add(row);top+=height;
             }
-            Height=top;
+            if(Height!=top){Height=top;toolbarTheme.RoundCorners(this);}
         }
         public void RefreshStatus(){
             if(!nativeBarMode){Hide();return;}
@@ -2255,7 +2354,11 @@ public static class RabiComputer {
                 DwmFlush();
             }
         }
-        protected override void WndProc(ref Message message){if(message.Msg==0x312&&message.WParam.ToInt32()==1&&physicalExitPending){physicalExitPending=false;ExitAgent(primaryAgent,"user-shortcut");}base.WndProc(ref message);}
+        protected override void WndProc(ref Message message){
+            if(message.Msg==0x312&&message.WParam.ToInt32()==1&&physicalExitPending){physicalExitPending=false;ExitAgent(primaryAgent,"user-shortcut");}
+            base.WndProc(ref message);
+            if(bar==this&&(message.Msg==0x001a||message.Msg==0x0015||message.Msg==0x031a))RefreshPresentationTheme();
+        }
         protected override void Dispose(bool disposing){
             base.Dispose(disposing);
             if(disposing){
@@ -2269,9 +2372,11 @@ public static class RabiComputer {
         readonly Button stop;
         string recordingId;
         long until;
+        bool paused,large;
+        Font largeFont;
         public RecordingBar(){
             FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
-            Size=new Size(360,54);BackColor=Color.FromArgb(95,34,45);ForeColor=Color.White;
+            Size=new Size(360,54);
             label=new Label{Left=12,Top=9,Width=250,Height=36,AutoEllipsis=true};Controls.Add(label);
             stop=new Button{Left=264,Top=10,Width=86,Height=34,Text="结束录屏"};
             stop.Click+=(s,e)=>{if(recordingId!=null)Event("recording-stop",new{recordingId=recordingId});};
@@ -2280,9 +2385,25 @@ public static class RabiComputer {
         protected override bool ShowWithoutActivation{get{return true;}}
         protected override CreateParams CreateParams{get{var value=base.CreateParams;value.ExStyle|=0x08000000|0x80;return value;}}
         protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);SetWindowDisplayAffinity(Handle,0x11);}
+        public void ApplyTheme(){
+            toolbarTheme.PaintControls(this,paused?toolbarTheme.paused:toolbarTheme.recording);
+            toolbarTheme.RoundCorners(this);
+        }
+        void ApplyScale(bool useLarge){
+            if(large==useLarge)return;
+            large=useLarge;
+            if(large&&largeFont==null)largeFont=new Font(SystemFonts.DefaultFont.FontFamily,13);
+            label.Font=stop.Font=large?largeFont:SystemFonts.DefaultFont;
+            Size=large?new Size(446,76):new Size(360,54);
+            label.Bounds=large?new Rectangle(12,9,308,58):new Rectangle(12,9,250,36);
+            stop.Bounds=large?new Rectangle(324,14,112,48):new Rectangle(264,10,86,34);
+        }
         public void UpdateState(string id,string source,string state){
             if(state!="recording"&&state!="paused"){if(recordingId==id){Hide();recordingId=null;}return;}
             recordingId=id;until=Stopwatch.GetTimestamp()+5*Stopwatch.Frequency;
+            bool wasPaused=paused,wasLarge=large;paused=state=="paused";
+            ApplyScale(Str(Obj(Get(settings,"presentation")),"textSize","standard")=="large");
+            if(wasPaused!=paused||wasLarge!=large)ApplyTheme();
             label.Text=source+(state=="paused"?" · 录屏已暂停":" · 正在录屏");
             var work=DesktopScreen.FromHandle(GetForegroundWindow()).WorkingArea;
             var placement=Str(Obj(Get(settings,"presentation")),"barPlacement","top-center");
@@ -2290,6 +2411,9 @@ public static class RabiComputer {
             if(!Visible){Show();ShowWindow(Handle,4);}
         }
         public void Expire(){if(Visible&&Stopwatch.GetTimestamp()>=until){Hide();recordingId=null;}}
+        protected override void Dispose(bool disposing){
+            base.Dispose(disposing);if(disposing&&largeFont!=null){largeFont.Dispose();largeFont=null;}
+        }
     }
     class Overlay:Form {
         readonly System.Windows.Forms.Timer animationTick=new System.Windows.Forms.Timer{Interval=16};
@@ -2320,8 +2444,8 @@ public static class RabiComputer {
                 if(overlap)rect.Offset(0,direction*rect.Height);
             }while(overlap);
             labels.Add(rect);
-            using(var background=new SolidBrush(Color.FromArgb(215,16,23,31)))graphics.FillRectangle(background,rect);
-            graphics.DrawString(label,font,Brushes.White,rect.X+4,rect.Y+2);
+            using(var background=new SolidBrush(toolbarTheme.surface))graphics.FillRectangle(background,rect);
+            using(var foreground=new SolidBrush(toolbarTheme.text))graphics.DrawString(label,font,foreground,rect.X+4,rect.Y+2);
         }
         static PointF[] StrokePrefix(List<Point> points,double progress){
             var prefix=new List<PointF>{points[0]};

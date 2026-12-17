@@ -50,6 +50,10 @@ The host computer's Rabi service owns persistent management; a separate controll
 
 ## Windows remote video
 
+Starting with 0.4.63, the native Windows control and recording bars use the appearance settings of the computer running them. When the host supplies a Rabi theme, open bars update as you switch themes or edit colors, corner radius and opacity. Otherwise, they follow the local Windows color scheme. Windows high contrast takes priority.
+
+You can keep controlling or recording while changing themes. A paused recording stays paused and the stop controls remain available. The remote picture and recorded content retain their original colors. The bars receive only the active palette and style settings. Wallpapers, video and HTML stay on the source device.
+
 With Auto selected in [remote control settings](../../docs/user-guide/computer-control_en.md), the desktop widget chooses a target frame rate and width from the local screen. Agent 0.4.58 matches the remote monitor by device name and bounds. On supported individual monitors it uses DXGI, D3D11 and Media Foundation to capture and encode H.264. Manual settings are ceilings. The sender responds to receiver reports and backlog by reducing bitrate and frame rate, then gradually recovers when stable. FFmpeg remains available for busy or unsupported GPUs and multi-monitor capture.
 
 Starting with 0.4.59, if the viewer closes unexpectedly or loses its connection, the remote computer ends the session after about 20 seconds without a new control request or confirmation of video delivery. You can then reconnect from the device list.
@@ -119,6 +123,8 @@ Windows shows a separate tray icon for each instance. Hover to check its host. P
 ## Windows tray (0.2.1, experimental)
 
 The tray and status window use the Rabi icon included in the signed release package.
+
+Starting with 0.4.63, the tray menu and the status and log window follow the node computer’s light, dark and high-contrast settings in Windows. Double-click the tray icon to view the log. Changing the appearance preserves menu check marks, selected text and the scroll position.
 
 Login startup and manual launch enter the same main program. The stable launcher is the sole lifecycle owner; the connector and tray are its children. The status window belongs to the tray child. Duplicate launches do not create another connector; normal exit or abrupt main-program death releases the children.
 

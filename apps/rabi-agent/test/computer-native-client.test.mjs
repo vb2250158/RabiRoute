@@ -31,6 +31,69 @@ test("a base installation does not start a fallback desktop worker when Remote C
   await assert.rejects(client.request("screen.capture"), { code: "COMPUTER_DESKTOP_COMPONENT_MISSING" });
 });
 
+test("native chrome follows the current theme without loading a helper or sharing media and unrelated themes", async () => {
+  const frames = [];
+  let launched = 0;
+  const child = childFixture((line, current) => {
+    const message = JSON.parse(line);
+    frames.push(message);
+    // Original workers acknowledge control.presentation.update even when there is no participant to change.
+    current.stdout.write(JSON.stringify({ id: message.id, result: { state: "applied" } }) + "\n");
+  });
+  const client = new NativeComputerClient({ launch: () => { launched++; return child; } });
+  const selected = {
+    id: "custom:status-panel", colors: { accent: "#AC4700", surface: "#ffeff0", invalid: "secret" },
+    styles: { glassOpacity: 81, cornerRadius: 7 }, wallpaper: "private-wallpaper"
+  };
+  const snapshot = { theme: selected.id, customThemes: [{ id: "other", colors: { accent: "#333333" } }, selected] };
+  await client.setPresentationTheme(snapshot);
+  assert.equal(launched, 0);
+  await client.request("capabilities");
+  assert.equal(launched, 1);
+  assert.equal(frames.length, 2);
+  assert.deepEqual(frames[0], {
+    id: frames[0].id, action: "control.presentation.update",
+    presentationTheme: { theme: selected.id, customTheme: {
+      id: selected.id, colors: { surface: "#ffeff0", accent: "#ac4700" }, styles: { cornerRadius: 7, glassOpacity: 81 }
+    } }
+  });
+  assert.equal(frames[1].presentationTheme, undefined);
+  await client.setPresentationTheme({ theme: selected.id, customTheme: { ...selected, wallpaper: "another" } });
+  assert.equal(frames.length, 2);
+  selected.colors.accent = "#2855aa";
+  await client.setPresentationTheme(snapshot);
+  assert.equal(frames[2].presentationTheme.customTheme.colors.accent, "#2855aa");
+  await client.setPresentationTheme({ theme: "system" });
+  await client.setPresentationTheme({ theme: "system" });
+  assert.equal(frames.length, 4);
+  assert.deepEqual(frames[3].presentationTheme, { theme: "system" });
+  await client.close();
+  await client.setPresentationTheme({ theme: "dark" });
+  assert.equal(launched, 1);
+  assert.equal(frames.length, 4);
+});
+
+test("native theme acknowledgement never gates control or changes the selected renderer or active agents", async () => {
+  const frames = [];
+  const child = childFixture((line, current) => {
+    const message = JSON.parse(line);
+    frames.push(message);
+    if (message.presentationTheme) return;
+    current.stdout.write(JSON.stringify({ id: message.id, result: { state: "applied" } }) + "\n");
+  });
+  const client = new NativeComputerClient({ launch: () => child, getPresentationTheme: () => ({ theme: "dark" }) });
+  await client.request("control.presentation.update", { participants: [{ controlSessionId: "agent-fixture" }] });
+  assert.equal(frames[0].presentationTheme.theme, "dark");
+  assert.equal(frames[0].renderer, undefined);
+  assert.equal(frames[1].renderer, "native");
+  await client.setPresentationTheme({ theme: "light" });
+  assert.equal(frames[2].renderer, undefined);
+  assert.equal(frames[2].controlRenderer, undefined);
+  assert.deepEqual([...client.agentSessions], ["agent-fixture"]);
+  await client.close();
+  assert.equal(client.pending.size, 0);
+});
+
 test("native correlation ID and action cannot be overwritten by request body fields", async () => {
   let sent;
   const child = childFixture((line, current) => {

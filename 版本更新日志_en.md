@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- On Windows nodes 0.4.63, control and recording bars update their colors without tinting the captured image. Tray menus and logs follow Windows light, dark and high contrast settings while keeping check marks, selections and scroll position.
 - The Windows remote viewer updates toolbar colors, permission help, status indicators and menus while connected. Remote content, input mode and the active connection stay intact.
 - Desktop Assistant 0.2.12 and the standalone voice client on Windows now update their windows when the local theme changes, keeping connection settings and unfinished input.
 - Switching the Windows tray theme preserves approval drafts and selections. Menu indicators, pet bubbles, capture tools and pinned frames update in place. Closing pet and capture windows releases their controls. Light widgets now keep readable titles on a dark desktop. The activity list and notices respect reduced motion.

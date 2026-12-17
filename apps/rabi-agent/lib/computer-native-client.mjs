@@ -17,10 +17,30 @@ function componentMissing() {
     { code: "COMPUTER_DESKTOP_COMPONENT_MISSING" });
 }
 
+// Keep the local WinForms renderer independent from wallpaper/media, paths
+// and unselected themes. Use stable token order for same-ID palette edits.
+function nativePresentationTheme(snapshot) {
+  const theme = snapshot?.theme;
+  if (theme === "light" || theme === "dark") return { theme };
+  if (typeof theme !== "string" || !/^custom:[a-z0-9][a-z0-9-]{5,63}$/.test(theme)) return { theme: "system" };
+  const item = snapshot.customTheme?.id === theme ? snapshot.customTheme
+    : Array.isArray(snapshot.customThemes) && snapshot.customThemes.find(entry => entry?.id === theme);
+  if (!item?.colors) return { theme: "system" };
+  const colors = {}, styles = {};
+  for (const key of ["canvas", "surface", "text", "accent", "error", "warning"]) {
+    const value = item.colors[key];
+    if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) colors[key] = value.toLowerCase();
+  }
+  for (const key of ["cornerRadius", "glassOpacity"]) {
+    if (Number.isFinite(item.styles?.[key])) styles[key] = item.styles[key];
+  }
+  return { theme, customTheme: { id: theme, colors, styles } };
+}
+
 /** One pipe owner per target. Native input, drawing and capture have separate executors. */
 export class NativeComputerClient extends EventEmitter {
   constructor({ timeout = (_key, fallback) => fallback, children = new Set(), launch = spawn, executable, args, qtPresentation, getPresentationTheme, presentationIssue } = {}) {
-    super(); Object.assign(this, { timeout, children, launch, executable, args });
+    super(); Object.assign(this, { timeout, children, launch, executable, args, getPresentationTheme });
     this.qt = qtPresentation ? new ComputerQtClient({ ...qtPresentation, timeout, children, getPresentationTheme, onStop: operation => this.stopOperation(operation), onExit: controlSessionId => this.stopOperation({ action: "control.end", controlSessionId }) }) : null;
     this.qtAvailable = false; this.qtStartup = null; this.pending = new Map(); this.child = null; this.closed = null; this.stopping = false;
     this.presentationIssue = presentationIssue;
@@ -40,6 +60,7 @@ export class NativeComputerClient extends EventEmitter {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(RABI_|RABIROUTE_|CODEX_)/i.test(key)));
     const child = this.launch(executable, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env });
     this.child = child; this.children.add(child); let fragments = [];
+    this.nativeThemeKey = undefined;
     this.closed = new Promise((resolve, reject) => child.once("close", (code, signal) => {
       this.children.delete(child); if (this.child === child) { this.child = null; this.nativeCapabilities = null; }
       const error = Object.assign(new Error(`Native computer helper closed (${signal ?? code}); query the original request.`), { code: "COMPUTER_RESULT_UNCERTAIN", uncertain: true });
@@ -98,6 +119,7 @@ export class NativeComputerClient extends EventEmitter {
         else entry.resolve(message.result);
       }
     });
+    this.syncNativeTheme();
   }
   async request(action, body = {}, options = {}) {
     if (action === "control.presentation.update" && Array.isArray(body.participants)) {
@@ -180,7 +202,10 @@ export class NativeComputerClient extends EventEmitter {
     this.start(); const id = randomUUID();
     const timeoutMs = this.timeout("agent.computer.process", 30000);
     const renderer = this.qtAvailable ? "qt" : "native";
-    body = { ...body, ...(action === "input.execute" || detached ? { deadlineUtcMs: Date.now() + timeoutMs } : {}), renderer, controlRenderer: renderer };
+    // A skin update must not switch the owner of an active presentation.
+    if (action !== "control.presentation.update" || !body.presentationTheme) {
+      body = { ...body, ...(action === "input.execute" || detached ? { deadlineUtcMs: Date.now() + timeoutMs } : {}), renderer, controlRenderer: renderer };
+    }
     const cancelDetached = () => {
       if (!this.child || this.stopping) return;
       void this.request("input.detached.cancel", { requestId: body.requestId }).catch(error => this.emit("diagnostic", { code: error.code, message: error.message }));
@@ -249,7 +274,28 @@ export class NativeComputerClient extends EventEmitter {
       if (operation.action === "control.end") this.emit("control-ended", body);
     }).catch(error => this.emit("diagnostic", { code: error.code, message: error.message }));
   }
-  setPresentationTheme(snapshot) { return this.qt?.setTheme(snapshot) ?? Promise.resolve(); }
+  syncNativeTheme() {
+    const child = this.child;
+    if (!child || this.stopping) return;
+    const presentationTheme = nativePresentationTheme(this.presentationTheme ?? this.getPresentationTheme?.());
+    // New helpers already follow Windows until a non-system theme is selected.
+    if (!this.nativeThemeKey && presentationTheme.theme === "system") return;
+    const key = JSON.stringify(presentationTheme);
+    if (key === this.nativeThemeKey) return;
+    this.nativeThemeKey = key;
+    // Older helpers ignore a presentation update without an agent ID or participants.
+    // Send independently; theme acknowledgement never gates desktop operations.
+    void this.request("control.presentation.update", { presentationTheme }).catch(error => {
+      if (child !== this.child || this.stopping || this.nativeThemeKey !== key) return;
+      this.nativeThemeKey = undefined;
+      this.emit("diagnostic", { code: "COMPUTER_PRESENTATION_THEME_FAILED", message: error.message });
+    });
+  }
+  setPresentationTheme(snapshot) {
+    this.presentationTheme = snapshot;
+    this.syncNativeTheme();
+    return this.qt?.setTheme(snapshot) ?? Promise.resolve();
+  }
   warmQt() {
     this.qtStartup ??= this.qt.start().then(() => {
       this.qtAvailable = !this.stopping;
