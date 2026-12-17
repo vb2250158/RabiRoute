@@ -150,7 +150,7 @@ test('a modern changed target first re-verifies the configured HTTPS origin inst
 test('actual short CLI closes its own pending metadata refresh without cancelling the completed business receipt',async t=>{
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'rabi-cli-cache-close-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));
  const configPath=path.join(directory,'config.json');await fs.writeFile(configPath,JSON.stringify({managerUrl:base,nodeCredential:'fixture-only'}));
- const f=fixture();let metas=0,aborted=false,writes=0;
+ const f=fixture();let metas=0,aborted=false,diagnostics=0;const writes=[];
  const contract={operationId:'fixture.short.write',contractVersion:'1.0.0',method:'POST',pathTemplate:'/api/short-write',transport:'http',effects:{mode:'write'},responses:{200:{mediaType:'application/json'}}};
  t.mock.method(globalThis,'fetch',async(url,options)=>{
   const pathname=new URL(url).pathname;
@@ -159,10 +159,11 @@ test('actual short CLI closes its own pending metadata refresh without cancellin
    return f.fetchImpl(url,options);
   }
   if(pathname.startsWith('/api/agent/operations/')){f.state.revision='r2';return f.reply({code:0,data:{schemaVersion:'2',...f.metadata(),pluginGenerationId:'plugins',catalogRevision:1,catalogDigest:'sha256:'+'a'.repeat(64),operation:{id:contract.operationId,contractDigest:'sha256:'+'b'.repeat(64),contract}}});}
-  writes++;return f.reply({code:0,data:{requestId:'original-short'}});
+  if(pathname==='/api/diagnostics/calls/client'){diagnostics++;return f.reply({code:0,data:{stored:true}});}
+  writes.push([options.method,pathname]);return f.reply({code:0,data:{requestId:'original-short'}});
  });
  const result=await runCli(['call',contract.operationId,'--config',configPath,'--input-json','{"body":{"requestId":"original-short"}}']);
- assert.equal(result.ok,true);assert.equal(writes,1);assert.equal(metas,2);assert.equal(aborted,true);
+ assert.equal(result.ok,true);assert.deepEqual(writes,[['POST','/api/short-write']]);assert.ok(diagnostics>0);assert.equal(metas,2);assert.equal(aborted,true);
 });
 
 

@@ -135,6 +135,8 @@ Windows 为每个实例显示一个托盘图标。悬停可核对主机，暂停
 
 节点 0.4.64 从连接建立开始等待主机确认注册。等待时间沿用「Agent 请求」（`agent.client.request`，默认 30 秒）。超时后节点会关闭这条未完成的连接并自动重试，保留原进程中的工作终端。已确认的连接不受这个时限影响。旧版长时间显示正在连接时，可从托盘选择「重新连接主机」。
 
+从 0.4.65 起，如果托盘仍显示已连接，主机却收不到节点响应，节点也会主动检查已注册的连接。默认每 30 秒发一次检查，等待本次回包最多 15 秒。超过时限会在「状态与日志」中提示主机未响应，并自动重连。工作终端继续运行，断线期间的远控输入不会重发。两项间隔沿用主机的 `agent.remote.connectionProbeInterval` 与 `agent.remote.connectionPongTimeout` 设置。
+
 已完成 Windows 原生托盘、菜单、单实例、进程退出和隔离发布资产测试；真实双机升级及登录启动仍待验收。旧签名版本升级后需正常退出原主程序，再从既有启动器启动一次，才采用新的主程序和托盘；不重新接入或更换任务绑定。
 
 命令行控制也交给同一个主程序：`node rabi-agent-launcher.mjs --config <私有配置> --command status|start|pause|restart|reconnect|check-update|enable-startup|disable-startup`；`--stop` 退出整套应用。CLI 控制进程只执行单次请求。

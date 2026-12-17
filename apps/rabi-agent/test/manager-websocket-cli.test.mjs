@@ -24,6 +24,7 @@ async function fixture(t, framing = "json") {
   const server = http.createServer((request, response) => {
     response.setHeader("content-type", "application/json");
     if (request.url === "/meta") response.end(JSON.stringify(meta));
+    else if (request.url === "/api/diagnostics/calls/client") response.end(JSON.stringify({ code: 0, data: { stored: true } }));
     else if (request.url === "/api/agent/help") response.end(JSON.stringify({ code: 0, data: { schemaVersion: "2", ...meta,
       pluginGenerationId: "plugins", catalogRevision: 1, catalogDigest: "sha256:" + "a".repeat(64), operations: [{ id: contract.operationId, contractDigest: "sha256:" + "b".repeat(64), contract }] } }));
     else if (request.url.startsWith("/api/agent/operations/")) response.end(JSON.stringify({code:0,data:{schemaVersion:"2",...meta,
@@ -96,7 +97,7 @@ test("invalid input and output capacity fail without committing a partial captur
     const input = Readable.from([invalid ? '{"type":"binary","data":"not base64"}\n' : '{"type":"json","data":{"type":"request"}}\n']);
     const result = await f.run(["--frames-stdin", ...(invalid ? [] : ["--ws-max-output-bytes", "30"])], input);
     assert.equal(result.ok, false); assert.equal(result.outputCommitted, false); assert.equal(result.noReplay, true); assert.equal(f.upgrades.length, 1, JSON.stringify(result));
-    assert.deepEqual((await fs.readdir(f.root)).sort(), ["config.json"]);
+    assert.deepEqual((await fs.readdir(f.root)).sort(), ["call-history-outbox", "config.json"]);
   }
 });
 
@@ -104,7 +105,7 @@ test("Manager generation changes after application frames prevent output publica
   const f = await fixture(t); f.onMessage = channel => { channel.send(JSON.stringify({ type: "reply" })); f.meta.applicationGenerationId = "new-generation"; channel.close(1000); };
   const result = await f.run(["--frames-stdin"], Readable.from(['{"type":"json","data":{"type":"request"}}\n']));
   assert.equal(result.ok, false); assert.equal(result.outputCommitted, false); assert.equal(result.uncertain, true); assert.equal(f.upgrades.length, 1);
-  assert.deepEqual((await fs.readdir(f.root)).sort(), ["config.json"]);
+  assert.deepEqual((await fs.readdir(f.root)).sort(), ["call-history-outbox", "config.json"]);
 });
 
 test("deadline cancellation closes the socket and pending stdin without publishing or replaying", { timeout: 10000 }, async t => {
@@ -115,7 +116,7 @@ test("deadline cancellation closes the socket and pending stdin without publishi
   const result = await runManagerCommand([...args, "--frames-stdin"], f.configPath, { inputStream: input });
   assert.equal(result.ok, false); assert.equal(result.noReplay, true); assert.equal(result.outputCommitted, false);
   assert.equal(input.destroyed, true); assert.equal(f.upgrades.length, 1); assert.equal(f.messages.length, 1);
-  assert.equal(process.listenerCount("SIGINT"), before); assert.deepEqual((await fs.readdir(f.root)).sort(), ["config.json"]);
+  assert.equal(process.listenerCount("SIGINT"), before); assert.deepEqual((await fs.readdir(f.root)).sort(), ["call-history-outbox", "config.json"]);
 });
 
 test("reflected transport credentials are redacted in JSON values and keys; binary reflections fail", { timeout: 10000 }, async t => {
@@ -134,7 +135,7 @@ test("a destination created during capture is preserved and the private partial 
   f.onMessage = channel => { void fs.writeFile(f.outputPath, "concurrent owner").then(() => { channel.send('{"type":"reply"}'); channel.close(1000); }); };
   const result = await f.run(["--frames-stdin"], Readable.from(['{"type":"json","data":{"type":"request"}}\n']));
   assert.equal(result.ok, false); assert.equal(await fs.readFile(f.outputPath, "utf8"), "concurrent owner");
-  assert.deepEqual((await fs.readdir(f.root)).sort(), ["config.json", "frames.jsonl"]);
+  assert.deepEqual((await fs.readdir(f.root)).sort(), ["call-history-outbox", "config.json", "frames.jsonl"]);
 });
 
 test("capture cancellation joins an accepted disk write and performs no later partial write", { timeout: 10000 }, async t => {
@@ -153,7 +154,7 @@ test("capture cancellation joins an accepted disk write and performs no later pa
   try { await writing; await new Promise(resolve => setTimeout(resolve, 600)); assert.equal(completed, false); }
   finally { release(); }
   const result = await command; assert.equal(result.ok, false); assert.equal(writes, 1); assert.equal(result.outputCommitted, false);
-  assert.deepEqual((await fs.readdir(f.root)).sort(), ["config.json"]);
+  assert.deepEqual((await fs.readdir(f.root)).sort(), ["call-history-outbox", "config.json"]);
 });
 
 test("the real CLI entry reads JSONL stdin and prints only its redacted receipt", { timeout: 10000 }, async t => {

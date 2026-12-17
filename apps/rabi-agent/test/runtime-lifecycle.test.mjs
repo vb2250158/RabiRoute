@@ -333,6 +333,7 @@ test("real CLI stdin above 1 MiB reaches only ephemeral HTTP fixture unchanged",
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
     res.setHeader("content-type", "application/json");
     if (req.url === "/meta") res.end(JSON.stringify(identity));
+    else if (req.url === "/api/diagnostics/calls/client") res.end('{"code":0,"data":{"stored":true}}');
     else if (req.url === "/api/fixture") { requests++; received = Buffer.concat(chunks).toString(); assert.equal(req.headers["x-rabiroute-expected-manager-instance-id"], identity.managerInstanceId); res.end('{"code":0}'); }
     else res.end('{"code":0}');
   });
@@ -344,8 +345,10 @@ test("real CLI stdin above 1 MiB reaches only ephemeral HTTP fixture unchanged",
     fs.writeFileSync(f.configPath, JSON.stringify({ ...f.config, managerUrl: `http://127.0.0.1:${server.address().port}`, agents: [{ agentId: "worker", enabled: true }] }));
     const child = spawn(process.execPath, [entrypoint, "--config", f.configPath, "--api", "POST", "/api/fixture", "--agent-type", "dsh", "--id", "fixture-session", "--body-stdin"], { stdio: [stdin, stdout, "inherit"] });
     const code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); });
-    assert.equal(code, 0); assert.equal(received, body); assert.equal(requests, 1);
-    assert.equal(JSON.parse(fs.readFileSync(output)).ok, true);
+    const receipt = JSON.parse(fs.readFileSync(output));
+    assert.equal(code, 0, JSON.stringify({ requests, status: receipt.statusCode, uncertain: receipt.uncertain, error: receipt.errorCode }));
+    assert.equal(requests, 1); assert.equal(received, body);
+    assert.equal(receipt.ok, true);
   } finally { fs.closeSync(stdin); fs.closeSync(stdout); await new Promise(resolve => server.close(resolve)); f.runtime.stop(); fs.rmSync(f.root, { recursive: true, force: true }); }
 });
 
@@ -774,6 +777,66 @@ test("registration retries missing authentication and hello replies without clos
   assert.equal(runtime.socket, confirmed);
   assert.equal(runtime.connected, true);
   assert.equal(terminalCloses, 0);
+});
+
+test("a node probes only after registration and ignores a retired channel deadline", { timeout: 10000 }, async t => {
+  let holding = false;
+  const f = await temporaryManagerReconnectFixture(t, { omitReply: type => holding && type === "hello" });
+  const { runtime } = f, timeout = runtime.timeout;
+  runtime.timeout = (key, fallback) => ({
+    "agent.remote.connectionProbeInterval": 60, "agent.remote.connectionPongTimeout": 350
+  })[key] ?? timeout(key, fallback);
+  holding = true;
+  runtime.reconnect();
+  await waitFor(() => f.events.filter(msg => msg.type === "hello").length === 2);
+  const pending = f.sockets.at(-1);
+  let pings = 0;
+  pending.on("ping", () => pings++);
+  await delay(250);
+  assert.equal(runtime.connected, false);
+  assert.equal(pings, 0);
+  holding = false;
+  pending.send(JSON.stringify({ type: "connected" }));
+  await waitFor(() => runtime.connected && pings >= 1);
+  pending.pause();
+  try {
+    await delay(150);
+    runtime.reconnect();
+    await waitFor(() => runtime.connected && f.handshakes.length === 3);
+    const replacement = runtime.socket;
+    await delay(600);
+    assert.equal(runtime.socket, replacement);
+    assert.equal(runtime.connected, true);
+    assert.equal(f.handshakes.length, 3);
+  } finally { pending.resume(); }
+});
+
+test("a confirmed but silent connector reconnects without retiring the terminal owner", { timeout: 20000 }, async t => {
+  const f = await temporaryManagerReconnectFixture(t), { runtime } = f;
+  const timeout = runtime.timeout;
+  runtime.timeout = (key, fallback) => ({
+    "agent.remote.connectionProbeInterval": 80, "agent.remote.connectionPongTimeout": 400
+  })[key] ?? timeout(key, fallback);
+  const closeAll = t.mock.method(runtime.terminals, "closeAll");
+  runtime.reconnect();
+  await waitFor(() => runtime.connected && f.handshakes.length === 2);
+  const stalled = f.sockets.at(-1);
+  let pings = 0;
+  stalled.on("ping", () => pings++);
+  await waitFor(() => pings >= 2, 3000);
+  assert.equal(f.handshakes.length, 2);
+  stalled.pause();
+  try {
+    await waitFor(() => runtime.connected && f.handshakes.length === 3, 8000);
+    assert.notEqual(f.sockets.at(-1), stalled);
+    assert.equal(runtime.retryTimer, null);
+    assert.equal(closeAll.mock.callCount(), 0);
+  } finally { stalled.resume(); }
+  const restored = runtime.socket;
+  await delay(700);
+  assert.equal(runtime.socket, restored);
+  assert.equal(runtime.connected, true);
+  assert.equal(f.handshakes.length, 3);
 });
 
 test("a failed reconnect retries without invoking or waiting for terminal cleanup", { timeout: 20000 }, async t => {

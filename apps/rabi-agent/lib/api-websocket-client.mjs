@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { WebSocket } from "ws";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
@@ -5,6 +6,41 @@ import addFormats from "ajv-formats";
 function failure(code, statusCode = 0) {
   const error = new Error(`Manager WebSocket failed (${code}); inspect original state before reconnecting or repeating a command.`);
   error.code = code; error.statusCode = statusCode; return error;
+}
+
+// Probes belong to one physical socket. Cancellation must retire the old nonce
+// before a replacement connection can start.
+function watchPeer(socket, signal, intervalMs, timeoutMs, stop) {
+  let timer, expected;
+  const active = () => !signal.aborted && socket.readyState === WebSocket.OPEN;
+  function schedule() {
+    clearTimeout(timer);
+    expected = undefined;
+    if (active()) timer = setTimeout(probe, intervalMs).unref();
+  }
+  function probe() {
+    if (!active()) return;
+    if (socket.isPaused) return schedule();
+    const nonce = Buffer.from(randomUUID());
+    expected = nonce;
+    // Cover a blocked write too. Give queued reads one turn after a local stall.
+    timer = setTimeout(() => setImmediate(() => {
+      if (!active() || expected !== nonce) return;
+      if (socket.isPaused) return schedule();
+      stop(1000, "Peer did not respond", "PONG_TIMEOUT");
+    }), timeoutMs).unref();
+    const failed = error => {
+      if (error && active() && expected === nonce) stop(1011, "Probe send failed", "TRANSPORT");
+    };
+    try { socket.ping(nonce, failed); } catch (error) { failed(error); }
+  }
+  const pong = data => { if (expected?.equals(data)) schedule(); };
+  socket.on("pong", pong);
+  signal.addEventListener("abort", () => {
+    clearTimeout(timer);
+    socket.off("pong", pong);
+  }, { once: true });
+  schedule();
 }
 
 /** Transport only: no protocol login, reconnect, task dispatch or business replay. */
@@ -39,7 +75,7 @@ export async function openApiWebSocket({ url, headers, contract, onMessage, onOp
   } catch { throw failure("UNSUPPORTED_SCHEMA"); }
   signal?.throwIfAborted();
   const controller = new AbortController();
-  let socket, channel, opened = false, ready = false, openingComplete = false, finished = false, closing = false, errorCode, closeTimer;
+  let socket, channel, watching = false, opened = false, ready = false, openingComplete = false, finished = false, closing = false, errorCode, closeTimer;
   let settleOpen, rejectOpen, resolveClosed, openingWork;
   const opening = new Promise((resolve, reject) => { settleOpen = resolve; rejectOpen = reject; });
   const closed = new Promise(resolve => { resolveClosed = resolve; });
@@ -80,6 +116,13 @@ export async function openApiWebSocket({ url, headers, contract, onMessage, onOp
       get readyState() { return socket.readyState; }, get bufferedAmount() { return socket.bufferedAmount; },
       get protocol() { return socket.protocol; },
       addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
+      startLiveness(intervalMs, timeoutMs) {
+        if (!ready || closing || socket.readyState !== WebSocket.OPEN) throw failure("CLOSED");
+        if (![intervalMs, timeoutMs].every(ms => Number.isSafeInteger(ms) && ms >= 1 && ms <= 2_147_483_647)) throw failure("INVALID_PROBE_INTERVAL");
+        if (watching) return;
+        watching = true;
+        watchPeer(socket, controller.signal, intervalMs, timeoutMs, stop);
+      },
       send(data) { void channel.sendAsync(data); },
       sendAsync(data) {
         if (!ready || closing || socket.readyState !== WebSocket.OPEN) throw failure("CLOSED");

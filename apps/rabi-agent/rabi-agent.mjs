@@ -1419,14 +1419,19 @@ class RabiAgentRuntime {
         },
         onMessage: value => {
           if (this.socket !== socket) return;
-          if (value?.type === "connected") clearTimeout(registrationTimer);
+          if (value?.type === "connected") {
+            clearTimeout(registrationTimer);
+            socket.startLiveness(this.timeout("agent.remote.connectionProbeInterval", 30_000),
+              this.timeout("agent.remote.connectionPongTimeout", 15_000));
+          }
           this.handleManagerMessage(JSON.stringify(value));
         },
-        onClose: async () => {
+        onClose: async ({ errorCode }) => {
           clearTimeout(registrationTimer);
           if (this.socket !== socket) return;
           this.connected = false;
           clearInterval(this.heartbeatTimer);
+          if (errorCode === "PONG_TIMEOUT") this.publishDesktop("主机未响应", "主机未回应连接检查，将自动重连");
           // A disconnected source loses only its input/annotation resources, not independent tasks or terminals.
           this.computerCleanup = this.computer.connectionClosed().catch(error => this.publishDesktop("电脑控制清理待确认：" + error.message));
           this.scheduleReconnect();

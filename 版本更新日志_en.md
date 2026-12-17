@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Node 0.4.65 detects an unresponsive host even when the connection stays open. It reconnects and keeps running terminals open.
 - The Windows remote viewer now requests 60, 120 or 240 FPS on Auto when the display reports 59, 119 or 239 Hz respectively. Manual frame rate limits stay unchanged.
 - The standalone Windows remote viewer now handles theme changes separately from frame submission so mouse acknowledgments can be processed while the window is drawing.
 - Node 0.4.64 retries when the host does not confirm authentication or registration after the connection opens. Running terminals stay open.

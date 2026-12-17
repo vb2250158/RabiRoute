@@ -135,6 +135,8 @@ Login startup and manual launch enter the same main program. The stable launcher
 
 Starting with 0.4.64, the node waits for registration confirmation once the connection opens. It uses the Agent request timeout (`agent.client.request`, 30 seconds by default). If confirmation is missing, the node closes that connection and retries. Existing terminals in the same process stay open. The deadline ends when registration succeeds. On an older node that stays in the connecting state, use Reconnect to host in the tray.
 
+Starting with 0.4.65, the node checks its registered connection even if the tray still shows it as connected. By default it sends a probe every 30 seconds and waits up to 15 seconds for the matching reply. If the host does not respond, the node records the timeout in Status and logs and reconnects. Running terminals stay open. Remote input sent during the interruption is never replayed. The node uses the host’s `agent.remote.connectionProbeInterval` and `agent.remote.connectionPongTimeout` settings.
+
 Windows native tray, menu, singleton, process-exit and isolated release-asset tests are covered. Real two-computer upgrades and login startup remain pending. After upgrading an older signed release, exit the original main program normally and launch once through the existing launcher to adopt the new owner and tray; keep enrollment and task bindings.
 
 CLI control uses the same owner: `node rabi-agent-launcher.mjs --config <private-config> --command status|start|pause|restart|reconnect|check-update|enable-startup|disable-startup`. `--stop` exits the whole application. CLI clients perform one request only.

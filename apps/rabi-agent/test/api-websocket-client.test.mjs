@@ -7,7 +7,7 @@ import { createManagerClient } from "../lib/manager-client.mjs";
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const schema = { type: "object", required: ["type"], properties: { type: { type: "string" } }, additionalProperties: true };
-async function fixture(t, framing = "json") {
+async function fixture(t, framing = "json", autoPong = true) {
   const meta = { applicationGenerationId: "app", managerInstanceId: "manager", health: { live: true, requiredReady: true, state: "healthy" } };
   const contract = { operationId: "future.channel", aliases: ["old:GET:/channel"], contractVersion: "1.0.0", method: "GET", transport: "websocket",
     pathTemplate: "/future/:channel", request: { body: { kind: "none" } }, websocket: { protocol: "future.native", framing,
@@ -22,7 +22,7 @@ async function fixture(t, framing = "json") {
     if (request.url === "/api/agent/help") { state.catalogReads++; response.end(JSON.stringify({ code: 0, data: catalog() })); return; }
     response.writeHead(404).end("{}");
   });
-  const ws = new WebSocketServer({ noServer: true });
+  const ws = new WebSocketServer({ noServer: true, autoPong });
   server.on("upgrade", (request, socket, head) => {
     state.upgrades.push({ path: request.url, headers: request.headers });
     if (state.rejectUpgrade) { socket.end("HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; }
@@ -49,6 +49,62 @@ async function fixture(t, framing = "json") {
   });
   return Object.assign(state, { client });
 }
+
+test("liveness accepts only the current probe reply and expires a stale pong", { timeout: 5000 }, async t => {
+  const f = await fixture(t, "json", false);
+  const probes = [];
+  f.onConnect = peer => peer.on("ping", data => {
+    probes.push(data);
+    peer.pong(probes[0]);
+  });
+  const channel = await f.open({ onMessage() {} });
+  assert.throws(() => channel.startLiveness(0, 100), { code: "INVALID_PROBE_INTERVAL" });
+  assert.throws(() => channel.startLiveness(100, NaN), { code: "INVALID_PROBE_INTERVAL" });
+  channel.startLiveness(40, 300);
+  const result = await channel.closed;
+  assert.equal(result.errorCode, "PONG_TIMEOUT");
+  assert.equal(probes.length, 2);
+  assert.notDeepEqual(probes[1], probes[0]);
+  assert.deepEqual(f.received, []);
+});
+
+test("liveness respects local receive backpressure and explicit close", { timeout: 5000 }, async t => {
+  const f = await fixture(t);
+  const entered = deferred(), release = deferred();
+  const channel = await f.open({ async onMessage() { entered.resolve(); await release.promise; } });
+  f.serverSocket.send(JSON.stringify({ type: "busy" }));
+  await entered.promise;
+  try {
+    channel.startLiveness(40, 100);
+    await new Promise(resolve => setTimeout(resolve, 280));
+    assert.equal(channel.readyState, WebSocket.OPEN);
+  } finally { release.resolve(); }
+  await once(f.serverSocket, "ping");
+  channel.close();
+  assert.equal((await channel.closed).errorCode, undefined);
+});
+
+test("a pending probe survives a consumer pausing reads before the pong", { timeout: 5000 }, async t => {
+  const f = await fixture(t, "json", false), entered = deferred(), release = deferred();
+  let firstProbe;
+  f.onConnect = peer => peer.on("ping", nonce => {
+    if (firstProbe) return peer.pong(nonce);
+    firstProbe = nonce;
+    peer.send(JSON.stringify({ type: "busy" }));
+  });
+  const channel = await f.open({ async onMessage() { entered.resolve(); await release.promise; } });
+  channel.startLiveness(60, 200);
+  try {
+    await entered.promise;
+    // Reply after pause(), so the message and pong cannot arrive in the same read.
+    f.serverSocket.pong(firstProbe);
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.equal(channel.readyState, WebSocket.OPEN);
+  } finally { release.resolve(); }
+  await once(f.serverSocket, "ping");
+  await once(f.serverSocket, "ping");
+  assert.equal(channel.readyState, WebSocket.OPEN);
+});
 
 test("accepted send callbacks provide producer backpressure and remain owned after the socket closes", { timeout: 10000 }, async t => {
   const accepted = deferred(), release = deferred();
