@@ -80,6 +80,89 @@ class MobileAgentDirectoryTest {
         assertTrue(MobileAgentDirectory.overview(device, directory(), refreshed).endpoints.isEmpty())
     }
 
+    private fun ranked(at: Long, vararg rows: JSONObject): JSONObject {
+        val meta = owner("codex").put("observedAt",at)
+        return directory(meta).put("threads",JSONArray(rows.map { it.put("instanceId","instance")
+            .put("provider","codex").put("sourceId",source) }))
+    }
+
+    @Test fun newRankedStateReplacesOlderRowsAndOlderResponsesDoNotResurrectActivity() {
+        val old = owner("codex",task().put("state","running")).put("hasMore",true).put("observedAt",1000L)
+        val start = MobileAgentDirectory.overview(device,directory(old))
+        val page = ranked(1200L,task().put("title",thread).put("state","idle"), task("another"))
+        val newer = MobileAgentDirectory.append(start,page,0)
+        val row = newer.endpoints.single().rows.first { it.id == thread }
+        assertEquals("idle",row.state)
+        assertEquals("阅读计划",row.title)
+        assertEquals(1200L,row.observedAt)
+        val older = MobileAgentDirectory.overview(device,directory(old),newer)
+        assertEquals("idle",older.endpoints.single().rows.first { it.id == thread }.state)
+        assertEquals(newer.endpoints,MobileAgentDirectory.running(newer,ranked(1100L,task().put("state","running"))).endpoints)
+    }
+
+    @Test fun summaryNeverRenewsAnOmittedActivityOrMarksItCompleted() {
+        val source = owner("codex",task("top").put("state","idle")).put("observedAt",1000L).put("hasMore",true)
+        val first = MobileAgentDirectory.overview(device,directory(source))
+        val appended = MobileAgentDirectory.append(first,ranked(1000L,task("hidden").put("state","running")),0)
+        val unchanged = MobileAgentDirectory.overview(device,directory(source),appended)
+        assertTrue(unchanged.endpoints.single().rows.last().confirmed)
+        val refreshed = MobileAgentDirectory.overview(device,directory(source.put("observedAt",1500L)),unchanged)
+        val pending = refreshed.pendingRunning(unchanged,1500L)
+        assertEquals("running",pending.endpoints.single().rows.last().state)
+        assertEquals(1000L,pending.endpoints.single().rows.last().observedAt)
+        assertEquals("ready",refreshed.pendingRunning(unchanged,61_000L).endpoints.single().rows.last().state)
+        val row = MobileAgentDirectory.viewRows(refreshed.endpoints,true,emptySet(),1500L).getJSONObject(1)
+        assertFalse(row.getBoolean("live"))
+        assertEquals("ready",row.getString("state"))
+        assertEquals(1000L,row.getLong("observedAt"))
+        val history = MobileAgentPreview.capture(device,"电脑",refreshed,1500L)
+        assertEquals(0,MobileAgentPreview.home(listOf(history),null).length())
+        val confirmed = MobileAgentDirectory.running(refreshed,ranked(1500L,task("hidden").put("state","running")))
+        assertTrue(confirmed.endpoints.single().rows.single { it.id == "hidden" }.confirmed)
+        assertEquals(1,MobileAgentPreview.home(listOf(MobileAgentPreview.capture(device,"电脑",confirmed,1500L)),null).length())
+    }
+
+    @Test fun exhaustedPagesCanReconfirmWaitingTaskOutsideNewOverview() {
+        val top = List(30) { task("top$it").put("state","idle") }
+        val source = owner("codex",*top.toTypedArray()).put("observedAt",1000L).put("hasMore",true)
+        val first = MobileAgentDirectory.overview(device,directory(source))
+        fun page(at: Long) = ranked(at,*(top + task("waiting31")).toTypedArray())
+        val end = MobileAgentDirectory.append(first,page(1000L),0)
+        assertNull(end.next)
+        assertNull(MobileAgentDirectory.overview(device,directory(source),end).next)
+        val refreshed = MobileAgentDirectory.overview(device,directory(source.put("observedAt",1500L)),end)
+        val checked = MobileAgentDirectory.running(refreshed,ranked(1500L))
+        assertFalse(checked.endpoints.single().rows.last().current(1500L))
+        assertEquals(0,checked.next)
+        val restored = MobileAgentDirectory.append(checked,page(1600L),requireNotNull(checked.next))
+        assertNull(restored.next)
+        val owner = restored.endpoints.single()
+        val row = owner.rows.single { it.id == "waiting31" }
+        assertTrue(owner.live && row.current(1600L))
+        assertEquals("waiting",row.state)
+        assertEquals(1600L,row.observedAt)
+    }
+
+    @Test fun boundedRunningLookupRespectsExplicitStatesIdentityAndPagination() {
+        val source = owner("codex",task("wait"),task("idle").put("state","idle")).put("observedAt",1000L)
+        assertFalse(MobileAgentDirectory.overview(device,directory(source)).needsRunning)
+        val first = MobileAgentDirectory.overview(device,directory(source.put("hasMore",true)))
+        assertTrue(first.needsRunning)
+        fun active(id: String) = task(id).put("state","running")
+        val data = ranked(1000L,active("child").put("rootSession",false),active("wait"),active("idle"),
+            active("outside"),active("archived").put("archived",true),active("remote").put("deviceId","peer"))
+        val enriched = MobileAgentDirectory.running(first,data)
+        assertEquals(first.next,enriched.next)
+        assertFalse(enriched.needsRunning)
+        assertFalse(MobileAgentDirectory.overview(device,directory(source),enriched).needsRunning)
+        assertTrue(MobileAgentDirectory.overview(device,directory(source.put("observedAt",1200L)),enriched).needsRunning)
+        val states = enriched.endpoints.single().rows.associate { it.id to it.state }
+        assertEquals(mapOf("idle" to "idle","wait" to "waiting","outside" to "running"),states)
+        val rows = MobileAgentDirectory.viewRows(enriched.endpoints,true,emptySet(),61_000L)
+        for (i in 0 until rows.length()) assertFalse(rows.getJSONObject(i).getBoolean("live"))
+        assertEquals(0,MobileAgentPreview.home(listOf(MobileAgentPreview.capture(device,"电脑",enriched,61_000L)),null).length())
+    }
+
     @Test fun projectionCanNeverOpenCachedRowsOrCarryPhoneContent() {
         val directory = MobileAgentDirectory.overview(device, directory(owner("codex",task())))
         val saved = MobileAgentPreview.capture(device,"电脑", directory, 10)

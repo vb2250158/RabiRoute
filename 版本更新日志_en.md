@@ -11,6 +11,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - On slow connections, the Windows question widget gives Codex more time to receive answers. If delivery never started, you can retry with the original answer and delivery ID.
 
+- RabiLink 0.3.157-dev (160) restores a waiting session to the glasses’ running count when the computer confirms it has resumed. Stale records no longer reappear while the connection is recovering.
+
+- RabiLink 0.3.156-dev (159) and Rabi Glass 0.3.12 (23) prioritize new sessions and remove confirmed idle or waiting sessions from the running list. A plus sign marks a partial count. The phone updates older page entries when it receives a newer state.
+
 - Social publishing plugin `io.rabiroute.manager.social-media` 0.1.29 reuses the open YouTube Chrome window on Windows. After cancelling sign-in or restarting Rabi, start sign-in again. Rabi verifies the channel once all dedicated windows for that account have closed.
 
 - The Windows remote viewer now shows which Mac permission is missing and lets you copy the app’s full path. You can reconnect in the same window once the previous attempt is confirmed inactive.

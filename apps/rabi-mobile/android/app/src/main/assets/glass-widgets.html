@@ -394,7 +394,7 @@ eye:'M2 12Q12-3 22 12Q12 27 2 12ZM12 9a3 3 0 1 0 .01 0',plus:'M5 12h14M12 5v14',
 };
 const catalog={
  agent:['Agent 动态','2','轮播运行中的会话',
-  {when:'查看正在运行的会话数量和标题。会话全部结束后，数字会短暂变成 0。',adjust:'迷你尺寸只显示数量。放大后选「会话」，每页可显示 1 至 5 条。选「固定」停在第一页，也可以设置自动翻页间隔。'}],
+  {when:'新会话排在前面。数字后的 + 表示还有电脑未同步，– 表示正在等待数据。',adjust:'迷你尺寸只显示数量。放大后选「会话」，每页可显示 1 至 5 条。选「固定」停在第一页，也可以设置自动翻页间隔。'}],
  completed:['任务完成通知','会话任务完成','任务完成时显示会话标题',
   {when:'Agent 完成任务时显示会话标题，多条通知依次显示。',adjust:'迷你尺寸只显示圆勾。「大」增加电脑和 Agent 来源，「详细」多显示一行标题。'}],
  question:['Agent 待答','接下来先处理哪一项？','查看提问和选项，回到手机回答',
@@ -992,7 +992,7 @@ function sessionRows(i,shell,sample=false){
   return [t||'运行中',src?.[0]||(!src&&!n?status.source:''),src?.[1]||'',src?.[2]||'']
  });
  const count=Math.min(rows,list.length,Math.max(0,total-start)),font=i.size-4;
- const amount=unknown?'–':String(total);
+ const amount=unknown?'–':String(total)+(total>0&&status.partial?'+':'');
  if(!rows)return shell+drawPath('agent',9,8,24)+svgText(42,28,23,amount,w-45)+'</g>';
  const indicator=total?statusRing(164,head+16):'<path class="mark" transform="translate(155 '+(head+7)+') scale(.75)" d="'+(unknown?'M3 12h4m3 0h4m3 0h4':'M3 12l6 6L21 6')+'"/>';
  let out=shell+outlineCard(1,head+1,w-2,30,15)+drawPath('agent',11,head+5,22)+svgText(41,head+22,18,'Agent 动态',110)+indicator+svgText(181,head+22,18,amount,44);
@@ -1290,7 +1290,7 @@ function signalChange(node){
 function previewNode(i,active,edit){
  const id=identity(i),dir=anchor(i),old=nodes.get(id);
  const stamp=[i.size,i.scale,i.brief,i.rows,i.binding,i.petSize,i.bubble,i.k==='pet'?(desktopBubble(i)?[dir.x,dir.y<0]:dir.x>0):i.k==='agent'&&dir.y>0];
- if(i.k==='agent')stamp.push(readings.refs,readings.srcs,readings.count,readings.index,readings.text,readings.source,readings.status,readings.titles);
+ if(i.k==='agent')stamp.push(readings.refs,readings.srcs,readings.count,readings.index,readings.text,readings.source,readings.status,readings.titles,readings.partial);
  if(i.k==='completed'||i.k==='question'){const s=notices[i.k];stamp.push(s.event||s.seq<0?s.seq:null)}
  if(i.k==='phoneBattery')stamp.push(readings.level,readings.phoneCharging);
  if(i.k==='battery')stamp.push(readings.glassLevel,readings.glassCharging);
@@ -1619,14 +1619,14 @@ $('companion').onclick=()=>{if(native)native.openCompanion();else{$('upgrade').c
 $('applyUpdate').onclick=()=>{
  $('applyUpdate').disabled=true;
  if(native){native.runUpdate();return}
- updateInfo({mode:'busy',installed:'0.3.10',bundled:'0.3.11'});
- setTimeout(()=>updateInfo({mode:'current',installed:'0.3.11',bundled:'0.3.11'}),900)
+ updateInfo({mode:'busy',installed:'0.3.11',bundled:'0.3.12'});
+ setTimeout(()=>updateInfo({mode:'current',installed:'0.3.12',bundled:'0.3.12'}),900)
 };
 $('connect').onclick=()=>{
  if(/安装|更新/.test($('connect').title)||['install','update','failed'].includes(updateMode))$('updates').click();
  else if(native)native.connect()
 };
-updateInfo({mode:native?'connect':'update',installed:native?'':'0.3.10',bundled:native?'':'0.3.11'});
+updateInfo({mode:native?'connect':'update',installed:native?'':'0.3.11',bundled:native?'':'0.3.12'});
 if(!native)$('updateTitle').textContent='眼镜应用 · 模拟';
 
 let sampleScale=115,sampleBottom=false,sampleRGB=false;

@@ -6,16 +6,21 @@ import org.json.JSONObject
 /** Same (sourceId, thread id) identity and running state as the desktop overlay.
  * Keep the display order stable even when the directory re-sorts by updatedAt. */
 internal class RunningAgentDirectory {
-    data class Key(val source: String, val thread: String)
+    data class Key(val source: String, val thread: String) {
+        val worker get() = source.substringBefore('\u0000', "")
+    }
     data class Source(val computer: String, val label: String, val icon: String) {
         fun description() = listOf(computer, label).filter { it.isNotBlank() }.joinToString(" · ")
     }
-    data class Row(val title: String, val source: Source, val seen: Long)
+    data class Row(val title: String, val source: Source, val seen: Long, val live: Boolean = true,
+                   val observedAt: Long = 0L)
     data class Observation(val provider: String, val at: Long)
     data class Snapshot(val rows: Map<Key, Row>, val complete: Set<String>, val ready: Boolean,
                         val observed: Map<String, Observation> = emptyMap())
 
-    private val rows = linkedMapOf<Key, Row>()
+    private var rows = linkedMapOf<Key, Row>()
+    // Keep just the failed keys and their source observations across local lease expiry.
+    private val failedSamples = mutableMapOf<Key, Long>()
     private var selected: Key? = null
     private var pageSize = 1
     private var confirmed = false
@@ -26,18 +31,70 @@ internal class RunningAgentDirectory {
 
     fun clear() {
         rows.clear()
+        failedSamples.clear()
         selected = null
         confirmed = false
     }
 
-    fun apply(snapshot: Snapshot, receivedAt: Long? = null) {
-        val hadRows = rows.isNotEmpty()
-        val removed = rows.keys.removeAll { it.source in snapshot.complete && it !in snapshot.rows }
-        if (removed || snapshot.rows.any { (k, row) -> rows[k]?.title != row.title }) changes++
-        // A slow relay must not consume the display lease before the page even arrives.
-        for ((key, row) in snapshot.rows) rows[key] = if (receivedAt == null) row else row.copy(seen = receivedAt)
+    // Reconnecting to a computer does not confirm every row cached before its failure.
+    fun unavailable(worker: String) {
+        rows.replaceAll { key, row ->
+            if (!row.live || key.worker != worker) return@replaceAll row
+            if (row.observedAt > 0) failedSamples[key] = row.observedAt
+            row.copy(live = false)
+        }
+    }
+
+    fun running(key: Key, original: Row, now: Long, observedAt: Long) {
+        val current = rows[key]
+        val row = (current ?: original).copy(seen = now, live = true, observedAt = observedAt)
+        if (current != null) rows[key] = row
+        else {
+            // An exact check can resume a waiting turn absent from the incomplete list.
+            apply(Snapshot(mapOf(key to row), emptySet(), true))
+        }
+    }
+
+    fun forgetWorker(worker: String) {
+        failedSamples.keys.removeAll { it.worker == worker }
+        if (rows.keys.removeAll { it.worker == worker } && rows.isEmpty()) confirmed = false
         if (selected !in rows) selected = rows.keys.firstOrNull()
+    }
+
+    fun retire(key: Key) {
+        failedSamples.remove(key)
+        if (rows.remove(key) == null) return
+        if (selected == key) selected = rows.keys.firstOrNull()
+        changes++
+    }
+
+    // Return true only for new arrivals so the first page gets a full reading interval.
+    fun apply(snapshot: Snapshot, receivedAt: Long? = null): Boolean {
+        val hadRows = rows.isNotEmpty()
+        var changed = rows.keys.removeAll { it.source in snapshot.complete && it !in snapshot.rows }
+        if (snapshot.ready && failedSamples.isNotEmpty()) {
+            failedSamples.keys.removeAll { it.source in snapshot.observed }
+        }
+        // Keep the order of the incoming batch, without re-sorting existing sessions.
+        val arrivals = linkedMapOf<Key, Row>()
+        for ((key, row) in snapshot.rows) {
+            // While warming up, compare observations only within this computer/source/turn.
+            // New tasks may appear via IPC without changing the source timestamp.
+            val failedAt = failedSamples[key]
+            if (failedAt != null && !snapshot.ready && row.observedAt <= failedAt) continue
+            if (failedAt != null) failedSamples.remove(key)
+            if (rows[key]?.title != row.title) changed = true
+            val target = if (key in rows) rows else arrivals
+            target[key] = if (receivedAt == null) row else row.copy(seen = receivedAt)
+        }
+        if (changed) changes++
+        if (arrivals.isNotEmpty()) {
+            arrivals.putAll(rows)
+            rows = arrivals
+        }
+        if (arrivals.isNotEmpty() || selected !in rows) selected = rows.keys.firstOrNull()
         confirmed = rows.isNotEmpty() || (snapshot.ready && (!hadRows || snapshot.complete.isNotEmpty()))
+        return arrivals.isNotEmpty()
     }
 
     fun expire(now: Long): Boolean {
@@ -47,16 +104,21 @@ internal class RunningAgentDirectory {
         return changed
     }
 
-    fun packet(advance: Boolean = false, limit: Int = 1, rotate: Boolean = true): JSONObject {
+    fun packet(advance: Boolean = false, limit: Int = 1, rotate: Boolean = true,
+               partial: Boolean = false): JSONObject {
+        // A temporarily unreachable computer keeps its lease and position, but not a live count.
+        val visible = if (rows.values.all { it.live }) rows else rows.filterValues { it.live }
+        val total = visible.size
+        val syncing = partial || total < size
         val count = limit.coerceIn(0, 5)
         // Re-align the current page after removals. A short last page never wraps in place.
         var start = 0
-        if (rotate && count > 0 && size > count) {
-            if (count == pageSize) start = rows.keys.indexOf(selected).coerceAtLeast(0) / count * count
-            if (advance) start = if (start + count < size) start + count else 0
+        if (rotate && count > 0 && total > count) {
+            if (count == pageSize) start = visible.keys.indexOf(selected).coerceAtLeast(0) / count * count
+            if (advance) start = if (start + count < total) start + count else 0
         }
         pageSize = count
-        val page = rows.entries.asSequence().drop(start).take(count).toList()
+        val page = visible.entries.asSequence().drop(start).take(count).toList()
         selected = page.firstOrNull()?.key
         val row = page.firstOrNull()?.value
         val titles = JSONArray()
@@ -64,10 +126,11 @@ internal class RunningAgentDirectory {
             val title = entry.value.title
             titles.put(if (count == 1) title else title.display(32))
         }
-        val packet = JSONObject().put("running", true).put("count", size).put("index", if (row == null) 0 else start + 1)
-            .put("status", if (size > 0) "working" else if (confirmed) "idle" else "unknown")
+        val packet = JSONObject().put("running", true).put("count", total).put("index", if (row == null) 0 else start + 1)
+            .put("status", if (total > 0) "working" else if (confirmed && !syncing) "idle" else "unknown")
             .put("titles", titles)
             .put("text", row?.title.orEmpty()).put("source", row?.source?.description().orEmpty())
+        if (syncing && total > 0) packet.put("partial", true)
         val sources = page.map { it.value.source }
         val unique = sources.distinct()
         val refs = JSONArray()
@@ -154,7 +217,9 @@ internal class RunningAgentDirectory {
                     val provider = labels.getValue(id).ifBlank { providerId }.ifBlank { "Agent" }
                     val computer = item.optString("computer").ifBlank { computerName }.display(18)
                     val source = Source(computer, provider.display(18), iconKey(providerId.ifBlank { provider }))
-                    rows[Key(scoped(id), thread)] = Row(item.optString("title").ifBlank { provider }.display(56), source, now)
+                    val key = Key(scoped(id), thread)
+                    rows[key] = Row(item.optString("title").ifBlank { provider }.display(56), source, now,
+                        observedAt = observed.getValue(key.source).at)
                 }
                 if (page.isNull("nextOffset")) break
                 val next = page.getInt("nextOffset")

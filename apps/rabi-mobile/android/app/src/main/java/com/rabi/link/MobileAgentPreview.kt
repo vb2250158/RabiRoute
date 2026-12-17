@@ -47,14 +47,15 @@ internal data class MobileAgentPreview(
             val rows = mutableListOf<JSONObject>()
             for (owner in snapshot.endpoints) {
                 // observedAt belongs to the source. A successful GET of stale items is not a new observation.
-                val verified = owner.observedAt.takeIf { it in 1..now } ?: now.takeIf { owner.live }
                 for (row in owner.rows) {
-                    val at = verified ?: prior[row.key]?.optLong("observedAt") ?: continue
+                    val current = owner.live && row.current(now)
+                    val at = row.observedAt.takeIf { it in 1..now } ?: now.takeIf { current }
+                        ?: prior[row.key]?.optLong("observedAt") ?: continue
                     if (now - at !in 0L until HISTORY_MS) continue
                     rows.add(JSONObject().put("key", row.key).put("title", row.title.take(160))
                         .put("provider", MobileAgentDirectory.brand(owner.provider)).put("agent", owner.name.take(100))
                         .put("owner", owner.key).put("observedAt", at)
-                        .put("state", if (owner.live) row.state else "ready")
+                        .put("state", if (current) row.state else "ready")
                         .put("live", false).put("updated", row.updated))
                 }
             }

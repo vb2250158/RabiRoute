@@ -40,7 +40,7 @@ If no recognition service is online, you can type or select a configured local r
 
 ## Agent services
 
-Tap **Agent** to see sessions from this phone and your computers in **Agent services**. Search by task, computer or Agent, or filter by **Running**, **Waiting for reply** or **Completed**. The chart opens usage for the selected PC.
+Tap **Agent** to see sessions from this phone and your computers in **Agent services**. Search by task, computer or Agent, or filter by **Running**, **Waiting for reply** or **Completed**. The chart opens usage for the selected PC. The running count only includes confirmed sessions. When the first page is incomplete, the phone checks for additional running sessions in the background. Older pages keep their original sync times.
 
 Open session details to see when the session changed and when its source last synced. If a PC is unreachable, entries synced within the past day remain available. Home shows running sessions and requests for replies from a PC only if verified within the past minute. Tap **Refresh** after reconnecting to check the latest status.
 

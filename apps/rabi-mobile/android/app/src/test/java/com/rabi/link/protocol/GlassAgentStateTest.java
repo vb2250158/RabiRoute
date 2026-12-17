@@ -9,6 +9,18 @@ public class GlassAgentStateTest {
         return new JSONObject().put("running",true).put("status",status).put("count",count).put("changed",changed);
     }
 
+    @Test public void partialCountKeepsTheRealPageAndDoesNotWakeOnRecovery() throws Exception {
+        JSONObject mixed=frame("working",2,false).put("partial",true);
+        GlassAgentState state=GlassAgentState.waiting().receive(mixed,10,5000);
+        assertEquals("2+",state.total);
+        assertEquals(2,state.count);
+        JSONObject restored=frame("working",2,false);
+        GlassAgentState next=state.receive(restored,500,5000);
+        assertEquals("2",next.total);
+        assertFalse(next.triggersAfter(state,restored));
+        assertEquals("–",state.at(45010).total);
+    }
+
     @Test public void firstAndRepeatedIdlePagesStayVisibleButDoNotTrigger() throws Exception {
         GlassAgentState state=GlassAgentState.waiting();
         assertEquals("–",state.total);

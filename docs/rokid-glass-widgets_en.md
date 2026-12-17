@@ -4,7 +4,7 @@ English | [简体中文](rokid-glass-widgets.md) · [Rokid development guide](ro
 
 ## Update the glasses app from the phone
 
-RabiLink slim `0.3.152-dev (155)` bundles Rabi Glass `0.3.11 (22)`, which reports `widgetApi=22`.
+RabiLink slim `0.3.157-dev (160)` bundles Rabi Glass `0.3.12 (23)`, which reports `widgetApi=23`.
 
 1. Open Settings → Glasses widgets and save the layout with the checkmark. Turn on phone Wi-Fi, grant access and connect the glasses.
 2. Tap the download icon at the top right of the editor. Check the versions in the dialog, confirm installation or update, and follow any prompts on the glasses. Widgets pause during the update.
@@ -20,7 +20,7 @@ A failure callback can arrive before installation finishes. If this connection a
 Select a widget and tap the question mark at the top right of its settings. The dialog explains when the widget appears, how to adjust it and how to edit its display rules. Tap Close or press Back to return to the same widget. Your edits stay unsaved and intact.
 
 - **Size**. Select Mini, Small, Standard, Large or Detailed to update the preview immediately. Mini uses compact content. Larger sizes restore the previous content setting. Font size is separate.
-- **Agent activity**. Show a count or one to five running sessions. Auto shows one row at Small or Standard, two at Large and three at Detailed. Each session has its own title, computer and agent. Provider icons are bundled. Unavailable metadata is never copied from another row. Turn rotation off to keep the first page.
+- **Agent activity**. Show a count or one to five running sessions. Auto shows one row at Small or Standard, two at Large and three at Detailed. Each session has its own title, computer and agent. Provider icons are bundled. Unavailable metadata is never copied from another row. Turn rotation off to keep the first page. New sessions appear first. A plus sign after the count means some computers have not synced. A dash means there is no confirmed count yet.
 - **Agent questions**. New questions delivered to RabiLink show the prompt and the first two choices. A plus sign shows how many more choices are available. Answer or skip on the phone. The notice closes on successful submission. Prompts available only on a computer stay on that computer.
 - **Task completion**. Add this widget on its own. A checkmark and session title appear for five seconds by default. Larger sizes include the computer and agent. Simultaneous completions appear in sequence. Agent activity is optional.
 - **Voice assistant**. A microphone and a live level meter appear during audio capture for transcription, even in the background or before wake-up. The pen moves when a new recording is sent for transcription. The result replaces the icon with text alone. Longer results page within the chosen duration. Mini and icon-only layouts hide transcripts.
@@ -89,7 +89,7 @@ After each reply, the phone compares the most recent save with the acknowledged 
 
 1. Check whether the editor saved locally. A pending acknowledgement means the glasses may still have the previous layout. Retry synchronization while connected.
 2. Filter debug logcat for RabiWidgets. After moving another item check Layout applied with retainedPet=true. Compare Rendered agents across heartbeats. Index 0 indicates count-only mode or no drawn detail. Verify the actual image separately.
-3. Check /api/agent/thread-directory?scope=local&state=running on each online PC. RabiLink requests return local sources on that PC. The phone polls each PC independently with at most two concurrent reads and merges results by computer, source and thread. Check timeouts and HTTP 404 separately. While visible, the phone polls every 15 seconds with work, 30 seconds when empty, with coalesced event refreshes and backoff. Incomplete sources age out after 45 seconds. Match each title in `titles` to its `srcs` entry using `refs`. Legacy `source` applies only to the first row. No chat history is fetched.
+3. Check /api/agent/thread-directory?scope=local&state=running on each online PC. RabiLink requests return local sources on that PC. The phone polls each PC independently with at most two concurrent reads and merges results by computer, source and thread. Check timeouts and HTTP 404 separately. While visible, the phone polls every 15 seconds with work, 30 seconds when empty, with coalesced event refreshes and backoff. Incomplete sources age out after 45 seconds. Match each title in `titles` to its `srcs` entry using `refs`. Legacy `source` applies only to the first row. No chat history is fetched. Check the current page using `rxCount`, `rxPartial` and `drawCount`. A failed PC drops out of the live count. A confirmed idle or waiting state removes the row immediately, even if the activity snapshot is incomplete.
 4. Check that the vertical battery fills from the bottom and the percentage sits to the right of the icon. The bolt should move gently during charging even when the percentage stays the same. Test voice with new results from the active assistant. Calls and stale results are excluded. Pet speech uses the original deadline and a maximum of 240 Unicode code points. Long lines and short deadlines can scroll quickly.
 
 ### A connected PC is missing sessions or pets

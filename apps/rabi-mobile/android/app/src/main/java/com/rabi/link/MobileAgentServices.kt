@@ -55,6 +55,7 @@ internal class MobileAgentServices(
         var preview: MobileAgentPreview? = null
         var issue = ""
         var reading = false
+        var readingRunning = false
         var paging = false
         val online get() = worker?.online == true
         private var receivedAt = 0L
@@ -261,14 +262,13 @@ internal class MobileAgentServices(
                 node.preview = MobileAgentPreview.capture(node.key, node.name, directory, System.currentTimeMillis(), node.preview)
                     .takeIf { it.rows.length() > 0 }
                 cache()
+                if (offset == null && directory.needsRunning && !node.readingRunning && visible()) {
+                    loadRunning(node, pc, directory, previous)
+                }
             }.onFailure { error ->
                 node.verified = false
                 if (error.denied()) {
-                    node.preview = null
-                    node.directory = null
-                    node.worker = null
-                    if (usage?.optString("device") == node.key) usage = null
-                    cache()
+                    revoke(node)
                 } else if (node.preview?.markHistorical() == true) cache()
                 node.issue = when {
                     error.denied() -> "当前连接没有读取会话的权限。"
@@ -278,6 +278,45 @@ internal class MobileAgentServices(
                     else -> "暂时无法同步会话"
                 }
             }
+            render()
+        }
+    }
+
+    private fun revoke(node: Computer) {
+        node.preview = null
+        node.directory = null
+        node.worker = null
+        node.verified = false
+        if (usage?.optString("device") == node.key) usage = null
+        cache()
+    }
+
+    // Only truncated sources need an activity lookup. Render the first page immediately;
+    // an optional read must not delay navigation, pagination or the next directory refresh.
+    private fun loadRunning(node: Computer, pc: RabiLinkPc, snapshot: Snapshot, previous: Snapshot?) {
+        node.readingRunning = true
+        val pending = snapshot.pendingRunning(previous, System.currentTimeMillis())
+        node.directory = pending
+        read({ MobileAgentDirectory.running(snapshot, data(pc, MobileAgentDirectory.RUNNING)) }) { result ->
+            node.readingRunning = false
+            if (computers[node.key] !== node) return@read
+            if (result.exceptionOrNull()?.denied() == true) {
+                revoke(node)
+                node.issue = "当前连接没有读取会话的权限。"
+                render()
+                return@read
+            }
+            if (node.directory !== pending) return@read
+            node.directory = snapshot
+            if (node.reading || !node.live || result.isFailure) {
+                if (pending !== snapshot) render()
+                return@read
+            }
+            val directory = result.getOrThrow()
+            node.directory = directory
+            node.preview = MobileAgentPreview.capture(node.key, node.name, directory, System.currentTimeMillis(), node.preview)
+                .takeIf { it.rows.length() > 0 }
+            cache()
             render()
         }
     }
@@ -369,8 +408,9 @@ internal class MobileAgentServices(
                 val local = phone?.rows?.find { it.key == key }
                 if (local != null) openPhone("phoneSession", local.id, "")
                 else {
+                    val now = System.currentTimeMillis()
                     val node = computers.values.find { pc -> pc.live && pc.directory?.endpoints?.any {
-                        it.live && it.rows.any { row -> row.key == key }
+                        it.live && it.rows.any { row -> row.key == key && row.current(now) }
                     } == true } ?: return stale()
                     val owner = node.directory!!.endpoints.first { it.live && it.rows.any { row -> row.key == key } }
                     val row = owner.rows.first { it.key == key }

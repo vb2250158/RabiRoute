@@ -29,7 +29,7 @@ class GlassAppUpdateTest {
         assertFalse(restricted.getBoolean("always"))
         assertFalse(restricted.getBoolean("screenOff"))
         assertEquals(0,restricted.getJSONArray("triggers").length())
-        for (api in listOf(20,21,22)) {
+        for (api in listOf(20,21,22,23)) {
             app.ready(api,"")
             val modern = app.compatibleDisplay(settings)
             assertEquals("always",modern.getString("mode"))
@@ -75,7 +75,8 @@ class GlassAppUpdateTest {
         assertEquals("update", app.mode("ready",true))
         assertTrue(app.ready(19,"0.3.8"))
         assertTrue(app.ready(20,"0.3.9"))
-        assertFalse(app.ready(22,"0.4.0"))
+        assertTrue(app.ready(22,"0.3.11"))
+        assertFalse(app.ready(24,"0.4.0"))
         assertEquals("0.4.0", app.version)
         assertEquals("current", app.mode("ready",false))
         app.queried(false)
@@ -107,7 +108,7 @@ class GlassAppUpdateTest {
         assertTrue(app.recheckAfterFailure())
         app.queried(true)
         assertTrue(app.ready(21,"0.3.10"))
-        assertFalse(app.ready(22,"0.3.11"))
+        assertFalse(app.ready(23,"0.3.12"))
         assertEquals("current", app.mode("ready",false))
     }
 

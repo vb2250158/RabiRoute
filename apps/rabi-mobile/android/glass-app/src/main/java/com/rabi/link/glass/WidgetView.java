@@ -254,7 +254,8 @@ final class WidgetView extends View {
             JSONObject result=new JSONObject();
             try {
                 GlassAgentState received=agentState.at(changedAt);
-                result.put("rxAgent",received.status).put("rxCount",received.count).put("drawAgent",renderedAgent);
+                result.put("rxAgent",received.status).put("rxCount",received.count)
+                    .put("rxPartial",received.partial).put("drawAgent",renderedAgent);
                 result.put("level",phoneLevel).put("phoneCharging",phoneCharging)
                         .put("glassLevel",glassLevel).put("glassCharging",glassCharging)
                         .put("fps",fps).put("brightness",brightness).put("lit",drawn).put("pets",pets.size()).put("drawCount",renderedCount).put("drawIndex",renderedIndex);

@@ -13,6 +13,7 @@ import java.time.format.DateTimeFormatter
 internal object MobileAgentDirectory {
     const val PHONE = "phone"
     const val OVERVIEW = "/api/agent/thread-directory?scope=local&view=overview&limit=30"
+    const val RUNNING = "/api/agent/thread-directory?scope=local&state=running&limit=200&offset=0"
     fun ranked(offset: Int) = "/api/agent/thread-directory?scope=local&limit=200&offset=$offset"
 
     fun key(vararg parts: String): String {
@@ -39,11 +40,15 @@ internal object MobileAgentDirectory {
 
     data class Session(
         val key: String, val id: String, val title: String, val state: String, val updated: Long,
-        val preview: String = "", val cwd: String = ""
+        val preview: String = "", val cwd: String = "",
+        val observedAt: Long = 0L, val confirmed: Boolean = true
     ) {
+        // A later page can have a different observation time from the rest of the source.
+        fun current(now: Long) = confirmed && (observedAt == 0L || now - observedAt < MobileAgentPreview.ACTIVITY_MS)
+        fun historical() = if (!confirmed) this else copy(state = "ready", confirmed = false)
         fun view(owner: Endpoint, live: Boolean, pinned: Boolean) = JSONObject()
             .put("key", key).put("title", title).put("state", state).put("updated", updated)
-            .put("observedAt", owner.observedAt)
+            .put("observedAt", observedAt)
             .put("agent", owner.name).put("provider", brand(owner.provider)).put("live", live)
             .put("preview", preview).put("pinned", pinned)
             .put("project", cwd.trimEnd('/', '\\').substringAfterLast('\\').substringAfterLast('/'))
@@ -53,7 +58,8 @@ internal object MobileAgentDirectory {
         val device: String, val source: String, val provider: String, val name: String,
         val instance: String, val agent: String, val host: Boolean, val live: Boolean,
         val rows: List<Session>, val more: Boolean = false,
-        val observedAt: Long = 0L, val sourceState: String = "ready"
+        val observedAt: Long = 0L, val sourceState: String = "ready",
+        val runningChecked: Boolean = false
     ) {
         val key = if (device == PHONE) PHONE else MobileAgentDirectory.key(device, source)
         val workspaces = rows.map { it.cwd }.filter { it.isNotEmpty() }.distinct().associateBy { MobileAgentDirectory.key(key, it) }
@@ -70,7 +76,23 @@ internal object MobileAgentDirectory {
             })
     }
 
-    data class Snapshot(val endpoints: List<Endpoint>, val ready: Boolean, val next: Int? = null)
+    data class Snapshot(val endpoints: List<Endpoint>, val ready: Boolean, val next: Int? = null) {
+        val needsRunning get() = endpoints.any { it.live && it.more && !it.runningChecked }
+
+        // Do not blink a just-confirmed task off and on between the two reads. Only the
+        // visible list uses this transient projection; it never refreshes the cached clock.
+        fun pendingRunning(previous: Snapshot?, now: Long): Snapshot {
+            if (previous == null) return this
+            val active = previous.endpoints.filter { it.live }.flatMap { it.rows }
+                .filter { it.confirmed && it.state == "running" && it.observedAt > 0 && it.current(now) }
+                .associateBy { it.key }
+            if (active.isEmpty()) return this
+            return copy(endpoints=endpoints.map { source ->
+                if (!source.live || !source.more || source.runningChecked) source
+                else source.copy(rows=source.rows.map { row -> if (row.confirmed) row else active[row.key] ?: row })
+            })
+        }
+    }
 
     fun phone(document: JSONObject): Endpoint {
         val rows = document.getJSONArray("sessions").objects().mapNotNull { item ->
@@ -101,7 +123,7 @@ internal object MobileAgentDirectory {
         val key = key(owner.key,id)
         val title = readableTitle(row.field("title"), id) ?: prior[key] ?: UNTITLED
         return Session(key,id,title.take(512),state,time,
-            cwd=row.field("cwd")?.takeIf { it.length <= 4096 }.orEmpty())
+            cwd=row.field("cwd")?.takeIf { it.length <= 4096 }.orEmpty(), observedAt=owner.observedAt)
     }
 
     /**
@@ -139,15 +161,29 @@ internal object MobileAgentDirectory {
             val owner = Endpoint(device,source,provider,s.field("label") ?: displayName(provider),instance,agent,
                 host,complete && state == "ready",emptyList(),more,
                 s.observedAt().takeIf { it > 0 } ?: (if (state == "ready") 0L else existing?.observedAt ?: 0L),state)
+            if (owner.live && existing != null && owner.observedAt in 1L until existing.observedAt) {
+                endpoints.add(existing)
+                continue
+            }
             val known = existing?.rows?.associate { it.key to it.title } ?: savedTitles
             val rows = items?.objects().orEmpty().mapNotNull { task(owner,it,known) }
-            val extra = if (more && previous?.next != 0) existing?.rows.orEmpty() else emptyList()
-            endpoints.add(owner.copy(rows=(rows + extra).distinctBy { it.key }))
+            // The provider's first 30 rows are not an activity index. Never renew activity
+            // outside that page using the timestamp of a different observation.
+            val sameObservation = owner.observedAt > 0 && owner.observedAt == existing?.observedAt
+            val extra = if (more) existing?.rows.orEmpty().map { row ->
+                if (owner.live && row.observedAt > 0 && row.observedAt == owner.observedAt) row
+                else row.historical()
+            } else emptyList()
+            endpoints.add(owner.copy(rows=(rows + extra).distinctBy { it.key },
+                runningChecked=sameObservation && existing?.live == true && existing.runningChecked))
         }
         if (!ready) previous?.endpoints?.filter { it.device == device && it.source !in seen }
             ?.forEach { endpoints.add(it.copy(live=false,sourceState="syncing")) }
         val next = when {
             endpoints.none { it.more && it.live } -> null
+            // A consumed cursor belongs to the old snapshot. A running-only check cannot
+            // revalidate a waiting or idle task that now sits beyond the overview.
+            previous?.next == null && endpoints.any { it.more && it.live && it.rows.any { row -> !row.confirmed } } -> 0
             previous != null && previous.endpoints.filter { it.more && it.live }.map { it.key }.toSet() ==
                 endpoints.filter { it.more && it.live }.map { it.key }.toSet() -> previous.next
             else -> 0
@@ -157,23 +193,43 @@ internal object MobileAgentDirectory {
 
     fun append(previous: Snapshot, data: JSONObject, offset: Int): Snapshot {
         require(previous.next == offset)
-        val rows = data.getJSONArray("threads").objects().filter { it.field("deviceId") == null }.groupBy { it.field("sourceId") }
-        val present = data.getJSONArray("sources").objects().associateBy { it.field("sourceId") }
-        val sources = previous.endpoints.map { source ->
-            val owner = present[source.source]
-            if (!source.live || owner?.field("state") != "ready" || owner.field("provider") != source.provider ||
-                owner.field("instanceId") != source.instance || owner.field("agentId") != source.agent) return@map source.copy(live=false,sourceState="syncing")
-            val extra = rows[source.source].orEmpty().filter {
-                it.field("provider") == source.provider && it.field("instanceId") == source.instance
-            }.mapNotNull { task(source,it) }
-            source.copy(rows=(source.rows+extra).distinctBy { it.key },
-                observedAt=owner.observedAt().takeIf { it > 0 } ?: source.observedAt)
-        }
-        return Snapshot(sources,data.optBoolean("ready"),data.optInt("nextOffset",-1).takeIf { it>offset })
+        val next = data.optInt("nextOffset",-1).takeIf { it>offset }
+        return merge(previous, data, runningOnly=false).copy(ready=data.optBoolean("ready"),next=next)
     }
 
-    fun viewRows(endpoints: List<Endpoint>, online: Boolean, pinned: Set<String>) = JSONArray().also { out ->
-        for (source in endpoints) for (row in source.rows) out.put(row.view(source,online && source.live,row.key in pinned))
+    /** Supplement truncated first pages without consuming the user's pagination cursor. */
+    fun running(previous: Snapshot, data: JSONObject): Snapshot = merge(previous, data, runningOnly=true)
+
+    private fun merge(previous: Snapshot, data: JSONObject, runningOnly: Boolean): Snapshot {
+        val rows = data.getJSONArray("threads").objects().filter { it.field("deviceId") == null }.groupBy { it.field("sourceId") }
+        val present = data.getJSONArray("sources").objects().filter { it.field("deviceId") == null }.associateBy { it.field("sourceId") }
+        val sources = previous.endpoints.map { source ->
+            if (runningOnly && (!source.live || !source.more)) return@map source
+            val owner = present[source.source]
+            if (!source.live || owner?.field("state") != "ready" || owner.field("provider") != source.provider ||
+                owner.field("instanceId") != source.instance || owner.field("agentId") != source.agent)
+                return@map if (runningOnly) source else source.copy(live=false,sourceState="syncing")
+            val at = owner.observedAt()
+            if (at in 1L until source.observedAt) return@map source
+            val latest = source.copy(observedAt=at.takeIf { it > 0 } ?: source.observedAt)
+            val known = source.rows.associateBy { it.key }
+            val titles = known.mapValues { it.value.title }
+            val extra = rows[source.source].orEmpty().filter {
+                it.field("provider") == source.provider && it.field("instanceId") == source.instance &&
+                    (!runningOnly || it.field("state") == "running")
+            }.mapNotNull { task(latest,it,titles) }
+                .filter { row ->
+                    val old = known[row.key]
+                    !runningOnly || old == null || !old.confirmed || old.state == "running" || at > old.observedAt
+                }
+            latest.copy(rows=(extra+source.rows).distinctBy { it.key },
+                runningChecked=runningOnly && at > 0 && data.optInt("nextOffset",-1) < 0)
+        }
+        return previous.copy(endpoints=sources)
+    }
+
+    fun viewRows(endpoints: List<Endpoint>, online: Boolean, pinned: Set<String>, now: Long = System.currentTimeMillis()) = JSONArray().also { out ->
+        for (source in endpoints) for (row in source.rows) out.put(row.view(source,online && source.live && row.current(now),row.key in pinned))
     }
 
     private fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }

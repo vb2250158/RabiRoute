@@ -335,7 +335,7 @@ object GlassWidgetLink {
         private var agentRows=1
         private var rotateAgents=true
         private val status=JSONObject()
-        private val agentFields=listOf("count","index","text","source","status","titles","srcs","refs")
+        private val agentFields=listOf("count","index","text","source","status","titles","srcs","refs","partial")
         private var applied=JSONArray()
         private var revision=0L
         private var inFlight:JSONArray?=null
@@ -923,7 +923,7 @@ object GlassWidgetLink {
                     if(com.rabi.link.BuildConfig.DEBUG && msg.has("drawCount")) {
                         android.util.Log.d("RabiWidgets","Rendered agents="+msg.optInt("drawCount")+
                             " rxAgent="+msg.optString("rxAgent")+" rxCount="+msg.optInt("rxCount",-1)+
-                            " drawAgent="+msg.optString("drawAgent")+
+                            " rxPartial="+msg.optBoolean("rxPartial")+" drawAgent="+msg.optString("drawAgent")+
                             " index="+msg.optInt("drawIndex")+" phoneCharging="+msg.optBoolean("phoneCharging")+
                             " glassCharging="+msg.optBoolean("glassCharging")+" lit="+msg.optBoolean("lit")+" pets="+msg.optInt("pets")+
                             " fps="+msg.optInt("fps")+" brightness="+msg.optInt("brightness",-1))
