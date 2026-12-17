@@ -122,6 +122,9 @@ class DesktopSurface(QWidget):
         self.pack = {}
         self.content = {}
         self.record = None
+        # Return to Qt before it submits the window. Wrapping QWidget.event()
+        # in Python can stall the remote input thread during a GPU present.
+        self.installEventFilter(self)
 
     def apply_record(self, record):
         if self.record == record or self.placement.moving:
@@ -217,14 +220,14 @@ class DesktopSurface(QWidget):
             self.placement.cancel()
         super().hideEvent(event)
 
-    def event(self, event):
-        if event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange) and hasattr(self, "colors"):
+    def eventFilter(self, watched, event):
+        if watched is self and event.type() in (QEvent.PaletteChange, QEvent.ApplicationPaletteChange):
             allows_transparency.cache_clear()
-            colors = WidgetColors.current(getattr(self, 'pack', {}).get('style'))
+            colors = WidgetColors.current(self.pack.get("style"))
             if colors != self.colors:
                 self.colors = colors
                 self.theme_changed()
-        return super().event(event)
+        return False
 
     def showEvent(self, event):
         super().showEvent(event)

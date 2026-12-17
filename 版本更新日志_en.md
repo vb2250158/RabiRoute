@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The standalone Windows remote viewer now handles theme changes separately from frame submission so mouse acknowledgments can be processed while the window is drawing.
 - Node 0.4.64 retries when the host does not confirm authentication or registration after the connection opens. Running terminals stay open.
 - In Agent sessions, `io.rabiroute.manager.persona` 0.1.189 shows your message immediately and lets you keep typing. The message stays in place while you wait for a receipt or if it returns to the queue. You can check progress and retry a confirmed delivery failure.
 - Home brings recent conversations, replies and device status together. The sidebar groups everyday work, services and system tools. Account menus, sliders and language controls respect the theme and reduced motion settings.

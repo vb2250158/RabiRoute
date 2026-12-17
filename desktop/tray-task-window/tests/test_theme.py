@@ -18,6 +18,7 @@ from rabiroute_tray.theme import (
     theme_stylesheet,
 )
 from rabiroute_tray.themes import has_theme, register_custom_theme, theme_definition
+from rabiroute_tray.widget_style import DesktopSurface
 
 
 class ThemeTest(unittest.TestCase):
@@ -28,6 +29,27 @@ class ThemeTest(unittest.TestCase):
     def test_each_tray_theme_has_its_own_palette_definition(self) -> None:
         self.assertIn("application_palette", theme_definition("light"))
         self.assertIn("application_palette", theme_definition("dark"))
+
+    def test_palette_listener_leaves_native_frame_submission_to_qt(self) -> None:
+        # A Python event() wrapper can hold up the input loop during a GPU present.
+        self.assertIs(DesktopSurface.event, QWidget.event)
+        changes = []
+
+        class Probe(DesktopSurface):
+            def theme_changed(self):
+                changes.append(self.colors.radius)
+
+        surface = Probe()
+        self.addCleanup(surface.close)
+        surface.pack = {"style": {"theme": "follow", "radius": 13}}
+        self.app.sendEvent(surface, QEvent(QEvent.UpdateRequest))
+        self.assertEqual(changes, [])
+        self.app.sendEvent(surface, QEvent(QEvent.ApplicationPaletteChange))
+        self.app.sendEvent(surface, QEvent(QEvent.PaletteChange))
+        self.assertEqual(changes, [13])
+        surface.pack["style"]["radius"] = 17
+        self.app.sendEvent(surface, QEvent(QEvent.PaletteChange))
+        self.assertEqual(changes, [13, 17])
         self.assertTrue(theme_definition("dark")["color_replacements"])
 
     def test_dark_stylesheet_replaces_shared_light_surfaces(self) -> None:
