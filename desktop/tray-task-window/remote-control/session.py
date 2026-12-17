@@ -404,8 +404,9 @@ class DirectInput:
 
 
 def auto_rate(hz):
-    # A 59.94 Hz monitor reports as 60, and a 143.97 Hz panel as 144.
-    return max((rate for rate in RATES if rate <= round(hz)), default=60)
+    # A 59.94 Hz mode may be reported as 59. Allow one Hz of headroom when
+    # requesting the stream. Presentation still follows the actual screen.
+    return max((rate for rate in RATES if rate <= hz + 1), default=60)
 
 
 def display_request(displays, selected):

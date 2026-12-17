@@ -120,6 +120,16 @@ class InputChannel:
 
 
 class StreamTest(unittest.IsolatedAsyncioTestCase):
+    def test_auto_rate_accepts_one_hz_short_of_a_supported_mode(self):
+        for previous, target in ((15, 24), (24, 30), (30, 60), (60, 90), (90, 120),
+                                 (120, 144), (144, 165), (165, 240)):
+            with self.subTest(target=target):
+                self.assertEqual(auto_rate(target - 1.01), previous)
+                self.assertEqual(auto_rate(target - 1), target)
+                self.assertEqual(auto_rate(target - .75), target)
+        self.assertEqual([auto_rate(rate) for rate in (0, 50, 75, 100, 180, 480)],
+                         [60, 30, 60, 90, 165, 240])
+
     def test_auto_profile(self):
         self.assertEqual([auto_rate(r) for r in (59.94, 90, 119.9, 143.97, 165, 240, 360)],
                          [60, 90, 120, 144, 165, 240, 240])
@@ -658,6 +668,19 @@ class WidgetTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_monitor_report_only_adjusts_automatic_frame_rate(self):
+        for automatic, expected in ((True, 240), (False, 90)):
+            with self.subTest(automatic=automatic), tempfile.TemporaryDirectory() as directory:
+                config = dict(instanceId="demo", fps=90, autoFps=automatic, maxWidth=1280,
+                              exitShortcut=dict(code="Enter", ctrlKey=True, altKey=True, shiftKey=False, metaKey=False))
+                with patch("starlight.motion_enabled", return_value=False):
+                    view = Viewer(config)
+                with patch.object(view, "placement_screen") as monitor:
+                    monitor.return_value.refreshRate.return_value = 239
+                    view.configure_position(Path(directory), "remote-control")
+                self.assertEqual((view.session.config["fps"], view.session.config["maxWidth"]), (expected, 1280))
+                view.deleteLater()
 
     def test_reopen_automatic_rate_uses_saved_monitor_and_clears_old_gesture(self):
         with tempfile.TemporaryDirectory() as directory:
