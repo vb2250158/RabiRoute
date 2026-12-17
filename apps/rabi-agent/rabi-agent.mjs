@@ -1386,7 +1386,7 @@ class RabiAgentRuntime {
     this.connecting = true;
     this.publishDesktop("正在连接主机");
     const controller = new AbortController(); this.connectionAbort = controller;
-    let socket;
+    let socket, registrationTimer;
     try {
       // A socket belongs to the authenticated Manager captured for this
       // handshake, even if a concurrent CLI replaces the installed config.
@@ -1408,10 +1408,22 @@ class RabiAgentRuntime {
           if (this.stopped || this.connectionPaused || controller.signal.aborted) { channel.close(); return; }
           this.socket = channel;
           this.socketManagerGuid = connectionConfig.managerGuid;
+          // The transport deadline ends at open. Heartbeats start only after the Manager confirms registration.
+          registrationTimer = setTimeout(() => {
+            if (this.socket !== channel || this.connected || controller.signal.aborted || channel.readyState !== WebSocket.OPEN) return;
+            channel.close(1000, "Node registration timed out");
+            this.publishDesktop("等待主机确认超时", "主机未确认节点注册，将自动重连");
+          }, this.timeout("agent.client.request", 30_000));
+          registrationTimer.unref?.();
           this.send({ type: "authenticate", token: connectionConfig.nodeCredential });
         },
-        onMessage: value => { if (this.socket === socket) this.handleManagerMessage(JSON.stringify(value)); },
+        onMessage: value => {
+          if (this.socket !== socket) return;
+          if (value?.type === "connected") clearTimeout(registrationTimer);
+          this.handleManagerMessage(JSON.stringify(value));
+        },
         onClose: async () => {
+          clearTimeout(registrationTimer);
           if (this.socket !== socket) return;
           this.connected = false;
           clearInterval(this.heartbeatTimer);

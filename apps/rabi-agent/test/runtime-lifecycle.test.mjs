@@ -52,11 +52,12 @@ function connectionCatalog(identity) {
     operations: [{ id: contract.operationId, contractDigest: "sha256:" + "d".repeat(64), contract }] } };
 }
 const connectionHelp = "/api/agent/help?operationId=manager.lan-agent.connect";
-function attachNativeChannel(ws, events) {
+function attachNativeChannel(ws, events, omitReply = () => false) {
   ws.on("connection", (socket, request) => {
     assert.equal(request.url, connectionPath); assert.equal(request.headers["x-rabiroute-api-contract"], "sha256:" + "d".repeat(64));
     socket.on("message", bytes => {
       const event = JSON.parse(bytes); events.push(event);
+      if (omitReply(event.type)) return;
       if (event.type === "authenticate") socket.send(JSON.stringify({ type: "authenticated" }));
       if (event.type === "hello") socket.send(JSON.stringify({ type: "connected" }));
     });
@@ -558,7 +559,7 @@ test("startup rendering escapes Windows expansion, plist XML and desktop Exec ar
 });
 
 
-async function temporaryManagerReconnectFixture(t, { supervised = false, legacyDiscovery = false } = {}) {
+async function temporaryManagerReconnectFixture(t, { supervised = false, legacyDiscovery = false, omitReply } = {}) {
   const f = fixture(), events = [], sockets = [], handshakes = [], discoveryRequests = [];
   f.runtime.connected = false;
   let identity = { guid: "fixture-guid", applicationGenerationId: "fixture-generation-one", managerInstanceId: "fixture-manager-one" };
@@ -583,7 +584,7 @@ async function temporaryManagerReconnectFixture(t, { supervised = false, legacyD
     if (rejectUpgrade) { rejectUpgrade = false; rejectedUpgrades++; done(false, 503, "Fixture reconnect failure"); }
     else done(true);
   } });
-  attachNativeChannel(ws, events);
+  attachNativeChannel(ws, events, omitReply);
   ws.on("connection", (socket, request) => {
     assert.equal(request.headers.authorization, "Bearer fixture-only");
     assert.equal(request.headers["x-rabiroute-expected-application-generation-id"], identity.applicationGenerationId);
@@ -743,6 +744,36 @@ test("launcher reconnect keeps the busy worker and its native terminal across a 
   assert.equal(state.nextInputSequence, 2);
   assert.equal((await f.command("status")).workerPid, before.workerPid);
   await waitFor(() => outputContains("AFTER_97"));
+});
+
+test("registration retries missing authentication and hello replies without closing terminals or dropping a confirmed link", { timeout: 30000 }, async t => {
+  let withhold;
+  const f = await temporaryManagerReconnectFixture(t, { omitReply(type) {
+    if (type !== withhold) return false;
+    withhold = undefined;
+    return true;
+  } });
+  const runtime = f.runtime;
+  const timeout = runtime.timeout;
+  runtime.timeout = (key, fallback) => key === "agent.client.request" ? 1000 : timeout(key, fallback);
+  let terminalCloses = 0;
+  const closeAll = runtime.terminals.closeAll.bind(runtime.terminals);
+  runtime.terminals.closeAll = () => { terminalCloses++; return closeAll(); };
+  for (const type of ["authenticate", "hello"]) {
+    const before = f.handshakes.length;
+    withhold = type;
+    runtime.reconnect();
+    await waitFor(() => !withhold && !runtime.connected);
+    const waiting = f.sockets.at(-1);
+    await waitFor(() => runtime.connected && f.handshakes.length === before + 2);
+    assert.equal(waiting.readyState, WebSocket.CLOSED);
+    assert.equal(runtime.retryTimer, null);
+  }
+  const confirmed = runtime.socket;
+  await delay(1200);
+  assert.equal(runtime.socket, confirmed);
+  assert.equal(runtime.connected, true);
+  assert.equal(terminalCloses, 0);
 });
 
 test("a failed reconnect retries without invoking or waiting for terminal cleanup", { timeout: 20000 }, async t => {
