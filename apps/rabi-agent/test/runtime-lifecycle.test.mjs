@@ -947,3 +947,76 @@ test("a failed reconnect retries without invoking or waiting for terminal cleanu
     assert.equal(f.events.filter(event => event.type === "hello").length, 2);
   } finally { runtime.terminals.closeAll = closeAll; }
 });
+
+test("only a registered transport loss opens a brief recovery window", { timeout: 30000 }, async t => {
+  const f = await temporaryManagerReconnectFixture(t);
+  const runtime = f.runtime;
+  const scheduled = [];
+  const schedule = runtime.scheduleReconnect.bind(runtime);
+  runtime.scheduleReconnect = (...args) => {
+    scheduled.push(Boolean(runtime.recovery));
+    schedule(...args);
+  };
+  for (const code of [1008, 4000, 1000, 1006]) {
+    const n = f.handshakes.length;
+    if (code === 1006) f.sockets.at(-1).terminate();
+    else f.sockets.at(-1).close(code);
+    await waitFor(() => runtime.connected && f.handshakes.length > n);
+    assert.equal(runtime.recovery, null);
+    assert.equal(runtime.retryTimer, null);
+  }
+  assert.deepEqual(scheduled, [false, false, false, true]);
+});
+
+test("only failure of the public transport can shorten a registered node's backoff", async t => {
+  const config = { managerUrl: "http://127.0.0.1:1", managerGuid: "original", nodeId: "node", nodeCredential: "fixture" };
+  const identity = { guid: "original", applicationGenerationId: "one", managerInstanceId: "one", protocolVersion: 1 };
+  let reads = 0, discoveries = 0, failure;
+  const empty = async () => { discoveries++; return null; };
+  const unreachable = async (_url, init) => {
+    reads++;
+    assert.equal(init.headers.authorization, undefined);
+    throw new TypeError("unreachable", { cause: { code: "ENETUNREACH" } });
+  };
+  await assert.rejects(__test.verifyNodeIdentity(config, unreachable, undefined, empty), error => {
+    failure = error;
+    return /Registered Manager is unreachable/.test(error.message);
+  });
+  assert.equal(reads, 1);
+  assert.equal(discoveries, 1);
+  for (const status of [401, 403]) {
+    const rejected = async (url, init) => {
+      if (url.endsWith("/.well-known/rabiroute-manager")) return Response.json({ code: 0, data: identity });
+      assert.equal(init.headers.authorization, "Bearer fixture");
+      return new Response(null, { status });
+    };
+    await assert.rejects(__test.verifyNodeIdentity(config, rejected, undefined, empty), /credential rejected/);
+  }
+  assert.equal(discoveries, 1);
+  assert.equal(config.managerGuid, "original");
+  assert.equal(config.nodeCredential, "fixture");
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let attempts = 0;
+  const runtime = Object.assign(Object.create(__test.RabiAgentRuntime.prototype), {
+    publishDesktop() {}, connect() { attempts++; }, retryMs: 4000,
+    recovery: { until: performance.now() + 20000 }
+  });
+  // A completed discovery consumed three seconds of a four-second period.
+  runtime.scheduleReconnect(failure, performance.now() - 3000);
+  runtime.scheduleReconnect(failure, performance.now());
+  t.mock.timers.tick(999);
+  assert.equal(attempts, 0);
+  t.mock.timers.tick(1);
+  assert.equal(attempts, 1);
+  runtime.recovery.until = performance.now() - 1;
+  for (const ms of [8000, 16000, 30000, 30000]) {
+    const previous = attempts;
+    runtime.scheduleReconnect(failure, performance.now() - 3000);
+    assert.equal(runtime.recovery, null);
+    t.mock.timers.tick(ms - 1);
+    assert.equal(attempts, previous);
+    t.mock.timers.tick(1);
+    assert.equal(attempts, previous + 1);
+  }
+});

@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Node 0.4.67 reconnects sooner after a brief network outage. Existing terminals stay open and input is never replayed.
 - Node 0.4.66 waits for terminals, uploads, remote control and recording to finish before switching versions. Existing sessions and uploads stay usable while it waits. A timeout keeps the current version running.
 - Node 0.4.65 detects an unresponsive host even when the connection stays open. It reconnects and keeps running terminals open.
 - The Windows remote viewer now requests 60, 120 or 240 FPS on Auto when the display reports 59, 119 or 239 Hz respectively. Manual frame rate limits stay unchanged.

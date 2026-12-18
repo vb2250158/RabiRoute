@@ -18,7 +18,7 @@ import { ManagementDiagnostics } from "./lib/management-diagnostics.mjs";
 import { DeliveryOwner } from "./lib/delivery-owner.mjs";
 import { runDeliveryCommand } from "./lib/delivery-control.mjs";
 import { createEndpointSession, EndpointAuthenticationError } from "./lib/endpoint-session.mjs";
-import { verifyPublicEndpoint } from "./lib/manager-discovery.mjs";
+import { createDiscoveryCooldown, discoverManager, DISCOVERY_PATH, verifyPublicEndpoint } from "./lib/manager-discovery.mjs";
 import { createDesktopPresentation } from "./lib/desktop-presentation.mjs";
 import { TerminalService } from "./lib/terminal-service.mjs";
 import { ComputerService } from "./lib/computer-service.mjs";
@@ -33,6 +33,8 @@ const AGENT_VERSION = String(packageJson.version || "0.0.0");
 const UPDATE_CANDIDATE = process.env.RABI_AGENT_UPDATE_CANDIDATE === "1";
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
+const RECOVERY_WINDOW_MS = 20_000;
+const RECOVERY_PERIOD_MS = 4_000;
 const HEARTBEAT_MS = 15_000;
 const TASK_HISTORY_LIMIT = 500;
 const MANAGEMENT_READ_LIMIT = 4;
@@ -149,8 +151,38 @@ function parseWorkspaceList(value, fallback) {
   return value.split(";");
 }
 
-async function verifyNodeIdentity(config, fetcher = fetch, configPath) {
-  const endpoint = await createEndpointSession({ config, configPath, fetchImpl: fetcher }).ensure();
+class UnreachableManagerError extends Error {}
+const linkErrors = new Set(["ECONNREFUSED", "ECONNRESET", "ENETDOWN", "ENETUNREACH", "EHOSTDOWN", "EHOSTUNREACH", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET"]);
+
+// Only the first, public request to the last registered origin may select a
+// shorter wait. Any response or second probe (including a discovery candidate)
+// leaves endpoint verification and its failure semantics untouched.
+function recoveryProbe(fetcher, rediscover) {
+  const started = performance.now();
+  let probes = 0, unreachable = false;
+  return {
+    async fetchImpl(url, options) {
+      probes++;
+      try { return await fetcher(url, options); }
+      catch (error) {
+        unreachable = probes === 1 && performance.now() - started < RECONNECT_BASE_MS
+          && new URL(url).pathname === DISCOVERY_PATH
+          && !options?.headers?.authorization && linkErrors.has(error?.cause?.code);
+        throw error;
+      }
+    },
+    async discover(options) {
+      if (!unreachable) return discoverManager(options);
+      const found = await rediscover(() => discoverManager(options));
+      if (!found && probes === 1) throw new UnreachableManagerError("Registered Manager is unreachable.");
+      return found;
+    }
+  };
+}
+
+async function verifyNodeIdentity(config, fetcher = fetch, configPath, rediscover) {
+  const transport = rediscover ? recoveryProbe(fetcher, rediscover) : { fetchImpl: fetcher };
+  const endpoint = await createEndpointSession({ config, configPath, ...transport }).ensure();
   Object.assign(config, endpoint.config);
   return { guid: endpoint.guid, applicationGenerationId: endpoint.generation, managerInstanceId: endpoint.instance,
     managerName: typeof endpoint.meta?.rabiName === "string" ? endpoint.meta.rabiName.trim().slice(0, 80) : "" };
@@ -1094,7 +1126,7 @@ function spawnUpdateCandidate(entrypoint, configPath, timeoutOverrides) {
 class RabiAgentRuntime {
   constructor(config, configPath) {
     this.config = config;
-    this.endpointSession = createEndpointSession({ config, configPath });
+    this.recovery = null;
     this.configPath = configPath;
     this.agentPluginAbort = new AbortController();
     this.stateStore = createAgentState(configPath);
@@ -1195,6 +1227,7 @@ class RabiAgentRuntime {
 
   reconnect() {
     if (!this.canReconnect()) return;
+    this.recovery = null;
     clearTimeout(this.retryTimer); this.retryTimer = null;
     clearInterval(this.heartbeatTimer);
     this.connectionAbort?.abort();
@@ -1387,15 +1420,19 @@ class RabiAgentRuntime {
     this.publishDesktop("正在连接主机");
     const controller = new AbortController(); this.connectionAbort = controller;
     let socket, registrationTimer;
+    const started = performance.now();
     try {
       // A socket belongs to the authenticated Manager captured for this
       // handshake, even if a concurrent CLI replaces the installed config.
       const originalConfig = { ...this.config }, connectionConfig = { ...originalConfig };
-      const identity = await verifyNodeIdentity(connectionConfig, fetch, fs.existsSync(this.configPath) ? this.configPath : undefined);
+      const endpointKeys = ["managerUrl", "managerGuid", "applicationGenerationId", "managerInstanceId"];
+      const keys = ["nodeId", "nodeCredential", ...endpointKeys];
+      if (this.recovery && (started >= this.recovery.until || keys.some(key => originalConfig[key] !== this.recovery.bound[key]))) this.recovery = null;
+      const identity = await verifyNodeIdentity(connectionConfig, fetch, fs.existsSync(this.configPath) ? this.configPath : undefined, this.recovery?.rediscover);
+      this.recovery = null;
       if (this.stopped || this.connectionPaused) return;
       this.managerName = identity.managerName;
-      const endpointKeys = ["managerUrl", "managerGuid", "applicationGenerationId", "managerInstanceId"];
-      if (["nodeId", "nodeCredential", ...endpointKeys].every(key => this.config[key] === originalConfig[key])) {
+      if (keys.every(key => this.config[key] === originalConfig[key])) {
         for (const key of endpointKeys) this.config[key] = connectionConfig[key];
         this.config.timeoutOverridesCache = connectionConfig.timeoutOverridesCache;
       }
@@ -1426,9 +1463,14 @@ class RabiAgentRuntime {
           }
           this.handleManagerMessage(JSON.stringify(value));
         },
-        onClose: async ({ errorCode }) => {
+        onClose: async ({ code, errorCode }) => {
           clearTimeout(registrationTimer);
           if (this.socket !== socket) return;
+          const dropped = code === 1006 && (!errorCode || errorCode === "TRANSPORT")
+            || (code === 1000 || code === 1006) && errorCode === "PONG_TIMEOUT";
+          if (dropped && this.connected && this.canReconnect() && !this.connectionPaused && !controller.signal.aborted) {
+            this.recovery = { bound: connectionConfig, until: performance.now() + RECOVERY_WINDOW_MS, rediscover: createDiscoveryCooldown() };
+          }
           this.connected = false;
           clearInterval(this.heartbeatTimer);
           if (errorCode === "PONG_TIMEOUT") this.publishDesktop("主机未响应", "主机未回应连接检查，将自动重连");
@@ -1440,16 +1482,20 @@ class RabiAgentRuntime {
     } catch (error) {
       // EndpointSession already performs bounded stable-GUID rediscovery and
       // persists only verified identities. Never resurrect the old preverify write.
-      this.scheduleReconnect(error);
+      this.scheduleReconnect(error, started);
       return;
     } finally { this.connecting = false; }
   }
 
-  scheduleReconnect(error) {
+  scheduleReconnect(error, started) {
     if (this.stopped || this.connectionPaused || this.retryTimer) return;
     this.publishDesktop(error ? "主机连接失败，等待重连" : "主机连接已断开，等待重连");
-    const delay = this.retryMs;
-    this.retryMs = Math.min(RECONNECT_MAX_MS, this.retryMs * 2);
+    const now = performance.now();
+    const recovering = error instanceof UnreachableManagerError && now < this.recovery?.until;
+    if (error && !recovering) this.recovery = null;
+    const period = recovering ? Math.min(this.retryMs, RECOVERY_PERIOD_MS) : this.retryMs;
+    const delay = recovering ? Math.max(RECONNECT_BASE_MS, period - (now - started)) : period;
+    this.retryMs = Math.min(RECONNECT_MAX_MS, period * 2);
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
       this.connect();
@@ -1909,6 +1955,7 @@ class RabiAgentRuntime {
   }
 
   async pauseConnection() {
+    this.recovery = null;
     this.connectionPaused = true;
     this.connectionAbort?.abort();
     clearTimeout(this.retryTimer);
