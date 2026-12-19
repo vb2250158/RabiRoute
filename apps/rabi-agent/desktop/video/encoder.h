@@ -11,6 +11,7 @@ class Encoder {
     ComPtr<IMFVideoSampleAllocatorEx> allocator;
     ComPtr<ICodecAPI> codec;
     ComPtr<IMFActivate> active;
+    bool streaming = false;
     unsigned needsInput = 0;
 
     HRESULT option(const GUID& key, UINT32 n, bool flag = false) {
@@ -66,16 +67,47 @@ class Encoder {
         CHECK(allocator->InitializeSampleAllocatorEx(3, 6, options.Get(), input.Get()));
         CHECK(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0));
         CHECK(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0));
+        streaming = true;
+    }
+
+    bool drain() {
+        if (FAILED(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)) ||
+            FAILED(transform->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0))) return false;
+        const auto deadline = Clock::now() + std::chrono::milliseconds(180);
+        while (Clock::now() < deadline) {
+            ComPtr<IMFMediaEvent> event;
+            HRESULT hr = events->GetEvent(MF_EVENT_FLAG_NO_WAIT, &event);
+            if (hr == MF_E_NO_EVENTS_AVAILABLE) {
+                Sleep(1);
+                continue;
+            }
+            CHECK(hr);
+            CHECK(event->GetStatus(&hr));
+            CHECK(hr);
+            MediaEventType type;
+            CHECK(event->GetType(&type));
+            if (type == METransformDrainComplete) return true;
+            if (type == METransformHaveOutput) take(false);
+        }
+        return false;
     }
 
     void close() {
-        if (transform) transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+        bool drained = false;
+        if (streaming) {
+            try { drained = drain(); }
+            catch (Failure) {}
+        }
+        if (!drained && transform) transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+        if (streaming && transform) transform->ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+        streaming = false;
         if (active) active->ShutdownObject();
         allocator.Reset();
         codec.Reset();
         events.Reset();
         transform.Reset();
         active.Reset();
+        needsInput = 0;
     }
 
     static void write(const void* bytes, DWORD length) {
@@ -87,7 +119,7 @@ class Encoder {
         }
     }
 
-    void take() {
+    void take(bool deliver = true) {
         MFT_OUTPUT_STREAM_INFO info{};
         CHECK(transform->GetOutputStreamInfo(0, &info));
         ComPtr<IMFSample> sample;
@@ -112,6 +144,7 @@ class Encoder {
         if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return;
         CHECK(hr);
         REQUIRE(sample);
+        if (!deliver) return;
         LONGLONG pts;
         CHECK(sample->GetSampleTime(&pts));
         ComPtr<IMFMediaBuffer> data;
@@ -119,13 +152,16 @@ class Encoder {
         BYTE* bytes;
         DWORD size;
         CHECK(data->Lock(&bytes, nullptr, &size));
+        struct Unlock {
+            IMFMediaBuffer* buffer;
+            ~Unlock() { buffer->Unlock(); }
+        } unlock{data.Get()};
         REQUIRE(size && size <= 8 * 1024 * 1024);
         // Little-endian length, RTP clock and effective capture ceiling. One
         // record is one complete Annex B picture, never a slice or raw pixels.
         uint32_t header[] = {size, uint32_t(pts * 9 / 1000), uint32_t(config.fps)};
         write(header, sizeof(header));
         write(bytes, size);
-        data->Unlock();
     }
 
 public:

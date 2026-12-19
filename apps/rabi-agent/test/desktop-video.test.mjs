@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 import { mock, test } from "node:test";
-import { desktopOfferFps, desktopVideoOptions, desktopEncoderCommands, desktopRtpPacer, observeDesktopReceiver, startDesktopMp4, validDesktopOffer } from "../lib/desktop-video.mjs";
+import { desktopOfferFps, desktopVideoOptions, desktopEncoderCommands, desktopRtpPacer, observeDesktopReceiver, startDesktopMp4, stopDesktopEncoder, validDesktopOffer } from "../lib/desktop-video.mjs";
 import { ComputerControlService } from "../lib/computer-control-service.mjs";
 
 const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
@@ -21,6 +21,58 @@ test("native frame rates require an explicit, unambiguous video offer and stay o
     assert.ok(desktopEncoderCommands(geometry)[0].some(arg => arg.includes("framerate=" + fps + ":")));
     assert.throws(() => desktopEncoderCommands({ ...geometry, format: "mp4" }));
   }
+});
+
+test("native encoder shutdown drains stdout and has a bounded kill fallback", () => {
+  const proc = new EventEmitter();
+  proc.exitCode = null;
+  proc.signalCode = null;
+  proc.killed = false;
+  let ended = 0, resumed = 0, killed = 0, cancelled = 0, scheduled;
+  proc.stdin = { end() { ended++; } };
+  proc.stdout = { resume() { resumed++; } };
+  proc.kill = () => { killed++; proc.killed = true; };
+  const cancel = timer => { assert.equal(timer, scheduled); cancelled++; };
+  const clear = stopDesktopEncoder(proc, {
+    graceful: true,
+    timeout: 3500,
+    schedule(fn, delay) { scheduled = { fn, delay, unref() {} }; return scheduled; },
+    cancel,
+  });
+  assert.equal(ended, 1);
+  assert.equal(resumed, 1);
+  assert.equal(scheduled.delay, 3500);
+  assert.equal(killed, 0);
+  proc.emit("close");
+  assert.equal(cancelled, 1);
+  clear();
+  assert.equal(cancelled, 1);
+
+  const fallback = new EventEmitter();
+  fallback.exitCode = null;
+  fallback.signalCode = null;
+  fallback.killed = false;
+  fallback.kill = () => { killed++; fallback.killed = true; };
+  stopDesktopEncoder(fallback);
+  assert.equal(killed, 1);
+});
+
+test("native encoder shutdown kills a stuck child after the grace period", () => {
+  const proc = new EventEmitter();
+  proc.exitCode = null;
+  proc.signalCode = null;
+  proc.killed = false;
+  let kill = 0, scheduled;
+  proc.stdin = { end() {} };
+  proc.stdout = { resume() {} };
+  proc.kill = () => { kill++; proc.killed = true; };
+  stopDesktopEncoder(proc, {
+    graceful: true,
+    schedule(fn) { scheduled = { fn, unref() {} }; return scheduled; },
+    cancel() { assert.fail("timer should remain armed"); },
+  });
+  scheduled.fn();
+  assert.equal(kill, 1);
 });
 
 test("only a single explicit local cursor offer is acknowledged, independently of FPS and input channels", () => {

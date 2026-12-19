@@ -129,6 +129,33 @@ export function desktopRtpPacer({ send, fail, kbps, onBacklog, onFrameSent, loca
     close() { closed = true; cancel(timer); recover(); frame = undefined; } };
 }
 
+// Stop a producer without cutting off the native Media Foundation transform
+// while it still owns capture samples. FFmpeg fallbacks retain their original
+// immediate kill behavior. The caller owns the returned cancellation function.
+export function stopDesktopEncoder(proc, { graceful = false, timeout = 3500, schedule = setTimeout, cancel = clearTimeout } = {}) {
+  const noop = () => {};
+  if (!proc || proc.exitCode != null || proc.signalCode != null || proc.killed) return noop;
+  if (!graceful) {
+    proc.kill();
+    return noop;
+  }
+  proc.stdout?.resume?.();
+  proc.stdin?.end?.();
+  let timer = schedule(() => {
+    timer = undefined;
+    if (proc.exitCode == null && proc.signalCode == null && !proc.killed) proc.kill();
+  }, timeout);
+  timer?.unref?.();
+  const clear = () => {
+    if (timer === undefined) return;
+    cancel(timer);
+    timer = undefined;
+  };
+  proc.once?.("close", clear);
+  proc.once?.("exit", clear);
+  return clear;
+}
+
 function containsIdr(packet) {
   const type = packet[12] & 31;
   if (type === 5) return true;
@@ -336,7 +363,8 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
   });
   const track = new MediaStreamTrack({ kind: "video" });
   const socket = createSocket("udp4");
-  let closed = false, child, watchdog, mediaIdle, pacer, feedback;
+  let closed = false, child, watchdog, mediaIdle, pacer, feedback, delivered = false;
+  let nativeChild = false, cancelChildStop = () => {};
   function close() {
     if (closed) return;
     closed = true;
@@ -344,7 +372,11 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
     clearTimeout(watchdog);
     clearTimeout(mediaIdle);
     pacer?.close();
-    child?.kill();
+    const proc = child;
+    cancelChildStop();
+    cancelChildStop = nativeChild && delivered
+      ? stopDesktopEncoder(proc, { graceful: true })
+      : stopDesktopEncoder(proc);
     track.stop();
     try { socket.close(); } catch { /* The socket may not be bound yet. */ }
     void peer.close().catch(() => {});
@@ -365,7 +397,7 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
     const kbps = desktopBitrate(geometry.width, geometry.height, fps);
     const native = process.platform === "win32" && process.arch === "x64" && geometry.display &&
       existsSync(packagedDesktopEncoder);
-    let next = native ? -1 : 0, delivered = false;
+    let next = native ? -1 : 0;
     // The first accepted frame commits the encoder. Once committed, incoming
     // frames cannot keep the session alive if actual transmission is blocked.
     function startMedia() {
@@ -395,8 +427,8 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
       pacer = desktopRtpPacer({ kbps: feedback.kbps, local, send: packet => sender.sendRtp(packet), fail: close, onFrameSent,
         onBacklog: () => feedback.recover(true) });
       const feed = nativePictures(packet => pacer.push(packet), hz => feedback.display(hz));
-      proc.stdin.on("error", () => proc.kill());
-      proc.stdout.on("error", () => proc.kill());
+      proc.stdin.on("error", () => { if (!closed && child === proc) proc.kill(); });
+      proc.stdout.on("error", () => { if (!closed && child === proc) proc.kill(); });
       proc.stdout.on("data", chunk => {
         if (closed || child !== proc) return;
         try { if (feed(chunk)) startMedia(); }
@@ -407,10 +439,14 @@ export async function startDesktopVideo(offer, geometry, signal, onReceiverProgr
     function encode() {
       if (closed || delivered || next >= candidates.length) return close();
       // Never splice a fresh encoder's RTP clock into a live session.
+      cancelChildStop();
+      cancelChildStop = () => {};
       pacer?.close();
       feedback = undefined;
+      nativeChild = false;
       if (next === -1) {
         ++next;
+        nativeChild = true;
         child = startNative();
       } else {
         pacer = desktopRtpPacer({ kbps, local, send: packet => sender.sendRtp(packet), fail: close, onFrameSent });
