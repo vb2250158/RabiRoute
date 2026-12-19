@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import time
 import uuid
 from collections import deque
@@ -144,15 +145,93 @@ def ice_datagrams(receiver):
             yield transport
 
 
+class IceReadBurst:
+    """Drain a bounded burst from one viewer's Windows ICE socket."""
+
+    def __init__(self, transport):
+        self.transport = transport
+        self.protocol = transport.get_protocol()
+        self.read_one = transport._loop_reading
+        self.size = transport.max_size
+
+    @classmethod
+    def enable(cls, transport):
+        # The viewer ships CPython 3.13. Only its unconnected Proactor
+        # datagram transport has the read ordering used below.
+        if os.name != "nt" or sys.version_info[:2] != (3, 13) or sys.implementation.name != "cpython":
+            return
+        from asyncio import proactor_events
+
+        if (type(transport) is not getattr(proactor_events, "_ProactorDatagramTransport", None)
+                or "_loop_reading" in vars(transport) or transport.is_closing()
+                or transport._address is not None or transport._sock.getblocking()
+                or transport._sock.family not in (socket.AF_INET, socket.AF_INET6)):
+            return
+        transport._loop_reading = cls(transport)
+        # This is a single datagram, independent of the kernel's receive queue.
+        transport.max_size = min(transport.max_size, 65536)
+
+    def detach(self):
+        if self.transport._loop_reading is self:
+            del self.transport._loop_reading
+            self.transport.max_size = self.size
+
+    def active(self):
+        return (not self.transport.is_closing() and self.transport._loop_reading is self
+                and self.transport.get_protocol() is self.protocol)
+
+    def __call__(self, fut=None):
+        if (fut is None or fut is not self.transport._read_fut or not self.active()
+                or not fut.done() or fut.cancelled() or fut.exception() is not None):
+            return self.read_one(fut)
+
+        # This read has completed. The original callback posts the next
+        # overlapped read before it dispatches the first packet. Read any
+        # successors here, then deliver them after that first packet in order.
+        packets = []
+        error = None
+        for _ in range(9):
+            try:
+                packets.append(self.transport._sock.recvfrom(self.transport.max_size))
+            except (BlockingIOError, InterruptedError):
+                break
+            except OSError as exc:
+                error = exc
+                break
+        try:
+            self.read_one(fut)
+        finally:
+            for data, addr in packets:
+                if not self.active():
+                    break
+                if data:  # Match Proactor's handling of empty datagrams.
+                    try:
+                        self.protocol.datagram_received(data, addr)
+                    except Exception as exc:
+                        asyncio.get_running_loop().call_exception_handler({
+                            "message": "ICE datagram callback failed", "exception": exc,
+                            "transport": self.transport, "protocol": self.protocol,
+                        })
+            if error is not None and self.active():
+                self.protocol.error_received(error)
+
+
 async def close_video(peer):
     loop = asyncio.get_running_loop()
     if os.name != "nt" or not isinstance(loop, asyncio.ProactorEventLoop):
         return await peer.close()
 
+    for stream in peer.getTransceivers():
+        for transport in ice_datagrams(stream.receiver):
+            reader = getattr(transport, "_loop_reading", None)
+            if isinstance(reader, IceReadBurst):
+                reader.detach()
+
     # On Windows a final datagram can complete before its callback runs.
     # Proactor close() then waits for a writer that has already stopped.
     # ICE closes interfaces sequentially. Only finish this peer's closing
     # sockets, leaving peer.close() to receive every connection_lost callback.
+
     def finish_writes():
         nonlocal timer
         for stream in peer.getTransceivers():
@@ -187,6 +266,7 @@ async def offer(peer, fps, buffer):
     # while Windows is painting or scheduling the decoder. Increase only this
     # receiver's host sockets, without adding a frame of playout buffering.
     for transport in ice_datagrams(video.receiver):
+        IceReadBurst.enable(transport)
         sock = transport.get_extra_info("socket")
         if sock:
             try:

@@ -505,6 +505,7 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         responses = [status] * len(ticks) if active else [dict(state="ended")]
         session.manager = Mock(call=AsyncMock(side_effect=[image, status, *responses]))
         peer = Mock(close=AsyncMock(), setRemoteDescription=AsyncMock())
+        peer.getTransceivers.return_value = []
         frames = asyncio.Queue()
         buffer = DesktopBuffer()
         peer.addTransceiver.return_value.receiver.track.recv = frames.get

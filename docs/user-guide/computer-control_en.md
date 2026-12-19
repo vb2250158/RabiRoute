@@ -69,6 +69,8 @@ With Windows Agent 0.4.60 or later, the local cursor indicator in the status too
 
 Starting with Windows Agent 0.4.62, native capture reuses the last frame when only the system pointer moves and the local cursor is enabled. The reported receive rate can drop while the desktop is still. The pointer continues to move locally, and the stream sends changes as you drag a window or scroll.
 
+The Windows desktop viewer reads bursts of packets in order to reduce delays in mouse and keyboard acknowledgements during high frame rate streaming. Each window handles its own traffic automatically.
+
 Frame rate and width default to Auto. Windows desktop widget 1.1.0 starts with the local display’s refresh rate and physical width. On a multi-monitor PC, the primary display opens first. Use the monitor icon on the top bar to switch to another display or the entire desktop. Manual choices set upper limits. Supported nodes (rabi-agent 0.4.57 or later) accept 90, 120, 144, 165 and 240 FPS. Browsers and older nodes are limited to 60 FPS.
 
 On Auto, the desktop viewer requests the next supported frame rate when the reported refresh rate falls short by up to 1 Hz. For example, it requests 60 FPS for a 59 Hz reading and 120 FPS for 119 Hz. Manual limits stay unchanged.
