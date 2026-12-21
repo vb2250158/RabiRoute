@@ -1,15 +1,23 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { AgentAdapterInvocation } from "@rabiroute/plugin-sdk";
 import type { AgentThreadSummary } from "@rabiroute/host-api/agentThreads";
 import { filterNativeAgentThreads, pageNativeAgentThreadMessages, type AgentOwnedManager, type NativeThreadMessageEntry } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import { normalizeComparablePath } from "@rabiroute/host-api/agentAdapters/managerScanShared";
 import { notifyGeminiCli } from "./geminiCli.js";
-import { contentToText, readGeminiSessions, resolveGeminiHome } from "./geminiCliContract.js";
+import { contentToText, readGeminiSessions, readNativeGeminiSessions, resolveGeminiHome, type GeminiSessionCandidate } from "./geminiCliContract.js";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export function listGeminiNativeThreads(home = resolveGeminiHome()) {
-  const sessions = readGeminiSessions(home, { includeConflicts: true }).sessions;
+  return nativeThreads(readGeminiSessions(home, { includeConflicts: true }).sessions);
+}
+
+export async function listGeminiNativeThreadsAsync(home = resolveGeminiHome(), signal?: AbortSignal) {
+  return nativeThreads(await readNativeGeminiSessions(home, signal));
+}
+
+function nativeThreads(sessions: readonly GeminiSessionCandidate[]) {
   return sessions.filter(session => uuid.test(session.id)).map(session => ({
     summary: { id: session.id, title: session.name, cwd: session.projectPath, updatedAt: session.updatedAt } satisfies AgentThreadSummary,
     transcriptPath: session.transcriptPath!
@@ -87,20 +95,26 @@ export async function readGeminiNativeMessages(thread: ReturnType<typeof listGem
   });
 }
 export function createGeminiNativeThreadOperations(readOnly: () => boolean): AgentOwnedManager["operations"] {
-  const list = () => {
-    const records = listGeminiNativeThreads();
+  const unique = (records: ReturnType<typeof listGeminiNativeThreads>) => {
     const counts = new Map<string, number>();
     for (const { summary } of records) counts.set(summary.id, (counts.get(summary.id) ?? 0) + 1);
     return records.filter(({ summary }) => counts.get(summary.id) === 1);
   };
-  const find = (id: string) => list().find(thread => thread.summary.id === id);
+  const list = async (invocation?: AgentAdapterInvocation) => {
+    invocation?.assertCurrent?.();
+    const threads = await listGeminiNativeThreadsAsync(resolveGeminiHome(), invocation?.signal);
+    invocation?.assertCurrent?.();
+    return unique(threads);
+  };
+  const find = async (id: string, invocation?: AgentAdapterInvocation) => (await list(invocation)).find(thread => thread.summary.id === id);
   return {
-    "threads.list": input => filterNativeAgentThreads(list().map(thread => thread.summary), input),
-    "threads.read": ({ threadId }) => find(threadId)?.summary,
+    "threads.list": async (input, invocation) => filterNativeAgentThreads((await list(invocation)).map(thread => thread.summary), input),
+    "threads.read": async ({ threadId }, invocation) => (await find(threadId, invocation))?.summary,
     "threads.history": async ({ sessionId, cursor, limit }, invocation) => {
-      const thread = find(sessionId);
+      const thread = await find(sessionId, invocation);
       if (!thread) throw Object.assign(new Error("Gemini CLI session is unavailable or has conflicting records."), { statusCode: 404 });
       const entries = await readGeminiNativeMessages(thread, invocation?.signal);
+      invocation?.assertCurrent?.();
       return pageNativeAgentThreadMessages(sessionId, "gemini-cli-native-transcript", entries, { cursor, limit });
     },
     "threads.send": async ({ threadId, prompt, cwd, imagePaths }, invocation) => {
@@ -109,7 +123,8 @@ export function createGeminiNativeThreadOperations(readOnly: () => boolean): Age
         invocation?.signal?.throwIfAborted();
         invocation?.assertCurrent?.();
         if (readOnly()) throw new Error("Manager is read-only.");
-        const target = find(threadId)?.summary as AgentThreadSummary | undefined;
+        // Delivery still checks the live target synchronously at the send boundary.
+        const target: AgentThreadSummary | undefined = unique(listGeminiNativeThreads()).find(thread => thread.summary.id === threadId)?.summary;
         if (!target?.cwd || target.archived || normalizeComparablePath(target.cwd) !== normalizeComparablePath(cwd)) {
           throw new Error("Gemini CLI session is unavailable in the selected workspace.");
         }

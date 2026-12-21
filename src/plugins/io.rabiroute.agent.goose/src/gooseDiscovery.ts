@@ -9,12 +9,12 @@ import {
   buildGooseRunArgs,
   classifyGooseFailure,
   gooseInstallCommand,
-  isGooseCliInstalled,
+  gooseLaunchCandidates,
+  goosePathCandidates,
   parseGooseSessionListJson,
   parseGooseVersion,
   readGooseAuthState,
-  readGooseConfigFile,
-  resolveGooseLaunch,
+  readGooseConfigYaml,
   resolveGoosePaths,
   type GooseAuthState,
   type GooseConfigFile,
@@ -78,7 +78,8 @@ export type GooseDiscovery = {
 export type GooseDiscoveryOptions = Readonly<{
   env?: Environment;
   platform?: NodeJS.Platform;
-  isFile?: (file: string) => boolean;
+  isFile?: (file: string) => boolean | Promise<boolean>;
+  signal?: AbortSignal;
   runner?: GooseProbeRunner;
   /** Explicit Route CLI path; wins over environment/default discovery. */
   bin?: string;
@@ -289,6 +290,39 @@ async function probeVersion(binPath: string, runner: GooseProbeRunner, timeoutMs
   }
 }
 
+async function fileExists(file: string): Promise<boolean> {
+  try { return (await fs.promises.stat(file)).isFile(); } catch { return false; }
+}
+
+/** Probe in small batches, but always choose by candidate order, never completion time. */
+async function probeFiles(files: readonly string[], options: GooseDiscoveryOptions, firstOnly = false) {
+  const check = options.isFile ?? fileExists;
+  const found = new Set<string>();
+  for (let i = 0; i < files.length; i += 4) {
+    options.signal?.throwIfAborted();
+    const batch = files.slice(i, i + 4);
+    const matches = await Promise.all(batch.map(file => check(file)));
+    options.signal?.throwIfAborted();
+    for (const [index, file] of batch.entries()) {
+      if (matches[index]) found.add(file);
+      if (firstOnly && found.size) return found;
+    }
+  }
+  return found;
+}
+
+async function readConfig(paths: GoosePaths, signal?: AbortSignal): Promise<GooseConfigFile> {
+  const file = { path: paths.configFile, exists: paths.configFileExists };
+  if (!file.exists) return { ...file, readable: false };
+  try {
+    const text = await fs.promises.readFile(file.path, { encoding: "utf8", signal });
+    return { ...file, readable: true, config: readGooseConfigYaml(text) };
+  } catch {
+    signal?.throwIfAborted();
+    return { ...file, readable: false };
+  }
+}
+
 /**
  * One read-only scan: executable, configuration, provider, projects and sessions.
  *
@@ -297,12 +331,17 @@ async function probeVersion(binPath: string, runner: GooseProbeRunner, timeoutMs
 export async function discoverGoose(options: GooseDiscoveryOptions = {}): Promise<GooseDiscovery> {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
-  const isFile = options.isFile ?? ((file: string) => { try { return fs.statSync(file).isFile(); } catch { return false; } });
   const runner = options.runner;
-  const launch = resolveGooseLaunch({ env, platform, isFile, ...(options.bin?.trim() ? { configuredBin: options.bin.trim() } : {}) });
-  const installed = launch.kind === "file" ? isFile(launch.command) : isGooseCliInstalled({ env, platform, isFile });
+  const { configured, candidates } = gooseLaunchCandidates({ env, platform, configuredBin: options.bin });
+  const [executable] = await probeFiles(candidates, options, true);
+  const installed = executable !== undefined;
+  const command = configured ?? executable ?? "goose";
+  const locations = goosePathCandidates({ env, platform });
+  const files = await probeFiles([...new Set(locations.flatMap(entry => [entry.sessionsDb, entry.configFile]))], options);
+  const isFile = (file: string) => files.has(file);
   const paths = resolveGoosePaths({ env, platform, isFile });
-  const config = readGooseConfigFile(paths.configFile, isFile);
+  const config = await readConfig(paths, options.signal);
+  options.signal?.throwIfAborted();
   const auth = readGooseAuthState({ env, config, keyringDisabled: Boolean(env.GOOSE_DISABLE_KEYRING?.trim()) });
   const warnings: string[] = [];
   const probeTimeout = Number(env.RABIROUTE_GOOSE_PROBE_TIMEOUT_MS);
@@ -314,7 +353,7 @@ export async function discoverGoose(options: GooseDiscoveryOptions = {}): Promis
   let cliError: string | undefined;
   if (installed && runner) {
     try {
-      const read = await readGooseSessionsFromCli(launch.command, { runner, timeoutMs, limit: options.allCliSessions ? undefined : sessionLimit });
+      const read = await readGooseSessionsFromCli(command, { runner, timeoutMs, limit: options.allCliSessions ? undefined : sessionLimit });
       cliRows = read.rows;
       cliDropped = read.dropped;
     } catch (error) {
@@ -322,6 +361,7 @@ export async function discoverGoose(options: GooseDiscoveryOptions = {}): Promis
     }
   }
 
+  options.signal?.throwIfAborted();
   let sqliteRows: GooseSessionRow[] = [];
   let sqliteError: string | undefined;
   if (paths.sessionsDbExists) {
@@ -335,7 +375,8 @@ export async function discoverGoose(options: GooseDiscoveryOptions = {}): Promis
 
   const sessions = mergeGooseSessions(cliRows, sqliteRows);
   const sessionSource: GooseSessionSource = cliRows.length ? "cli" : sqliteRows.length ? "sqlite" : "none";
-  const version = installed && runner && options.includeVersion !== false ? await probeVersion(launch.command, runner, timeoutMs) : undefined;
+  const version = installed && runner && options.includeVersion !== false ? await probeVersion(command, runner, timeoutMs) : undefined;
+  options.signal?.throwIfAborted();
 
   if (!installed) {
     warnings.unshift(`未找到 goose 可执行文件。安装 goose CLI（Windows PowerShell）：${gooseInstallCommand(platform)}；装好后重启 RabiRoute 再点刷新。`);
@@ -363,8 +404,8 @@ export async function discoverGoose(options: GooseDiscoveryOptions = {}): Promis
 
   return {
     installed,
-    launchKind: launch.kind,
-    binPath: launch.command,
+    launchKind: configured || installed ? "file" : "command",
+    binPath: command,
     ...(version ? { version } : {}),
     paths,
     config,

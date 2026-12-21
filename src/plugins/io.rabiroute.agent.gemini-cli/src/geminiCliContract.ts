@@ -202,7 +202,10 @@ type ProjectsRegistry = { projects?: Record<string, string> };
  * goes through {@link normalizeProjectPath}.
  */
 export function readProjectsRegistry(geminiHome: string): Record<string, string> {
-  const registry = safeReadJson<ProjectsRegistry>(path.join(geminiHome, "projects.json"));
+  return projectsFromRegistry(safeReadJson<ProjectsRegistry>(path.join(geminiHome, "projects.json")));
+}
+
+function projectsFromRegistry(registry: ProjectsRegistry | undefined): Record<string, string> {
   if (!registry || typeof registry.projects !== "object" || registry.projects === null) return {};
   const projects: Record<string, string> = {};
   for (const [projectPath, slug] of Object.entries(registry.projects)) {
@@ -219,11 +222,15 @@ function readProjectRootMarker(geminiHome: string, slug: string): string | undef
 }
 
 /** Latest recorded activity for a chat file; the file name is not an identity. */
-function sessionTimestamp(metadata: Record<string, unknown>, filePath: string): string | undefined {
+function sessionTimestamp(metadata: Record<string, unknown>): string | undefined {
   for (const key of ["lastUpdated", "startTime"]) {
     const value = metadata[key];
     if (typeof value === "string" && value.trim()) return value.trim();
   }
+  return undefined;
+}
+
+function fileTimestamp(filePath: string): string | undefined {
   try {
     return fs.statSync(filePath).mtime.toISOString();
   } catch {
@@ -273,6 +280,24 @@ export function trimSessionName(value: string, fallback: string): string {
   return collapsed.length > 80 ? `${collapsed.slice(0, 77)}...` : collapsed;
 }
 
+function chatFile(entry: fs.Dirent): boolean {
+  return entry.isFile() && (entry.name.endsWith(".jsonl") || entry.name.endsWith(".json"));
+}
+
+function sessionCandidate(metadata: Record<string, unknown> | undefined, projectSlug: string, projectPath?: string) {
+  const id = typeof metadata?.sessionId === "string" ? metadata.sessionId.trim() : "";
+  // Subagent transcripts live beside the parent but are not resumable sessions.
+  if (!id || !metadata || metadata.kind === "subagent") return undefined;
+  return {
+    id, name: trimSessionName(firstUserText(metadata), id.slice(0, 8)), projectPath: projectPath || undefined,
+    projectSlug, updatedAt: sessionTimestamp(metadata), userNamed: false
+  } satisfies GeminiSessionCandidate;
+}
+
+function byLastActivity(left: GeminiSessionCandidate, right: GeminiSessionCandidate) {
+  return (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "");
+}
+
 /**
  * Reads Gemini CLI sessions from `~/.gemini/tmp/<slug>/chats/`.
  *
@@ -293,30 +318,18 @@ export function readGeminiSessions(geminiHome: string, options: { includeConflic
     const projectPath = readProjectRootMarker(geminiHome, slug) ?? slugToProjectPath.get(slug);
     const chatsDir = path.join(tmpDir, slug, "chats");
     for (const entry of listDirectory(chatsDir)) {
-      if (!entry.isFile()) continue;
-      if (!entry.name.endsWith(".jsonl") && !entry.name.endsWith(".json")) continue;
+      if (!chatFile(entry)) continue;
       const filePath = path.join(chatsDir, entry.name);
       const metadata = entry.name.endsWith(".json") ? safeReadJson<Record<string, unknown>>(filePath) : safeReadFirstJsonLine(filePath);
-      if (!metadata) continue;
-      const sessionId = typeof metadata.sessionId === "string" ? metadata.sessionId.trim() : "";
-      if (!sessionId) continue;
-      // Subagent transcripts live beside the parent session but are not resumable sessions.
-      if (metadata.kind === "subagent") continue;
-      if (!options.includeConflicts && seen.has(sessionId)) continue;
-      seen.add(sessionId);
-      sessions.push({
-        id: sessionId,
-        name: trimSessionName(firstUserText(metadata), sessionId.slice(0, 8)),
-        projectPath: projectPath || undefined,
-        projectSlug: slug,
-        ...(options.includeConflicts ? { transcriptPath: filePath } : {}),
-        updatedAt: sessionTimestamp(metadata, filePath),
-        userNamed: false
-      });
+      const session = sessionCandidate(metadata, slug, projectPath);
+      if (!session || (!options.includeConflicts && seen.has(session.id))) continue;
+      seen.add(session.id);
+      session.updatedAt ??= fileTimestamp(filePath);
+      sessions.push(options.includeConflicts ? { ...session, transcriptPath: filePath } : session);
     }
   }
 
-  sessions.sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""));
+  sessions.sort(byLastActivity);
   if (slugDirs.length > 0 && sessions.length === 0) {
     warnings.push("已发现 Gemini CLI 项目临时目录，但其中没有可续投的会话记录。");
   }
@@ -325,6 +338,65 @@ export function readGeminiSessions(geminiHome: string, options: { includeConflic
     warnings.push(`有 ${withoutProject.length} 个会话缺少项目目录记录，无法确定 --resume 的工作目录；请重新扫描或改用已登记的项目目录。`);
   }
   return { sessions, warnings };
+}
+
+async function optionalFile<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
+  signal?.throwIfAborted();
+  try {
+    const value = await read();
+    signal?.throwIfAborted();
+    return value;
+  } catch {
+    signal?.throwIfAborted();
+    return undefined;
+  }
+}
+
+async function readChatHeader(file: string, signal?: AbortSignal): Promise<Record<string, unknown> | undefined> {
+  if (file.endsWith(".json")) return JSON.parse(await fs.promises.readFile(file, { encoding: "utf8", signal }));
+  const handle = await fs.promises.open(file, "r");
+  try {
+    for await (const line of handle.readLines({ signal })) {
+      signal?.throwIfAborted();
+      if (line.trim()) return JSON.parse(line.trimStart());
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Native reads retain conflicts so the caller can exclude every ambiguous ID. */
+export async function readNativeGeminiSessions(home: string, signal?: AbortSignal): Promise<GeminiSessionCandidate[]> {
+  const tmp = path.join(home, "tmp");
+  const dirs = async (dir: string) => await optionalFile(() => fs.promises.readdir(dir, { withFileTypes: true }), signal) ?? [];
+  const projects = (await dirs(tmp)).filter(entry => entry.isDirectory());
+  if (!projects.length) return [];
+  const registry = await optionalFile(async () => JSON.parse(
+    await fs.promises.readFile(path.join(home, "projects.json"), { encoding: "utf8", signal })
+  ) as ProjectsRegistry, signal);
+  const roots = new Map(Object.entries(projectsFromRegistry(registry)).map(([root, slug]) => [slug, root]));
+  const sessions: GeminiSessionCandidate[] = [];
+  for (const { name: slug } of projects) {
+    const dir = path.join(tmp, slug, "chats");
+    const entries = (await dirs(dir)).filter(chatFile);
+    if (!entries.length) continue;
+    const marker = await optionalFile(() => fs.promises.readFile(path.join(tmp, slug, ".project_root"), { encoding: "utf8", signal }), signal);
+    const root = marker?.trim() || roots.get(slug);
+    for (let i = 0; i < entries.length; i += 4) {
+      signal?.throwIfAborted();
+      const batch = await Promise.all(entries.slice(i, i + 4).map(async entry => {
+        const file = path.join(dir, entry.name);
+        const metadata = await optionalFile(() => readChatHeader(file, signal), signal);
+        const session = sessionCandidate(metadata, slug, root);
+        if (!session) return;
+        session.updatedAt ??= await optionalFile(async () => (await fs.promises.stat(file)).mtime.toISOString(), signal);
+        return { ...session, transcriptPath: file };
+      }));
+      for (const session of batch) if (session) sessions.push(session);
+    }
+  }
+  signal?.throwIfAborted();
+  return sessions.sort(byLastActivity);
 }
 
 export function readGeminiProjects(geminiHome: string, sessions: readonly GeminiSessionCandidate[]): GeminiProjectCandidate[] {

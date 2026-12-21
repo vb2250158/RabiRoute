@@ -223,3 +223,44 @@ function createRequireForSqlite(): { DatabaseSync: new (file: string) => {
     close(): void;
   } };
 }
+
+test("PATH 缺少 goose 时，同一路径只查一次，显式配置不回退", async () => {
+  const root = path.resolve("qa-empty-goose");
+  const env = { USERPROFILE: root, HOME: root, PATH: [root, root, '"' + root + '"'].join(";") };
+  const files: string[] = [];
+  const scan = await discoverGoose({ env, platform: "win32", isFile: file => { files.push(file); return false; } });
+  assert.equal(scan.installed, false);
+  assert.equal(scan.launchKind, "command");
+  for (const name of ["goose.exe", "goose.cmd", "goose.bat", "goose"]) {
+    assert.equal(files.filter(file => file === path.join(root, name)).length, 1);
+  }
+  const explicit = path.join(root, "configured.exe");
+  const missing = await discoverGoose({ env, platform: "win32", bin: explicit, isFile: file => file === path.join(root, "goose.exe") });
+  assert.equal(missing.installed, false);
+  assert.equal(missing.binPath, explicit);
+});
+
+test("异步检查优先选择安装目录，同一轮并行不改变顺序，取消后停止读取", async () => {
+  const root = path.resolve("qa-path-goose");
+  const local = path.join(root, ".local", "bin", "goose.exe");
+  const env = { USERPROFILE: root, HOME: root, PATH: path.join(root, "other") };
+  let peak = 0, jobs = 0;
+  const result = await discoverGoose({ env, platform: "win32", isFile: async file => {
+    peak = Math.max(peak, ++jobs);
+    await new Promise(resolve => setTimeout(resolve, file === local ? 20 : 1));
+    jobs--;
+    return file === local || file.endsWith("goose.cmd");
+  } });
+  assert.equal(result.binPath, local);
+  assert.equal(result.installed, true);
+  assert.ok(peak > 1 && peak <= 4, "bounded file reads");
+  const controller = new AbortController();
+  const reads: string[] = [];
+  await assert.rejects(discoverGoose({
+    env, platform: "win32", signal: controller.signal, runner: async () => assert.fail("cancelled after probe"),
+    isFile: async file => { reads.push(file); controller.abort(); return false; }
+  }), { name: "AbortError" });
+  assert.ok(reads.length >= 1 && reads.length <= 4);
+  await assert.rejects(discoverGoose({ env, signal: controller.signal, isFile: () => assert.fail("pre-cancelled") }),
+    { name: "AbortError" });
+});

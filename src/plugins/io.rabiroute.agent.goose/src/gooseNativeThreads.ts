@@ -48,7 +48,7 @@ export function createGooseNativeThreadOperations(readOnly: () => boolean): Agen
   return {
     "threads.list": async (input, invocation) => {
       invocation?.assertCurrent?.();
-      const discovery = await discoverGoose({ runner: spawnGoose, bin: gooseDeliveryConfiguration().bin, includeVersion: false, allCliSessions: true });
+      const discovery = await discoverGoose({ runner: spawnGoose, bin: gooseDeliveryConfiguration().bin, includeVersion: false, allCliSessions: true, signal: invocation?.signal });
       invocation?.assertCurrent?.();
       return filterNativeAgentThreads(discovery.sessions.map(session => ({
         id: session.id, title: session.name, cwd: session.workingDir, updatedAt: session.updatedAt

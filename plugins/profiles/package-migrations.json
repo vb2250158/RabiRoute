@@ -1746,16 +1746,18 @@
     {
       "packageId": "io.rabiroute.agent.gemini-cli",
       "fromVersions": [
-        "0.1.1"
+        "0.1.1",
+        "0.1.2"
       ],
-      "toVersion": "0.1.2"
+      "toVersion": "0.1.3"
     },
     {
       "packageId": "io.rabiroute.agent.goose",
       "fromVersions": [
-        "0.1.1"
+        "0.1.1",
+        "0.1.2"
       ],
-      "toVersion": "0.1.2"
+      "toVersion": "0.1.3"
     },
     {
       "packageId": "io.rabiroute.agent.iflow",

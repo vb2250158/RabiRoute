@@ -188,3 +188,5 @@ code with the CLI's own text; goose still runs with RabiRoute stopped, and Manag
   after a goose upgrade.
 - A failed store read is reported (`sqliteError` + card warnings) instead of guessed.
 - Disabling this package leaves goose's sessions and configuration untouched.
+
+Session refresh checks the configured executable, installation directories and PATH in order. It examines up to four paths at a time, checking duplicate paths once. An unavailable explicit executable remains selected and is reported as missing. Cancelling stops new checks.

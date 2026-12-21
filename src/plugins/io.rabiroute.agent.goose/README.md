@@ -206,3 +206,5 @@ node --import ./scripts/test-manager-runtime-env.mjs --import tsx --test "src/pl
 - `sessions.db` 的 schema 与 `goose run` 参数属于**版本敏感**合同；goose 升级后先重跑本文“验证”一节。
 - 会话库读取失败不会回退到猜测：状态里给出 `sqliteError`，卡片显示扫描告警。
 - 回滚本包只需停用插件；goose 侧的会话与配置不受影响。
+
+刷新会话时按配置路径、安装目录、系统 PATH 的次序查找 goose。每批异步检查最多四个路径，重复路径只检查一次。指定的可执行文件不存在时保留该路径并提示未安装。取消刷新后停止新的探测。

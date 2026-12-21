@@ -104,3 +104,5 @@ Windows 上 `%USERPROFILE%\.gemini` 是**多个 Google 产品共用**的父目�
 - `~/.gemini` 已被 Antigravity 共用，本机只有 Antigravity 数据；扫描会明确指出这一点，但无法替代 Gemini CLI 自身的安装与登录。
 
 配置切换、共享任务依赖和接入要求见 [Agent 接入规范](../../../../docs/agent-adapter-standard-requirements.md)，插件生命周期见 [SDK](../../../contracts/plugin-sdk/README.md)。
+
+读取会话列表和历史时异步扫描本机 Gemini CLI 记录。每批最多读取四份会话，保留项目目录和时间顺序，排除身份冲突的记录。取消请求后停止新一批读取。发送前仍在当前工作区核对会话。

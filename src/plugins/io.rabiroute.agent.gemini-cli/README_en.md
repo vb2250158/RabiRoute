@@ -101,3 +101,5 @@ Runtime state is keyed `geminiCli`; prompts and output records are written under
 - `~/.gemini` is shared with Antigravity and currently holds only Antigravity data; the scan says so explicitly but cannot substitute for installing and signing in to Gemini CLI.
 
 See the [Agent integration requirements](../../../../docs/agent-adapter-standard-requirements_en.md) for configuration switching and shared-task dependencies, and the [SDK](../../../contracts/plugin-sdk/README_en.md) for lifecycle contracts.
+
+Session and history lookups scan local Gemini CLI records asynchronously in batches of up to four. The scan preserves project paths and time order and excludes ambiguous IDs. Cancellation stops further batches. Sending still verifies the session against the current workspace.

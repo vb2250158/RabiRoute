@@ -416,22 +416,33 @@ export function gooseExecutableCandidates(options: Readonly<{ env?: Environment;
   ];
 }
 
-/** Finds `goose` on the configured PATH without spawning it (Windows searches PATHEXT names). */
-export function findGooseOnPath(options: LaunchProbeOptions = {}): string | undefined {
+function* pathExecutables(options: LaunchProbeOptions): Generator<string> {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
-  const isFile = options.isFile ?? defaultIsFile;
   const pathValue = Object.entries(env).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "";
   const names = platform === "win32" ? ["goose.exe", "goose.cmd", "goose.bat", "goose"] : ["goose"];
   for (const entry of pathValue.split(platform === "win32" ? ";" : ":")) {
     const directory = entry.trim().replace(/^"(.*)"$/, "$1");
     if (!directory || !path.isAbsolute(directory)) continue;
     for (const name of names) {
-      const candidate = path.join(directory, name);
-      if (isFile(candidate)) return candidate;
+      yield path.join(directory, name);
     }
   }
+}
+
+/** Finds `goose` on the configured PATH without spawning it (Windows searches PATHEXT names). */
+export function findGooseOnPath(options: LaunchProbeOptions = {}): string | undefined {
+  const isFile = options.isFile ?? defaultIsFile;
+  for (const candidate of pathExecutables(options)) if (isFile(candidate)) return candidate;
   return undefined;
+}
+
+export function gooseLaunchCandidates(options: LaunchProbeOptions) {
+  const env = options.env ?? process.env;
+  const configured = options.configuredBin?.trim() || env.RABIROUTE_GOOSE_BIN?.trim() || env.GOOSE_BIN?.trim() || undefined;
+  return configured
+    ? { configured, candidates: [configured] }
+    : { configured, candidates: [...new Set([...gooseExecutableCandidates(options), ...pathExecutables(options)])] };
 }
 
 /**
@@ -443,21 +454,14 @@ export function findGooseOnPath(options: LaunchProbeOptions = {}): string | unde
  * the configured path instead of silently running a different binary.
  */
 export function resolveGooseLaunch(options: LaunchProbeOptions = {}): GooseLaunch {
-  const env = options.env ?? process.env;
-  const isFile = options.isFile ?? defaultIsFile;
-  const configured = options.configuredBin?.trim() || env.RABIROUTE_GOOSE_BIN?.trim() || env.GOOSE_BIN?.trim();
-  if (configured) return { kind: "file", command: configured };
-  const installed = gooseExecutableCandidates({ env, platform: options.platform }).find(candidate => isFile(candidate));
-  if (installed) return { kind: "file", command: installed };
-  const onPath = findGooseOnPath({ ...options, env, isFile });
-  if (onPath) return { kind: "file", command: onPath };
-  return { kind: "command", command: "goose" };
+  const { configured, candidates } = gooseLaunchCandidates(options);
+  const command = configured ?? candidates.find(options.isFile ?? defaultIsFile);
+  return command ? { kind: "file", command } : { kind: "command", command: "goose" };
 }
 
 export function isGooseCliInstalled(options: LaunchProbeOptions = {}): boolean {
-  const launch = resolveGooseLaunch(options);
-  if (launch.kind === "file") return (options.isFile ?? defaultIsFile)(launch.command);
-  return Boolean(findGooseOnPath(options));
+  const { candidates } = gooseLaunchCandidates(options);
+  return candidates.some(options.isFile ?? defaultIsFile);
 }
 
 /** `goose --version` prints `<something> <version>`; only the version is used. */
