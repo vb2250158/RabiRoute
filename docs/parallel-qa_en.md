@@ -53,6 +53,20 @@ npm run test:qa
 
 To add a case, define the required instances, route and read endpoint in `scripts/lib/qa-manager-scenarios.mjs`. Implement the browser actions and assertions in `scripts/lib/qa-manager-browser.mjs` and extend `scripts/qa-manager.test.mjs`. Keep fixtures separate from the installed Manager and user workspace.
 
+## Limit QA CPU time on Windows
+
+When sharing the machine with other programs, run these commands from the repository root with Python 3. The launcher reuses the build and QA runner above. It requires only the Python standard library and `node.exe` on PATH.
+
+```powershell
+python tests/qa-manager-windows.py --jobs 3 --repeat 3
+python tests/qa-manager-windows.py --jobs 3 --api-only
+python tests/test_qa_manager_windows.py
+```
+
+The first two commands run the browser and API checks respectively. The third tests the launcher. Each invocation creates a temporary Windows job object. The launcher and its descendants, including Managers and browsers, share a cap of 25% of total CPU time and run at Above Normal priority. Two concurrent invocations each have their own budget. The installed application and other processes keep their existing settings.
+
+The launcher passes arguments through to `qa-manager.mjs` and returns its exit code. Reports, timeouts and pass criteria stay the same. To rerun a case under the same limit, replace `npm run qa:parallel --` in the report command with `python tests/qa-manager-windows.py`. If Windows prevents job creation, configuration or assignment, the launcher reports the error and stops. You can run `npm run qa:parallel -- --jobs 1` separately in that environment.
+
 ## Local Windows candidates
 
 For a local switch that consumes only the verified `distribution` directory, pass `-DistributionOnly` and a fresh empty output directory to `scripts/build-windows-release.ps1`. This preserves manifest, bootstrap and web compatibility checks while skipping the component split, portable archive and installer. Follow the [build guide](../skills/rabiroute-build/SKILL.md) for public release artifacts.

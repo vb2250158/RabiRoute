@@ -53,6 +53,20 @@ npm run test:qa
 
 新增场景时，在 `scripts/lib/qa-manager-scenarios.mjs` 声明所需实例、入口和真实读接口，在 `scripts/lib/qa-manager-browser.mjs` 编写页面操作和断言，并补充 `scripts/qa-manager.test.mjs`。保持安装版和用户工作目录独立。
 
+## Windows 上限制验收进程的 CPU 用量
+
+同时运行其他程序时，可在仓库根目录用 Python 3 执行下列命令。它复用上面的构建和验收脚本，只依赖 Python 标准库，`node.exe` 需在 PATH 中。
+
+```powershell
+python tests/qa-manager-windows.py --jobs 3 --repeat 3
+python tests/qa-manager-windows.py --jobs 3 --api-only
+python tests/test_qa_manager_windows.py
+```
+
+前两条命令分别执行浏览器验收和接口验收，第三条检查启动脚本。每次调用创建一个临时 Windows 作业对象，启动脚本、Manager 和浏览器等子进程合计最多使用整机 25% 的 CPU 时间，进程优先级为“高于正常”。同时启动两条命令会各自拥有一份预算。正式应用与其他进程保持原设置。
+
+脚本向 `qa-manager.mjs` 原样传递参数并返回它的退出码。报告、超时和失败判定沿用上面的规则。复测时把报告中 `npm run qa:parallel --` 换成 `python tests/qa-manager-windows.py` 即可复用这一限制。Windows 不允许创建、设置或加入作业时，脚本会报错并停止。此时可单独运行 `npm run qa:parallel -- --jobs 1`。
+
 ## 本机 Windows 候选
 
 本机切换只需要已验证的 `distribution` 目录时，给 `scripts/build-windows-release.ps1` 传入 `-DistributionOnly` 和新的空输出目录。此模式沿用发布清单、启动自检和 Web 兼容性检查，省去安装组件拆分、便携压缩包及安装程序。正式对外发布仍按[构建规范](../skills/rabiroute-build/SKILL.md)制作并校验所需文件。

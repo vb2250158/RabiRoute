@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Windows parallel QA can cap the combined CPU use of a test run. See [Parallel QA](docs/parallel-qa_en.md) to check nodes, skills and role settings together.
 - Reopening full API help reuses the completed response until the catalog changes. Filtering, paging and cancellation remain available. (`io.rabiroute.manager.agent-communication` 0.1.19)
 - Wearable syncing pauses when the local service is busy and resumes after verifying the same service has recovered. Brief outages no longer consume the process restart budget. (`io.rabiroute.manager.wearable-companion` 0.1.6)
 - The Windows remote desktop viewer now processes incoming packets in small batches so mouse and keyboard acknowledgements spend less time waiting behind video data.
