@@ -9,6 +9,24 @@ function tempHome(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "dsh-discovery-"));
 }
 
+test("explicit DSH addresses skip local log discovery on every receipt lookup", t => {
+  const home = tempHome();
+  const originalHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  t.after(() => {
+    if (originalHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = originalHome;
+    fs.rmdirSync(home);
+  });
+  const scans = t.mock.method(fs, "readdirSync");
+  for (let i = 0; i < 93; i++) {
+    assert.equal(resolveDshBaseUrl(" http://localhost:3100/ "), "http://localhost:3100");
+  }
+  assert.equal(scans.mock.callCount(), 0);
+  discoverLocalDsh({ homeDir: home, env: {} });
+  assert.equal(scans.mock.callCount(), 1);
+});
+
 test("DSH discovery reads the current launch log and strips the login token", () => {
   const homeDir = tempHome();
   fs.mkdirSync(path.join(homeDir, "logs"), { recursive: true });

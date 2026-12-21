@@ -7,7 +7,7 @@ import InstanceAgentSettings from "../components/InstanceAgentSettings.vue";
 import { routeScopedAdaptersPath } from "../routeScopedNavigation";
 import { copyTextToClipboard } from "../clipboard";
 import { managerAccessToken, managerEventSource } from "../managerApi";
-import { pageRefreshEvent } from "../pageRefreshEvent";
+import { pageRefreshEvent, trackPageRefresh } from "../pageRefreshEvent";
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
 import { getTimeoutMs } from "../timeoutSettingsClient";
 import { peerManagerPath } from "../peerManagerTarget";
@@ -309,13 +309,14 @@ function startHostReads(deviceId: string) {
   return { deviceId, access, meta, request, catalog: request(peerManagerPath(deviceId, "/api/lan-agent/nodes")).then(readJson) };
 }
 
-async function refresh(): Promise<void> {
+async function refresh(includeHostDirectory = false): Promise<void> {
   refreshController?.abort();
   const controller = new AbortController();
   refreshController = controller;
   const deviceId = ownerDeviceId.value;
   loading.value = true;
   error.value = "";
+  let directoryRead: Promise<void> | undefined;
   try {
     const reads = readHostMetadata(deviceId);
     void reads.access.then(async access => {
@@ -326,15 +327,19 @@ async function refresh(): Promise<void> {
       if (!controller.signal.aborted) managerUrl.value = managerAddress(meta, deviceId, access.lanUrl);
     }).catch(() => {});
     const directorySignal = AbortSignal.any([controller.signal, AbortSignal.timeout(getTimeoutMs("webgui.lanAgents.directory", 15000))]);
-    void reads.request("/api/rabilink/peer/servers", directorySignal).then(async response => {
-      if (!response.ok) throw new Error("读取主机列表失败");
+    directoryRead = reads.request("/api/rabilink/peer/servers", directorySignal).then(async response => {
+      if (controller.signal.aborted) return;
+      if (!response.ok) {
+        if (previewAccessDenied(response.status)) hosts.value = [];
+        throw new Error(t("跨设备主机列表暂时不可用，请稍后刷新。"));
+      }
       const directory = await response.json();
       if (controller.signal.aborted) return;
       const peers = catalogRows<Host>(directory?.peers, "deviceId", row => {
         if (typeof row.online !== "boolean") return;
         return { deviceId: text(row.deviceId), name: text(row.name), online: row.online };
       });
-      if (!peers) throw new Error("读取主机列表失败");
+      if (!peers) throw new Error(t("跨设备主机列表暂时不可用，请稍后刷新。"));
       hosts.value = peers.entries.filter(host => host.deviceId !== gatewayStore.meta.rabiLinkRelay?.deviceId);
       hostError.value = peers.rejected ? t("部分跨设备主机记录无法显示。") : "";
     }).catch(reason => {
@@ -400,6 +405,9 @@ async function refresh(): Promise<void> {
   } finally {
     if (!controller.signal.aborted) loading.value = false;
   }
+  // The toolbar reports the whole refresh. A slow cross-device directory must
+  // not delay rendering this host's instances or enabling node enrollment.
+  if (includeHostDirectory && !controller.signal.aborted && !error.value && !invalidRows.value && !incompleteCatalog.value) await directoryRead;
 }
 
 async function requestUpdate(nodeId: string): Promise<void> {
@@ -437,16 +445,25 @@ watch(ownerDeviceId, () => {
 watch(enrollmentOpen, open => {
   if (!open) { enrollmentGeneration++; manualCopy.value = undefined; }
 });
-const refreshFromPage = () => { void refresh(); };
+function refreshFromPage(event: Event): void {
+  const read = refresh(true);
+  const controller = refreshController;
+  trackPageRefresh(event, read.then(() => {
+    if (disposed || controller?.signal.aborted) return;
+    const updated = !error.value && !hostError.value && !invalidRows.value && !incompleteCatalog.value;
+    return { updated, message: updated ? t("节点和执行实例已刷新") : t("部分状态未能刷新，请重试。") };
+  }));
+}
+const refreshFromManager = () => { void refresh(); };
 onMounted(() => {
   window.addEventListener(pageRefreshEvent, refreshFromPage);
   managerEvents = managerEventSource("/api/events");
   let connected = false;
   managerEvents.addEventListener("ready", () => {
-    if (connected) refreshFromPage();
+    if (connected) refreshFromManager();
     connected = true;
   });
-  managerEvents.addEventListener("rabilink_devices_changed", refreshFromPage);
+  managerEvents.addEventListener("rabilink_devices_changed", refreshFromManager);
   void refresh();
 });
 onBeforeUnmount(() => {
@@ -472,7 +489,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="d-flex flex-wrap ga-2">
         <v-btn prepend-icon="mdi-plus" color="primary" @click="openEnrollment">接入节点</v-btn>
-        <v-btn :loading="loading && !displayedInstances.length" prepend-icon="mdi-refresh" variant="tonal" @click="refresh">刷新</v-btn>
+        <v-btn :loading="loading && !displayedInstances.length" prepend-icon="mdi-refresh" variant="tonal" @click="refresh()">刷新</v-btn>
       </div>
     </div>
 

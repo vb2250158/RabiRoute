@@ -15,6 +15,23 @@ export type AgentThreadRouteSelectionInput = {
   workspace?: string;
 };
 
+/** One synchronous selection may check the same session against every Route and its target defaults. */
+export function requestMessageOwnerLookup<R, W>(
+  readWorkers: (runtime: R) => W,
+  resolve: (sessionId: string, workers: (runtime: R) => W) => string | undefined
+): (sessionId: string) => string | undefined {
+  const pools = new Map<R, W>();
+  const owners = new Map<string, string | undefined>();
+  const workers = (runtime: R) => {
+    if (!pools.has(runtime)) pools.set(runtime, readWorkers(runtime));
+    return pools.get(runtime)!;
+  };
+  return id => {
+    if (!owners.has(id)) owners.set(id, resolve(id, workers));
+    return owners.get(id);
+  };
+}
+
 /** Select one Route only when session identity or DSH workspace makes it unique. */
 export function selectAgentThreadRouteId(
   input: AgentThreadRouteSelectionInput,

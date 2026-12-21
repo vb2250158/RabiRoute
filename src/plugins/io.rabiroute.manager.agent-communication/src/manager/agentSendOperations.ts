@@ -17,7 +17,7 @@ const json = (schema: Readonly<Record<string, unknown>>) => ({ mediaType: "appli
 const sendResult = json({ type: "object", required: ["code", "ok", "status"], properties: {
   code: { enum: [0, -1] }, ok: { type: "boolean" }, status: { enum: ["sent", "acknowledged", "draft", "blocked", "failed",
     "conversation_context_confirmation_required", "message_length_confirmation_required", "style_confirmation_required"] },
-  reason: { type: "string" }, deliveryId, sender: { type: "object", required: ["agentType", "sessionId"], additionalProperties: false,
+  reason: { type: "string" }, deliveryId, originalDeliveryId: deliveryId, sender: { type: "object", required: ["agentType", "sessionId"], additionalProperties: false,
     properties: { agentType: { type: "string" }, sessionId: { type: "string" } } },
   routeId: { type: "string" }, channel: { type: "string" }, target: { type: "object" },
   sentMessageId: {}, sentFileId: {}, receiptMode: { const: "ack-only" },

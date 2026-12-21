@@ -53,6 +53,21 @@ export type GatewayEndpointPluginRuntime = {
   routeRevision(): string | undefined;
 };
 
+function watchPathKey(value: string): string {
+  return process.platform === "win32" ? value.toLowerCase() : value;
+}
+
+// Catalog paths are <encoded package id>/<version>/... . Replacing the whole
+// package directory invalidates all its versions, not the rest of the catalog.
+function packagePaths(id: string, version: string): [string, string] {
+  const directory = watchPathKey(encodeURIComponent(id));
+  return [directory, path.join(directory, watchPathKey(version))];
+}
+
+function watchBatch() {
+  return { profile: false, all: false, dirty: new Set<string>(), changes: new Map<string, string>() };
+}
+
 /** A shared profile controls individual package activations; a broken endpoint cannot dispose the Gateway. */
 export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options: GatewayEndpointPluginOptions): Promise<GatewayEndpointPluginRuntime> {
   const settings = new PluginProfileSettings({ profilePath: options.profilePath, settingsRoot: options.settingsRoot, migrationsPath: options.migrationsPath });
@@ -117,6 +132,9 @@ export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options:
   let queue = Promise.resolve();
   const watchers: FSWatcher[] = [];
   let timer: NodeJS.Timeout | undefined;
+  let queued = false;
+  let pending = watchBatch();
+  let profilePaths: Set<string> | undefined;
 
   async function selectedProfile(profile: PluginProfile, activeTypes: ReadonlySet<string>): Promise<PluginProfile> {
     const instances: PluginProfile["instances"][number][] = [];
@@ -146,13 +164,17 @@ export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options:
     return { ...profile, instances, readyRequires: [] };
   }
 
-  async function reconcileNow(update?: { definition: Readonly<GatewayDefinition>; revision: string }): Promise<void> {
+  async function reconcileNow(update?: { definition: Readonly<GatewayDefinition>; revision: string }, dirty?: Set<string>): Promise<void> {
     if (disposed) return;
     if (update && !appliedRoute) throw new GatewayRouteSnapshotApplyRejected("The original boot Route snapshot is unavailable; a lifecycle restart is required.");
     const before = kernel.current();
     const route = update?.definition ?? appliedRoute;
     const activeTypes = new Set(route ? gatewayRuntimeAdapterTypes(route, config.rabiLinkRelayEnabled) : options.adapterTypes);
     const snapshot = await settings.snapshot();
+    // Start observing newly selected versions before staging them. A second edit
+    // can arrive between copying the source and publishing the activation.
+    // Disabled and missing packages still own observable catalog metadata.
+    profilePaths = new Set(snapshot.profile.instances.flatMap(row => packagePaths(row.package, row.version)));
     const installed = await readInstalledEndpointRouteDeclarations(snapshot.profile, catalog, (id, version) => readPluginManagementManifest(catalog, id, version));
     const installedAgents = await loadInstalledAgentManagerDescriptors(snapshot.profile, catalog);
     declaredAgentManifests = installedAgents.descriptors.map(descriptor => descriptor.manifest as AgentAdapterManifest);
@@ -161,7 +183,18 @@ export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options:
     if (change?.sharedChanged) throw new GatewayRouteSnapshotApplyRejected("Shared Route configuration requires its dependency-component lifecycle switch.");
     diagnostics = [...snapshot.diagnostics, ...installed.diagnostics, ...installedAgents.diagnostics];
     const profile = await selectedProfile(snapshot.profile, activeTypes);
+    // A retained owner is fallback evidence only. Do not mask a rejected update
+    // by reusing its previous bytes when another notification arrives.
+    if (dirty) {
+      for (const failure of loaded?.loadFailures ?? []) {
+        if (failure.packageId && failure.version) dirty.add(packagePaths(failure.packageId, failure.version)[1]);
+      }
+      for (const record of before.records) {
+        if (record.error) dirty.add(packagePaths(record.identity.pluginId, record.identity.version)[1]);
+      }
+    }
     const next = await loadPluginProfile({ profilePath: options.profilePath, profile, packageCatalog: catalog, runtimeRoot: options.runtimeRoot, host: "gateway", previous: loaded,
+      reuseUnchangedPackages: dirty && ((id, version) => !packagePaths(id, version).some(key => dirty.has(key))),
       preparationFailure: (packageId, instanceId) => pluginStorageMigrationFailure(packageId, stateRoot, instanceId),
       assertCurrent() { if (disposed) throw new Error("Gateway plugin preparation stopped during shutdown."); } });
     const routeCatalog = await readEndpointRouteDeclarations(next.packages);
@@ -240,11 +273,53 @@ export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options:
     queue = next.catch(() => {});
     return next;
   }
-  const changed = () => {
-    if (disposed || timer) return;
-    timer = setTimeout(() => { timer = undefined; void reconcile().catch(error => { if (!disposed) console.error("Gateway plugin reconciliation failed", error); }); }, 30);
+  async function reconcileWatch(): Promise<void> {
+    queued = false;
+    if (disposed) return;
+    const batch = pending;
+    pending = watchBatch();
+    if (batch.all || !profilePaths) return reconcileNow();
+    for (const [target, key] of batch.changes) {
+      if (disposed) return;
+      if (batch.dirty.has(key)) continue;
+      // Windows also reports 'change' for directory access metadata. Directory
+      // replacement uses 'rename'; a vanished file must still invalidate its owner.
+      if (!(await fs.lstat(target).catch(() => undefined))?.isDirectory()) batch.dirty.add(key);
+    }
+    if (batch.profile || batch.dirty.size) await reconcileNow(undefined, batch.dirty);
+  }
+  function scheduleWatch() {
+    if (disposed || timer || queued) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      // Merge notifications until this job actually enters the serial queue.
+      // A change during staging gets exactly one subsequent batch.
+      queued = true;
+      queue = queue.then(reconcileWatch).catch(error => {
+        profilePaths = undefined;
+        if (!disposed) console.error("Gateway plugin reconciliation failed", error);
+      });
+    }, 30);
     timer.unref();
-  };
+  }
+  function profileChanged() {
+    pending.profile = true;
+    scheduleWatch();
+  }
+  function packageChanged(root: string, event: string, filename: string | null) {
+    if (disposed || pending.all) return;
+    if (!filename || path.isAbsolute(filename) || filename.includes("\uFFFD") || filename.split(path.sep).includes("..")) {
+      pending.all = true;
+    } else {
+      const key = watchPathKey(filename.split(path.sep, 2).join(path.sep));
+      if (profilePaths && !profilePaths.has(key)) return;
+      // Bound path storage during an extraction storm. Overflow conservatively
+      // reloads only the affected package, never drops a source update.
+      if (event === "rename" || pending.changes.size >= 256) pending.dirty.add(key);
+      else pending.changes.set(path.join(root, filename), key);
+    }
+    scheduleWatch();
+  }
   async function stop(): Promise<void> {
     disposed = true;
     const stoppedPreparation = catalog.dispose();
@@ -270,16 +345,27 @@ export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options:
         if (options.watch !== false) {
           for (const root of options.packageRoots) {
             await fs.mkdir(root, { recursive: true });
-            watchers.push(watch(root, { recursive: true }, changed));
+            watchers.push(watch(root, { recursive: true }, (event, name) => packageChanged(root, event, name)));
           }
-          const profileDirectory = path.dirname(options.profilePath);
+          const profileDirectory = path.dirname(path.resolve(options.profilePath));
           await fs.mkdir(profileDirectory, { recursive: true });
-          watchers.push(watch(profileDirectory, (_event, filename) => {
-            if (filename === null || filename.toString() === path.basename(options.profilePath)) changed();
-          }));
+          // A package migration can select a previously unrelated version even
+          // when the profile file itself stays unchanged.
+          const profileFiles = [path.resolve(options.profilePath)];
+          if (options.migrationsPath) profileFiles.push(path.resolve(options.migrationsPath));
+          const watchedFiles = new Set(profileFiles.map(watchPathKey));
+          for (const directory of new Set(profileFiles.map(file => path.dirname(file)))) {
+            try {
+              watchers.push(watch(directory, (_event, filename) => {
+                if (filename === null || watchedFiles.has(watchPathKey(path.resolve(directory, filename)))) profileChanged();
+              }));
+            } catch (error) {
+              if (directory === profileDirectory || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            }
+          }
           await fs.mkdir(options.settingsRoot, { recursive: true });
           watchers.push(watch(options.settingsRoot, { recursive: true }, (_event, filename) => {
-            if (settings.affectsProfile(filename)) changed();
+            if (settings.affectsProfile(filename)) profileChanged();
           }));
         }
         await reconcile();

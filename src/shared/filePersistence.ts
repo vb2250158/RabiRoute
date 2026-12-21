@@ -166,20 +166,25 @@ function transientRenameError(error: unknown): boolean {
   );
 }
 
+type RenameFileOptions = {
+  maxRenameAttempts?: number;
+  retryDelayMs?: number;
+  rename?: (source: string, destination: string) => Promise<void>;
+  assertCurrent?: () => void;
+};
+
 /** Retry only the atomic filesystem replacement, never the surrounding business write. */
 export async function renameFileWithRetry(
   source: string,
   destination: string,
-  options: {
-    maxRenameAttempts?: number;
-    retryDelayMs?: number;
-    rename?: (source: string, destination: string) => Promise<void>;
-  } = {}
+  options: RenameFileOptions = {}
 ): Promise<void> {
   const maxAttempts = Math.max(1, Math.floor(options.maxRenameAttempts ?? 24));
   const retryDelayMs = Math.max(1, Math.floor(options.retryDelayMs ?? 25));
   const rename = options.rename ?? fs.promises.rename;
   for (let attempt = 1; ; attempt += 1) {
+    // Revocation can also carry EPERM. Never classify it as file contention.
+    options.assertCurrent?.();
     try {
       await rename(source, destination);
       return;
@@ -189,6 +194,59 @@ export async function renameFileWithRetry(
       // intact and yield the event loop; never unlink it to bypass the failure.
       await delay(Math.min(250, retryDelayMs * (2 ** Math.min(6, attempt - 1))));
     }
+  }
+}
+
+function auditAtomicWrite(targetId: string, beforeRevision: string | undefined, startedAt: number,
+  result: { bytes: Buffer } | { error: unknown }): void {
+  const details = {
+    group: "storage", owner: "file-persistence", action: beforeRevision ? "replace" : "create",
+    target: { type: "file", id: targetId },
+    dataSource: { kind: "file" as const, id: targetId },
+    before: beforeRevision ? { revision: beforeRevision } : undefined,
+    durationMs: Date.now() - startedAt
+  };
+  if ("error" in result) {
+    recordDataMutationAudit({ ...details, level: "error", event: "atomic_file_replace_failed", outcome: "failed", error: result.error });
+  } else {
+    recordDataMutationAudit({ ...details, event: "atomic_file_replaced", outcome: "committed",
+      after: { digest: createHash("sha256").update(result.bytes).digest("hex") } });
+  }
+}
+
+/** The caller holds its writer lock until this returns. Readers can release
+ * their old handles on the event loop while Windows retries the replacement. */
+export async function atomicWriteFile(
+  filePath: string,
+  content: string | Buffer,
+  options: RenameFileOptions & { mode?: number } = {}
+): Promise<void> {
+  const startedAt = Date.now(), targetId = path.basename(filePath);
+  const bytes = typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content);
+  const beforeRevision = await fs.promises.stat(filePath).then(stat => `${stat.size}:${Math.floor(stat.mtimeMs)}`, () => undefined);
+  const directory = path.dirname(filePath);
+  const temporary = path.join(directory, `.${targetId}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+  let staged = false;
+  try {
+    await fs.promises.mkdir(directory, { recursive: true });
+    const file = await fs.promises.open(temporary, "wx", options.mode ?? 0o666);
+    staged = true;
+    try {
+      await file.writeFile(bytes);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await renameFileWithRetry(temporary, filePath, options);
+    staged = false;
+    auditAtomicWrite(targetId, beforeRevision, startedAt, { bytes });
+  } catch (error) {
+    auditAtomicWrite(targetId, beforeRevision, startedAt, { error });
+    if (staged) {
+      try { await fs.promises.rm(temporary, { force: true }); }
+      catch (cleanup) { throw new AggregateError([error, cleanup], "Atomic write and temporary file cleanup failed.", { cause: error }); }
+    }
+    throw error;
   }
 }
 
@@ -236,32 +294,9 @@ export function atomicWriteFileSync(
       }
     }
     const bytes = typeof content === "string" ? Buffer.from(content, "utf8") : content;
-    recordDataMutationAudit({
-      group: "storage",
-      event: "atomic_file_replaced",
-      owner: "file-persistence",
-      action: beforeRevision ? "replace" : "create",
-      target: { type: "file", id: targetId },
-      dataSource: { kind: "file", id: targetId },
-      outcome: "committed",
-      before: beforeRevision ? { revision: beforeRevision } : undefined,
-      after: { digest: createHash("sha256").update(bytes).digest("hex") },
-      durationMs: Date.now() - startedAt
-    });
+    auditAtomicWrite(targetId, beforeRevision, startedAt, { bytes });
   } catch (error) {
-    recordDataMutationAudit({
-      level: "error",
-      group: "storage",
-      event: "atomic_file_replace_failed",
-      owner: "file-persistence",
-      action: beforeRevision ? "replace" : "create",
-      target: { type: "file", id: targetId },
-      dataSource: { kind: "file", id: targetId },
-      outcome: "failed",
-      before: beforeRevision ? { revision: beforeRevision } : undefined,
-      durationMs: Date.now() - startedAt,
-      error
-    });
+    auditAtomicWrite(targetId, beforeRevision, startedAt, { error });
     throw error;
   } finally {
     if (fs.existsSync(temporary)) fs.unlinkSync(temporary);

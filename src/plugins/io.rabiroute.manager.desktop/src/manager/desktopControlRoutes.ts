@@ -1,6 +1,5 @@
-import fs from "node:fs";
 import path from "node:path";
-import { atomicWriteFileSync } from "@rabiroute/host-api/shared/filePersistence";
+import { agentWidgetPreferences, validRetention } from "./agentWidgetPreferences.js";
 import { spawn } from "node:child_process";
 import { routeRuntimeParts, sanitizeConfigName, sanitizeRoleId } from "@rabiroute/host-api/shared/routeIdentity";
 import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
@@ -172,23 +171,10 @@ export function createDesktopControlOperations(context: DesktopControlOperations
       return { status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 400, body: { code: -1, errorCode, message: error instanceof Error ? error.message : "Desktop config request failed." } };
     }
   } });
-  // A single presence flag lets the native tray observe opt-out without rewriting Host preferences.
-  const directory = path.join(context.rootDir, "data", "desktop");
-  const retention = path.join(directory, "agent-overlay-retention-seconds");
-  const validSeconds = (value: unknown): value is number =>
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-  const readSeconds = () => {
-    if (!fs.existsSync(retention)) return 180;
-    const value = JSON.parse(fs.readFileSync(retention, "utf8"));
-    if (!validSeconds(value)) throw new Error("Invalid overlay retention.");
-    return value;
-  };
   for (const widget of ["agent-overlay", "agent-questions", "agent-completion"] as const) {
     const overlay = widget === "agent-overlay";
     const hasClickAction = overlay || widget === "agent-completion";
-    const actionPath = path.join(directory, widget + "-action");
-    const readAction = () => fs.existsSync(actionPath) && fs.readFileSync(actionPath, "utf8").trim() === "compose" ? "compose" : "open";
-    const disabled = path.join(directory, widget + ".disabled");
+    const preferences = agentWidgetPreferences(context.rootDir, widget);
     const valueSchema = { type: "object", required: ["enabled"], properties: {
       enabled: { type: "boolean" },
       ...(hasClickAction ? { clickAction: { type: "string", enum: ["open", "compose"] } } : {}),
@@ -208,7 +194,7 @@ export function createDesktopControlOperations(context: DesktopControlOperations
         effects: { mode: reading ? "read" : "native-settings-write", description: "Local desktop display preference only." },
         recovery: { strategy: "repeatable-read", description: "GET the preference to confirm the saved state." },
         validators: [{ id: widget + "-enabled", description: "Writes require a boolean enabled flag." }]
-      }, handler: input => {
+      }, handler: async input => {
         if (!reading && context.readOnly) return readOnlyResult();
         try {
           if (!reading) {
@@ -218,21 +204,14 @@ export function createDesktopControlOperations(context: DesktopControlOperations
             if (clickAction !== undefined && (!hasClickAction || (clickAction !== "open" && clickAction !== "compose"))) {
               return { status: 400, body: { code: -1, message: "Expected open or compose." } };
             }
-            if (completedRetentionSeconds !== undefined && (!overlay || !validSeconds(completedRetentionSeconds))) {
+            if (completedRetentionSeconds !== undefined && (!overlay || !validRetention(completedRetentionSeconds))) {
               return { status: 400, body: { code: -1, message: "Expected non-negative integer completedRetentionSeconds." } };
             }
             if (typeof enabled !== "boolean") return { status: 400, body: { code: -1, message: "Expected boolean enabled." } };
-            input.signal?.throwIfAborted();
-            if (typeof clickAction === "string") atomicWriteFileSync(actionPath, clickAction);
-            if (completedRetentionSeconds !== undefined) atomicWriteFileSync(retention, String(completedRetentionSeconds));
-            if (enabled) fs.rmSync(disabled, { force: true });
-            else {
-              fs.mkdirSync(path.dirname(disabled), { recursive: true });
-              fs.writeFileSync(disabled, "", { flag: "a" });
-            }
+            const data = await preferences({ enabled, clickAction, completedRetentionSeconds }, input.signal);
+            return { status: 200, body: { code: 0, data } };
           }
-          return { status: 200, body: { code: 0, data: { enabled: !fs.existsSync(disabled),
-            ...(hasClickAction ? { clickAction: readAction() } : {}), ...(overlay ? { completedRetentionSeconds: readSeconds() } : {}) } } };
+          return { status: 200, body: { code: 0, data: await preferences(undefined, input.signal) } };
         } catch {
           return { status: 500, body: { code: -1, message: "Desktop widget preference unavailable." } };
         }

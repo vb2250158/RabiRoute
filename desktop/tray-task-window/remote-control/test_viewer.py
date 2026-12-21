@@ -264,6 +264,121 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)
 
+    async def test_scroll_backlog_preserves_distance_and_click_order(self):
+        session, channel, worker = self.input_session()
+        wheel = dict(type="scroll", x=12, y=22, deltaX=0, deltaY=.125)
+        try:
+            with patch("session.time") as clock:
+                clock.monotonic.return_value = 100
+                session.enqueue(dict(wheel))
+                await channel.wait_sent(1)
+                for _ in range(240):
+                    session.enqueue(dict(wheel))
+                session.enqueue(dict(type="press", button="left", x=12, y=22))
+                self.assertFalse(session.stopped.is_set())
+                self.assertEqual(session.actions.qsize(), 2)
+                clock.monotonic.return_value = 100.05
+                channel.reply(0)
+                await channel.wait_sent(2)
+                self.assertEqual(channel.sent[0]["actions"], [wheel])
+                self.assertEqual(channel.sent[1]["actions"], [dict(wheel, deltaY=30)])
+                clock.monotonic.return_value = 100.1
+                channel.reply(1)
+                await channel.wait_sent(3)
+                self.assertEqual(channel.sent[2]["actions"][0]["type"], "press")
+                clock.monotonic.return_value = 100.15
+                channel.reply(2)
+                await asyncio.wait_for(session.actions.join(), 1)
+                self.assertEqual((session.queue_ms, session.input_ms), (100, 50))
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+
+    async def test_scroll_merge_respects_direction_source_position_and_modifiers(self):
+        session = Session({}, Mock())
+        session.source = {"width": 800, "height": 600}
+        wheel = dict(type="scroll", x=12, y=22, deltaX=1, deltaY=0)
+        session.enqueue(dict(wheel))
+        session.enqueue(dict(wheel))
+        session.enqueue(dict(wheel, deltaX=-1))
+        session.enqueue(dict(wheel, deltaX=0, deltaY=-1))
+        session.enqueue(dict(wheel, x=13))
+        session.enqueue(dict(wheel))
+        session.enqueue(dict(type="keyDown", keys=["Ctrl"]))
+        session.enqueue(dict(wheel))
+        session.source = dict(session.source)
+        session.enqueue(dict(wheel))
+        expected = [dict(wheel, deltaX=2), dict(wheel, deltaX=-1), dict(wheel, deltaX=0, deltaY=-1),
+                    dict(wheel, x=13), wheel, dict(type="keyDown", keys=["Ctrl"]), wheel, wheel]
+        self.assertEqual([session.actions.get_nowait()[0] for _ in range(session.actions.qsize())], expected)
+
+    async def test_stall_discards_unsent_gestures_even_if_picture_recovers_during_retirement(self):
+        session, channel, worker = self.input_session()
+        session.manager.call = AsyncMock(return_value={"state": "injected"})
+        session.last_frame = 100
+        retire = None
+        try:
+            with patch("session.time") as clock:
+                clock.monotonic.return_value = 100.01
+                session.enqueue(dict(type="keyDown", keys=["Ctrl"]))
+                await channel.wait_sent(1)
+                channel.reply(0)
+                session.enqueue(dict(type="scroll", x=4, y=8, deltaY=1))
+                await channel.wait_sent(2)
+                session.enqueue(dict(type="press", x=4, y=8, button="left"))
+                session.enqueue(dict(type="release", button="left"))
+                session.enqueue(dict(type="keyDown", keys=["A"]))
+                session.enqueue(dict(type="move", x=90, y=20))
+                clock.monotonic.return_value = 102.1
+                retire = asyncio.create_task(session.retire_source())
+                await asyncio.sleep(0)
+                session.view.input_reset.emit.assert_called_once_with(1)
+                session.last_frame = 102.1
+                channel.reply(1)
+                await asyncio.sleep(.01)
+                self.assertEqual(len(channel.sent), 2)
+                await asyncio.wait_for(retire, 1)
+                session.manager.call.assert_awaited_once()
+                self.assertEqual(session.manager.call.await_args.kwargs["actions"], [dict(type="keyUp", keys=["Ctrl"])])
+                self.assertFalse(session.held_keys or session.held_buttons or session.input_stalled())
+        finally:
+            worker.cancel()
+            if retire:
+                retire.cancel()
+                await asyncio.gather(retire, return_exceptions=True)
+            await asyncio.gather(worker, return_exceptions=True)
+
+    async def test_recovery_before_next_video_poll_cannot_revive_an_old_click(self):
+        session, channel, worker = self.input_session()
+        session.last_frame = 100
+        frames = asyncio.Queue()
+        track = Mock()
+        track.recv = frames.get
+        receiver = asyncio.create_task(session.receive(track, [session.source]))
+        try:
+            with patch("session.time") as clock:
+                clock.monotonic.return_value = 100.01
+                session.enqueue(dict(type="scroll", x=4, y=8, deltaY=1))
+                await channel.wait_sent(1)
+                session.enqueue(dict(type="press", x=4, y=8, button="left"))
+                session.enqueue(dict(type="release", button="left"))
+                session.enqueue(dict(type="scroll", x=4, y=8, deltaY=1))
+                clock.monotonic.return_value = 102.1
+                frames.put_nowait(object())
+                await asyncio.sleep(0)
+                session.view.publish.assert_called_once()
+                session.enqueue(dict(type="scroll", x=4, y=8, deltaY=2))
+                channel.reply(0)
+                await channel.wait_sent(2)
+                self.assertEqual(channel.sent[1]["actions"], [dict(type="scroll", x=4, y=8, deltaY=2)])
+                channel.reply(1)
+                await asyncio.wait_for(session.actions.join(), 1)
+                session.manager.call.assert_not_awaited()
+        finally:
+            worker.cancel()
+            receiver.cancel()
+            await asyncio.gather(receiver, worker, return_exceptions=True)
+
     async def test_stalled_video_finishes_gesture_once_on_its_original_source(self):
         session, channel, worker = self.input_session()
         session.control = "one-lease"

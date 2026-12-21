@@ -8,6 +8,7 @@ import ts from "typescript";
 import { buildLanAgentBootstrapPrompt, buildLanAgentBootstrapScript, enrollmentInstallerUrl, enrollmentOrigin } from "../src/lanAgentBootstrap";
 import { peerManagerPath } from "../src/peerManagerTarget";
 import { useI18n } from "../src/i18n/index";
+import { pageRefreshEvent, requestPageRefresh, trackPageRefresh } from "../src/pageRefreshEvent";
 
 const publicKeySha256 = "a".repeat(64);
 const installerSha256 = "b".repeat(64);
@@ -61,7 +62,7 @@ test("the enrollment dialog offers separate copy and download buttons", () => {
 function page(fetcher: typeof fetch, clipboard: (value: string) => Promise<void>, previews = new Map<string, unknown>()) {
   const source = fs.readFileSync(new URL("../src/pages/LanAgentsPage.vue", import.meta.url), "utf8");
   const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)![1].replace(/^import .*;\r?\n/gm, "");
-  const code = ts.transpileModule(script + "\nreturn { enrollmentOpen, refresh, loading, instances, displayedInstances, hasLiveInstances, nodes, tasks, hosts, hostError, invalidRows, incompleteCatalog, prepareEnrollment, requestUpdate, error, connectionToken, releasePublicKeySha256, managerGuid, managerUrl, addressOverride, completedEnrollment, issuingTicket, enrollmentError, manualCopy };",
+  const code = ts.transpileModule(script + "\nreturn { enrollmentOpen, refresh, refreshFromPage, loading, instances, displayedInstances, hasLiveInstances, nodes, tasks, hosts, hostError, invalidRows, incompleteCatalog, prepareEnrollment, requestUpdate, error, connectionToken, releasePublicKeySha256, managerGuid, managerUrl, addressOverride, completedEnrollment, issuingTicket, enrollmentError, manualCopy };",
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   const downloads: Array<{ filename: string; blob: Blob }> = [];
   let exposed!: { openEnrollment: () => void };
@@ -69,7 +70,7 @@ function page(fetcher: typeof fetch, clipboard: (value: string) => Promise<void>
     defineExpose: (actions: typeof exposed) => { exposed = actions; },
     computed: (read: () => unknown) => ({ get value() { return read(); } }),
     ref: (value: unknown) => ({ value }), watch: () => {}, onMounted: () => {}, onBeforeUnmount: () => {},
-    useRoute: () => ({ query: {} }), useRouter: () => ({}), useGatewayStore: () => ({ meta: {} }), peerManagerPath, useI18n,
+    useRoute: () => ({ query: {} }), useRouter: () => ({}), useGatewayStore: () => ({ meta: {} }), peerManagerPath, useI18n, trackPageRefresh,
     window: { location: { origin: "http://localhost:1234", href: "http://localhost:1234/#/rabilink" } }, URL,
     Blob, AbortController, AbortSignal, getTimeoutMs: (_key: string, fallback: number) => fallback,
     readPersistentPreview: (key: string[]) => previews.get(JSON.stringify(key)),
@@ -157,6 +158,78 @@ test("node instance preview survives a reopen and is removed when access is revo
   await reopened.refresh();
   assert.equal(reopened.displayedInstances.value.length, 0);
   assert.equal(previews.size, 0);
+});
+
+test("toolbar waits for the node list and acknowledges only a completed, current read", async () => {
+  const target = new EventTarget();
+  let oldListener = 0;
+  target.addEventListener(pageRefreshEvent, () => { oldListener++; });
+  assert.deepEqual(await requestPageRefresh(target), []);
+  assert.equal(oldListener, 1);
+  const pending: Array<(response: Response) => void> = [];
+  const state = page(async url => {
+    if (url === "/api/lan-agent/instances") return new Promise<Response>(resolve => { pending.push(resolve); });
+    if (url === "/api/lan-agent/nodes") return Response.json({ code: 0, nodes: [], tasks: [] });
+    if (url === "/api/rabilink/peer/servers") return Response.json({ peers: [] });
+    return Response.json({ code: 0, data: {} });
+  }, async () => {});
+  target.addEventListener(pageRefreshEvent, state.refreshFromPage);
+  let settled = false;
+  const first = requestPageRefresh(target).then(result => { settled = true; return result; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.loading.value, true);
+  assert.equal(settled, false);
+  pending.shift()!(Response.json({ code: -1, message: "HTTP 503" }, { status: 503 }));
+  assert.equal((await first)[0].updated, false);
+  assert.equal(state.loading.value, false);
+  const stale = requestPageRefresh(target);
+  const latest = requestPageRefresh(target);
+  await new Promise(resolve => setImmediate(resolve));
+  pending.pop()!(Response.json({ code: 0, instances: [] }));
+  assert.equal((await latest)[0].updated, true);
+  pending.pop()!(Response.json({ code: -1 }, { status: 503 }));
+  assert.deepEqual(await stale, []);
+  assert.equal(state.error.value, "");
+});
+
+test("a late peer-directory failure suppresses toolbar success without delaying nodes; a good read recovers", async () => {
+  const target = new EventTarget();
+  const pending: Array<(response: Response) => void> = [];
+  const state = page(async url => {
+    if (url === "/api/rabilink/peer/servers") return new Promise<Response>(resolve => pending.push(resolve));
+    if (url === "/api/lan-agent/instances") return Response.json({ code: 0, instances: [] });
+    if (url === "/api/lan-agent/nodes") return Response.json({ code: 0, nodes: [{ nodeId: "local", connected: true }], tasks: [] });
+    return Response.json({ code: 0, data: {} });
+  }, async () => {});
+  target.addEventListener(pageRefreshEvent, state.refreshFromPage);
+  const directory = () => Response.json({ selectedDeviceId: "", peers: [{ deviceId: "remote", online: true }] });
+  for (const [reply, updated, count] of [
+    [directory(), true, 1],
+    [new Response(null, { status: 503 }), false, 1],
+    [Response.json({ data: { peers: [] } }), false, 1],
+    [new Response(null, { status: 403 }), false, 0],
+    [directory(), true, 1]
+  ] as const) {
+    let complete = false;
+    const read = requestPageRefresh(target).then(result => { complete = true; return result; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(complete, false);
+    assert.equal(state.loading.value, false);
+    assert.equal(state.nodes.value[0]?.nodeId, "local");
+    pending.shift()!(reply);
+    assert.equal((await read)[0].updated, updated);
+    assert.equal(state.hosts.value.length, count);
+    assert.equal(Boolean(state.hostError.value), !updated);
+  }
+  const stale = requestPageRefresh(target);
+  const fresh = requestPageRefresh(target);
+  await new Promise(resolve => setImmediate(resolve));
+  pending.pop()!(directory());
+  assert.equal((await fresh)[0].updated, true);
+  pending.pop()!(new Response(null, { status: 403 }));
+  assert.deepEqual(await stale, []);
+  assert.equal(state.hosts.value[0].deviceId, "remote");
+  assert.equal(state.hostError.value, "");
 });
 
 test("the node list and enrollment finish loading while the peer directory is pending", async () => {

@@ -2,7 +2,7 @@ import { FsAwaitDiagnostics, traceFsAwait, type SlowFsReporter } from "../shared
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { acquireFileLockSync, atomicWriteFileSync } from "../shared/filePersistence.js";
+import { acquireFileLockSync, atomicWriteFile } from "../shared/filePersistence.js";
 import { applicationRuntimeLayout } from "../shared/runtimeLayout.js";
 import { parsePluginProfile, migratePluginProfile, type PluginProfile, type PluginProfileDiagnostic, type PluginProfileEntry } from "../plugin-kernel/profile.js";
 
@@ -103,7 +103,7 @@ export class PluginProfileSettings {
       const normalized = parsePluginProfile({ schemaVersion: 2, readyRequires: [], instances: next.instances.map(p => ({ ...p, config: {} })) });
       if (normalized.instances.length !== next.instances.length || normalized.diagnostics?.length) throw new Error("Invalid update selections.");
       assertCurrent();
-      atomicWriteFileSync(this.selectionPath(release), JSON.stringify(next) + "\n", { mode: 0o600 });
+      await atomicWriteFile(this.selectionPath(release), JSON.stringify(next) + "\n", { mode: 0o600, assertCurrent });
       return await this.snapshot();
     } finally { unlock(); }
   }
@@ -259,7 +259,7 @@ export class PluginProfileSettings {
         ...(definition && saved.pinnedVersion !== definition.version ? { pinnedVersion: undefined } : {}),
         installed: Boolean(definition), enabled: Boolean(definition) };
       assertCurrent();
-      atomicWriteFileSync(target, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+      await atomicWriteFile(target, JSON.stringify(value, null, 2) + "\n", { mode: 0o600, assertCurrent });
       return await this.snapshot();
     } finally { release(); }
   }
@@ -298,7 +298,7 @@ export class PluginProfileSettings {
         ...(input.followPackageMigrations === true ? { pinnedVersion: undefined } : {}),
         ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
         ...(input.config !== undefined ? { config: input.config } : {}) };
-      atomicWriteFileSync(target, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+      await atomicWriteFile(target, JSON.stringify(value, null, 2) + "\n", { mode: 0o600, assertCurrent });
       return await this.snapshot();
     } finally { release(); }
   }

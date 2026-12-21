@@ -371,8 +371,8 @@ export async function loadPluginProfile(input: Readonly<{
     hostCapabilities: readonly string[];
     readManifest(packageId: string, version: string): Promise<PluginManifest>;
   }>;
-  /** Enable settings act on published immutable owners; source updates use ordinary loading. */
-  reuseUnchangedPackages?: boolean;
+  /** A source watcher may narrow reuse to unaffected package versions. All normal admission checks still run. */
+  reuseUnchangedPackages?: boolean | ((packageId: string, version: string) => boolean);
   /** Effective profile from the single settings owner; avoids a second disk/config truth. */
   profile?: PluginProfile;
   /** The producer's original lifecycle; individual shared package jobs are not cancelled here. */
@@ -439,6 +439,8 @@ export async function loadPluginProfile(input: Readonly<{
     const previousEntries = new Map(input.previous.packages.map(entry => [entry.instance.id, entry]));
     const previousCandidates = new Map(input.previous.candidates.map(candidate => [candidate.instanceId, candidate]));
     for (const [key, instances] of instancesByPackage) {
+      if (typeof input.reuseUnchangedPackages === "function"
+        && !input.reuseUnchangedPackages(instances[0]!.package, instances[0]!.version)) continue;
       let selected: LoadedPluginPackage | undefined;
       for (const instance of instances) {
         const entry = previousEntries.get(instance.id), candidate = previousCandidates.get(instance.id);

@@ -32,7 +32,7 @@ export type AgentCommunicationRoutesContext = {
   jsonResponse: (response: http.ServerResponse, statusCode: number, body: unknown) => void;
   receiptResponse: (deliveryId: string) => AgentCommunicationHttpResponse;
   listSendVariants?: () => readonly Readonly<Record<string, unknown>>[];
-  findSendTraces: (query: AgentSendTraceQuery) => unknown[];
+  findSendTraces: (query: AgentSendTraceQuery) => unknown[] | Promise<unknown[]>;
   send: (request: AgentSendRequest, options?: { remoteSource?: TrustedLanAgentSource; requestAuthority?: () => void }) => Promise<AgentCommunicationHttpResponse>;
   readChatHistory?: (url: URL) => Promise<unknown>;
   // Host owns authorization, original-request binding and trusted evidence callbacks.
@@ -151,12 +151,13 @@ function handleTraces(
   request: http.IncomingMessage,
   requestUrl: URL,
   response: http.ServerResponse,
-  context: AgentCommunicationRoutesContext
+  context: AgentCommunicationRoutesContext,
+  trackOperation: TrackOperation
 ): boolean {
   if (request.method !== "GET" || requestUrl.pathname !== "/api/agent/send/traces") return false;
 
-  const result = readAgentSendTraces(requestUrl, context);
-  context.jsonResponse(response, result.status, result.body);
+  trackHandledOperation(readAgentSendTraces(requestUrl, context)
+    .then(result => { context.jsonResponse(response, result.status, result.body); }), trackOperation);
   return true;
 }
 
@@ -250,7 +251,7 @@ export function handleAgentCommunicationApi(
   return handleAgentRequests(request, requestUrl, response, context, trackOperation)
     || handleReceiptMaintenance(request, requestUrl, response, context, trackOperation)
     || handleReceipt(request, requestUrl, response, context)
-    || handleTraces(request, requestUrl, response, context)
+    || handleTraces(request, requestUrl, response, context, trackOperation)
     || handleAgentHelp(request, requestUrl, response, context)
     || handleSendCapabilities(request, requestUrl, response, context)
     || handleSend(request, requestUrl, response, context, trackOperation);

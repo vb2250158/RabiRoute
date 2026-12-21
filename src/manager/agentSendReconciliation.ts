@@ -12,6 +12,7 @@ import {
 } from "./durableDeliveryIdempotency.js";
 
 import { AGENT_SEND_RECEIPT_NAMESPACE as RECEIPT_NAMESPACE } from "./agentSendIdempotency.js";
+import { noteAgentSendCompletion } from "./agentSendReceiptIndex.js";
 
 export type AgentSendVerification = {
   platformVerification: "present" | "unknown";
@@ -153,6 +154,7 @@ async function reconcileAgentSend(deliveryId: unknown, originalRequest: AgentSen
   const outcome = await reconcileDurableDelivery<AgentSendResult>({
     rootDir: options.rootDir, namespace: RECEIPT_NAMESPACE, deliveryId: input.deliveryId, payload: input.payload,
     requestAuthority: options.requestAuthority,
+    onCompletionCommitted: receipt => noteAgentSendCompletion(options.rootDir, receipt),
     verify: async current => {
       try { return await verify(current); }
       catch {

@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
-import { assertLocalPersonaOwner, localPersonaMessageDirectories, localPersonaRoleForAgentTask, localPersonaRoleForHooks, localPersonaRuntimeForDelivery } from "./localPersonaOwner.js";
+import { assertLocalPersonaOwner, localPersonaMessageDirectories, localPersonaRoleForAgentTask, localPersonaRoleForHooks, localPersonaRuntimeForDelivery, routeHasLocalPersonaBinding } from "./localPersonaOwner.js";
 
 const local = { id: "local-route", agentRoleId: "Shared" };
 const remote = { id: "remote-route", agentRoleId: "Shared", agentRoleDeviceId: "source-pc" };
 const roleId = (definition: { agentRoleId: string }) => definition.agentRoleId;
+
+test("standalone accounts cannot acquire the implicit local role during plan lookup or delivery", () => {
+  const account = { id: "message-mail", messageServiceConnection: true, agentRoleId: "" };
+  const bound = { ...account, agentRoleId: "Shared" };
+  const legacyRoute = { agentRoleId: "" };
+  assert.deepEqual([account, bound, remote, legacyRoute].filter(routeHasLocalPersonaBinding), [bound, legacyRoute]);
+  assert.equal(routeHasLocalPersonaBinding({ ...account, agentRoleId: "  " }), false);
+  assert.throws(() => localPersonaRuntimeForDelivery([{ definition: account }], "Rabi", "", () => "Rabi"), /No local gateway/);
+  assert.throws(() => localPersonaRuntimeForDelivery([{ definition: account }], "Rabi", account.id, () => "Rabi"), /not bound/);
+  assert.equal(localPersonaRuntimeForDelivery([{ definition: bound }], "Shared", "", roleId).definition, bound);
+});
 
 test("remote gateway diagnostics use local Route audit files without same-named persona files", () => {
   const root = path.resolve("persona-owner-fixture");

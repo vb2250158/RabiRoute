@@ -271,9 +271,10 @@
         "0.1.37",
         "0.1.38",
         "0.1.39",
-        "0.1.40"
+        "0.1.40",
+        "0.1.41"
       ],
-      "toVersion": "0.1.41"
+      "toVersion": "0.1.42"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -337,9 +338,10 @@
         "0.1.30",
         "0.1.31",
         "0.1.32",
-        "0.1.33"
+        "0.1.33",
+        "0.1.34"
       ],
-      "toVersion": "0.1.34"
+      "toVersion": "0.1.35"
     },
     {
       "packageId": "io.rabiroute.endpoint.feishu",
@@ -372,9 +374,10 @@
         "0.1.7",
         "0.1.9",
         "1.0.0",
-        "0.1.10"
+        "0.1.10",
+        "0.1.11"
       ],
-      "toVersion": "0.1.11"
+      "toVersion": "0.1.12"
     },
     {
       "packageId": "io.rabiroute.endpoint.napcat",
@@ -424,9 +427,10 @@
         "0.1.42",
         "0.1.43",
         "0.1.44",
-        "0.1.45"
+        "0.1.45",
+        "0.1.46"
       ],
-      "toVersion": "0.1.46"
+      "toVersion": "0.1.47"
     },
     {
       "packageId": "io.rabiroute.endpoint.rabilink",
@@ -506,9 +510,11 @@
         "0.1.9",
         "1.0.0",
         "0.1.10",
-        "0.1.11"
+        "0.1.11",
+        "0.1.12",
+        "0.1.13"
       ],
-      "toVersion": "0.1.12"
+      "toVersion": "0.1.14"
     },
     {
       "packageId": "io.rabiroute.manager.agent-adapter-catalog",
@@ -552,9 +558,10 @@
         "1.1.0",
         "0.1.14",
         "0.1.15",
-        "0.1.16"
+        "0.1.16",
+        "0.1.17"
       ],
-      "toVersion": "0.1.17"
+      "toVersion": "0.1.18"
     },
     {
       "packageId": "io.rabiroute.manager.agent-state-control",
@@ -594,9 +601,10 @@
         "0.1.22",
         "0.1.23",
         "0.1.24",
-        "0.1.25"
+        "0.1.25",
+        "0.1.26"
       ],
-      "toVersion": "0.1.26"
+      "toVersion": "0.1.27"
     },
     {
       "packageId": "io.rabiroute.manager.bilibili-history",
@@ -792,9 +800,10 @@
         "0.1.198",
         "0.1.199",
         "0.1.200",
-        "0.1.201"
+        "0.1.201",
+        "0.1.202"
       ],
-      "toVersion": "0.1.202"
+      "toVersion": "0.1.203"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -821,9 +830,10 @@
         "0.1.20",
         "0.1.21",
         "0.1.22",
-        "0.1.23"
+        "0.1.23",
+        "0.1.24"
       ],
-      "toVersion": "0.1.24"
+      "toVersion": "0.1.25"
     },
     {
       "packageId": "io.rabiroute.manager.desktop-pet",
@@ -866,9 +876,10 @@
         "0.1.22",
         "0.1.23",
         "0.1.24",
-        "0.1.25"
+        "0.1.25",
+        "0.1.26"
       ],
-      "toVersion": "0.1.26"
+      "toVersion": "0.1.27"
     },
     {
       "packageId": "io.rabiroute.manager.gateway-runtime",
@@ -1171,9 +1182,11 @@
         "0.1.185",
         "0.1.186",
         "0.1.187",
-        "0.1.188"
+        "0.1.188",
+        "0.1.189",
+        "0.1.190"
       ],
-      "toVersion": "0.1.189"
+      "toVersion": "0.1.191"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1684,9 +1697,10 @@
         "0.1.7",
         "0.1.8",
         "0.1.9",
-        "0.1.10"
+        "0.1.10",
+        "0.1.11"
       ],
-      "toVersion": "0.1.11"
+      "toVersion": "0.1.12"
     },
     {
       "packageId": "io.rabiroute.agent.doubao-cli",
@@ -1885,6 +1899,13 @@
         "0.1.2"
       ],
       "toVersion": "0.1.3"
+    },
+    {
+      "packageId": "io.rabiroute.endpoint.telegram",
+      "fromVersions": [
+        "0.1.1"
+      ],
+      "toVersion": "0.1.2"
     }
   ]
 }

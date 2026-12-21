@@ -234,23 +234,25 @@ export function apiDigest(value: unknown): string {
 const frozenApiJsonData = new WeakSet<object>();
 export function isFrozenApiJsonData(value: object): boolean { return frozenApiJsonData.has(value); }
 
-function immutableJsonValue(value: unknown): boolean {
-  return value === null || value === undefined || typeof value === "string" || typeof value === "boolean"
-    || typeof value === "number" && Number.isFinite(value)
-    || typeof value === "object" && frozenApiJsonData.has(value);
-}
-
 export function freezeApiData<T>(value: T): T {
-  if (value && typeof value === "object") {
-    if (frozenApiJsonData.has(value)) return value;
-    for (const child of Object.values(value)) freezeApiData(child);
-    Object.freeze(value);
-    const prototype = Object.getPrototypeOf(value);
-    if ((Array.isArray(value) || prototype === Object.prototype || prototype === null)
-      && Object.entries(Object.getOwnPropertyDescriptors(value)).every(([key, descriptor]) =>
-        Object.hasOwn(descriptor, "value") && !(key === "toJSON" && typeof descriptor.value === "function")
-        && (!descriptor.enumerable || immutableJsonValue(descriptor.value)))) frozenApiJsonData.add(value);
+  // Traverse the entire graph in the current code revision, without a new
+  // hot-patch invocation for every property of an immutable contract.
+  function immutableJsonValue(item: unknown): boolean {
+    return item === null || item === undefined || typeof item === "string" || typeof item === "boolean"
+      || typeof item === "number" && Number.isFinite(item)
+      || typeof item === "object" && frozenApiJsonData.has(item);
   }
+  function visit(item: unknown): void {
+    if (!item || typeof item !== "object" || frozenApiJsonData.has(item)) return;
+    for (const child of Object.values(item)) visit(child);
+    Object.freeze(item);
+    const prototype = Object.getPrototypeOf(item);
+    if ((Array.isArray(item) || prototype === Object.prototype || prototype === null)
+      && Object.entries(Object.getOwnPropertyDescriptors(item)).every(([key, descriptor]) =>
+        Object.hasOwn(descriptor, "value") && !(key === "toJSON" && typeof descriptor.value === "function")
+        && (!descriptor.enumerable || immutableJsonValue(descriptor.value)))) frozenApiJsonData.add(item);
+  }
+  visit(value);
   return value;
 }
 
@@ -274,11 +276,14 @@ const maxCachedSchemaBytes = 512 * 1024;
 let cachedSchemaBytes = 0;
 
 function schemaHasExternalContext(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some(schemaHasExternalContext);
-  return Object.entries(value).some(([key, child]) => key === "$id"
-    || ["$ref", "$dynamicRef", "$recursiveRef"].includes(key) && (typeof child !== "string" || !child.startsWith("#"))
-    || schemaHasExternalContext(child));
+  function visit(item: unknown): boolean {
+    if (!item || typeof item !== "object") return false;
+    if (Array.isArray(item)) return item.some(visit);
+    return Object.entries(item).some(([key, child]) => key === "$id"
+      || ["$ref", "$dynamicRef", "$recursiveRef"].includes(key) && (typeof child !== "string" || !child.startsWith("#"))
+      || visit(child));
+  }
+  return visit(value);
 }
 
 /** Plugin declarations keep validators independent across candidates and rollbacks. */
@@ -287,10 +292,10 @@ export function compilePluginDataSchema(schema: ApiSchema): ValidateFunction {
   return compileApiSchema(schema);
 }
 
-function compileApiSchema(schema: ApiSchema): ValidateFunction {
+function compileApiSchema(schema: ApiSchema, selfContained = false): ValidateFunction {
   // IDs and external references depend on Ajv's schema registry. Preserve its
   // normal compilation/duplicate-ID checks instead of treating JSON as context.
-  if (schemaHasExternalContext(schema)) return ajv.compile(schema);
+  if (!selfContained && schemaHasExternalContext(schema)) return ajv.compile(schema);
   const key = canonicalApiJson(schema);
   const bytes = Buffer.byteLength(key, "utf8");
   const compiler = bytes >= largeSchemaBytes ? (largeSchemaCompiler ??= createApiSchemaCompiler(false)) : ajv;
@@ -486,7 +491,7 @@ export function compileApiContract(definition: Pick<ApiOperationDefinition, "con
   return Object.freeze({ ...compiled, ...captureApiDiscoveryMetadata(definition.discovery, compiled.contract) });
 }
 
-function compileCapturedApiContract(contract: ApiOperationContract): CompiledApiContract {
+function compileCapturedApiContract(contract: ApiOperationContract, selfContained = !schemaHasExternalContext(contract)): CompiledApiContract {
   if (!/^[A-Za-z][A-Za-z0-9._:-]{0,191}$/.test(contract.operationId)) throw new Error("Invalid API operationId.");
   if (contract.aliases !== undefined && (!Array.isArray(contract.aliases)
     || contract.aliases.some(alias => typeof alias !== "string" || !/^[A-Za-z][A-Za-z0-9._:/-]{0,4095}$/.test(alias)))) throw new Error("Invalid API operation aliases.");
@@ -546,6 +551,17 @@ function compileCapturedApiContract(contract: ApiOperationContract): CompiledApi
   if ((body.kind === "binary" || body.kind === "multipart" || body.kind === "stream") && body.optional !== undefined && typeof body.optional !== "boolean") throw new Error("Invalid API body presence policy.");
   if (contract.request.deadlineMs !== undefined && (!Number.isSafeInteger(contract.request.deadlineMs) || contract.request.deadlineMs < 1
     || contract.request.deadlineMs > 2_147_483_647)) throw new Error("API request deadline must fit a positive Node timer interval.");
+  // Several HTTP statuses can inherit one default response and all include the
+  // same framework error. Reuse exact objects only within this frozen snapshot.
+  const schemas = new Map<ApiSchema, ValidateFunction>();
+  function validator(schema: ApiSchema): ValidateFunction {
+    if (!selfContained) return compileApiSchema(schema);
+    const cached = schemas.get(schema);
+    if (cached) return cached;
+    const validate = compileApiSchema(schema, true);
+    schemas.set(schema, validate);
+    return validate;
+  }
   const responseValidators = new Map<string, readonly Readonly<{ descriptor: ApiResponseContract; body?: ValidateFunction; headers?: ValidateFunction }>[] >();
   const streamValidators = new Map<ApiResponseContract, ValidateFunction>();
   if (!Object.keys(contract.responses).length) throw new Error("API response contracts are required.");
@@ -572,35 +588,40 @@ function compileCapturedApiContract(contract: ApiOperationContract): CompiledApi
         if (stream.framing === "sse-json" && contract.transport !== "sse") throw new Error("SSE response framing requires the SSE transport.");
         if (stream.framing === "bytes" && stream.frameSchema !== undefined) throw new Error("Byte streams cannot declare a JSON frame schema.");
         if (contract.transport === "sse" && stream.framing === "bytes" && descriptor.mediaType.split(";")[0]!.trim() !== "text/event-stream") throw new Error("Raw SSE byte streams require the text/event-stream media type.");
-        if (stream.frameSchema !== undefined) streamValidators.set(descriptor, compileApiSchema(stream.frameSchema));
+        if (stream.frameSchema !== undefined) streamValidators.set(descriptor, validator(stream.frameSchema));
       }
-      return { descriptor, body: descriptor.schema !== undefined ? compileApiSchema(descriptor.schema) : undefined,
-        headers: descriptor.headers !== undefined ? compileApiSchema(descriptor.headers) : undefined };
+      return { descriptor, body: descriptor.schema !== undefined ? validator(descriptor.schema) : undefined,
+        headers: descriptor.headers !== undefined ? validator(descriptor.headers) : undefined };
     }));
   }
   if (contract.transport === "sse" && ![...responseValidators.values()].flat().some(value => value.descriptor.stream && value.descriptor.mediaType.split(";")[0]!.trim() === "text/event-stream")) throw new Error("SSE transport requires an executable event stream response.");
-  const bodyValidator = body.kind === "json" || body.kind === "text" ? compileApiSchema(body.schema) : undefined;
+  const bodyValidator = body.kind === "json" || body.kind === "text" ? validator(body.schema) : undefined;
   if (body.kind !== "none" && body.kind !== "passthrough" && body.kind !== "text" && body.allowAnyContentType !== undefined && typeof body.allowAnyContentType !== "boolean") throw new Error("Invalid API media-type policy.");
   if (body.kind === "json") {
     if (Object.hasOwn(body, "emptyValue") && !bodyValidator!(body.emptyValue)) throw new Error("API empty-body value does not satisfy its request schema.");
   }
   return Object.freeze({ contract, digest: apiDigest(contract), pathPattern: template.pattern, pathNames: template.names, pathTailNames: template.tails, pathRemainder: template.remainder,
     pathSegments: template.segments, pathEquivalenceSegments: equivalence.segments,
-    pathValidator: compileApiSchema(contract.request.path), queryValidator: compileApiSchema(contract.request.query),
-    headersValidator: compileApiSchema(contract.request.headers),
+    pathValidator: validator(contract.request.path), queryValidator: validator(contract.request.query),
+    headersValidator: validator(contract.request.headers),
     bodyValidator, responseValidators, streamValidators,
-    ...(websocket?.incomingSchema === undefined ? {} : { upgradeIncomingValidator: compileApiSchema(websocket.incomingSchema) }),
-    ...(websocket?.outgoingSchema === undefined ? {} : { upgradeOutgoingValidator: compileApiSchema(websocket.outgoingSchema) }) });
+    ...(websocket?.incomingSchema === undefined ? {} : { upgradeIncomingValidator: validator(websocket.incomingSchema) }),
+    ...(websocket?.outgoingSchema === undefined ? {} : { upgradeOutgoingValidator: validator(websocket.outgoingSchema) }) });
 }
-export function prepareApiOperation(definition: ApiOperationDefinition): () => CompiledApiOperation {
+export function prepareApiOperation(definition: ApiOperationDefinition): (() => CompiledApiOperation) & { selfContained(): boolean } {
   const { handler, prepare, searchLanes } = definition;
   if (searchLanes !== undefined && (typeof searchLanes !== 'function' || !definition.contract.searchable)) throw new Error('A native search reader requires searchable source metadata.');
   if (prepare !== undefined && typeof prepare !== "function") throw new Error("Invalid API request preparation.");
   const contract = captureApiContract(definition.contract);
   const discovery = captureApiDiscoveryMetadata(definition.discovery, contract);
   let completedContract: ApiOperationContract | undefined;
-  return () => Object.freeze({ ...compileCapturedApiContract(completedContract ??= completeApiContract(contract)),
+  // The captured JSON is private. Completion only appends self-contained
+  // framework errors, so the registry dependency cannot change after capture.
+  let independent: boolean | undefined;
+  const selfContained = () => independent ??= !schemaHasExternalContext(contract);
+  const compile = () => Object.freeze({ ...compileCapturedApiContract(completedContract ??= completeApiContract(contract), selfContained()),
     ...discovery, handler, ...(prepare ? { prepare } : {}), ...(searchLanes ? { searchLanes } : {}) });
+  return Object.assign(compile, { selfContained });
 }
 
 export function compileApiOperation(definition: ApiOperationDefinition): CompiledApiOperation {

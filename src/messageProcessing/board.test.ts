@@ -127,6 +127,10 @@ test("archived task replacement updates requirement and linked plan worker refer
     threadName: "消息处理 Agent 1",
     workspace: "C:/workspace"
   });
+  const matches = store.findByWorkerThread("archived-worker");
+  assert.deepEqual(matches.map(item => item.id), ["req-worker"]);
+  matches[0]!.worker!.threadId = "unrelated";
+  assert.equal(store.findByWorkerThread("unrelated").length, 0);
   store.submitOutcome("req-worker", {
     decision: "handoff",
     targetAgentType: "plan_agent",
@@ -142,6 +146,8 @@ test("archived task replacement updates requirement and linked plan worker refer
     workspace: "C:/workspace"
   }), { requirements: 1, planOrigins: 1 });
   assert.equal(store.getRequirement("req-worker")?.worker?.threadId, "replacement-worker");
+  assert.equal(store.findByWorkerThread("archived-worker").length, 0);
+  assert.equal(store.findByWorkerThread("replacement-worker").length, 1);
   assert.equal(store.planOriginList()[0]?.worker?.threadId, "replacement-worker");
 });
 

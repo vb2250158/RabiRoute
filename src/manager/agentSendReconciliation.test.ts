@@ -6,6 +6,7 @@ import test from "node:test";
 import { prepareAgentSendRequest, type AgentSendRequest, type AgentSendResult } from "../agentSend.js";
 import { durableDeliveryReceiptPath, durableDeliveryRequestDigest, type DurableDeliveryReceipt } from "./durableDeliveryIdempotency.js";
 import { settleAgentSendDelivery, verifyAgentSendDelivery, type AgentSendVerification } from "./agentSendReconciliation.js";
+import { findAgentSendTraces } from "./agentSendIdempotency.js";
 
 function fixture(t: test.TestContext, caption = false) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-send-reconciliation-"));
@@ -30,6 +31,24 @@ function fixture(t: test.TestContext, caption = false) {
   const options = { rootDir, verify: async () => proof };
   return { deliveryId, request, result, receipt, file, save, proof, options };
 }
+test("settlement adds the new terminal result to an already populated trace index", async t => {
+  const f = fixture(t, true);
+  const traces = () => findAgentSendTraces(f.options.rootDir, { channel: "napcat", sentMessageId: f.result.sentMessageId });
+  assert.deepEqual(await traces(), []);
+  const outcome = await settleAgentSendDelivery(f.deliveryId, f.request, f.options);
+  assert.equal(outcome.body.settlement, "committed");
+  assert.deepEqual((await traces()).map(row => row.deliveryId), [f.deliveryId]);
+});
+test("a committed settlement remains indexed even when result disclosure is revoked", async t => {
+  const f = fixture(t, true);
+  const traces = () => findAgentSendTraces(f.options.rootDir, { channel: "napcat", sentMessageId: f.result.sentMessageId });
+  assert.deepEqual(await traces(), []);
+  const denied = new Error("revoked after settlement");
+  const requestAuthority = () => { if (JSON.parse(fs.readFileSync(f.file, "utf8")).state === "completed") throw denied; };
+  await assert.rejects(settleAgentSendDelivery(f.deliveryId, f.request, { ...f.options, requestAuthority }), error => error === denied);
+  assert.equal(JSON.parse(fs.readFileSync(f.file, "utf8")).state, "completed");
+  assert.deepEqual((await traces()).map(row => row.deliveryId), [f.deliveryId]);
+});
 for (const caption of [false, true]) test(`historical sent and stale sending: ${caption ? "file plus caption" : "file only"}`, async t => {
   const f = fixture(t, caption);
   const before = fs.readFileSync(f.file, "utf8");

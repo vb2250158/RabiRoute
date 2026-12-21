@@ -91,6 +91,17 @@ function readJson(filePath: string): Record<string, unknown> {
   return raw as Record<string, unknown>;
 }
 
+function releaseFileStamp(file: string): string | undefined {
+  const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+  return stat && [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+}
+
+function freezeManifest(manifest: LanAgentReleaseManifest): void {
+  for (const file of manifest.files) Object.freeze(file);
+  Object.freeze(manifest.files);
+  Object.freeze(manifest);
+}
+
 function readSigningKeys(filePath: string): SigningKeyRecord {
   if (fs.existsSync(filePath)) {
     const raw = readJson(filePath);
@@ -153,10 +164,15 @@ export class LanAgentReleaseStore {
   private readonly signingKeyPath: string;
   private readonly pluginSourceRoot?: string;
   private readonly immutablePackage: boolean;
+  private readonly hostReleaseId?: string;
+  private retainedDigest?: string | null;
+  private commonSnapshot?: { fileStamp: string; signingStamp: string; selection: CommonReleaseSelection };
+  private immutableVersion?: string;
   private packagedSnapshot?: { signingStamp: string; manifest: LanAgentReleaseManifest };
 
-  constructor(options: { rootDir: string; agentRoot?: string; signingKeyPath?: string; pluginSourceRoot?: string; immutablePackage?: boolean }) {
+  constructor(options: { rootDir: string; agentRoot?: string; signingKeyPath?: string; pluginSourceRoot?: string; immutablePackage?: boolean; hostReleaseId?: string }) {
     this.immutablePackage = options.immutablePackage === true;
+    this.hostReleaseId = this.immutablePackage ? options.hostReleaseId : undefined;
     this.rootDir = path.resolve(options.rootDir);
     this.agentRoot = path.resolve(options.agentRoot ?? path.join(this.rootDir, "apps", "rabi-agent"));
     this.pluginSourceRoot = options.pluginSourceRoot ? path.resolve(options.pluginSourceRoot) : undefined;
@@ -271,8 +287,7 @@ export class LanAgentReleaseStore {
       signature: sign(null, Buffer.from(manifestPayload(unsigned)), keys.privateKey).toString("base64")
     };
     if (this.immutablePackage) {
-      for (const file of files) Object.freeze(file);
-      Object.freeze(files); Object.freeze(manifest);
+      freezeManifest(manifest);
       const signingStampAfter=this.packagedSigningStamp();
       if (signingStampBefore===signingStampAfter) this.packagedSnapshot={signingStamp:signingStampAfter,manifest};
     }
@@ -280,20 +295,42 @@ export class LanAgentReleaseStore {
   }
 
   packagedVersion(): string {
+    if (this.immutableVersion) return this.immutableVersion;
     const packageJsonPath = path.join(this.agentRoot, "package.json");
     if (!fs.existsSync(packageJsonPath)) {
       throw new Error(`Rabi Agent package metadata is missing: ${packageJsonPath}`);
     }
-    return requiredString(readJson(packageJsonPath).version, "Rabi Agent package version");
+    const version = requiredString(readJson(packageJsonPath).version, "Rabi Agent package version");
+    if (this.immutablePackage) this.immutableVersion = version;
+    return version;
   }
 
   commonVersion(): string {
     return this.effectiveCommonRelease(this.commonRelease())?.manifest.version ?? this.packagedVersion();
   }
 
+  /** An empty directory needs the signer and version, never a digest over every bundled file. */
+  commonDirectoryInfo(): Pick<LanAgentReleaseManifest, "version" | "publicKeySha256"> {
+    const common = this.effectiveCommonRelease(this.commonRelease());
+    if (common) return { version: common.manifest.version, publicKeySha256: common.manifest.publicKeySha256 };
+    return {
+      version: this.packagedVersion(),
+      publicKeySha256: lanAgentReleasePublicKeySha256(readSigningKeys(this.signingKeyPath).publicKey)
+    };
+  }
+
   publication(nodeId?: string): Readonly<{ version: string; releaseDigest: string }> {
     const manifest = this.manifest(nodeId);
-    return Object.freeze({ version: manifest.version, releaseDigest: lanAgentReleaseManifestDigest(manifest) });
+    const verified = this.commonSnapshot?.selection;
+    const releaseDigest = verified?.manifest === manifest ? verified.releaseDigest : lanAgentReleaseManifestDigest(manifest);
+    return Object.freeze({ version: manifest.version, releaseDigest });
+  }
+
+  /** Reconnecting to a Host-only upgrade must not start a common node update. */
+  connectionPublication(nodeId: string): ReturnType<LanAgentReleaseStore["publication"]> | undefined {
+    const release = this.publication(nodeId);
+    if (this.retainedDigest === release.releaseDigest && !this.selectedReleaseDigest(nodeId)) return undefined;
+    return release;
   }
 
   selectedReleaseDigest(nodeId: string): string | undefined {
@@ -417,7 +454,21 @@ export class LanAgentReleaseStore {
 
   private archiveRoot(): string { return path.join(this.rootDir, "data", "lan-agent-releases"); }
 
+  /** The current Host and its explicit switch candidate share one signed common selection. */
+  private readRetainedDigest(): string | null {
+    if (!this.hostReleaseId) return null;
+    let policy: Record<string, unknown>;
+    try { policy = readJson(path.join(this.archiveRoot(), "host-policy.json")); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+    if (policy.hostReleaseId !== this.hostReleaseId && policy.candidateHostReleaseId !== this.hostReleaseId) return null;
+    if (policy.schemaVersion !== 1 || !releaseHash(policy.retainCommonReleaseDigest)) throw new Error("Invalid LAN Agent Host release policy.");
+    return policy.retainCommonReleaseDigest;
+  }
+
   private effectiveCommonRelease(record: CommonReleaseSelection | undefined): CommonReleaseSelection | undefined {
+    if (this.retainedDigest === undefined) this.retainedDigest = this.readRetainedDigest();
+    if (this.retainedDigest && !record) throw new Error("Retained LAN Agent common selection is unavailable.");
+    if (record && record.releaseDigest === this.retainedDigest) return record;
     if (!record || !this.immutablePackage) return record;
     const installedVersion = this.packagedSnapshot?.manifest.version ?? this.packagedVersion();
     // Only a frozen Host installation can supersede a stale common publication.
@@ -425,8 +476,18 @@ export class LanAgentReleaseStore {
   }
 
   private commonRelease(): CommonReleaseSelection | undefined {
+    const file = path.join(this.archiveRoot(), "common.json");
+    const fileStamp = this.immutablePackage ? releaseFileStamp(file) : undefined;
+    if (this.immutablePackage && !fileStamp) {
+      this.commonSnapshot = undefined;
+      return undefined;
+    }
+    const signingStamp = fileStamp ? this.packagedSigningStamp() : undefined;
+    if (this.commonSnapshot && this.commonSnapshot.fileStamp === fileStamp && this.commonSnapshot.signingStamp === signingStamp) {
+      return this.commonSnapshot.selection;
+    }
     let raw: Record<string, unknown>;
-    try { raw = readJson(path.join(this.archiveRoot(), "common.json")); }
+    try { raw = readJson(file); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
     if (raw.schemaVersion !== 1 || !releaseHash(raw.releaseDigest) || typeof raw.agentRoot !== "string"
       || !path.isAbsolute(raw.agentRoot) || raw.agentRoot !== path.resolve(raw.agentRoot)) throw new Error("Invalid LAN Agent common release selection.");
@@ -441,7 +502,12 @@ export class LanAgentReleaseStore {
         || file.downloadUrl !== `/api/lan-agent/releases/${encodeURIComponent(manifest.version)}/node/${file.path.split("/").map(encodeURIComponent).join("/")}`)) {
       throw new Error("LAN Agent common release digest or asset metadata mismatch.");
     }
-    return { schemaVersion: 1, releaseDigest: raw.releaseDigest, agentRoot: raw.agentRoot, manifest };
+    const selection: CommonReleaseSelection = { schemaVersion: 1, releaseDigest: raw.releaseDigest, agentRoot: raw.agentRoot, manifest };
+    if (fileStamp && signingStamp && fileStamp === releaseFileStamp(file) && signingStamp === this.packagedSigningStamp()) {
+      freezeManifest(manifest);
+      this.commonSnapshot = { fileStamp, signingStamp, selection };
+    }
+    return selection;
   }
 
   private verifyCommonAssets(selection: CommonReleaseSelection): void {

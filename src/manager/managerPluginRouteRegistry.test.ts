@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { once } from "node:events";
+import { Script } from "node:vm";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import test from "node:test";
 import { runPluginActivation } from "../plugin-kernel/pluginActivationContext.js";
@@ -141,6 +142,66 @@ test("async API registration cancels after preparation has started without mount
     assert.equal(turns, 2);
     assert.equal(registry.catalogSnapshot().operations.length, 0);
   } finally { finished = true; }
+});
+
+test("cheap async contracts share a bounded number of timed VM calls", async t => {
+  const registry = new ManagerPluginRouteRegistry(), controller = new AbortController();
+  const list = Array.from({ length: 24 }, (_, index) => asynchronousOperation(index));
+  // Freeze only the read-ahead clock. The native VM timeout is still real.
+  t.mock.method(performance, "now", () => 0);
+  const watchdog = t.mock.method(Script.prototype, "runInContext");
+  const registration = await registry.registerOperationsAsync("owner", list, controller.signal);
+  try {
+    const calls = watchdog.mock.calls.filter(call => typeof call.arguments[1]?.timeout === "number");
+    assert.ok(calls.length >= Math.ceil(list.length / 8) && calls.length < list.length);
+    assert.equal(registry.catalogSnapshot().operations.length, list.length);
+  } finally { await registration.dispose(); }
+});
+
+test("cancelling an async batch leaves later schema IDs available to the next owner", async t => {
+  const registry = new ManagerPluginRouteRegistry(), controller = new AbortController();
+  t.mock.method(performance, "now", () => 0);
+  const first = asynchronousOperation(0), second = asynchronousOperation(1);
+  const identified = { ...second, contract: { ...second.contract, request: { ...second.contract.request,
+    query: { $id: "urn:rabi:fixture:cancelled-schema", type: "object" } } } };
+  // Give the first, already compiled operation a chance to read ahead.
+  const warm = registry.registerOperations("warm", [first]);
+  await warm.dispose();
+  setImmediate(() => setImmediate(() => controller.abort()));
+  await assert.rejects(registry.registerOperationsAsync("cancelled", [first, identified], controller.signal), { name: "AbortError" });
+  assert.equal(registry.catalogSnapshot().operations.length, 0);
+  const retry = registry.registerOperations("next", [identified]);
+  await retry.dispose();
+});
+
+test("cancellation takes precedence over a later invalid schema awaiting its admission turn", async t => {
+  const registry = new ManagerPluginRouteRegistry(), controller = new AbortController();
+  t.mock.method(performance, "now", () => 0);
+  const first = asynchronousOperation(0), second = asynchronousOperation(1);
+  const invalid = { ...second, contract: { ...second.contract, request: { ...second.contract.request, query: { type: "invalid" } } } };
+  const warm = registry.registerOperations("warm", [first]);
+  await warm.dispose();
+  setImmediate(() => setImmediate(() => controller.abort()));
+  await assert.rejects(registry.registerOperationsAsync("cancelled", [first, invalid], controller.signal), { name: "AbortError" });
+  assert.equal(registry.catalogSnapshot().operations.length, 0);
+});
+
+test("async registration keeps contract digests and inherited response alternatives identical across batches", async () => {
+  const registry = new ManagerPluginRouteRegistry(), controller = new AbortController();
+  const list = Array.from({ length: 24 }, (_, index) => {
+    const { contract, handler } = asynchronousOperation(index);
+    const schema = { type: "object", required: ["kind"], properties: { kind: { const: index % 3 } } };
+    return { handler, contract: { ...contract, responses: { ...contract.responses,
+      default: { mediaType: "application/json", schema, alternatives: [{ mediaType: "text/plain", schema: { type: "string" } }] } } } };
+  });
+  const sync = registry.registerOperations("owner", list);
+  const baseline = registry.catalogSnapshot().operations.map(row => row.contractDigest);
+  await sync.dispose();
+  const pending = registry.registerOperationsAsync("owner", list, controller.signal);
+  list[12]!.contract.responses.default.schema.properties.kind.const = 999;
+  const ready = await pending;
+  assert.deepEqual(registry.catalogSnapshot().operations.map(row => row.contractDigest), baseline);
+  await ready.dispose();
 });
 
 test("async API registration rejects a later invalid schema atomically and captures inputs before yielding", async () => {

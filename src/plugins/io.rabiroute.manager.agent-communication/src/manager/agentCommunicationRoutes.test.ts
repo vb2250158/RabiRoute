@@ -81,6 +81,25 @@ test("legacy request-list draining joins the asynchronous owner read and preserv
   assert.deepEqual(replies, [{ status: 200, body: { code: 0, data: { requests: [record] } } }]);
 });
 
+test("legacy trace lookup drains the asynchronous index even if the client disconnects", async () => {
+  const pending = deferred<unknown[]>(), replies: unknown[] = [];
+  const routes = createAgentCommunicationRoutes(context({
+    findSendTraces: () => pending.promise,
+    jsonResponse: (_response, status, body) => replies.push({ status, body })
+  }));
+  const res = response();
+  assert.equal(routes.handler(request("GET"), new URL("http://example.invalid/api/agent/send/traces?channel=napcat&sentMessageId=77"), res), true);
+  res.emit("close");
+  let drained = false;
+  const stopping = routes.stopAcceptingAndDrain().then(() => { drained = true; });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(drained, false);
+  assert.deepEqual(replies, []);
+  pending.resolve([{ deliveryId: "example" }]);
+  await stopping;
+  assert.deepEqual(replies, [{ status: 200, body: { code: 0, data: { matches: [{ deliveryId: "example" }] } } }]);
+});
+
 test("authenticated send preserves request-owned source without a primary-only grant", async () => {
   const remote: TrustedLanAgentSource = {
     nodeId: "remote-node", agentId: "remote-agent", provider: "dsh",

@@ -4,6 +4,20 @@
 
 # 远端 Agent 接入与更新
 
+### 只更新主机时保留节点版本
+
+需要让远端电脑沿用当前共同版本时，在切换前将以下本机设置保存到安装目录的 `data/lan-agent-releases/host-policy.json`。用候选 `release-manifest.json` 的 `releaseId` 和已验证的 `data/lan-agent-releases/common.json` 的 `releaseDigest` 替换示例值。保留原始签名清单、资源与各节点单独指定的版本。
+
+```json
+{
+  "schemaVersion": 1,
+  "hostReleaseId": "<releaseId>",
+  "retainCommonReleaseDigest": "<releaseDigest>"
+}
+```
+
+安装版 Manager 启动后首次解析共同版本时读取此设置。如果还要兼顾回退，在 `hostReleaseId` 保留当前主机版本，另填 `candidateHostReleaseId` 指向新候选。主机命中其中一个版本且共同清单摘要匹配时，未单独选版的节点继续使用原共同清单和下载地址，重连时跳过自动更新通知。切换到未列出的主机版本或明确发布新的共同清单后，此设置失效。要提前恢复默认行为，将此文件移出上述目录并重启主机。切换前后核对共同版本、独立选版和运行中的终端。
+
 完整 Rabi 主机互联使用已有 RabiLink 连接，源码已接入主机自身的终端、文件、Windows 窗口与截图，以及跨主机 Agent 投递边界。无需再安装自连接的连接器。下文安装步骤用于轻量电脑客户端；平台和验收范围见[电脑能力](remote-computer-client.md)与[主机架构](connected-host-agent-architecture.md)。
 
 连接器 0.2.11 修复升级后残留旧版生成启动器的问题。新候选仅在指针与身份确认、提交围栏打开后，使用自己的代码原子更新启动器，再报告成功；失败由稳定 owner 恢复，不重放任务。准备或连接阶段保留原启动器。

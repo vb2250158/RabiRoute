@@ -12,16 +12,79 @@ function fixture(t: test.TestContext, dispose: () => Promise<void>) {
     if (previousEnvironment === undefined) delete process.env.RABIROUTE_TIMEOUT_OVERRIDES;
     else process.env.RABIROUTE_TIMEOUT_OVERRIDES = previousEnvironment;
   });
-  const manifest = parsePluginManifest({ schemaVersion: 2, id: "io.example.shutdown-owner", version: "1.0.0",
-    entries: { manager: { execution: "in_process", module: "./manager.mjs" } },
-    provides: [], requires: [], optional: [], permissions: [], configSchema: { type: "object" }, stateSchemaVersion: 1 });
   const runtime = new GenerationRuntime({ host: "manager", executor: { prepare: async () => ({ activate(context) {
     context.effects.add(async () => dispose, "original native owner");
   } }) } });
-  const candidate = { instanceId: "manager:original-owner", revision: "original", manifest, config: {},
-    entry: { execution: "in_process" as const, path: "fixture-original-native-owner" } };
-  return { runtime, candidate };
+  return { runtime, candidate: originalCandidate() };
 }
+
+function originalCandidate() {
+  const manifest = parsePluginManifest({ schemaVersion: 2, id: "io.example.shutdown-owner", version: "1.0.0",
+    entries: { manager: { execution: "in_process", module: "./manager.mjs" } },
+    provides: [], requires: [], optional: [], permissions: [], configSchema: { type: "object" }, stateSchemaVersion: 1 });
+  return { instanceId: "manager:original-owner", revision: "original", manifest, config: {},
+    entry: { execution: "in_process" as const, path: "fixture-original-native-owner" } };
+}
+
+test("a live replacement and subsequent publications retain only the original unconfirmed retirement", async t => {
+  let release!: () => void, disposals = 0;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { runtime, candidate } = fixture(t, async () => { if (++disposals === 1) await gate; });
+  t.after(async () => { release(); await runtime.shutdown(); });
+  const original = (await runtime.switch([candidate])).generation.records[0]!.identity.activationId;
+  const replacement = { ...candidate, revision: "replacement" };
+  const independent = { ...candidate, instanceId: "manager:independent",
+    manifest: { ...candidate.manifest, id: "io.example.independent" } };
+  const failure = (await runtime.switch([replacement])).generation.cleanupDiagnostics;
+  assert.equal(failure.length, 1);
+  assert.equal(failure[0]!.activationId, original);
+  assert.equal(failure[0]!.phase, "superseded");
+  const result = await runtime.switch([replacement, independent], { initialization: "background" });
+  await runtime.settle(independent.instanceId);
+  assert.ok(runtime.current().sequence > result.generation.sequence);
+  assert.equal(runtime.current().records.filter(record => record.status === "active").length, 2);
+  assert.deepEqual(runtime.current().cleanupDiagnostics, failure);
+  assert.deepEqual(runtime.pendingRetirements().map(row => [row.identity.activationId, row.status]),
+    [[original, "retirement_unconfirmed"]]);
+  await assert.rejects(runtime.settle(), /retirement is unconfirmed: manager:original-owner/);
+  release();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  await runtime.settle();
+  assert.deepEqual(runtime.pendingRetirements(), []);
+  assert.deepEqual(runtime.current().cleanupDiagnostics, failure.map(item => ({ ...item, lateConfirmed: true })));
+  assert.equal(disposals, 1);
+  await runtime.switch([replacement]);
+  assert.deepEqual(runtime.current().cleanupDiagnostics, []);
+});
+
+test("a rejected disposer stays fenced across retry of the original instance", async t => {
+  const { runtime, candidate } = fixture(t, async () => { throw new Error("native owner rejected"); });
+  await runtime.switch([candidate]);
+  const failure = (await runtime.switch([])).generation.cleanupDiagnostics;
+  assert.equal(failure.length, 1);
+  const retry = await runtime.switch([candidate]);
+  assert.equal(retry.generation.records[0]!.status, "failed");
+  assert.match(retry.generation.records[0]!.error?.message ?? "", /retirement is unconfirmed/);
+  assert.deepEqual(retry.generation.cleanupDiagnostics, failure);
+  await assert.rejects(runtime.shutdown(), /retirement remains unconfirmed/);
+});
+
+test("a failed activation retains the original rollback failure when the next generation is published", async () => {
+  const candidate = originalCandidate();
+  const runtime = new GenerationRuntime({ host: "manager", executor: { prepare: async () => ({ activate(context) {
+    context.effects.adopt(() => { throw new Error("activation resource did not stop"); });
+    throw new Error("activation rejected");
+  } }) } });
+  await runtime.switch([candidate], { initialization: "background" });
+  await assert.rejects(runtime.settle(), /retirement is unconfirmed/);
+  const { cleanupDiagnostics, records } = runtime.current();
+  assert.equal(records[0]!.error?.message, "activation rejected");
+  assert.equal(cleanupDiagnostics.length, 1);
+  assert.equal(cleanupDiagnostics[0]!.message, "activation resource did not stop");
+  assert.equal(cleanupDiagnostics[0]!.phase, "rollback");
+  assert.equal(runtime.pendingRetirements()[0]!.status, "retirement_unconfirmed");
+  await assert.rejects(runtime.shutdown(), /retirement remains unconfirmed/);
+});
 
 test("shutdown formally confirms an original owner which completed after ordinary timeout but before shutdown began", async t => {
   let release!: () => void, stopped!: () => void;

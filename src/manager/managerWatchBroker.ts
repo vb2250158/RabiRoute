@@ -4,6 +4,7 @@ import path from "node:path";
 import { fork, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { configWatchDirectoryRules, configWatchEventMatches } from "./configWatchPolicy.js";
+import { pluginWatchRule } from "./pluginWatchPolicy.js";
 import { isUncPath, requiresWorkerFilesystemAccess } from "../shared/pathPolicy.js";
 import type {
   ConfigWatchSnapshotRequest,
@@ -437,11 +438,13 @@ export class ManagerWatchBroker {
       for (const root of request.roots) {
         if (requiresWorkerFilesystemAccess(root)) continue;
         const directory = path.resolve(root);
+        const filter = request.selection && pluginWatchRule(request.selection, directory);
         desired.set(directory, {
-          signature: "plugin-tree-recursive",
+          signature: filter?.signature ?? "plugin-tree-recursive",
           recursive: true,
-          matches: (_eventType, fileName) => {
+          matches: (eventType, fileName) => {
             const name = fileName?.toString().replace(/\\/g, "/") ?? "";
+            if (name && filter && filter.group(name, eventType) === undefined) return false;
             return !name.includes(".runtime") && !name.endsWith(".tmp");
           }
         });

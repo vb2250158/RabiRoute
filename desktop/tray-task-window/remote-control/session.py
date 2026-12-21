@@ -322,7 +322,16 @@ class DecodeQueue:
                 self.closed = True
                 self.pending.clear()
             elif not self.closed:
-                self.pending.append((time.monotonic(), item))
+                now = time.monotonic()
+                self.pending.append((now, item))
+                # aiortc maps only the first RTP timestamp before calling put.
+                # Deliver any other complete pictures from that same gap fill
+                # to the decoder in reference order, on the same mapped clock.
+                if isinstance(item, tuple):
+                    codec, frame = item
+                    for delta, following in getattr(frame, "following", ()):
+                        following.timestamp = frame.timestamp + delta
+                        self.pending.append((now, (codec, following)))
             self.ready.notify()
 
     def get(self):
@@ -395,11 +404,20 @@ class DesktopBuffer(JitterBuffer):
         pli, frame = super().add(packet)
         if frame:
             self.has_picture = True
-            self.furthest = 0
+            # The packet closing a gap can complete several pictures. The
+            # next packet may not arrive until the desktop's idle refresh.
+            if self.furthest >= 0:
+                frame.following = []
+                while self.furthest >= 0:
+                    following = self._remove_frame(packet.sequence_number)
+                    if following is None:
+                        break
+                    delta = (following.timestamp - frame.timestamp) & 0xffffffff
+                    frame.following.append((delta, following))
             if self.decode_queue.needs_keyframe(now, frame.data, self.last_pli):
                 self.last_pli = now
                 pli = True
-        if frame or self.scanned > self.furthest:
+        if self.scanned > self.furthest:
             self.gap_started = None
         return pli, frame
 
@@ -423,6 +441,7 @@ class DesktopBuffer(JitterBuffer):
             return None
         data = b"".join(self._packets[(self.start + i) % self.capacity]._data for i in range(self.scanned))
         self.remove(self.scanned)
+        self.furthest -= self.scanned
         self.start, self.scanned = None, 0
         return JitterFrame(data=data, timestamp=first.timestamp)
 
@@ -511,6 +530,22 @@ def bound_source(image):
     return bound
 
 
+def merge_scroll(previous, action):
+    # Qt reports signed 1/120 wheel ticks. Preserve their sum without merging
+    # across a target change, an axis change or a direction reversal.
+    if previous["type"] != "scroll" or any(previous.get(k) != action.get(k) for k in ("x", "y")):
+        return False
+    axes = ("deltaX", "deltaY")
+    for axis in axes:
+        a, b = previous.get(axis, 0), action.get(axis, 0)
+        if (a > 0) != (b > 0) or (a < 0) != (b < 0):
+            return False
+    for axis in axes:
+        if axis in action:
+            previous[axis] = (round(previous.get(axis, 0) * 120) + round(action[axis] * 120)) / 120
+    return True
+
+
 class Session:
     def __init__(self, config, view):
         self.config, self.view = config, view
@@ -522,12 +557,14 @@ class Session:
         self.local_cursor = False
         self.input_epoch = 0
         self.held_keys, self.held_buttons = set(), set()
-        self.pending_move = None
+        self.pending_pointer = None
+        self.discard_inputs = False
+        self.recovered_at = 0
         self.selected = None
         self.displays = []
         self.last_frame = 0
         self.frames = 0
-        self.input_ms = None
+        self.queue_ms = self.input_ms = None
 
     def select(self, display_id):
         if display_id != self.selected and not self.stopped.is_set():
@@ -535,40 +572,40 @@ class Session:
             self.selected = display_id
             self.switch.set()
 
-    def input_stalled(self):
+    def input_stalled(self, now=None):
         # Even a static desktop normally refreshes twice a second. The input
         # channel can still report open after its video sender has disappeared.
-        return self.direct is not None and self.last_frame and time.monotonic() - self.last_frame >= 2
+        if self.discard_inputs:
+            return True
+        if self.direct is None or not self.last_frame:
+            return False
+        return (time.monotonic() if now is None else now) - self.last_frame >= 2
+
+    def held_release(self, action):
+        return ((action["type"] == "release" and action["button"] in self.held_buttons)
+                or (action["type"] == "keyUp" and self.held_keys.issuperset(action["keys"])))
 
     def enqueue(self, action, epoch=None):
         if (self.source is None or self.switch.is_set() or self.stopped.is_set()
                 or (epoch is not None and epoch != self.input_epoch)):
             return
         kind = action["type"]
-        if self.input_stalled():
-            # Never extend a hold, or start a new gesture on a frozen picture.
-            button_up = kind == "release" and action["button"] in self.held_buttons
-            keys_up = kind == "keyUp" and self.held_keys.issuperset(action["keys"])
-            if not (button_up or keys_up):
-                return
-        immediate = kind == "move" and "durationMs" not in action
-        if immediate and self.pending_move is not None and self.pending_move[1] is self.source:
-            self.pending_move[0].update(action)
+        if self.input_stalled() and not self.held_release(action):
             return
+        immediate = kind == "move" and "durationMs" not in action
+        if self.pending_pointer is not None and self.pending_pointer[1] is self.source:
+            previous = self.pending_pointer[0]
+            if immediate and previous["type"] == "move":
+                previous.update(action)
+                return
+            if kind == "scroll" and merge_scroll(previous, action):
+                return
         if self.actions.full():
             self.view.notice.emit("输入队列已满，已停止控制")
             self.stopped.set()
             return
-        if kind == "keyDown":
-            self.held_keys.update(action["keys"])
-        elif kind == "keyUp":
-            self.held_keys.difference_update(action["keys"])
-        elif kind == "press":
-            self.held_buttons.add(action["button"])
-        elif kind == "release":
-            self.held_buttons.discard(action["button"])
-        item = (action, self.source)
-        self.pending_move = item if immediate else None
+        item = (action, self.source, time.monotonic())
+        self.pending_pointer = item if immediate or kind == "scroll" else None
         self.actions.put_nowait(item)
 
     async def retire_source(self):
@@ -577,25 +614,46 @@ class Session:
         source, self.source = self.source, None
         if self.stopped.is_set() or source is None:
             return
+        # A recovered picture must not revive an old click while a receipt
+        # drains. A normal monitor switch still finishes the whole gesture.
+        self.discard_inputs = self.input_stalled()
         self.input_epoch += 1
         self.view.input_reset.emit(self.input_epoch)
-        self.pending_move = None
-        while self.held_keys:
-            await self.actions.put(({"type": "keyUp", "keys": [self.held_keys.pop()]}, source))
-        while self.held_buttons:
-            await self.actions.put(({"type": "release", "button": self.held_buttons.pop()}, source))
-        await self.actions.join()
-
-    async def transmit(self, action, source, windowed):
+        self.pending_pointer = None
         try:
+            await self.actions.join()
+            for key in tuple(self.held_keys):
+                await self.actions.put(({"type": "keyUp", "keys": [key]}, source, time.monotonic()))
+            for button in tuple(self.held_buttons):
+                await self.actions.put(({"type": "release", "button": button}, source, time.monotonic()))
+            await self.actions.join()
+        finally:
+            self.discard_inputs = False
+
+    async def transmit(self, item, windowed):
+        try:
+            action, source, queued = item
+            kind = action["type"]
+            # A preceding receipt or move barrier may have outlived the video.
+            # Only a press actually dispatched can require a matching release.
+            stale = queued < self.recovered_at or self.input_stalled()
+            if stale and not self.held_release(action):
+                return
+            if kind == "keyDown":
+                self.held_keys.update(action["keys"])
+            elif kind == "keyUp":
+                self.held_keys.difference_update(action["keys"])
+            elif kind == "press":
+                self.held_buttons.add(action["button"])
+            elif kind == "release":
+                self.held_buttons.discard(action["button"])
             payload = {"requestId": uid(), "actions": [action]}
             if action["type"] not in ("keyDown", "keyUp", "text", "wait"):
                 payload["source"] = source
             start = time.monotonic()
             # This is the first send of a release, after the move barrier.
             # Never resend an action that was already sent on the data channel.
-            release = action["type"] in ("release", "keyUp") and self.input_stalled()
-            result = await self.direct.send(payload) if self.direct and not release else None
+            result = await self.direct.send(payload) if self.direct and not stale else None
             if result is None:
                 if windowed:
                     # Never let HTTP overtake an outstanding data-channel move.
@@ -606,6 +664,7 @@ class Session:
                 return
             if result.get("state") not in ("injected", "completed"):
                 raise RuntimeError("输入未确认，请重新连接")
+            self.queue_ms = round(1000 * (start - queued))
             self.input_ms = round(1000 * (time.monotonic() - start))
         finally:
             self.actions.task_done()
@@ -618,7 +677,7 @@ class Session:
             async with asyncio.TaskGroup() as group:
                 while True:
                     item = await self.actions.get()
-                    action, source = item
+                    action, source, _ = item
                     windowed = (action["type"] == "move" and "durationMs" not in action
                                 and source is self.motion_source
                                 and self.direct is not None and self.direct.ready and self.direct.move_window > 1)
@@ -627,14 +686,14 @@ class Session:
                     elif windowed and len(moves) >= self.direct.move_window:
                         # Keep coalescing this queued point until a slot is free.
                         await asyncio.wait(moves, return_when=asyncio.FIRST_COMPLETED)
-                    if item is self.pending_move:
-                        self.pending_move = None
+                    if item is self.pending_pointer:
+                        self.pending_pointer = None
                     if windowed:
-                        task = group.create_task(self.transmit(action, source, True))
+                        task = group.create_task(self.transmit(item, True))
                         moves.add(task)
                         task.add_done_callback(moves.discard)
                     else:
-                        await self.transmit(action, source, False)
+                        await self.transmit(item, False)
         except ExceptionGroup as errors:
             # Surface the original failure and stop the session, even when no
             # subsequent event arrives to flush the final move.
@@ -643,10 +702,17 @@ class Session:
     async def receive(self, track, source):
         while True:
             frame = await track.recv()
-            self.last_frame = time.monotonic()
+            now = time.monotonic()
+            if self.source is not None and self.input_stalled(now):
+                # The first new frame can beat the periodic video check.
+                # Do not fold fresh wheel/move input into an expired action.
+                self.recovered_at = now
+                self.pending_pointer = None
+            self.last_frame = now
             self.frames += 1
             if not self.switch.is_set():
-                self.source = source[0]
+                if not self.discard_inputs:
+                    self.source = source[0]
                 self.view.publish(frame)
 
     async def wait(self, seconds):

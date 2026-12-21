@@ -1,6 +1,8 @@
 import { getTimeoutMs } from "../shared/timeoutSettings.js";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
+import { pluginWatchRule, type PluginWatchSelection } from "./pluginWatchPolicy.js";
 import { collectWatchedConfigFiles, configFilesSnapshot } from "./configWatchSnapshot.js";
 import { adapterConfigPath, personaConfigPath, roleConnectionConfigPath } from "../shared/routePaths.js";
 import { sanitizeRoleId } from "../shared/routeIdentity.js";
@@ -16,6 +18,7 @@ export type ConfigWatchSnapshotRequest = {
 export type PluginTreeWatchSnapshotRequest = {
   kind: "plugin_tree";
   roots: readonly string[];
+  selection?: PluginWatchSelection;
   operationTimeoutMs?: number;
 };
 
@@ -24,6 +27,7 @@ export type ManagerWatchSnapshotRequest = ConfigWatchSnapshotRequest | PluginTre
 export type ManagerWatchSnapshotResult = {
   files: string[];
   snapshot: string;
+  pluginGroups?: Record<string, string>;
   partial: boolean;
   errors: string[];
 };
@@ -72,18 +76,27 @@ async function pluginTreeSnapshot(
   const errors: string[] = [];
   const rows: string[] = [];
   const files: string[] = [];
+  const groups = new Map<string, string[]>();
+  const incomplete = new Set<string>();
   const pending = [...new Set(request.roots.map(value => path.resolve(value)))].map(root => ({
-    root, target: root, directory: true
+    root, target: root, directory: true, group: "",
+    rule: request.selection && pluginWatchRule(request.selection, root)
   }));
 
-  const visit = async ({ root, target, directory }: (typeof pending)[number]): Promise<void> => {
+  const visit = async ({ root, target, directory, group, rule }: (typeof pending)[number]): Promise<void> => {
     if (!directory) {
-      files.push(target);
+      if (!rule) files.push(target);
       try {
         const stat = await bounded(fs.promises.stat(target), timeoutMs, target);
-        rows.push(`${target}|${stat.mtimeMs}|${stat.size}`);
+        const row = `${target}|${stat.mtimeMs}|${stat.size}`;
+        if (rule) {
+          let values = groups.get(group);
+          if (!values) groups.set(group, values = []);
+          values.push(row);
+        } else rows.push(row);
       } catch (error) {
         errors.push(errorSummary(target, error));
+        if (rule) incomplete.add(group);
         rows.push(`${target}|unavailable`);
       }
       return;
@@ -97,13 +110,18 @@ async function pluginTreeSnapshot(
       );
     } catch (error) {
       errors.push(errorSummary(target, error));
+      if (rule && target !== root) incomplete.add(group);
       return;
     }
     for (const entry of entries) {
       const child = path.join(target, entry.name);
-      if (ignoredPluginEntry(path.relative(root, child))) continue;
+      const relative = path.relative(root, child);
+      if (ignoredPluginEntry(relative)) continue;
+      const childGroup = rule ? rule.group(relative) : "";
+      if (childGroup === undefined) continue;
       if (entry.isDirectory() || entry.isFile()) {
-        pending.push({ root, target: child, directory: entry.isDirectory() });
+        pending.push({ root, target: child, directory: entry.isDirectory(), rule,
+          group: rule ? rule.snapshotKey(childGroup) : childGroup });
       }
     }
   };
@@ -116,6 +134,13 @@ async function pluginTreeSnapshot(
   files.sort((left, right) => left.localeCompare(right));
   rows.sort((left, right) => left.localeCompare(right));
   errors.sort((left, right) => left.localeCompare(right));
+  if (request.selection) {
+    // The broker watches the roots, not individual files. Keep large path lists in the worker.
+    const pluginGroups = Object.fromEntries([...groups.keys()].sort()
+      .filter(key => !incomplete.has(key))
+      .map(key => [key, createHash("sha256").update(JSON.stringify(groups.get(key)!.sort())).digest("hex")]));
+    return { files: [], snapshot: JSON.stringify(pluginGroups), pluginGroups, partial: errors.length > 0, errors };
+  }
   return {
     files,
     snapshot: rows.join("\n"),

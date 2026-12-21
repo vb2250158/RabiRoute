@@ -2,7 +2,7 @@ import path from "node:path";
 import { roleFolderPath } from "../shared/routePaths.js";
 import { sanitizeRoleId } from "../shared/routeIdentity.js";
 
-type PersonaOwner = { agentRoleDeviceId?: string; agentRoleId?: string };
+type PersonaOwner = { agentRoleDeviceId?: string; agentRoleId?: string; messageServiceConnection?: boolean };
 type PersonaRoute = PersonaOwner & {
   agentRoleId?: string;
   rolesDir?: string;
@@ -12,6 +12,12 @@ type PersonaRoute = PersonaOwner & {
 
 export function routeOwnsLocalPersona(definition: PersonaOwner): boolean {
   return !definition.agentRoleDeviceId;
+}
+
+/** Standalone message accounts have no implicit owner. Older persona Routes retain their fallback identity. */
+export function routeHasLocalPersonaBinding(definition: PersonaOwner): boolean {
+  return routeOwnsLocalPersona(definition)
+    && (!definition.messageServiceConnection || Boolean(sanitizeRoleId(definition.agentRoleId)));
 }
 
 export function assertLocalPersonaOwner(definition: PersonaOwner, operation: string): void {
@@ -45,12 +51,11 @@ export function localPersonaRuntimeForDelivery<R extends { definition: PersonaOw
     const runtime = candidates.find(item => item.definition.id === gatewayId);
     if (!runtime) throw new Error(`Gateway not found: ${gatewayId}`);
     assertLocalPersonaOwner(runtime.definition, "Local persona delivery");
-    if ((runtime.definition.messageServiceConnection && !runtime.definition.agentRoleId)
+    if (!routeHasLocalPersonaBinding(runtime.definition)
       || roleIdForDefinition(runtime.definition) !== roleId) throw new Error(`Gateway ${gatewayId} is not bound to role ${roleId}.`);
     return runtime;
   }
-  const associated = candidates.filter(runtime => routeOwnsLocalPersona(runtime.definition)
-    && (!runtime.definition.messageServiceConnection || runtime.definition.agentRoleId)
+  const associated = candidates.filter(runtime => routeHasLocalPersonaBinding(runtime.definition)
     && roleIdForDefinition(runtime.definition) === roleId);
   const roleConnections = associated.filter(runtime => !runtime.definition.messageServiceConnection);
   const matches = roleConnections.length ? roleConnections : associated;

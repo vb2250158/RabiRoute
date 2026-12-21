@@ -150,7 +150,7 @@ import { bindDshSessionForSave } from "../shared/codexSessionBinding.js";
 import { routePrimaryDsBot } from "../shared/gatewayConfigModel.js";
 import type { AgentDsBotDestination, AgentSessionDestination } from "../shared/agentDeliveryTarget.js";
 import { sameCodexWorkspace } from "../codexTaskIdentity.js";
-import { selectAgentThreadRouteId } from "./agentThreadRouteSelection.js";
+import { requestMessageOwnerLookup, selectAgentThreadRouteId } from "./agentThreadRouteSelection.js";
 import type { MessageAdapterType } from "../adapters/messageAdapter.js";
 import type { ForwardRouteKind } from "../forwarding.js";
 import { appendAdapterLogToDir } from "../history.js";
@@ -310,6 +310,8 @@ import {
   type ManagerWatchBrokerStatus,
   type ManagerWatchDiagnostic
 } from "./managerWatchBroker.js";
+import { pluginSnapshotConsumer, pluginVersionKey } from "./pluginWatchPolicy.js";
+import { requiresWorkerFilesystemAccess } from "../shared/pathPolicy.js";
 import { resolveCodexRuntimeState } from "./codexRuntimeState.js";
 import { createPluginServicePort } from "../runtime/pluginServicePort.js";
 import type { SpeechPluginPorts } from "../plugins/io.rabiroute.manager.speech/src/manager/speechPluginRuntime.js";
@@ -620,7 +622,7 @@ import { createRoleConfigurationOperations } from "../plugins/io.rabiroute.manag
 import { RoleLifecycleError, assertRoleAcceptsWork, checkedRoleDirectory, withRoleLock } from "../roleLifecycle.js";
 import { readCodexHookContextWithWorkers } from "./codexHookContextWorkers.js";
 import { handleRemotePersonaResolutionApi, resolveRemotePersonaSnapshot, validateRemotePersonaLanguageStyle, type RemotePersonaReadContext } from "./remotePersonaRoutes.js";
-import { assertLocalPersonaOwner, localPersonaMessageDirectories, localPersonaRoleForAgentTask, localPersonaRuntimeForDelivery, routeOwnsLocalPersona } from "./localPersonaOwner.js";
+import { assertLocalPersonaOwner, localPersonaMessageDirectories, localPersonaRoleForAgentTask, localPersonaRuntimeForDelivery, routeHasLocalPersonaBinding, routeOwnsLocalPersona } from "./localPersonaOwner.js";
 import { getPlan, getPublishedPlan, listPlans, publishedRolePlans, roleKnowledgeSnapshotFromPublishedCatalog, subscribePlanUpdates, type PlanItem } from "../roleKnowledge.js";
 
 import { createManagedEndpointAttachmentPort, resolveManagedPlanAttachment, withManagedUpload } from "./managedEndpointAttachment.js";
@@ -1126,7 +1128,15 @@ async function readRouteAgentActivity(definition: GatewayDefinition, signal?: Ab
   }
 }
 
-function runtimeOwnsAgentSession(runtime: GatewayRuntime, sessionId: string, request?: AgentThreadRequest): boolean {
+function requestMessageOwner() {
+  return requestMessageOwnerLookup(readRuntimeMessageWorkers, (id, workers) => {
+    const target = currentMessageProcessingTargetByThreadId(id, workers);
+    return target && runtimeForMessageProcessingTarget(target, workers)?.definition.id;
+  });
+}
+
+function runtimeOwnsAgentSession(runtime: GatewayRuntime, sessionId: string, request: AgentThreadRequest,
+  messageOwner: (id: string) => string | undefined): boolean {
   const id = sessionId.trim();
   if (!id) return false;
   const remote = id === request?.threadId ? request.instanceBinding : undefined;
@@ -1134,9 +1144,8 @@ function runtimeOwnsAgentSession(runtime: GatewayRuntime, sessionId: string, req
   if (!remote && String(runtime.definition.dshSessionId || "").trim() === id) return true;
   if (!remote && String(runtime.definition.grokBotSessionId || "").trim() === id) return true;
   if (!remote && (runtime.definition.codexPlanAssistantSessions ?? []).some((session) => session.threadId === id)) return true;
-  const target = currentMessageProcessingTargetByThreadId(id);
-  if (!remote && target && runtimeForMessageProcessingTarget(target)?.definition.id === runtime.definition.id) return true;
-  if (!routeOwnsLocalPersona(runtime.definition)) return false;
+  if (!remote && messageOwner(id) === runtime.definition.id) return true;
+  if (!routeHasLocalPersonaBinding(runtime.definition)) return false;
   const roleId = roleIdForDefinition(runtime.definition);
   if (!roleId) return false;
   const roleDir = roleDirForApi(roleId);
@@ -1227,7 +1236,7 @@ async function handleAgentThreadRequest(request: AgentThreadRequest, options: Ag
   return remote;
 }
 
-function runtimeForAgentThreadRequest(request: AgentThreadRequest): GatewayRuntime | undefined {
+function runtimeForAgentThreadRequest(request: AgentThreadRequest, messageOwner = requestMessageOwner()): GatewayRuntime | undefined {
   const sourceAgent = request.messageSource
     ? agentIdentityForMessageSource(request.messageSource)
     : undefined;
@@ -1245,7 +1254,7 @@ function runtimeForAgentThreadRequest(request: AgentThreadRequest): GatewayRunti
     workspace: request.cwd
   }, runtimeList.map((runtime) => ({
     id: runtime.definition.id,
-    ownedSessionIds: requestSessionIds.filter((id) => runtimeOwnsAgentSession(runtime, id, request)),
+    ownedSessionIds: requestSessionIds.filter((id) => runtimeOwnsAgentSession(runtime, id, request, messageOwner)),
     supportsDsh: normalizeAgentAdapters(runtime.definition.agentAdapters).includes("dsh"),
     dshWorkspaces: [
       runtime.definition.dshCwd,
@@ -1261,9 +1270,10 @@ function agentThreadRequestOptions(
   request: AgentThreadRequest,
   extra: Partial<AgentThreadRequestOptions> = {}
 ): AgentThreadRequestOptions {
-  const runtime = runtimeForAgentThreadRequest(request);
+  const messageOwner = requestMessageOwner();
+  const runtime = runtimeForAgentThreadRequest(request, messageOwner);
   const targetRuntime = request.threadId && request.agentAdapter !== "dsh"
-    ? runtimeForAgentThreadRequest({ threadId: request.threadId, agentAdapter: "codex" })
+    ? runtimeForAgentThreadRequest({ threadId: request.threadId, agentAdapter: "codex" }, messageOwner)
     : undefined;
   const explicitDshBaseUrl = String(request.dshBaseUrl || "").trim();
   return {
@@ -3776,13 +3786,17 @@ function recordWatchDiagnostic(source: "config" | "plugin_tree", diagnostic: Man
 }
 
 function startPluginPackageWatcher(
-  directories: readonly string[],
-  reconcile: (reason: string) => Promise<void>
+  packageRoots: readonly string[],
+  profilePath: string,
+  currentVersions: () => readonly string[],
+  reconcile: (reuse: (packageId: string, version: string) => boolean) => Promise<void>
 ): PluginPackageWatcher {
-  let initialized = false;
-  let snapshot = "";
+  const roots = [...packageRoots, path.dirname(profilePath)];
+  const profileFiles = [profilePath, path.join(path.dirname(profilePath), "package-migrations.json")];
+  const accept = pluginSnapshotConsumer(reconcile);
   const broker = new ManagerWatchBroker({
-    request: { kind: "plugin_tree", roots: directories },
+    request: () => ({ kind: "plugin_tree", roots, selection: { packageRoots, profileFiles, versions: currentVersions() } }),
+    remotePollIntervalMs: roots.some(root => requiresWorkerFilesystemAccess(root)) ? 5_000 : 30_000,
     debounceMs: 160,
     onStatus: status => { pluginPackageWatchLifecycle = status; },
     onDiagnostic: diagnostic => recordWatchDiagnostic("plugin_tree", diagnostic),
@@ -3790,15 +3804,8 @@ function startPluginPackageWatcher(
       if (result.partial) {
         console.warn(`Plugin watch snapshot is partial (${result.errors.length} unavailable path(s)); Manager remains online.`);
       }
-      if (!initialized) {
-        initialized = true;
-        snapshot = result.snapshot;
-        return;
-      }
-      if (result.snapshot === snapshot) return;
-      snapshot = result.snapshot;
       try {
-        await reconcile("plugin profile or bundle changed");
+        await accept(result);
       } catch (error) {
         console.warn("Plugin bundle reload failed; the active revision remains in service.", error);
         throw error;
@@ -5733,7 +5740,7 @@ function roleIdForDefinition(definition: GatewayDefinition): string {
 function roleIdsForPlanBoundSession(sessionId: string, cwd?: string, source?: PlanBindingSource): Set<string> {
   const roleIds = new Set<string>();
   const candidateRoleIds = new Set(
-    [...runtimes.values()].filter(runtime => !runtime.definition.agentRoleDeviceId).map(runtime => roleIdForDefinition(runtime.definition))
+    [...runtimes.values()].filter(runtime => routeHasLocalPersonaBinding(runtime.definition)).map(runtime => roleIdForDefinition(runtime.definition))
   );
   for (const roleId of candidateRoleIds) {
     const roleDir = roleDirForApi(roleId);
@@ -5792,7 +5799,7 @@ function gatewayIdsForManagedSession(sessionId: string, cwd?: string, source?: P
   const roleIds = roleIdsForPlanBoundSession(exactSessionId, cwd, source);
   if (roleIds.size > 0) {
     for (const runtime of runtimes.values()) {
-      if (routeOwnsLocalPersona(runtime.definition) && roleIds.has(roleIdForDefinition(runtime.definition))) gatewayIds.add(runtime.definition.id);
+      if (routeHasLocalPersonaBinding(runtime.definition) && roleIds.has(roleIdForDefinition(runtime.definition))) gatewayIds.add(runtime.definition.id);
     }
   }
   return gatewayIds;
@@ -6333,21 +6340,24 @@ function currentMessageProcessingTarget(requirement: MessageProcessingRequiremen
   return resolveMessageProcessingDeliveryTarget(effectiveInstanceDefinition(runtime.definition), managedWorker, configuredLocalAgentSessionFields);
 }
 
-function runtimeForMessageProcessingTarget(target: MessageProcessingDeliveryTarget): GatewayRuntime | undefined {
+function readRuntimeMessageWorkers(runtime: GatewayRuntime) {
+  const adapter = primaryMessageProcessingAgentAdapter(runtime.definition);
+  return readCurrentMessageAgentWorkers(
+    messageAgentPoolStatePath(messageWorkerDataDir(runtime.definition)),
+    adapter ? runtime.definition.messageProcessingAgents?.[adapter]?.maxAgents : undefined,
+    primaryAgentWorkspace(runtime.definition)
+  );
+}
+
+function runtimeForMessageProcessingTarget(target: MessageProcessingDeliveryTarget, workers = readRuntimeMessageWorkers): GatewayRuntime | undefined {
   if (target.agentType === "primary_persona") {
     return [...runtimes.values()].find((runtime) =>
       primaryAgentSessionId(runtime.definition) === target.worker.threadId
         && primaryAgentWorkspace(runtime.definition) === target.worker.workspace
     );
   }
-  return [...runtimes.values()].find((runtime) => {
-    const adapter = primaryMessageProcessingAgentAdapter(runtime.definition);
-    return readCurrentMessageAgentWorkers(
-      messageAgentPoolStatePath(messageWorkerDataDir(runtime.definition)),
-      adapter ? runtime.definition.messageProcessingAgents?.[adapter]?.maxAgents : undefined,
-      primaryAgentWorkspace(runtime.definition)
-    ).some((worker) => worker.threadId === target.worker.threadId && worker.agentAdapter === target.worker.agentAdapter);
-  });
+  return [...runtimes.values()].find(runtime => workers(runtime)
+    .some(worker => worker.threadId === target.worker.threadId && worker.agentAdapter === target.worker.agentAdapter));
 }
 
 async function replaceOpenAgentRequestParties(
@@ -6441,9 +6451,8 @@ async function persistResolvedMessageProcessingTarget(
   return resolved.target;
 }
 
-function currentMessageProcessingTargetByThreadId(threadId: string): MessageProcessingDeliveryTarget | undefined {
-  const historicalTargets = messageProcessingBoard.snapshot().requirements
-    .filter((requirement) => requirement.worker?.threadId === threadId)
+function currentMessageProcessingTargetByThreadId(threadId: string, readWorkers = readRuntimeMessageWorkers): MessageProcessingDeliveryTarget | undefined {
+  const historicalTargets = messageProcessingBoard.findByWorkerThread(threadId)
     .flatMap((requirement) => {
       const target = currentMessageProcessingTarget(requirement);
       return target ? [target] : [];
@@ -6457,11 +6466,7 @@ function currentMessageProcessingTargetByThreadId(threadId: string): MessageProc
   const candidates = [...runtimes.values()].flatMap((runtime) => {
     const managedAdapter = primaryMessageProcessingAgentAdapter(runtime.definition);
     const modeEnabled = Boolean(managedAdapter);
-    const workers = readCurrentMessageAgentWorkers(
-      messageAgentPoolStatePath(messageWorkerDataDir(runtime.definition)),
-      managedAdapter ? runtime.definition.messageProcessingAgents?.[managedAdapter]?.maxAgents : undefined,
-      primaryAgentWorkspace(runtime.definition)
-    );
+    const workers = readWorkers(runtime);
     const matchingWorker = workers.find((worker) => worker.threadId === threadId);
     if (!matchingWorker) return [];
     const target = resolveMessageProcessingDeliveryTarget(
@@ -8736,7 +8741,10 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     if (!lanAgentAuthority.getNodeAuthorization(source.nodeId)) throw new Error("Remote computer credential was revoked.");
   };
   const withManagedAttachment = createManagedEndpointAttachmentPort(agentUploadStore, roleDirForApi, assertUploadAuthorized);
-  const lanAgentReleaseStore = new LanAgentReleaseStore({ immutablePackage:Boolean(managerHostIdentity), rootDir, agentRoot: path.join(packageRoot, "apps", "rabi-agent"), pluginSourceRoot: packageRoot });
+  const lanAgentReleaseStore = new LanAgentReleaseStore({
+    immutablePackage: Boolean(managerHostIdentity), hostReleaseId: path.basename(packageRoot),
+    rootDir, agentRoot: path.join(packageRoot, "apps", "rabi-agent"), pluginSourceRoot: packageRoot
+  });
   // Rebuildable per-source display cache; settings and execution stay with each original Manager.
   const computerPeerRows = new Map<string, Record<string, unknown>[]>();
   const listPeerComputers = async () => {
@@ -8878,7 +8886,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
       return lease ? { nodeId: lease.nodeId, incarnation: JSON.stringify([admission.incarnation, lease.incarnation]) } : null;
     },
     nodeEnabled: nodeId => lanAgentAuthority.isNodeEnabled(nodeId),
-    currentRelease: nodeId => lanAgentReleaseStore.publication(nodeId)
+    currentRelease: nodeId => lanAgentReleaseStore.connectionPublication(nodeId)
   });
   const peerAgentOptions: Parameters<typeof createPeerAgentEndpointBridge>[0] = {
     managerInstanceId: lanAgentRegistry.localInstanceId,
@@ -10068,9 +10076,10 @@ get roleDirForApi() { return roleDirForApi; } }) }),
     });
     return undefined;
   } })();
+  let desiredPackageVersions: readonly string[] = [];
   const reconcileManagerPlugins = (
     reason: string,
-    options: Readonly<{ readyOnly?: boolean; invocation?: PluginCatalogInvocation; reuseUnchangedPackages?: boolean; startupContinuation?: boolean }> = {}
+    options: Readonly<{ readyOnly?: boolean; invocation?: PluginCatalogInvocation; reuseUnchangedPackages?: Parameters<typeof loadPluginProfile>[0]["reuseUnchangedPackages"]; startupContinuation?: boolean }> = {}
   ): Promise<void> => {
     const assertReconciliationOpen = (): void => {
       if (shuttingDown) throw new Error("Manager plugin reconciliation stopped during shutdown.");
@@ -10083,6 +10092,8 @@ get roleDirForApi() { return roleDirForApi; } }) }),
       const reuseStartupRequired = options.startupContinuation && startupRequiredGenerationId === previousGenerationId;
       startupRequiredGenerationId = undefined;
       const desiredProfile = (await managerPluginSettings.snapshot()).profile;
+      // Includes disabled declarations used for metadata and missing packages awaiting installation.
+      desiredPackageVersions = desiredProfile.instances.map(entry => pluginVersionKey(entry.package, entry.version));
       const loaded = await loadPluginProfile({
         profilePath: managerPluginProfilePath,
         profile: desiredProfile,
@@ -10958,8 +10969,10 @@ createManagerEventOperationDefinition
   }
   try {
     pluginPackageWatcher = startPluginPackageWatcher(
-      [...managerPluginPackageRoots, path.dirname(managerPluginProfilePath)],
-      reconcileManagerPlugins
+      managerPluginPackageRoots, managerPluginProfilePath,
+      () => [...new Set([...desiredPackageVersions, ...(loadedManagerPluginProfile?.packages ?? [])
+        .map(({ instance }) => pluginVersionKey(instance.package, instance.version))])].sort(),
+      reuseUnchangedPackages => reconcileManagerPlugins("plugin profile or bundle changed", { reuseUnchangedPackages })
     );
     const acquiredPluginPackageWatcher = pluginPackageWatcher;
     managerRuntimeOwner.register("plugin_package_watcher", () => acquiredPluginPackageWatcher.close());

@@ -26,7 +26,8 @@ function within<T>(work: Promise<T>, ms: number, onTimeout?: () => void): Promis
 export class LocalAgentSessionTitles {
   private readonly titles = new Map<string, CachedTitle>();
   private readonly refreshing = new Map<string, Promise<AgentThreadSummary | undefined>>();
-  private readonly abort = new AbortController();
+  private stopped = false;
+  private readonly pending = new Set<AbortController>();
   private readonly loaded: Promise<void>;
   private write?: Promise<void>;
   private dirty = false;
@@ -59,7 +60,8 @@ export class LocalAgentSessionTitles {
   }
 
   async stop(): Promise<void> {
-    this.abort.abort();
+    this.stopped = true;
+    for (const controller of this.pending) controller.abort();
     await Promise.allSettled([...this.refreshing.values(), this.loaded]);
     await this.write;
   }
@@ -68,16 +70,17 @@ export class LocalAgentSessionTitles {
     read: (signal: AbortSignal) => Promise<AgentThreadSummary>): Promise<AgentThreadSummary | undefined> {
     const existing = this.refreshing.get(key);
     if (existing) return existing;
-    if (this.abort.signal.aborted || this.refreshing.size >= maxRefreshing) return Promise.resolve(undefined);
+    if (this.stopped || this.refreshing.size >= maxRefreshing) return Promise.resolve(undefined);
     const cached = this.titles.get(key);
     if (cached) cached.checkedAt = Date.now();
-    const timeout = new AbortController();
-    const signal = AbortSignal.any([timeout.signal, this.abort.signal]);
+    const controller = new AbortController();
+    this.pending.add(controller);
+    const signal = controller.signal;
     const readInBackground = withoutAgentManagerInvocation(async () => {
       await yieldToIo(undefined, { signal });
       return read(signal);
     });
-    const task = within(readInBackground, this.options.refreshMs ?? 10_000, () => timeout.abort())
+    const task = within(readInBackground, this.options.refreshMs ?? 10_000, () => controller.abort())
       .then(async summary => {
         if (signal.aborted || summary?.id !== sessionId) return undefined;
         await this.loaded;
@@ -93,7 +96,7 @@ export class LocalAgentSessionTitles {
           this.options.onChanged?.({ provider, sessionId, title });
         }
         return summary;
-      }).catch(() => undefined).finally(() => { this.refreshing.delete(key); });
+      }).catch(() => undefined).finally(() => { this.pending.delete(controller); this.refreshing.delete(key); });
     this.refreshing.set(key, task);
     return task;
   }

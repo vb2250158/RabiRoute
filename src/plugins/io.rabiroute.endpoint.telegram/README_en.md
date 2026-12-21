@@ -20,7 +20,7 @@ Long polling requires the bot to have no webhook configured. When a webhook is s
 
 - Inbound: Bot API `getUpdates` long polling. The adapter keeps `offset = highest update_id + 1` and advances it right after each batch. Stopping aborts the in-flight request through `AbortController`, so no request is sent after shutdown.
 - Outbound: `POST {api base url}/bot{token}/sendMessage` with a body containing only `chat_id`, `text`, and an optional `parse_mode`.
-- Startup validates the token with `getMe` and then reports `ready`. 401/404/409 are treated as configuration errors: the status stays `error` instead of retrying forever. Other network failures retry after one second.
+- Startup validates the token with `getMe` and then reports `ready`. Temporary network failures during startup or long polling retry after one second. Startup stays `running` while waiting. Stopping the endpoint cancels the retry. Configuration errors 401/404/409 stop retries and set the state to `error`.
 - Runtime status is written to `<dataDir>/gateway-status.json` under `messageAdapters.telegram` (and the legacy top-level `telegram`).
 
 ## Message normalization

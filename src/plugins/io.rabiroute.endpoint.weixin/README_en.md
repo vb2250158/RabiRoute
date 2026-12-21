@@ -11,3 +11,5 @@ The Tencent iLink integration receives text, quotes, images, voice and transcrip
 Tencent's official client provides direct conversations and sends images, video, and files. See the [Tencent iLink protocol](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol.md).
 
 On replacement, the old instance cancels its long poll and waits for accepted messages to finish direct routing or enter the host queue. It saves the new cursor after admitting the entire batch. If replacement interrupts a batch, the old cursor and accepted conversation context are retained. The new instance reuses the stored login, resumes from that cursor, and skips messages already recorded by ID. Waiting for direct delivery uses the host's `forwardMessageWithCompletion` port.
+
+WeChat polling updates replace the gateway status file atomically. If the file is busy, the gateway continues receiving messages and retries the status update in the background. The card may briefly show the previous result. Retries only update the card and never replay messages.

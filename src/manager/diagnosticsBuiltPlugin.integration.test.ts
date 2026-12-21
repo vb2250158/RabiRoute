@@ -52,6 +52,25 @@ test("built diagnostics package survives replacement and failed candidate, drain
   let result = await runtime.switch(loaded.candidates);
   assert.equal(result.generation.records[0]?.status, "active");
   const first = await read(); assert.equal(first.status, 200); assert.equal(first.body.length, 3);
+  // Startup first publishes diagnostics, then loads the rest of the desktop profile.
+  // Late services must not retire the registration that already accepts requests.
+  const firstActivation = result.generation.records[0].identity.activationId;
+  const provides = ["manager.gateway-runtime@1", "manager.performance@1", "manager.message-processing-control@1"];
+  const lateEntry = path.join(root, "late.mjs");
+  await fs.writeFile(lateEntry, `export function activate(ctx) {
+    for (const capability of ${JSON.stringify(provides)}) ctx.services.provide(capability, {});
+  }`);
+  await runtime.switch([...loaded.candidates, {
+    instanceId: "fixture:late", revision: "late", config: {}, entry: { execution: "in_process", path: lateEntry },
+    manifest: { schemaVersion: 2, id: "io.fixture.late", version: "1.0.0",
+      entries: { manager: { execution: "in_process", module: "./late.mjs" } },
+      provides, requires: ["manager.core@1"], optional: [], permissions: [] }
+  }], { initialization: "background" });
+  const full = await runtime.settle();
+  assert.deepEqual(full.records.map(record => record.status), ["active", "active"]);
+  assert.equal(full.records.find(record => record.identity.instanceId === instance.id)?.identity.activationId, firstActivation);
+  ownerValue = "ready";
+  assert.equal((await read()).body[0].name, ownerValue);
   const entry = path.join(packageRoot, instance.package, instance.version, "manager.mjs");
   const original = await fs.readFile(entry, "utf8");
   for (let i = 0; i < 3; i++) {

@@ -92,7 +92,7 @@ Each hourly file contains one complete JSON object per line. These files are loc
 - Manager: metadata and Gateway payload construction, JSON serialization, plan catalog cache/refresh, read-worker queue and execution, Desktop readiness and task-catalog stages inside Agent discovery, message-board summary/persistence, shared RabiSpeech status flights, health/capability probes, and performance summary generation.
 - Gateway: route decisions, AgentPacket construction, message registration, Agent delivery, and complete forwarding.
 - Shared runtime path: JSONL history appends and history-file scans used to deduplicate voice or Feishu messages.
-- WebGUI: route navigation through two completed animation frames.
+- WebGUI records `webgui.route_render.*` from the start of page leave or the navigation guard through module loading, content mount and two animation frame callbacks. Superseded navigations are discarded. Check request traces separately for data availability and time to interaction.
 
 The page ranks internal phases and HTTP endpoints by accumulated time. HTTP rows also show accumulated response bytes, separating expensive computation from oversized responses. Recorder append, summary, file-write, and cleanup timings are shown separately so monitoring overhead remains visible.
 

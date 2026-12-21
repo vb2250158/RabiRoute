@@ -1,0 +1,55 @@
+<!-- docs-language-switch -->
+<div align="center">
+<a href="./parallel-qa_en.md">English</a> | 简体中文
+</div>
+<!-- /docs-language-switch -->
+
+# 多实例并发验收
+
+构建一次，分别在两个独立 Manager 中操作设备和技能页面。每个场景有单独的进程、角色、回环端口、临时目录、进程锁和无痕浏览器。两边共享同一份构建。操作只使用合成数据，不需要登录或连接远端设备。
+
+## 第一次运行
+
+在仓库根目录安装锁定的开发依赖，安装 Playwright 使用的 Chromium，然后构建。
+
+```sh
+npm ci
+npx playwright install chromium
+npm run build
+npm run qa:parallel
+```
+
+已有相同构建时可直接运行最后一行。要使用已有的 Chromium，可在当前终端将 `RABIROUTE_QA_CHROMIUM` 设为浏览器可执行文件的绝对路径。浏览器测试使用临时用户目录。
+
+| 场景 | 实际操作 | 判定条件 |
+| --- | --- | --- |
+| `nodes` | 打开节点管理，从工具栏刷新。在浏览器中延迟实例目录响应并返回 503，再单独模拟跨设备主机目录返回 502，最后恢复 | 请求完成前没有成功提示。失败时显示警告。主机目录单独失败也有警告。两项都恢复后才显示成功 |
+| `skills` | 打开合成角色的技能页，依次模拟读取成功、503、403、恢复、401 和再次恢复，再点击技能卡 | 临时失败保留列表，撤权或登录失效时清空并说明原因，恢复后显示详情 |
+
+每个场景先验证真实角色目录和目标接口，再在浏览器中注入指定故障。浏览器为跨设备主机目录和技能卡片提供样例，并在本地确认测试角色的选择。只读模式阻止业务写入。报告中的截图反映本轮合成数据，不代表平台账号已接通。
+
+## 看结果和单独复测
+
+终端打印证据目录。默认位于 `data/acceptance/qa-*`，每次使用新目录。用浏览器打开 `index.html`，可以逐轮查看截图、耗时、失败阶段和单独复测命令。`report.json` 保留实例身份、模块摘要和原始结果，便于自动核对。失败保留阶段、错误和重跑命令，页面可用时还会保存 `failed.png`。某一场景失败不取消其他场景。所有场景退出后才返回最终结果。
+
+```sh
+npm run qa:parallel -- --case nodes
+npm run qa:parallel -- --case skills
+npm run qa:parallel -- --jobs 1
+npm run qa:parallel -- --repeat 3
+npm run qa:parallel -- --api-only
+npm run qa:parallel -- --full-profile
+npm run test:qa
+```
+
+- 日常默认最多同时启动两个实例。机器繁忙时使用 `--jobs 1` 保持同一批场景串行运行。对比速度时保持构建、浏览器、场景和配置一致。
+- `--repeat 3` 在每个场景内复用已启动的 Manager，连续运行三轮。每轮重新检查身份和业务接口，开启独立浏览器，截图保存到各自的 `round-序号` 目录。每次重新构建后都请重新启动验收命令。
+- `--api-only` 仅验收接口、身份和生命周期。默认按场景选择构建中已启用的插件。发版前使用 `--full-profile` 验证桌面默认插件组合，这会占用更多时间和内存。
+- `--output DIR` 指定证据的父目录。报告中的 `readyMs` 表示控制面可用，`businessMs` 表示目标插件和接口可用，`elapsedMs` 包括退出。检查构建是否变化和各实例身份是否独立。
+- 只关闭本次启动且核过身份的测试实例。若无法确认正常退出，报告会注明保留目录。先核对进程状态，再处理残留文件。
+
+新增场景时，在 `scripts/lib/qa-manager-scenarios.mjs` 声明所需实例、入口和真实读接口，在 `scripts/lib/qa-manager-browser.mjs` 编写页面操作和断言，并补充 `scripts/qa-manager.test.mjs`。保持安装版和用户工作目录独立。
+
+## 本机 Windows 候选
+
+本机切换只需要已验证的 `distribution` 目录时，给 `scripts/build-windows-release.ps1` 传入 `-DistributionOnly` 和新的空输出目录。此模式沿用发布清单、启动自检和 Web 兼容性检查，省去安装组件拆分、便携压缩包及安装程序。正式对外发布仍按[构建规范](../skills/rabiroute-build/SKILL.md)制作并校验所需文件。

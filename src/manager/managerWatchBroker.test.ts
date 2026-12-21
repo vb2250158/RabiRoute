@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { withTestDeadline } from "../testFiniteDeadline.js";
 import { listenManagerEndpoint } from "../managerEndpointPolicy.js";
+import { pluginSnapshotConsumer, pluginVersionKey, pluginWatchRule } from "./pluginWatchPolicy.js";
 import {
   ManagerWatchBroker,
   isUncPath,
@@ -551,4 +552,103 @@ test("plugin snapshots keep stable ordering and retain healthy files when anothe
     snapshots.push(result);
   }
   assert.equal(snapshots[0]!.snapshot, snapshots[1]!.snapshot);
+});
+
+test("only selected plugin versions, retained revisions and the active profile wake the loader", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-version-watch-"));
+  cleanupRoots.push(root);
+  const catalog = path.join(root, "packages");
+  const profile = path.join(root, "desktop.json");
+  fs.writeFileSync(profile, "{}");
+  const write = (n: number, value: string) => {
+    const dir = path.join(catalog, "example", "0.1." + n, "src");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "entry.js"), value);
+  };
+  for (let i = 0; i <= 40; i++) write(i, "a");
+  const selection = {
+    packageRoots: [catalog], profileFiles: [profile],
+    versions: [39, 40, 41].map(n => pluginVersionKey("example", "0.1." + n))
+  };
+  const rule = pluginWatchRule(selection, catalog);
+  assert.equal(rule.group("example/0.1.1/src/entry.js"), undefined);
+  assert.equal(rule.group("example/0.1.40", "change"), undefined);
+  assert.ok(rule.group("example/0.1.40", "rename"));
+  assert.ok(rule.group("example\\0.1.40\\src\\entry.js", "change"));
+  const changes: number[][] = [];
+  const consume = pluginSnapshotConsumer(async reuse => {
+    changes.push([39, 40, 41].filter(n => !reuse("example", "0.1." + n)));
+  });
+  async function scan() {
+    const attempt = spawnConfigWatchSnapshotAttempt({ kind: "plugin_tree", roots: [root, catalog], selection });
+    t.after(() => attempt.terminate());
+    const result = await withTestDeadline(attempt.result, 15_000);
+    await withTestDeadline(attempt.closed, 15_000);
+    assert.equal(result.partial, false);
+    assert.deepEqual(result.files, []);
+    await consume(result);
+    return Object.keys(result.pluginGroups!);
+  }
+  assert.deepEqual(await scan(), ["", ...selection.versions.slice(0, 2)]);
+  write(5, "inactive");
+  fs.writeFileSync(path.join(root, "desktop.backup.json"), "backup");
+  await scan();
+  assert.deepEqual(changes, []);
+  write(40, "modified");
+  write(41, "installed");
+  await scan();
+  fs.writeFileSync(profile, "{ }");
+  await scan();
+  fs.unlinkSync(path.join(catalog, "example", "0.1.39", "src", "entry.js"));
+  await scan();
+  assert.deepEqual(changes, [[40, 41], [], [39]]);
+});
+
+test("a failed publication keeps its last snapshot and partial scans cannot report deletion", async () => {
+  let calls = 0;
+  const consume = pluginSnapshotConsumer(async () => {
+    if (++calls === 1) throw new Error("unavailable");
+  });
+  const base = { files: [], snapshot: "", partial: false, errors: [] };
+  const next = { ...base, pluginGroups: { "example/0.1.0": "updated" } };
+  await consume({ ...base, pluginGroups: { "example/0.1.0": "old" } });
+  await consume({ ...base, partial: true, pluginGroups: {} });
+  assert.equal(calls, 0);
+  await assert.rejects(consume(next), /unavailable/);
+  await consume(next);
+  await consume(next);
+  assert.equal(calls, 2);
+});
+
+test("an unavailable override does not invalidate a bundled copy of the same version", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-layer-watch-"));
+  cleanupRoots.push(root);
+  const roots = ["overrides", "bundled"].map(name => path.join(root, name));
+  const layer = (i: number) => path.join(roots[i]!, "example", "0.1.0");
+  for (const i of [0, 1]) {
+    fs.mkdirSync(layer(i), { recursive: true });
+    fs.writeFileSync(path.join(layer(i), "entry.js"), "original");
+  }
+  const selection = { packageRoots: roots, profileFiles: [], versions: [pluginVersionKey("example", "0.1.0")] };
+  const reloaded: boolean[] = [];
+  const consume = pluginSnapshotConsumer(async reuse => { reloaded.push(!reuse("example", "0.1.0")); });
+  async function scan(partial: boolean) {
+    const attempt = spawnConfigWatchSnapshotAttempt({ kind: "plugin_tree", roots, selection });
+    t.after(() => attempt.terminate());
+    const result = await withTestDeadline(attempt.result, 15_000);
+    await withTestDeadline(attempt.closed, 15_000);
+    assert.equal(result.partial, partial);
+    await consume(result);
+  }
+  const detached = path.join(root, "detached");
+  await scan(false);
+  fs.renameSync(roots[0]!, detached);
+  await scan(true);
+  assert.deepEqual(reloaded, []);
+  fs.writeFileSync(path.join(layer(1), "entry.js"), "new bundled code");
+  await scan(true);
+  assert.deepEqual(reloaded, [true]);
+  fs.renameSync(detached, roots[0]!);
+  await scan(false);
+  assert.deepEqual(reloaded, [true]);
 });

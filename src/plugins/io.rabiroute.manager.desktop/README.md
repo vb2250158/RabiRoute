@@ -35,3 +35,5 @@
 新增小组件时选定唯一且稳定的 ID。在 `createDesktopControlOperations` 注册设置读写操作，在 `manager.mjs` 和 `web/contributions.ts` 注册对应的 Web 设置区。使用 `desktop-widgets` 插槽、`global.settings.sections` 位置以及一致的 schema 和操作 ID。渲染器根节点用 `data-settings-anchor` 标明组件 ID，并提供 `data-label`、`data-icon`。页面根据已挂载的设置区生成导航。
 
 在托盘的 `desktop_widgets.py` 中向 `BUILTIN_WIDGETS` 注册受信任的 Qt 工厂。桌面插件生效时，托盘每秒检查一次 `data/desktop/<id>.disabled`。获取每项资源后，立即向传入的 ExitStack 登记清理动作。禁用、卸载和退出时逆序释放。单个组件启动失败会清理自身，重新开关可重试。新增原生工厂需要同步更新托盘。
+
+任务浮窗、提问和完成通知分别按请求顺序异步读写本机偏好。保存一个控件时，其他控件仍可读取自己的设置。

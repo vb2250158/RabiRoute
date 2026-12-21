@@ -9,7 +9,12 @@ import { registerPageSaveAction } from "../pageSaveAction";
 import { getTimeoutMs } from "../timeoutSettingsClient";
 import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../readPreviewCache";
 import { sortRolesByLastActive } from "../roleCatalogOrdering";
-import { remotePersonaServicePath, bootstrapRemotePersonaService } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
+import { remotePersonaServicePath, bootstrapRemotePersonaService, RemotePersonaReadError } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
+
+function roleAccessDenied(failure: unknown): boolean {
+  return previewAccessDenied((failure as { status?: number })?.status)
+    || (failure instanceof RemotePersonaReadError && failure.state === "unauthorized");
+}
 
 export type RoleSummary = { roleId: string; title: string; archivedAt: string | null; lastActiveAt?: number; avatarUrl?: string; avatarConfigured?: boolean; error?: string };
 // Some hosts advertise the avatar route even when the role has no image.
@@ -143,8 +148,7 @@ export const useRoleStore = defineStore("roles", () => {
       }));
     } catch (failure) {
       if (signal.aborted && signal.reason?.name === "AbortError") return;
-      const status = (failure as { status?: number }).status;
-      if (previewAccessDenied(status)) {
+      if (roleAccessDenied(failure)) {
         entry.items = [];
         entry.cached = false;
         rememberCatalog(source, undefined);
@@ -182,21 +186,34 @@ export const useRoleStore = defineStore("roles", () => {
     const id = selectedRoleId.value;
     const source = sourceDeviceId.value;
     const generation = ++requestVersion;
+    const originalDetail = detail.value;
     if (!id) { draft.value = null; detail.value = null; loading.value = false; return; }
     loading.value = true;
     error.value = "";
+    const stillCurrent = () => generation === requestVersion && id === selectedRoleId.value && source === sourceDeviceId.value;
     try {
       if (source) await bootstrapRemotePersonaService(source);
-      const stillCurrent = () => generation === requestVersion && id === selectedRoleId.value && source === sourceDeviceId.value;
       if (!stillCurrent()) return;
       const result = await readRoleConfiguration<RoleDetail>(endpoint(`/api/roles/${encodeURIComponent(id)}/configuration`), stillCurrent);
       if (!stillCurrent()) return;
+      // Editing remains available during a refresh. Keep the draft and its original
+      // expectedRevision together so the next save still detects a concurrent change.
+      if (!result.archivedAt && (dirty.value || detail.value !== originalDetail)) return;
       detail.value = result;
       draft.value = { id, gatewayPort: 0, enabled: true, agentRoleId: id, agentRoleFile: "persona.md",
         agentRoleDeviceId: source || undefined, ...result.config };
       automationRulesForGateway(draft.value);
       saved.value = JSON.stringify(roleConfigurationOf(draft.value));
-    } catch (failure) { if (generation === requestVersion) { error.value = String(failure instanceof Error ? failure.message : failure); draft.value = null; } }
+    } catch (failure) {
+      if (!stillCurrent()) return;
+      error.value = failure instanceof Error ? failure.message : String(failure);
+      const status = (failure as { status?: number })?.status;
+      if (roleAccessDenied(failure)) {
+        draft.value = null;
+        detail.value = null;
+        if (status !== 404) forgetCatalogPreview(source);
+      }
+    }
     finally { if (generation === requestVersion) loading.value = false; }
   }
   async function select(roleId: string, source = sourceDeviceId.value): Promise<void> {

@@ -85,25 +85,37 @@ function createCallHistoryRoutes(owner) {
       return { items, version: String(page.revision), complete, hasMore: Boolean(page.nextCursor) };
     }
   }];
+  const detailQuery = object({ spanId: string, boundary: { enum: ["server", "client", "tool"] } });
+  const read = async (callId, query) => {
+    const data = query.spanId ? await owner.detail(callId, query.spanId, query.boundary) : await owner.listStages(callId);
+    return data ? ok(data) : { status: 404, body: { code: -1, message: "调用记录不存在或已移出当前存储。" } };
+  };
   return [
     list,
-    define("read", "GET", "/:callId", "按需读取一次调用的阶段目录与单个阶段的请求、响应。", {
-      query: object({ spanId: string, boundary: { enum: ["server", "client", "tool"] } })
+    // Dispatch is first-match. EventSource explicitly requests SSE, while
+    // ordinary JSON reads may still target a call whose literal ID is "events".
+    define("events", "GET", "/events", "使用 Accept: text/event-stream 订阅调用记录变化，重连后查询最新列表。", {
+      query: detailQuery
     }, async input => {
-      const data = input.query.spanId ? await owner.detail(input.path.callId, input.query.spanId, input.query.boundary) : await owner.listStages(input.path.callId);
-      return data ? ok(data) : { status: 404, body: { code: -1, message: "调用记录不存在或已移出当前存储。" } };
-    }),
+      const subscribe = input.request.headers.accept?.split(",").some(range => {
+        const [media, ...parameters] = range.split(";");
+        return media.trim().toLowerCase() === "text/event-stream" && !parameters.some(value => /^\s*q\s*=\s*0(?:\.0*)?\s*$/i.test(value));
+      });
+      const headers = { "cache-control": "no-store, no-transform", vary: "Accept" };
+      if (!subscribe) return { ...await read("events", input.query), headers };
+      return { status: 200, headers: { ...headers, "x-accel-buffering": "no" }, stream: owner.events() };
+    }, { mediaType: "text/event-stream", alternatives: [json], stream: { framing: "sse-json", maxFrameBytes: 1024,
+      frameSchema: { oneOf: [object({ event: { const: "changed" }, data: object({ revision: { type: "integer" } }) }), object({ comment: string })] },
+      completion: "Client disconnect or original owner disposal.", cancellation: "Unsubscribe, stop heartbeat, unblock the iterator and complete its original lease." } }),
+    define("read", "GET", "/:callId", "按需读取一次调用的阶段目录与单个阶段的请求、响应。", {
+      query: detailQuery
+    }, input => read(input.path.callId, input.query)),
     define("client.observe", "POST", "/client", "提交 MCP 或 CLI 的客户端观察回执，按调用和阶段 ID 去重。", {
       body: { kind: "json", maxBytes: 16 * 1024 * 1024, schema: { type: "object", required: ["callId", "spanId", "boundary", "startedAt", "status"],
         properties: { callId: string, spanId: string, boundary: { enum: ["client", "tool"] }, startedAt: string, status: string }, additionalProperties: true } }
     }, async input => ok(await owner.ingest(input.body))),
     define("config.save", "PUT", "/config", "设置服务端调用记录开关、正文记录和单条捕获大小。", {
       body: { kind: "json", maxBytes: 1024, schema: { ...object({ enabled: { type: "boolean" }, captureBodies: { type: "boolean" }, maxBodyBytes: { type: "integer", minimum: 1024, maximum: 16777216 } }), required: ["enabled", "captureBodies", "maxBodyBytes"] } }
-    }, async input => ok(await owner.configure(input.body))),
-    define("events", "GET", "/events", "订阅调用记录变化，重连后查询最新列表。", {}, () => ({
-      status: 200, headers: { "cache-control": "no-store, no-transform", "x-accel-buffering": "no" }, stream: owner.events()
-    }), { mediaType: "text/event-stream", stream: { framing: "sse-json", maxFrameBytes: 1024,
-      frameSchema: { oneOf: [object({ event: { const: "changed" }, data: object({ revision: { type: "integer" } }) }), object({ comment: string })] },
-      completion: "Client disconnect or original owner disposal.", cancellation: "Unsubscribe, stop heartbeat, unblock the iterator and complete its original lease." } })
+    }, async input => ok(await owner.configure(input.body)))
   ];
 }

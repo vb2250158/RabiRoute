@@ -145,6 +145,7 @@ export const installedAgentAdapterManifests = [
       "required": true
     },
     "capabilities": {
+      "desktopQuestions": "async",
       "managedTasks": {
         "messageProcessingAgent": true,
         "planAssistantSessions": true,
@@ -346,6 +347,7 @@ export const installedAgentAdapterManifests = [
       "required": true
     },
     "capabilities": {
+      "desktopQuestions": "server",
       "sessionOperations": {},
       "managedTasks": {
         "agentThreads": true
@@ -450,7 +452,9 @@ export const installedAgentAdapterManifests = [
       "protocol": "process",
       "mode": "opencode-cli"
     },
-    "capabilities": {}
+    "capabilities": {
+      "desktopQuestions": "server"
+    }
   },
   {
     "type": "openhands",

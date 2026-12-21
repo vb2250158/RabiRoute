@@ -31,3 +31,26 @@ test("a warm title returns before its refresh completes and concurrent reads sha
   assert.equal(reads, 1);
   assert.deepEqual(changes.map(change => change.title), ["Previous title", "New title"]);
 });
+
+test("stopping title refreshes only cancels outstanding reads and never starts a late one", async () => {
+  const cache = new LocalAgentSessionTitles({ foregroundMs: 2_000, refreshMs: 5_000 });
+  let complete!: AbortSignal;
+  await cache.resolve("codex", "done", "", async signal => {
+    complete = signal;
+    return { id: "done", title: "Complete" };
+  }, true);
+  let started!: (signal: AbortSignal) => void;
+  const active = new Promise<AbortSignal>(resolve => { started = resolve; });
+  const wait = cache.resolve("codex", "pending", "", signal => new Promise((_, reject) => {
+    started(signal);
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }), true);
+  const pending = await active;
+  await cache.stop();
+  await wait;
+  assert.equal(complete.aborted, false);
+  assert.equal(pending.aborted, true);
+  let calls = 0;
+  await cache.resolve("codex", "late", "", async () => { calls++; return { id: "late", title: "Late" }; }, true);
+  assert.equal(calls, 0);
+});

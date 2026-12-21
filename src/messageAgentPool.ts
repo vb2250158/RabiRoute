@@ -348,6 +348,7 @@ export function readCurrentMessageAgentWorkers(
   const workers = readPoolState(statePath).workers
     .filter((worker) => (!workspace || sameCodexWorkspace(worker.workspace, workspace))
       && (!agentAdapter || workerAgentAdapter(worker) === agentAdapter));
+  if (!workers.length) return [];
   const affinityByThreadId = readAffinityState(affinityStatePathForPoolState(statePath));
   for (const worker of workers) mergeWorkerAffinities(worker, affinityByThreadId.get(worker.threadId) ?? []);
   const ranked = rankMessageAgentWorkers(workers);

@@ -753,6 +753,11 @@ export const englishCatalog: Record<string, string> = {
   "已确认当前路线保存成功": "Current route save confirmed",
   "配置已保存": "Configuration saved",
   "状态已刷新": "Status refreshed",
+  "节点和执行实例已刷新": "Nodes and agent instances refreshed",
+  "跨设备主机列表暂时不可用，请稍后刷新。": "The remote host list is temporarily unavailable. Refresh later.",
+  "部分跨设备主机记录无法显示。": "Some remote hosts could not be displayed.",
+  "跨设备主机列表读取超时。": "Reading the remote host list timed out.",
+  "部分状态未能刷新，请重试。": "Some status updates failed. Try again.",
   "刷新状态": "Refresh status",
 
   "保存配置": "Save configuration",

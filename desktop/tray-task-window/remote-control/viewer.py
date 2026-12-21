@@ -1023,7 +1023,7 @@ class Viewer(DesktopSurface):
             if self.session.local_cursor:
                 self.status += "  ·  本地光标"
             if self.session.input_ms is not None:
-                self.status += f"  ·  输入回执 {self.session.input_ms} ms"
+                self.status += f"  ·  输入排队 {self.session.queue_ms} ms  ·  输入回执 {self.session.input_ms} ms"
             self.indicator = f"{'H.264' if self.negotiated else '截图'}   ·   {(frames-self.previous)/elapsed:.0f} FPS"
             if self.mode != "bubble":
                 self.bar.setToolTip(self.status)

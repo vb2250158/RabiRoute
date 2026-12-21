@@ -295,8 +295,32 @@ export function createTelegramAdapter(
       };
 
       const run = async (): Promise<void> => {
-        try {
-          const identity = await fetchTelegramBotIdentity(endpoint, { fetchImpl: dependencies.fetchImpl, signal: controller.signal });
+        // A temporary network failure during getMe needs the same recovery as a failed poll.
+        // Keep the retry scope on the request so a local status/log failure cannot spin here.
+        while (lifecycle.active) {
+          let identity;
+          try {
+            identity = await fetchTelegramBotIdentity(endpoint, { fetchImpl: dependencies.fetchImpl, signal: controller.signal });
+          } catch (error) {
+            if (!lifecycle.active || controller.signal.aborted) return;
+            const message = safeError(error);
+            const fatal = isFatalTelegramError(error);
+            patchTelegramStatus({
+              status: fatal ? "error" : "running",
+              connected: false,
+              authenticated: false,
+              lastError: message,
+              message: fatal ? `Telegram 连接失败：${message}` : `Telegram 暂时无法连接，稍后重试：${message}`
+            }, lifecycle.dataDir(), lifecycle.now());
+            appendTelegramRuntimeLog(lifecycle, {
+              level: fatal ? "error" : "warning",
+              event: fatal ? "activate_failed" : "activate_retry",
+              message
+            });
+            if (fatal) return;
+            await wait(POLL_RETRY_DELAY_MS, controller.signal);
+            continue;
+          }
           if (!lifecycle.active) return;
           botId = identity?.id;
           botUsername = identity?.username;
@@ -310,12 +334,7 @@ export function createTelegramAdapter(
             message: botUsername ? `Telegram 机器人已连接：@${botUsername}` : "Telegram 机器人已连接。"
           }, lifecycle.dataDir(), lifecycle.now());
           appendTelegramRuntimeLog(lifecycle, { event: "ready", message: "Telegram bot authenticated" });
-        } catch (error) {
-          if (!lifecycle.active) return;
-          const message = safeError(error);
-          patchTelegramStatus({ status: "error", connected: false, authenticated: false, lastError: message, message: `Telegram 连接失败：${message}` }, lifecycle.dataDir(), lifecycle.now());
-          appendTelegramRuntimeLog(lifecycle, { level: "error", event: "activate_failed", message });
-          return;
+          break;
         }
 
         while (lifecycle.active) {

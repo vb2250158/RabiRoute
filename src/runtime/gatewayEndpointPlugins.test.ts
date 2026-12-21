@@ -3,7 +3,8 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { before } from "node:test";
+import { pluginBuildHookOptions, pluginPackagesCandidateForTests, pluginSourceVersionForTests } from "../manager/diagnosticsCandidate.fixture.js";
 import { config } from "../config.js";
 import { createWebhookAdapter } from "../adapters/webhookAdapter.js";
 import { PluginProfileSettings } from "../plugin-runtime-host/profileSettings.js";
@@ -29,6 +30,27 @@ import { bindGatewayRouteSnapshotReceiver } from "./gatewayRouteSnapshotReceiver
 import type { ForwardMessageOptions } from "../forwarding.js";
 import { classifyRouteChange } from "../plugin-runtime-host/messageEndpointRouteConfig.js";
 import { normalizeGatewayDefinition, type GatewayDefinition } from "../shared/gatewayConfigModel.js";
+
+const webhook = "io.rabiroute.endpoint.webhook";
+const heartbeat = "io.rabiroute.endpoint.heartbeat";
+let candidate: string;
+before(async () => {
+  candidate = await pluginPackagesCandidateForTests([webhook, heartbeat]);
+}, pluginBuildHookOptions);
+
+// Every mutation must stay inside the test's copy, even when the build is shared.
+async function copyPackages(temporary: string, ids: string[]) {
+  const packagesRoot = path.join(temporary, "built", "packages");
+  for (const id of ids) {
+    const version = pluginSourceVersionForTests(id);
+    const source = path.join(candidate, "packages", id, version);
+    const manifest = JSON.parse(await fs.readFile(path.join(source, "rabi.plugin.json"), "utf8"));
+    assert.equal(manifest.id, id);
+    assert.equal(manifest.version, version);
+    await fs.cp(source, path.join(packagesRoot, id, version), { recursive: true, force: false, errorOnExist: true });
+  }
+  return { packagesRoot };
+}
 
 async function waitFor(check: () => boolean | Promise<boolean>): Promise<void> {
   const deadline = Date.now() + 20_000;
@@ -58,11 +80,8 @@ test("real Webhook and Heartbeat packages disable, update and fail independently
   const originalDataDir = config.dataDir, originalMemoryDataDir = config.memoryDataDir;
   const cleanup: Array<() => Promise<unknown>> = [];
   try {
-    // The production package builder freezes and bundles the actual protocol implementation.
-    // @ts-expect-error The production build script is a JavaScript module outside src.
-    const { buildPluginPackages } = await import("../../scripts/build-plugin-packages.mjs");
-    const built = await buildPluginPackages(process.cwd(), { packages: ["io.rabiroute.endpoint.webhook", "io.rabiroute.endpoint.heartbeat"], outputDirectory: path.join(temporary, "built") });
-    stage("actual-package-build");
+    const built = await copyPackages(temporary, [webhook, heartbeat]);
+    stage("actual-package-copy");
     const profilePath = path.join(temporary, "profile.json");
     const versions: Record<string, string> = {};
     for (const type of ["webhook", "heartbeat"]) versions[type] = JSON.parse(await fs.readFile(new URL(`../plugins/io.rabiroute.endpoint.${type}/rabi.plugin.json`, import.meta.url), "utf8")).version;
@@ -335,9 +354,7 @@ test("scheduled automation owns one native worker without a message connector ca
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "automation-worker-real-"));
   const host = new RabiCordisHost();
   try {
-    // @ts-expect-error Production JavaScript builder is outside src.
-    const { buildPluginPackages } = await import("../../scripts/build-plugin-packages.mjs");
-    const built = await buildPluginPackages(process.cwd(), { packages: ["io.rabiroute.endpoint.heartbeat"], outputDirectory: path.join(temporary, "built") });
+    const built = await copyPackages(temporary, [heartbeat]);
     const descriptor = JSON.parse(await fs.readFile(path.join(process.cwd(), "src/plugins/io.rabiroute.endpoint.heartbeat/rabi.plugin.json"), "utf8"));
     const profilePath = path.join(temporary, "profile.json");
     await fs.writeFile(profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [{ id: "automation:timer", package: descriptor.id, version: descriptor.version, enabled: true, config: {}, grants: [] }] }));
@@ -379,9 +396,7 @@ test("the real scheduler starts on the first rule and stops after the last rule 
   const metadata = JSON.parse(await fs.readFile(path.join(process.cwd(), "src/plugins/io.rabiroute.endpoint.heartbeat/route-config.json"), "utf8"));
   const activation = createGatewayRouteActivationOwner({ declarations: async () => [metadata], timeoutMs: 10000 });
   try {
-    // @ts-expect-error Production JavaScript builder is outside src.
-    const { buildPluginPackages } = await import("../../scripts/build-plugin-packages.mjs");
-    const built = await buildPluginPackages(process.cwd(), { packages: ["io.rabiroute.endpoint.heartbeat"], outputDirectory: path.join(temporary, "built") });
+    const built = await copyPackages(temporary, [heartbeat]);
     const descriptor = JSON.parse(await fs.readFile(path.join(process.cwd(), "src/plugins/io.rabiroute.endpoint.heartbeat/rabi.plugin.json"), "utf8"));
     const profilePath = path.join(temporary, "profile.json");
     await fs.writeFile(profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [{ id: "automation:timer", package: descriptor.id, version: descriptor.version, enabled: true, config: {}, grants: [] }] }));

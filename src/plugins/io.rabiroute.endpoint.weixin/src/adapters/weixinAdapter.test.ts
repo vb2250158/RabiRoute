@@ -4,7 +4,8 @@ import http from "node:http";
 import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { before } from "node:test";
+import { pluginBuildHookOptions, pluginPackagesCandidateForTests, pluginSourceVersionForTests } from "../../../../manager/diagnosticsCandidate.fixture.js";
 import { appendWeixinMessageToDir } from "../../../../history.js";
 import type { WeixinMessageRecord } from "../../../../history.js";
 import { createMessageAdapterRuntime } from "../../../../runtime/messageAdapterRuntime.js";
@@ -113,6 +114,89 @@ test("Weixin Fiber aborts its active long poll and records disabled", async (t) 
   assert.equal(status.status, "disabled");
   assert.equal(status.polling, false);
   assert.equal(status.loggedIn, false);
+});
+
+test("a busy gateway status file cannot stop polling, repeat a cursor or overwrite another adapter", async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-weixin-status-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const target = path.join(dataDir, "gateway-status.json");
+  const rename = fs.renameSync;
+  let busy = false, denied = 0, polls = 0;
+  t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    if (busy && to === target) {
+      denied++;
+      throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+    }
+    rename(from, to);
+  });
+  const cursors: (string | undefined)[] = [];
+  const adapter = createWeixinAdapter({
+    dataDir: () => dataDir, memoryDataDir: () => dataDir,
+    notifyConnection: async () => {},
+    readState: () => recoverableState(),
+    writeState: (_dir, state) => { cursors.push(state.syncBuf); },
+    pollUpdates: async (state, signal) => {
+      if (++polls === 1) {
+        busy = true;
+        return { ret: 0, msgs: [], get_updates_buf: "cursor-1" };
+      }
+      assert.equal(state.syncBuf, "cursor-1");
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    }
+  });
+  const dispose = await adapter.start() as MessageAdapterDispose;
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.ok(denied > 0);
+    assert.equal(polls, 2);
+    const current = readStatus(dataDir);
+    assert.equal(current.messageAdapters.weixin.lastPollAt, undefined);
+    current.messageAdapters.other = { version: 2 };
+    fs.writeFileSync(target, JSON.stringify(current));
+    busy = false;
+    for (let i = 0; i < 100 && !readStatus(dataDir).messageAdapters.weixin.lastPollAt; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const recovered = readStatus(dataDir).messageAdapters;
+    assert.ok(recovered.weixin.lastPollAt);
+    assert.equal(recovered.weixin.sessionPhase, "restored");
+    assert.equal(recovered.other.version, 2);
+    assert.deepEqual(cursors, ["cursor-1"]);
+    assert.equal(polls, 2);
+  } finally {
+    busy = false;
+    await dispose();
+  }
+  assert.equal(readStatus(dataDir).messageAdapters.weixin.status, "disabled");
+});
+
+test("retirement cancels status retries and leaves an unreadable shared snapshot intact", { timeout: 5000 }, async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-weixin-retire-status-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const target = path.join(dataDir, "gateway-status.json");
+  const previous = '{"messageAdapters":{"other":';
+  fs.writeFileSync(target, previous);
+  let polls = 0;
+  let connected!: () => void;
+  const admission = new Promise<void>(resolve => { connected = resolve; });
+  const adapter = createWeixinAdapter({
+    dataDir: () => dataDir, memoryDataDir: () => dataDir,
+    notifyConnection: async (_state, online) => { if (online) await admission; },
+    readState: () => recoverableState(),
+    pollUpdates: async () => { polls++; throw new Error("Poll started after retirement"); }
+  });
+  const dispose = await adapter.start() as MessageAdapterDispose;
+  const stopping = dispose();
+  connected();
+  await stopping;
+  assert.equal(polls, 0);
+  assert.equal(fs.readFileSync(target, "utf8"), previous);
+  const next = '{"messageAdapters":{"weixin":{"status":"replacement"}}}';
+  fs.writeFileSync(target, next);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(fs.readFileSync(target, "utf8"), next);
 });
 
 test("Weixin ignores a long-poll result that arrives after disposal", async (t) => {
@@ -271,6 +355,12 @@ test("weixin owns an independent SDK package entry", () => {
   assert.ok(manifest.provides.includes("endpoint.weixin@1"));
 });
 
+const packageId = "io.rabiroute.endpoint.weixin";
+let candidate: string;
+before(async () => {
+  candidate = await pluginPackagesCandidateForTests([packageId]);
+}, pluginBuildHookOptions);
+
 test("the built Weixin package reloads in the same Gateway with its stored login and committed cursor", { timeout: 120_000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "weixin-native-hotplug-"));
   const host = new RabiCordisHost();
@@ -309,11 +399,11 @@ test("the built Weixin package reloads in the same Gateway with its stored login
     assert.ok(address && typeof address !== "string");
     const baseUrl = `http://127.0.0.1:${address.port}`;
     writeWeixinState(root, { ...recoverableState(), baseUrl, syncBuf: "original-cursor", accountId: "fixture-weixin-bot" });
-    // @ts-expect-error The production builder is JavaScript outside src.
-    const { buildPluginPackages } = await import("../../../../../scripts/build-plugin-packages.mjs");
-    const packageId = "io.rabiroute.endpoint.weixin";
-    const built = await buildPluginPackages(process.cwd(), { packages: [packageId], outputDirectory: path.join(root, "built") });
-    const version = JSON.parse(fs.readFileSync(new URL("../../rabi.plugin.json", import.meta.url), "utf8")).version;
+    const version = pluginSourceVersionForTests(packageId);
+    const packagesRoot = path.join(candidate, "packages");
+    const manifest = JSON.parse(fs.readFileSync(path.join(packagesRoot, packageId, version, "rabi.plugin.json"), "utf8"));
+    assert.equal(manifest.id, packageId);
+    assert.equal(manifest.version, version);
     const profilePath = path.join(root, "profile.json"), settingsRoot = path.join(root, "settings"), instanceId = "endpoint:weixin";
     fs.writeFileSync(profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [
       { id: instanceId, package: packageId, version, enabled: true, config: {}, grants: [] }
@@ -323,7 +413,7 @@ test("the built Weixin package reloads in the same Gateway with its stored login
       messageAdapters: ["weixin"], weixinBaseUrl: baseUrl, weixinBotType: "3" };
     const shared = await createMessageEndpointHostPorts();
     const runtime = await mountGatewayEndpointPlugins(host, { initialRouteDefinition: initial, profilePath, stateRoot: root,
-      settingsRoot, packageRoots: [built.packagesRoot], runtimeRoot: path.join(root, "runtime"), adapterTypes: ["weixin"], watch: false,
+      settingsRoot, packageRoots: [packagesRoot], runtimeRoot: path.join(root, "runtime"), adapterTypes: ["weixin"], watch: false,
       hostPorts: { ...shared, module<T>(id: string): T {
         if (id === "config") return { config: { ...initial, dataDir: root, memoryDataDir: root } } as T;
         if (id === "forwarding") return { async forwardMessageWithCompletion(_kind: unknown, record: WeixinMessageRecord) {

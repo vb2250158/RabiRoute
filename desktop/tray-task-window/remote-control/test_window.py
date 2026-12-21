@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import av
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QKeyEvent, QSurfaceFormat
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication
 from rabiroute_tray.widget_position import Placement
 from session import MacPermissionError
@@ -106,6 +106,16 @@ class WindowTest(unittest.TestCase):
                 view.clear_input(index + 1)
                 self.assertFalse(view.hint.isVisible())
 
+    def test_toolbar_distinguishes_local_input_delay_from_receipt_time(self):
+        view = self.open()
+        view.set_rate(60)
+        view.report()
+        self.assertNotIn("输入排队", view.bar.toolTip())
+        view.session.queue_ms, view.session.input_ms = 142, 35
+        view.report()
+        self.assertIn("输入排队 142 ms", view.bar.toolTip())
+        self.assertIn("输入回执 35 ms", view.bar.toolTip())
+
     def test_high_rate_coalesces_on_screen_clock_and_flushes_the_last_frame(self):
         view = self.open()
         view.set_rate(240)
@@ -120,11 +130,12 @@ class WindowTest(unittest.TestCase):
             view.present()
             self.assertTrue(view.paint_timer.isActive())
             self.assertTrue(view.paint_timer.isSingleShot())
+            self.assertEqual(view.paint_timer.interval(), 13)
             view.publish("last")
             paint.assert_called_once_with("first")
             self.assertEqual(view.latest, "last")
             clock.return_value = 100.017
-            QTest.qWait(60)
+            self.assertTrue(QSignalSpy(view.paint_timer.timeout).wait(1000))
             paint.assert_called_with("last")
             self.assertEqual(paint.call_count, 2)
             self.assertIsNone(view.latest)

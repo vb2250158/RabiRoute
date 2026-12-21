@@ -29,11 +29,31 @@ export async function discoverRabiPeers(relay: { url: string; token: string; dev
   // This is a capability directory: the connected local PC is eligible too.
   // Transport requests still name their destination explicitly.
   const params = new URLSearchParams();
-  const response = await fetch(`${relay.url.replace(/\/+$/, "")}/api/rabilink/peers?${params}`, {
-    headers: { "x-rabilink-token": relay.token }, redirect: "error", signal: AbortSignal.timeout(getTimeoutMs("backend.rabiPeerDiscovery.discoverRabiPeers.AbortSignal.timeout.request", 5_000))
+  const timeout = getTimeoutMs("backend.rabiPeerDiscovery.discoverRabiPeers.AbortSignal.timeout.request", 5_000);
+  const controller = new AbortController();
+  const read = async () => {
+    const response = await fetch(`${relay.url.replace(/\/+$/, "")}/api/rabilink/peers?${params}`, {
+      headers: { "x-rabilink-token": relay.token }, redirect: "error", signal: controller.signal
+    });
+    controller.signal.throwIfAborted();
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error("RabiLink device discovery failed.");
+    }
+    return await response.json() as { peers?: unknown } | null;
+  };
+  // A single flight serves every directory reader. A transport ignoring abort
+  // (including while reading the body) must not retain that flight indefinitely.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new DOMException("RabiLink device discovery timed out.", "TimeoutError");
+      reject(error);
+      controller.abort(error);
+    }, timeout);
   });
-  const body = await response.json() as { peers?: unknown } | null;
-  if (!response.ok || !Array.isArray(body?.peers)) throw new Error("RabiLink device discovery failed.");
+  const body = await Promise.race([read(), deadline]).finally(() => clearTimeout(timer));
+  if (!Array.isArray(body?.peers)) throw new Error("RabiLink device discovery failed.");
   const peers: DiscoveredRabiPeer[] = [];
   const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
   for (const row of body.peers) {

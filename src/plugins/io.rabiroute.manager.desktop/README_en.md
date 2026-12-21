@@ -35,3 +35,5 @@ In Settings, choose Desktop widgets and select Agent activity. The left navigati
 To add a widget to this plugin, choose a unique stable ID. Register its settings operations through `createDesktopControlOperations` and its Web settings section in `manager.mjs` and `web/contributions.ts`. Use slot `desktop-widgets`, placement `global.settings.sections`, matching schema and operation IDs, and a renderer root with `data-settings-anchor` equal to the widget ID, `data-label` and `data-icon`. The page builds the navigation from mounted sections.
 
 Register a trusted Qt factory in `BUILTIN_WIDGETS` in `desktop_widgets.py`. The tray observes `data/desktop/<id>.disabled` once a second while the desktop plugin is active. Register each cleanup with the supplied ExitStack as resources are acquired. Disable, unload and shutdown release resources in reverse order. A failed start rolls back just that widget. Toggle it off and on to retry. Ship the matching tray with new native factories.
+
+Task overlays, questions and completion notifications each serialize their own preference reads and writes. Saving one widget leaves other widgets free to read their settings.

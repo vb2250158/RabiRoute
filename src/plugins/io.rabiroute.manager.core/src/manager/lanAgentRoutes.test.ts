@@ -33,11 +33,11 @@ function jsonResponse(response: http.ServerResponse, statusCode: number, body: u
   response.end(payload);
 }
 
-async function startServer(verifiedConnection = false, invalidNodeId?: string) {
+async function startServer(verifiedConnection = false, invalidNodeId?: string, empty = false) {
   let updateRequests = 0;
   let name = "";
   const registry = {
-    listNodes: () => [{ nodeId: "node-a", connected: true }, ...(invalidNodeId ? [{ nodeId: invalidNodeId, connected: true }] : [])],
+    listNodes: () => empty ? [] : [{ nodeId: "node-a", connected: true }, ...(invalidNodeId ? [{ nodeId: invalidNodeId, connected: true }] : [])],
     listTasks: () => [],
     listInstances: () => [{ instanceId: "node-a", name, local: false, connected: false, agents: [] }],
     setNodeName: (nodeId: string, nextName: unknown, expectedName: string) => {
@@ -53,7 +53,9 @@ async function startServer(verifiedConnection = false, invalidNodeId?: string) {
     assignTask: () => { throw new Error("not used"); }
   } as unknown as LanAgentRegistry;
   const releases = {
+    commonDirectoryInfo: () => ({ version: "0.1.0", publicKeySha256: "a".repeat(64) }),
     manifest: (nodeId?: string) => {
+      assert.equal(empty, false, "an empty node list must not hash the package");
       if (nodeId && nodeId === invalidNodeId) throw new Error("Invalid node release selection.");
       return { version: nodeId ? "0.1.1" : "0.1.0", publicKeySha256: "a".repeat(64) };
     },
@@ -88,6 +90,18 @@ async function startServer(verifiedConnection = false, invalidNodeId?: string) {
     close: () => new Promise<void>(resolve => server.close(() => resolve()))
   };
 }
+
+test("empty node lists expose version and signer without preparing downloads", async () => {
+  const app = await startServer(true, undefined, true);
+  try {
+    const response = await fetch(app.baseUrl + "/api/lan-agent/nodes");
+    assert.equal(response.status, 200);
+    const body = await response.json() as { nodes: unknown[]; releaseVersion: string; releasePublicKeySha256: string };
+    assert.deepEqual(body.nodes, []);
+    assert.equal(body.releaseVersion, "0.1.0");
+    assert.equal(body.releasePublicKeySha256, "a".repeat(64));
+  } finally { await app.close(); }
+});
 
 test("LAN Agent management reuses an authenticated connection without another WebGUI token", async () => {
   const app = await startServer(true);

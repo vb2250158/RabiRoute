@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 test("independent role schedules use original local, instance and peer thread routes without sessions", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-role-native-chain-"));
@@ -54,7 +55,7 @@ test("independent role schedules use original local, instance and peer thread ro
     subscribeDeliveryInstanceReady(listener) { notifyReady = listener; return () => { notifyReady = undefined; }; },
     managerOperationalLog: { record(_level, event, detail) {
       diagnostics.push({ event, detail });
-      if (event === "role_automation_delivery_failed") signals.get(`offline:${detail.automationRuleId}`)?.();
+      if (event === "role_automation_reconcile_failed") signals.get(`offline:${detail.automationRuleId}`)?.();
     } },
     agentThreadRequestOptions(request, extra) { return { allowedWorkspaces: [], dshBaseUrl: request.dshBaseUrl, ...extra,
       async invokeAgentOperation(provider, operation, payload) {
@@ -80,12 +81,102 @@ test("independent role schedules use original local, instance and peer thread ro
   await Promise.all([wait("restart"), replacement.start()]);
   await replacement.stop();
   assert.deepEqual(calls.map(call => call.kind).sort(), ["local", "offline", "peer", "remote", "restart"]);
-  assert.ok(diagnostics.some(item => item.event === "role_automation_delivery_failed" && item.detail.automationRuleId === "offline"));
+  assert.ok(diagnostics.some(item => item.event === "role_automation_reconcile_failed" && item.detail.automationRuleId === "offline" && item.detail.stage === "reconcile"));
+  assert.equal(diagnostics.some(item => item.event === "role_automation_delivery_failed"), false);
   const ledger = (await fs.readFile(path.join(root, "ledger", "automation-executions.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
   for (const call of calls) assert.ok(ledger.some(item => item.runId === call.request.deliveryId && item.scheduledAt === call.request.dsBot.scheduledAt));
   assert.equal(ledger.filter(item => item.status === "accepted").length, 5);
   for (const kind of ["offline", "restart"]) {
     const claim = ledger.find(item => item.automationRuleId === kind && item.status === "started");
     assert.equal(calls.find(call => call.kind === kind).request.deliveryId, claim.runId);
+  }
+});
+
+test("DSH receipt checks share connection failures without suppressing bot permissions or replaying a dispatch", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-dsh-recovery-"));
+  const initial = { RABIROUTE_STATE_ROOT: process.env.RABIROUTE_STATE_ROOT, RABI_DSH_AUTH_FILE: process.env.RABI_DSH_AUTH_FILE };
+  const originalFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(initial)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  process.env.RABIROUTE_STATE_ROOT = root;
+  const [{ createRoleAutomationScheduler }, { executeDsBotRequestOnOwner }, { dshConnectionFile }] = await Promise.all([
+    import("./src/manager/roleAutomationScheduler.ts"),
+    import("../io.rabiroute.agent.dsh/src/agentAdapters/dshOwnerExecution.ts"),
+    import("../io.rabiroute.agent.dsh/src/dshConnectionStore.ts")
+  ]);
+  const origin = "http://127.0.0.1:39310";
+  const log = path.join(root, "launch.log");
+  const template = { botScopeId: "scope", botId: "bot" };
+  const task = { sourceRoleId: "Role", rawRuleId: "rule", storageOwner: "owner", rule: {
+    id: "rule", trigger: { type: "schedule", schedule: { id: "rule", type: "once_at", onceAt: "2001-01-01T00:00:00" } },
+    action: { type: "deliver_agent", message: "Original", target: { ...template, kind: "ds_bot", agentTargetId: "local:dsh", dshBaseUrl: origin } }
+  } };
+  const fingerprint = createHash("sha256").update(JSON.stringify(["owner", ["scope", "bot", "local:dsh", origin], "Original"])).digest("hex");
+  for (const mode of ["expired", "refused", "permissions"]) {
+    const state = path.join(root, mode);
+    process.env.RABIROUTE_STATE_ROOT = state;
+    process.env.RABI_DSH_AUTH_FILE = path.join(state, "auth.json");
+    const file = dshConnectionFile();
+    assert.equal(path.relative(state, file).startsWith(".."), false);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const expired = mode === "expired";
+    const rows = expired ? [{ origin, state: "connected", updatedAt: new Date().toISOString(), expiresAt: 0,
+      protection: "test", protectedCredential: "unused" }] : [];
+    const saved = JSON.stringify({ schemaVersion: 1, revision: 1, connections: rows });
+    await fs.writeFile(file, saved);
+    await fs.writeFile(process.env.RABI_DSH_AUTH_FILE, JSON.stringify({ endpoints: expired ? [{ baseUrl: origin, launchLogPath: log }] : [] }));
+    await fs.writeFile(log, `dsh web: ${origin}/?token=fixture-secret`);
+    const requests = [], events = [], accepted = [], errors = [];
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const rpc = init?.body ? JSON.parse(init.body) : undefined;
+      requests.push(rpc?.endpoint ?? "login");
+      if (url.pathname === "/") return new Response(null, { status: 401 });
+      if (mode === "refused") throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED", address: "fixture-secret" } });
+      if (rpc.payload.deliveryId === "slot-1") return new Response(null, { status: 403 });
+      return Response.json({ ok: true, value: { ...rpc.payload, state: "accepted", sessionId: "session", requestId: rpc.payload.deliveryId } });
+    };
+    const count = mode === "permissions" ? 3 : 93;
+    const records = Array.from({ length: count }, (_, i) => ({ sourceRoleId: task.sourceRoleId, automationRuleId: task.rawRuleId,
+      runId: `slot-${i}`, deliveryFingerprint: fingerprint, scheduledAt: new Date(Date.UTC(2026, 11, 14, i)).toISOString(),
+      phase: i % 2 ? "dispatching" : "waiting_channel" }));
+    const armed = Promise.withResolvers();
+    let deliveries = 0;
+    const scheduler = createRoleAutomationScheduler({
+      source: { async readScheduleSnapshot() { return { revision: "one", tasks: [task], warnings: [] }; },
+        subscribeChanged() { return () => {}; }, async acquireTaskLease() { return { assertCurrent() {}, async release() {} }; } },
+      setTimer(_callback, delay) { armed.resolve(delay); return {}; }, clearTimer() {},
+      async readPending() { return records; },
+      async reconcile(_task, deliveryId, guard, at) {
+        try {
+          return await executeDsBotRequestOnOwner({ action: "ds_bot_reconcile", agentAdapter: "dsh", deliveryId,
+            dsBot: { ...template, scheduledAt: at.toISOString() }, prompt: "Original" }, { baseUrl: origin, assertAuthorized: guard });
+        } catch (error) { errors.push({ message: error.message, cause: error.cause }); throw error; }
+      },
+      async deliver() { deliveries++; throw new Error("unexpected delivery"); },
+      finish(id, status) { accepted.push([id, status]); },
+      diagnostic(event, detail) { events.push({ event, detail }); }
+    });
+    try {
+      await scheduler.start();
+      const delay = await armed.promise;
+      assert.ok(delay > 0 && delay <= 30_000);
+      assert.equal(deliveries, 0);
+      assert.equal(await fs.readFile(file, "utf8"), saved);
+      assert.deepEqual(requests, expired ? ["login"] : Array(mode === "permissions" ? 3 : 1).fill("rabi-automation-reconcile"));
+      assert.deepEqual(accepted, mode === "permissions" ? [["slot-0", "accepted"], ["slot-2", "accepted"]] : []);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].event, "role_automation_reconcile_failed");
+      assert.equal(events[0].detail.uncertain, true);
+      assert.equal(events[0].detail.code, expired ? "DSH_LOGIN_UNAVAILABLE" : mode === "refused" ? "ECONNREFUSED" : "ROLE_AUTOMATION_DELIVERY_ERROR");
+      assert.doesNotMatch(JSON.stringify([events, errors]), /fixture-secret/);
+      if (mode === "refused") assert.match(errors[0].message, /DSH RPC transport failed/);
+    } finally { await scheduler.stop(); }
   }
 });

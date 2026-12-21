@@ -88,6 +88,8 @@ The [capability matrix](current-capabilities_en.md) lists platform verification.
 
 ## Maintainer: architecture, builds, and diagnostics
 
+- [Parallel QA](parallel-qa_en.md) — Run isolated Managers against one build, exercise node refresh and skills, and review failure screenshots.
+
 - [Website maintenance](site-homepage-redesign_en.md) — Homepage demos, compatibility data, downloads, and Pages deployment.
 - [Plugin source, versions, and public configuration](plugin-source-layout_en.md)
 

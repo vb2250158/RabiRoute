@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
+import { configureTimeouts, readTimeoutOverrides } from "./shared/timeoutSettings.js";
 import { discoverRabiPeers, peerDeviceKind, peerDiscoveryPage } from "./rabiPeerDiscovery.js";
 
 test("device types remain extensible and legacy names or capabilities never imply a PC", () => {
@@ -98,3 +99,33 @@ test("discovery preserves valid peers around a malformed record and rejects a ma
   payload = null;
   await assert.rejects(discoverRabiPeers(relay), /device discovery failed/);
 });
+
+for (const phase of ["headers", "body"]) {
+  test("peer discovery releases the shared read if " + phase + " ignore cancellation", async t => {
+    const previous = readTimeoutOverrides();
+    t.after(() => configureTimeouts(previous));
+    configureTimeouts({ ...previous, "backend.rabiPeerDiscovery.discoverRabiPeers.AbortSignal.timeout.request": 30 });
+    const relay = { url: "https://relay.example.invalid", token: "fixture", deviceId: "self", deviceGuid: "local" };
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let signal: AbortSignal | null | undefined;
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async (_url: string, options: RequestInit) => {
+      if (++calls !== 1) return Response.json({ peers: [] });
+      signal = options.signal;
+      if (phase === "headers") await held;
+      return { ok: true, json: async () => { await held; return { peers: [] }; } };
+    });
+    // The old implementation returns the late result although its signal expired.
+    const fallback = setTimeout(release, 500);
+    try {
+      await assert.rejects(discoverRabiPeers(relay), { name: "TimeoutError" });
+      assert.equal(signal?.aborted, true);
+      assert.deepEqual(await discoverRabiPeers(relay), []);
+      assert.equal(calls, 2);
+    } finally {
+      clearTimeout(fallback);
+      release();
+    }
+  });
+}

@@ -2220,7 +2220,7 @@ GET /api/message-processing/board?routeId=<gateway-id>&limit=100
 
 
 
-NapCat 群回复另按 `routeId + groupId + replyToMessageId` 做短时保护。某条被引用消息在 10 分钟内已经成功收到回复时，换 `deliveryId`、换 Agent 或换一种说法再次发送都会被拒绝；Manager 重启后仍从近期成功回执恢复这项判断。确有新证据必须补充时，调用方可以显式提交 `params.allowAdditionalReply=true`，并对这次额外回复负责。这个字段不能用于绕过普通重复发送保护。
+NapCat 群回复优先核对原 `deliveryId` 与完整请求，Manager 重启后仍返回同一结果。对新的投递 ID，按 `routeId + groupId + replyToMessageId` 做短时保护。若被引用消息在 10 分钟内已收到成功回复，重复请求返回 `409 conflict`。用响应顶层的 `originalDeliveryId` 回查原回执，新 ID 没有发生外发。确有新证据必须补充时，调用方可以显式提交 `params.allowAdditionalReply=true`，并对这次额外回复负责。这个字段不能用于绕过普通重复发送保护。
 
 
 
@@ -2258,7 +2258,7 @@ GET /api/agent/send/receipts/:deliveryId
 
 
 
-如果只有消息端回执 ID，可以按渠道反查最多 100 条匹配记录：
+如果只有消息端回执 ID，可以按渠道反查最新的 100 条匹配记录。首次反查或首次检查群引用时，Manager 在后台分批读取既有回执创建临时索引，后续发送和回执结算会更新索引。回查仍读取原回执文件。
 
 
 

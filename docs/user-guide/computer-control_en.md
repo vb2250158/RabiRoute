@@ -99,6 +99,10 @@ Multiple Agents can submit shared foreground input through `input.perform` while
 
 On older executors the browser keeps the picture open and requests input only for each short batch. If the device is already processing another batch, the browser displays a brief notice and keeps updating the picture. After a brief connection loss, frame fetching resumes automatically. Submitted input keeps its original receipt.
 
+### Standalone Windows viewer
+
+If a direct stream receives no frame for two seconds, the viewer pauses new input and drops queued clicks. It still allows releases for keys and buttons already pressed. Check the target before clicking again when the picture returns. The viewer combines only adjacent wheel events at the same position and in the same direction.
+
 ## Input and observation
 
 | Target | Operation | API |

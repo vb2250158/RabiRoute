@@ -21,3 +21,5 @@ When the selected message or forward node already provides an image URL, read it
 When NapCat reports an expired message lookup, first read history around the original ID. If that anchor is also unavailable, read one recent page from the same conversation (at most 100 messages) and require the original message ID and target to match. The existing request deadline, cancellation and concurrency budget remain in force. A page miss does not establish absence from the full history.
 
 See [API coverage](../../../docs/napcat-api-coverage_en.md) for versioned contracts, calls and execution boundaries.
+
+Gateway status is written to a temporary file before replacing `gateway-status.json`. Readers retain the previous complete snapshot until replacement.

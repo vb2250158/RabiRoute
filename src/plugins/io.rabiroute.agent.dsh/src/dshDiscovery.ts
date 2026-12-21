@@ -125,11 +125,11 @@ export function discoverLocalDsh(options: DshDiscoveryOptions = {}): DshLocalDis
 
 export function resolveDshBaseUrl(
   value?: string,
-  discovery: Pick<DshLocalDiscovery, "discoveredBaseUrls"> = discoverLocalDsh()
+  discovery?: Pick<DshLocalDiscovery, "discoveredBaseUrls">
 ): string {
   const explicit = value?.trim().replace(/\/+$/, "");
   if (explicit) return explicit;
-  const discovered = discovery.discoveredBaseUrls[0];
+  const discovered = (discovery ?? discoverLocalDsh()).discoveredBaseUrls[0];
   if (discovered) return discovered;
   throw new Error("DSH owner URL is not configured or discovered; configure dshBaseUrl or start the existing DSH owner.");
 }

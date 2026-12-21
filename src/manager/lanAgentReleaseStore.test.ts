@@ -200,6 +200,89 @@ test("an installed Host serves its newer signed node package while retaining exp
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test("node directory metadata matches the packaged signer without scanning release assets", t => {
+  const root = temporaryDirectory("rabi-node-directory-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const agentRoot = desktopFixture(root, "bundled", "0.4.35");
+  const store = new LanAgentReleaseStore({ rootDir: root, agentRoot, immutablePackage: true });
+  const meta = store.commonDirectoryInfo();
+  const manifest = store.manifest();
+  assert.deepEqual(meta, { version: manifest.version, publicKeySha256: manifest.publicKeySha256 });
+  fs.unlinkSync(path.join(agentRoot, "rabi-agent.mjs"));
+  const reopened = new LanAgentReleaseStore({ rootDir: root, agentRoot });
+  assert.deepEqual(reopened.commonDirectoryInfo(), meta);
+  assert.throws(() => reopened.manifest());
+});
+
+test("a Host-only rollout keeps the selected signed assets and skips reconnect updates for unassigned nodes", t => {
+  const root = temporaryDirectory("rabi-host-only-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const old = desktopFixture(root, "selected", "0.2.12");
+  const next = desktopFixture(root, "bundled", "0.4.35");
+  const first = new LanAgentReleaseStore({ rootDir: root, agentRoot: old, immutablePackage: true });
+  const selected = first.publishCommonRelease(first.publication().releaseDigest);
+  const pinned = first.importRelease(old);
+  first.assignRelease("pinned", pinned.releaseDigest, selected.releaseDigest);
+  const policy = path.join(root, "data/lan-agent-releases/host-policy.json");
+  const options = { rootDir: root, agentRoot: next, immutablePackage: true, hostReleaseId: "host-a" };
+  fs.writeFileSync(policy, JSON.stringify({ schemaVersion: 1, hostReleaseId: "host-a", retainCommonReleaseDigest: selected.releaseDigest }));
+  const held = new LanAgentReleaseStore(options);
+  assert.equal(held.packagedVersion(), "0.4.35");
+  assert.equal(held.commonVersion(), "0.2.12");
+  assert.equal(held.commonDirectoryInfo().version, "0.2.12");
+  assert.deepEqual(held.publication(), selected);
+  assert.equal(held.connectionPublication("ordinary"), undefined);
+  assert.deepEqual(held.connectionPublication("pinned"), pinned);
+  assert.equal(held.readAsset("0.2.12", "node", "dist/native/RabiAgent.Computer.exe").toString(), "synthetic non-executable resource 0.2.12");
+  const other = new LanAgentReleaseStore({ ...options, hostReleaseId: "host-b" });
+  assert.equal(other.connectionPublication("ordinary")?.version, "0.4.35");
+  fs.writeFileSync(policy, JSON.stringify({ schemaVersion: 1, hostReleaseId: "host-a", candidateHostReleaseId: "host-b", retainCommonReleaseDigest: selected.releaseDigest }));
+  for (const hostReleaseId of ["host-a", "host-b"]) {
+    const duringSwitch = new LanAgentReleaseStore({ ...options, hostReleaseId });
+    assert.equal(duringSwitch.connectionPublication("ordinary"), undefined);
+    assert.deepEqual(duringSwitch.connectionPublication("pinned"), pinned);
+  }
+  const unrelated = new LanAgentReleaseStore({ ...options, hostReleaseId: "host-c" });
+  assert.equal(unrelated.connectionPublication("ordinary")?.version, "0.4.35");
+  fs.unlinkSync(policy);
+  const resumed = new LanAgentReleaseStore(options);
+  assert.equal(resumed.connectionPublication("ordinary")?.version, "0.4.35");
+  const advanced = held.publishCommonRelease(selected.releaseDigest);
+  assert.deepEqual(held.connectionPublication("ordinary"), advanced);
+  assert.deepEqual(held.publication("pinned"), pinned);
+});
+
+test("signed common metadata is read once until its file or signing identity changes", t => {
+  const root = temporaryDirectory("rabi-common-cache-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const agentRoot = desktopFixture(root, "selected", "0.4.35");
+  const owner = new LanAgentReleaseStore({ rootDir: root, agentRoot });
+  const selected = owner.publishCommonRelease(owner.publication().releaseDigest);
+  const installed = new LanAgentReleaseStore({ rootDir: root, agentRoot, immutablePackage: true });
+  const file = path.join(root, "data/lan-agent-releases/common.json");
+  const original = fs.readFileSync(file);
+  const read = fs.readFileSync;
+  let reads = 0;
+  t.mock.method(fs, "readFileSync", ((...args: Parameters<typeof fs.readFileSync>) => {
+    if (String(args[0]) === file) ++reads;
+    return (read as (...args: Parameters<typeof fs.readFileSync>) => ReturnType<typeof fs.readFileSync>)(...args);
+  }) as typeof fs.readFileSync);
+  for (let i = 0; i < 50; i++) assert.deepEqual(installed.publication(), selected);
+  assert.equal(reads, 1);
+  assert(Object.isFrozen(installed.manifest().files[0]));
+  const corrupt = JSON.parse(original.toString());
+  corrupt.manifest.version = "0.4.36";
+  fs.writeFileSync(file + ".tmp", JSON.stringify(corrupt));
+  fs.renameSync(file + ".tmp", file);
+  assert.throws(() => installed.manifest(), /signature mismatch/);
+  fs.writeFileSync(file, original);
+  assert.deepEqual(installed.publication(), selected);
+  const key = path.join(root, "data/lan-agent-release-signing-key.json");
+  fs.unlinkSync(key);
+  assert.throws(() => installed.manifest(), { code: "ENOENT" });
+  assert.equal(fs.existsSync(key), false);
+});
+
 test("damaged common metadata fails closed without affecting a valid node archive", () => {
   const root = temporaryDirectory("rabi-common-publication-corrupt-");
   try {

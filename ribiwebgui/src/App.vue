@@ -43,7 +43,8 @@ import {
 } from "./pluginThemes";
 import { isWebPageRouteActive, resolveRegisteredWebPagePath, webPageDataRequirements, webPageRenderer } from "./pluginPages";
 import { PLUGIN_RECOVERY_ROUTE_NAME } from "./router";
-import { managerEventSource, pageRefreshEvent } from "./managerApi";
+import { managerEventSource } from "./managerApi";
+import { requestPageRefresh } from "./pageRefreshEvent";
 import { API_REFERENCE_CHANGED } from "./docs/apiReferenceClient";
 import { disposeWebPluginModules } from "./pluginModules";
 import { refreshWebPluginCatalog, webPluginPageLoading } from "./pluginModuleBootstrap";
@@ -386,12 +387,12 @@ async function loadGatewayEditorInBackground(force = false): Promise<void> {
   if (!force) void ensurePageDiagnostics();
 }
 
-let metadataRead: Promise<void> | undefined;
-function refreshManagementMetadata(): Promise<void> {
+let metadataRead: Promise<boolean> | undefined;
+function refreshManagementMetadata(): Promise<boolean> {
   if (!metadataRead) {
     metadataRead = store.loadMeta(true).then(
-      () => { bootstrapManagerConnected.value = true; },
-      () => { bootstrapManagerConnected.value = false; }
+      () => { bootstrapManagerConnected.value = true; return true; },
+      () => { bootstrapManagerConnected.value = false; return false; }
     ).finally(() => { metadataRead = undefined; });
   }
   return metadataRead;
@@ -622,27 +623,51 @@ async function restoreSidebarRole(): Promise<void> {
   }
 }
 
+const refreshing = ref(false);
+watch(router.currentRoute, () => { refreshing.value = false; }, { flush: "sync" });
+
 async function refresh(): Promise<void> {
-  window.dispatchEvent(new Event(pageRefreshEvent));
-  if (routeScopedPageFromPath(route.path) === "overview") roles.requestCatalogRefresh();
-  await Promise.all([
-    refreshManagementMetadata(),
-    refreshWebPluginCatalog(),
-    pageNeedsRouteConfig.value ? loadGatewayEditorInBackground(true) : Promise.resolve(),
-    route.path.includes("/knowledge") || route.path.includes("/plan/") ? store.loadRouteSummaries() : Promise.resolve(),
-    showRoleSwitcher.value ? roles.loadCatalog().catch(() => {}) : Promise.resolve()
-  ]);
-  if (showRoleSwitcher.value) {
-    await roles.flushConfig();
-    if (!roles.dirty) await roles.load();
+  if (refreshing.value) return;
+  const page = router.currentRoute.value;
+  const current = () => router.currentRoute.value === page;
+  refreshing.value = true;
+  try {
+    if (routeScopedPageFromPath(page.path) === "overview") roles.requestCatalogRefresh();
+    const summaries = page.path.includes("/knowledge") || page.path.includes("/plan/");
+    const [results, metadata, roleCatalog] = await Promise.all([
+      requestPageRefresh(window),
+      refreshManagementMetadata(),
+      showRoleSwitcher.value ? roles.loadCatalog().then(() => true, () => false) : true,
+      refreshWebPluginCatalog(),
+      pageNeedsRouteConfig.value ? loadGatewayEditorInBackground(true) : undefined,
+      summaries ? store.loadRouteSummaries() : undefined
+    ]);
+    if (!current()) return;
+    const routeId = typeof page.meta.pluginRouteId === "string" ? page.meta.pluginRouteId : "";
+    if (routeId && !isWebPageRouteActive(pluginCatalogStore.pages.value, routeId)) {
+      await router.replace({ name: PLUGIN_RECOVERY_ROUTE_NAME, query: { from: page.fullPath } });
+      return;
+    }
+    if (showRoleSwitcher.value) {
+      await roles.flushConfig();
+      if (!current()) return;
+      if (!roles.dirty) await roles.load();
+      if (!current()) return;
+    }
+    await ensurePageDiagnostics(true);
+    if (!current()) return;
+    const failed = !metadata || !roleCatalog || pluginCatalogStore.status.value !== "ready"
+      || pluginCatalogStore.lastRefreshError.value || (showRoleSwitcher.value && roles.error)
+      || (pageNeedsRouteConfig.value && store.error) || (summaries && store.routeBootstrapError)
+      || (routeId && webPageDataRequirements(routeId).includes("gateway.diagnostics") && store.managerError);
+    const failure = results.find(result => !result.updated);
+    if (failed || failure) showToast(failure?.message || t("部分状态未能刷新，请重试。"), "warning");
+    else for (const result of results) showToast(result.message);
+  } catch (error) {
+    if (current()) showToast(userFacingError(error), "error");
+  } finally {
+    if (current()) refreshing.value = false;
   }
-  const routeId = typeof route.meta.pluginRouteId === "string" ? route.meta.pluginRouteId : "";
-  if (routeId && !isWebPageRouteActive(pluginCatalogStore.pages.value, routeId)) {
-    await router.replace({ name: PLUGIN_RECOVERY_ROUTE_NAME, query: { from: route.fullPath } });
-    return;
-  }
-  await ensurePageDiagnostics(true);
-  showToast("状态已刷新");
 }
 
 function beforeUnload(event: BeforeUnloadEvent): void {
@@ -797,7 +822,7 @@ async function selectGateway(id: string): Promise<void> {
         <v-btn v-if="store.saveState === 'conflict' && pageNeedsRouteConfig" variant="text" color="error"
           icon="mdi-file-refresh-outline" :aria-label="t('重新加载当前路线')" v-rr-tip="t('重新加载当前路线')"
           @click="reloadConflictingRoute" />
-        <v-btn icon="mdi-refresh" variant="text" :loading="store.loading" :aria-label="t('刷新状态')" v-rr-tip="t('刷新状态')" @click="refresh" />
+        <v-btn icon="mdi-refresh" variant="text" :loading="store.loading || refreshing" :aria-label="t('刷新状态')" v-rr-tip="t('刷新状态')" @click="refresh" />
         <template v-for="command in pageCommands" :key="command.key">
           <v-btn
             class="desktop-action"
@@ -876,6 +901,7 @@ async function selectGateway(id: string): Promise<void> {
       <router-view v-if="!store.routeSelectionMissing || showRoleSwitcher" v-slot="{ Component, route: activeRoute }">
         <KeepAlive>
           <PluginPageHost
+            restore-view
             :component="Component"
             :route-id="String(activeRoute.meta.pluginRouteId || '')"
             :id="showRoleServicesTabs ? 'role-services-panel' : undefined"

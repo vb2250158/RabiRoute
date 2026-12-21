@@ -20,7 +20,7 @@
 
 - 入站：Bot API `getUpdates` 长轮询，维护 `offset = 最大 update_id + 1`，每批入站后立即推进；停止时用 `AbortController` 中止在途请求，停止后不再发请求。
 - 出站：`POST {接口地址}/bot{token}/sendMessage`，请求体只有 `chat_id`、`text` 和可选的 `parse_mode`。
-- 启动先用 `getMe` 校验令牌，成功后状态进入 `ready`；401/404/409 视为配置错误，停在 `error` 不空转重试，其他网络错误 1 秒后重试。
+- 启动用 `getMe` 校验令牌，成功后状态进入 `ready`。启动和长轮询遇到临时网络错误时，1 秒后自动重试。启动重试期间保持 `running`，停用会取消等待。401/404/409 视为配置错误，状态停在 `error`。
 - 运行状态写入 `<dataDir>/gateway-status.json` 的 `messageAdapters.telegram`（同时写顶层 `telegram`）。
 
 ## 消息归一

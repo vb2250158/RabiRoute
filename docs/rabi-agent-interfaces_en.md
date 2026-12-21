@@ -2050,6 +2050,8 @@ Items expose the stage, source message group, worker task, handoff, decision, se
 
 ### Controlled outbound idempotency receipts
 
+NapCat group replies check the original `deliveryId` and request first, including after a Manager restart. For a new ID, a successful reply to the same `routeId + groupId + replyToMessageId` in the last ten minutes returns `409 conflict`. Query the receipt using the top-level `originalDeliveryId`. The new ID did not send a message. Use `params.allowAdditionalReply=true` only for an intentional follow-up with new evidence. It does not override ordinary duplicate checks.
+
 
 
 `deliveryId`, `sender.agentType`, and `sender.sessionId` are required. Before entering Outbox, Manager persists a reservation under runtime `data/agent-send-idempotency/`, and the completed result preserves the sender identity. The same ID with the same request executes once, and later POSTs return the original `sent/draft/blocked/failed` result. Reusing the ID with a different sender or any other changed request returns `409 conflict`; `reserved/sending/uncertain` states also fail closed and are never auto-replayed.
@@ -2090,7 +2092,7 @@ Confirm upload and external delivery separately: `PUT /api/agent/uploads/:upload
 
 
 
-When only the endpoint receipt ID is available, query up to 100 matching records by channel:
+When only the endpoint receipt ID is available, query up to 100 of the newest matching records by channel. The first lookup or group quote check builds a temporary index in asynchronous batches. Sends and settlements update the index. Queries read the original matching receipts.
 
 
 

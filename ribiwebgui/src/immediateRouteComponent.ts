@@ -3,8 +3,12 @@ import {
   defineAsyncComponent,
   defineComponent,
   h,
+  mergeProps,
+  onActivated,
+  onDeactivated,
   type AsyncComponentLoader,
-  type Component
+  type Component,
+  type VNode
 } from "vue";
 
 export const ROUTE_LOAD_TIMEOUT_MS = 12_000;
@@ -13,6 +17,7 @@ export type ImmediateRouteComponentOptions = {
   errorComponent?: Component;
   onLoadError?: (error: unknown) => void;
   onLoadSuccess?: () => void;
+  onPageMounted?: () => void;
   timeoutMs?: number;
 };
 
@@ -43,7 +48,20 @@ export function createImmediateRouteComponent(
     name: "ImmediateRoutePage",
     inheritAttrs: false,
     setup(_props, { attrs, slots }) {
-      return () => h(asyncPage, attrs, slots);
+      let mounted = false;
+      let active = true;
+      // Vue forwards the same vnode hooks to the loading placeholder.
+      function onVnodeMounted(vnode: VNode) {
+        if (vnode.type === loadingComponent) return;
+        mounted = true;
+        if (active) options.onPageMounted?.();
+      }
+      onDeactivated(() => { active = false; });
+      onActivated(() => {
+        if (!active && mounted) options.onPageMounted?.();
+        active = true;
+      });
+      return () => h(asyncPage, mergeProps(attrs, { onVnodeMounted }), slots);
     }
   });
 }

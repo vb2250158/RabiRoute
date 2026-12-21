@@ -13,7 +13,8 @@ param(
     [switch]$SkipDesktopBuild,
     [switch]$IncludeSpeech,
     [switch]$SkipInstaller,
-    [switch]$SkipSmokeTest
+    [switch]$SkipSmokeTest,
+    [switch]$DistributionOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -83,6 +84,9 @@ $releaseLeaves = @('version-payload', 'distribution', 'components', 'build-backu
     "RabiRoute-$Version-windows-x64-portable.zip", "RabiRoute-$Version-windows-x64-setup.exe", 'SHA256SUMS.txt')
 $OutputRoot = Assert-BuildOutputBoundary -OutputRoot $OutputRoot -RepositoryRoot $repo `
     -InputPaths @($desktopRuntime, $hostRuntime, $ReuseInstalledHostRoot, $TrackedFilesManifest) -OwnedLeaves $releaseLeaves
+if ($DistributionOnly -and (Test-Path -LiteralPath $OutputRoot) -and (Get-ChildItem -LiteralPath $OutputRoot -Force | Select-Object -First 1)) {
+    throw "Use an empty output directory for a local distribution. Existing archives and installers are left untouched."
+}
 
 $excludedRuntimeFiles = [System.Collections.Generic.HashSet[string]]::new(
     [System.StringComparer]::OrdinalIgnoreCase)
@@ -713,6 +717,13 @@ if (-not $SkipSmokeTest) {
 Write-Step "Verifying Web compatibility with the delivered runtime"
 & (Join-Path $distributionVersion "node.exe") (Join-Path $scriptDir "build-packaged-web-release.mjs") --package-root $distributionVersion --verify
 if ($LASTEXITCODE -ne 0) { throw "The Web snapshot does not match the final distribution." }
+
+# A local Host switch consumes this exact verified directory. Archive and installer
+# checks below remain mandatory for the corresponding release artifacts.
+if ($DistributionOnly) {
+    Write-Step "Verified local distribution $($pointer.releaseId) in $distribution"
+    return
+}
 
 $portableName = "RabiRoute-$Version-windows-x64-portable.zip"
 $portablePath = Join-Path $OutputRoot $portableName

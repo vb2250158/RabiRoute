@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import fs from "node:fs";
+import { AgentSendConversationQueue } from "../agentSendConversationQueue.js";
+import { AGENT_SEND_RECEIPT_NAMESPACE as RECEIPT_NAMESPACE, indexedAgentSendTraces, noteAgentSendCompletion,
+  quotedGroupKey, recentQuotedReply } from "./agentSendReceiptIndex.js";
 import path from "node:path";
 import { agentSendIdempotencyPayload, prepareAgentSendRequest, type AgentSendRequest, type AgentSendResult } from "../agentSend.js";
 import { scopedAgentSendVariant } from "../agentSendVariant.js";
@@ -37,6 +39,7 @@ export type AgentSendIdempotencyInfo = {
 
 export type IdempotentAgentSendBody = AgentSendResult & {
   idempotency: AgentSendIdempotencyInfo;
+  originalDeliveryId?: string;
 };
 
 export type IdempotentAgentSendResponse = {
@@ -52,10 +55,8 @@ type ExecuteOptions = {
   waitForCompletionMs?: number;
 };
 
-const RECEIPT_NAMESPACE = "agent-send-idempotency";
 export { RECEIPT_NAMESPACE as AGENT_SEND_RECEIPT_NAMESPACE };
 const MESSAGE_PROCESSING_CONTENT_DEDUPE_MS = 2 * 60 * 1_000;
-const RECENT_REPLY_TARGET_DEDUPE_MS = 10 * 60 * 1_000;
 
 type RecentContentSend = {
   promise: Promise<AgentSendResult>;
@@ -63,16 +64,9 @@ type RecentContentSend = {
 };
 
 const recentMessageProcessingSends = new Map<string, RecentContentSend>();
-
-type RecentSuccessfulReply = {
-  deliveryId: string;
-  fingerprint: string;
-  result: AgentSendResult;
-  expiresAt: number;
-};
-
-const recentSuccessfulReplies = new Map<string, RecentSuccessfulReply>();
-const hydratedRecentReplyRoots = new Set<string>();
+const quotedReplies = new AgentSendConversationQueue();
+type ProcessingReply = { deliveryId: string; attempted: boolean };
+const activeProcessingReplies = new Map<string, ProcessingReply>();
 
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(item => stableJson(item)).join(",")}]`;
@@ -110,125 +104,6 @@ function messageProcessingContentKey(
     payload: normalizedContentPayload(request.payload)
   });
   return `${path.resolve(rootDir)}:${createHash("sha256").update(fingerprint, "utf8").digest("hex")}`;
-}
-
-function sendContentFingerprint(request: AgentSendRequest): string {
-  return createHash("sha256")
-    .update(stableJson(normalizedContentPayload(request.payload)), "utf8")
-    .digest("hex");
-}
-
-function recentReplyTargetKey(
-  rootDir: string,
-  prepared: ReturnType<typeof prepareAgentSendRequest>
-): string | undefined {
-  if (prepared.channel !== "napcat") return undefined;
-  if (prepared.target.target !== "group") return undefined;
-  const groupId = String(prepared.target.groupId ?? "").trim();
-  const replyToMessageId = String(prepared.target.replyToMessageId ?? "").trim();
-  if (!groupId || !replyToMessageId) return undefined;
-  const fingerprint = stableJson({
-    routeId: prepared.routeId,
-    channel: prepared.channel,
-    groupId,
-    replyToMessageId
-  });
-  return `${path.resolve(rootDir)}:${createHash("sha256").update(fingerprint, "utf8").digest("hex")}`;
-}
-
-function recentReplyTargetKeyFromResult(rootDir: string, result: AgentSendResult): string | undefined {
-  if (result.channel !== "napcat") return undefined;
-  const target = result.target;
-  if (!target || target.target !== "group") return undefined;
-  const groupId = String(target.groupId ?? "").trim();
-  const replyToMessageId = String(target.replyToMessageId ?? "").trim();
-  const routeId = String(result.routeId ?? "").trim();
-  if (!routeId || !groupId || !replyToMessageId) return undefined;
-  const fingerprint = stableJson({
-    routeId,
-    channel: result.channel,
-    groupId,
-    replyToMessageId
-  });
-  return `${path.resolve(rootDir)}:${createHash("sha256").update(fingerprint, "utf8").digest("hex")}`;
-}
-
-function hydrateRecentSuccessfulReplies(rootDir: string, requestAuthority?: () => void): void {
-  requestAuthority?.();
-  const resolvedRoot = path.resolve(rootDir);
-  if (hydratedRecentReplyRoots.has(resolvedRoot)) return;
-  const receiptDir = path.join(resolvedRoot, "data", RECEIPT_NAMESPACE);
-  const now = Date.now();
-  const entries = new Map<string, RecentSuccessfulReply>();
-  const fileNames = fs.existsSync(receiptDir) ? fs.readdirSync(receiptDir) : [];
-  for (const fileName of fileNames) {
-    requestAuthority?.();
-    if (!fileName.endsWith(".json")) continue;
-    try {
-      const receipt = JSON.parse(fs.readFileSync(path.join(receiptDir, fileName), "utf8")) as AgentSendReceipt;
-      const result = receipt.state === "completed" ? receipt.result : undefined;
-      const updatedAt = Date.parse(String(receipt.updatedAt ?? ""));
-      const expiresAt = updatedAt + RECENT_REPLY_TARGET_DEDUPE_MS;
-      if (!result || result.status !== "sent" || !Number.isFinite(updatedAt) || expiresAt <= now) continue;
-      const key = recentReplyTargetKeyFromResult(resolvedRoot, result);
-      if (!key) continue;
-      const existing = entries.get(key);
-      if (existing && existing.expiresAt >= expiresAt) continue;
-      entries.set(key, {
-        deliveryId: receipt.deliveryId,
-        fingerprint: "",
-        result,
-        expiresAt
-      });
-    } catch {
-      // Ignore malformed runtime receipts. Exact delivery lookup remains authoritative.
-    }
-  }
-  // A denied hydration must not publish a partial cache or suppress the next rebuild.
-  requestAuthority?.();
-  for (const [key, entry] of entries) {
-    const existing = recentSuccessfulReplies.get(key);
-    if (!existing || existing.expiresAt < entry.expiresAt) recentSuccessfulReplies.set(key, entry);
-  }
-  hydratedRecentReplyRoots.add(resolvedRoot);
-}
-
-function readRecentSuccessfulReply(
-  rootDir: string,
-  key: string | undefined,
-  requestAuthority?: () => void
-): RecentSuccessfulReply | undefined {
-  requestAuthority?.();
-  if (!key) return undefined;
-  hydrateRecentSuccessfulReplies(rootDir, requestAuthority);
-  requestAuthority?.();
-  const existing = recentSuccessfulReplies.get(key);
-  if (!existing) return undefined;
-  if (existing.expiresAt > Date.now()) return existing;
-  recentSuccessfulReplies.delete(key);
-  return undefined;
-}
-
-function rememberSuccessfulReply(
-  key: string | undefined,
-  deliveryId: string,
-  fingerprint: string,
-  result: AgentSendResult,
-  requestAuthority?: () => void
-): void {
-  requestAuthority?.();
-  if (!key || result.status !== "sent") return;
-  const entry: RecentSuccessfulReply = {
-    deliveryId,
-    fingerprint,
-    result,
-    expiresAt: Date.now() + RECENT_REPLY_TARGET_DEDUPE_MS
-  };
-  recentSuccessfulReplies.set(key, entry);
-  const cleanupTimer = setTimeout(() => {
-    if (recentSuccessfulReplies.get(key) === entry) recentSuccessfulReplies.delete(key);
-  }, RECENT_REPLY_TARGET_DEDUPE_MS);
-  cleanupTimer.unref?.();
 }
 
 async function coalesceMessageProcessingContent(
@@ -295,33 +170,13 @@ function requiredTraceText(value: unknown, field: string): string {
   return text;
 }
 
-export function findAgentSendTraces(rootDir: string, query: AgentSendTraceQuery): AgentSendTrace[] {
+export async function findAgentSendTraces(rootDir: string, query: AgentSendTraceQuery): Promise<AgentSendTrace[]> {
   const channel = requiredTraceText(query.channel, "channel");
   const sentMessageId = requiredTraceText(query.sentMessageId, "sentMessageId");
   const routeId = query.routeId == null || String(query.routeId).trim() === ""
     ? undefined
     : requiredTraceText(query.routeId, "routeId");
-  const receiptDir = path.join(path.resolve(rootDir), "data", RECEIPT_NAMESPACE);
-  if (!fs.existsSync(receiptDir)) return [];
-  const matches: AgentSendTrace[] = [];
-  for (const fileName of fs.readdirSync(receiptDir)) {
-    if (!fileName.endsWith(".json")) continue;
-    try {
-      const receipt = JSON.parse(fs.readFileSync(path.join(receiptDir, fileName), "utf8")) as AgentSendReceipt;
-      const result = receipt.state === "completed" ? receipt.result : undefined;
-      if (!result || result.channel !== channel || result.sentMessageId !== sentMessageId) continue;
-      if (routeId && result.routeId !== routeId) continue;
-      matches.push({
-        deliveryId: receipt.deliveryId,
-        createdAt: receipt.createdAt,
-        updatedAt: receipt.updatedAt,
-        result
-      });
-    } catch {
-      // Ignore unrelated or unreadable runtime files; exact delivery lookup remains available.
-    }
-  }
-  return matches.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).slice(0, 100);
+  return indexedAgentSendTraces(rootDir, channel, sentMessageId, routeId);
 }
 
 function statusCodeFor(result: AgentSendResult): number {
@@ -365,72 +220,98 @@ export async function executeIdempotentAgentSend(
   const variant = scopedAgentSendVariant(request);
   const acknowledgementOnly = variant?.receipt.receiptMode === "ack-only";
   // Acknowledgements are evidence for this operation only, never for a different delivery ID.
-  const replyTargetKey = acknowledgementOnly ? undefined : recentReplyTargetKey(options.rootDir, prepared);
-  const contentFingerprint = sendContentFingerprint(request);
-  const recentReply = prepared.allowAdditionalReply
-    ? undefined
-    : readRecentSuccessfulReply(options.rootDir, replyTargetKey, options.requestAuthority);
-  if (recentReply) {
-    if (recentReply.fingerprint === contentFingerprint) {
-      return completedResponse(deliveryId, {
-        ...recentReply.result,
-        deliveryId,
-        sender: prepared.sender,
-        channel: prepared.channel,
-        routeId: prepared.routeId,
-        target: prepared.target
-      }, true);
+  const replyTargetKey = acknowledgementOnly || prepared.allowAdditionalReply ? undefined : quotedGroupKey(prepared);
+  const contentKey = acknowledgementOnly ? undefined : messageProcessingContentKey(options.rootDir, prepared, request);
+  options.requestAuthority?.();
+  // Conversation review is optional. Even when it is disabled, two new IDs for
+  // the same quoted source must not both pass the check before either commits.
+  if (!replyTargetKey || readAgentSendReceipt(options.rootDir, deliveryId)) return send();
+  // Capture the actual concurrent leader before waiting. Each joined receipt
+  // becomes newer than the first, but must not displace it for other participants.
+  const leader = contentKey ? activeProcessingReplies.get(contentKey) : undefined;
+  const owner = contentKey && !leader ? { deliveryId, attempted: false } : undefined;
+  if (contentKey && owner) activeProcessingReplies.set(contentKey, owner);
+  try {
+    return await quotedReplies.run(JSON.stringify([path.resolve(options.rootDir), replyTargetKey]),
+      () => send(replyTargetKey, leader, owner));
+  } finally {
+    if (contentKey && owner) activeProcessingReplies.delete(contentKey);
+  }
+
+  async function send(quote?: string, participant?: ProcessingReply, attempt?: ProcessingReply): Promise<IdempotentAgentSendResponse> {
+    options.requestAuthority?.();
+    let joined: AgentSendResult | undefined;
+    // The durable owner decides exact-ID replay, conflicts and uncertain recovery.
+    // The recent-quote guard applies only to a new delivery ID, even after restart.
+    if (quote) {
+      if (participant?.attempted && participant.deliveryId !== deliveryId && !readAgentSendReceipt(options.rootDir, deliveryId)) {
+        const source = readAgentSendReceipt(options.rootDir, participant.deliveryId);
+        options.requestAuthority?.();
+        if (source?.state === "completed" && source.result?.status === "sent" && quotedGroupKey(source.result) === quote) {
+          joined = source.result;
+        } else {
+          // A timeout is not evidence the first delivery failed. A waiting copy
+          // must not become a second network attempt when no success was indexed.
+          const conflict = nonTerminalResponse(deliveryId, "conflict",
+            "A concurrent reply has no confirmed sent receipt. Inspect the original delivery before retrying.", 409);
+          conflict.body.originalDeliveryId = participant.deliveryId;
+          return conflict;
+        }
+      } else {
+        const originalDeliveryId = await recentQuotedReply(options.rootDir, quote);
+        options.requestAuthority?.();
+        if (originalDeliveryId && originalDeliveryId !== deliveryId && !readAgentSendReceipt(options.rootDir, deliveryId)) {
+          const conflict = nonTerminalResponse(deliveryId, "conflict",
+            `The quoted group message already received a recent reply via deliveryId ${originalDeliveryId}. `
+              + "Inspect the original receipt. Set params.allowAdditionalReply=true only for intentionally new information.", 409);
+          conflict.body.originalDeliveryId = originalDeliveryId;
+          return conflict;
+        }
+      }
+    }
+    let contentDuplicate = false;
+    const payload = agentSendIdempotencyPayload(request);
+    const outcome = await executeDurableDelivery<AgentSendResult>({
+      rootDir: options.rootDir,
+      namespace: RECEIPT_NAMESPACE,
+      deliveryId,
+      payload,
+      ...(variant ? { audit: { sendVariant: variant.receipt, routeId: prepared.routeId, channel: prepared.channel,
+        sender: prepared.sender, target: prepared.target } } : prepared.internal.questionOptions ? {
+        audit: { mobileQuestion: { sender: prepared.sender, routeId: prepared.routeId,
+          target: prepared.target, text: prepared.internal.text, options: prepared.internal.questionOptions } }
+      } : {}),
+      deliver: async () => {
+        if (attempt) attempt.attempted = true;
+        const coalesced = joined ? { duplicate: true, result: joined }
+          : await coalesceMessageProcessingContent(contentKey, options.deliver, options.requestAuthority);
+        contentDuplicate = coalesced.duplicate;
+        return {
+          ...coalesced.result,
+          deliveryId,
+          sender: prepared.sender,
+          channel: prepared.channel,
+          routeId: prepared.routeId,
+          target: prepared.target
+        };
+      },
+      recover: variant ? undefined : options.recover,
+      waitForCompletionMs: options.waitForCompletionMs,
+      onCompletionCommitted: receipt => noteAgentSendCompletion(options.rootDir, receipt),
+      requestAuthority: options.requestAuthority
+    });
+    if (outcome.state === "completed") {
+      options.requestAuthority?.();
+      return completedResponse(deliveryId, outcome.result, outcome.duplicate || contentDuplicate);
     }
     return nonTerminalResponse(
       deliveryId,
-      "conflict",
-      `The quoted group message already received a recent reply via deliveryId ${recentReply.deliveryId}. `
-        + "Do not send another paraphrase. Set params.allowAdditionalReply=true only when this is intentionally new follow-up information.",
-      409,
-      true
+      outcome.state,
+      outcome.reason,
+      outcome.state === "uncertain" && !outcome.duplicate ? 503 : 409,
+      outcome.duplicate
     );
   }
-  const contentKey = acknowledgementOnly ? undefined : messageProcessingContentKey(options.rootDir, prepared, request);
-  let contentDuplicate = false;
-  const payload = agentSendIdempotencyPayload(request);
-  const outcome = await executeDurableDelivery({
-    rootDir: options.rootDir,
-    namespace: RECEIPT_NAMESPACE,
-    deliveryId,
-    payload,
-    ...(variant ? { audit: { sendVariant: variant.receipt, routeId: prepared.routeId, channel: prepared.channel,
-      sender: prepared.sender, target: prepared.target } } : prepared.internal.questionOptions ? {
-      audit: { mobileQuestion: { sender: prepared.sender, routeId: prepared.routeId,
-        target: prepared.target, text: prepared.internal.text, options: prepared.internal.questionOptions } }
-    } : {}),
-    deliver: async () => {
-      const coalesced = await coalesceMessageProcessingContent(contentKey, options.deliver, options.requestAuthority);
-      contentDuplicate = coalesced.duplicate;
-      return {
-        ...coalesced.result,
-        deliveryId,
-        sender: prepared.sender,
-        channel: prepared.channel,
-        routeId: prepared.routeId,
-        target: prepared.target
-      };
-    },
-    recover: variant ? undefined : options.recover,
-    waitForCompletionMs: options.waitForCompletionMs,
-    requestAuthority: options.requestAuthority
-  });
-  if (outcome.state === "completed") {
-    rememberSuccessfulReply(replyTargetKey, deliveryId, contentFingerprint, outcome.result, options.requestAuthority);
-    options.requestAuthority?.();
-    return completedResponse(deliveryId, outcome.result, outcome.duplicate || contentDuplicate);
-  }
-  return nonTerminalResponse(
-    deliveryId,
-    outcome.state,
-    outcome.reason,
-    outcome.state === "uncertain" && !outcome.duplicate ? 503 : 409,
-    outcome.duplicate
-  );
 }
 
 export function replayAgentSendReceipt(rootDir: string, request: AgentSendRequest): IdempotentAgentSendResponse | undefined {

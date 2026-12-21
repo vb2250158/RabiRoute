@@ -137,6 +137,23 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
   let scope: string | undefined;
   let localReady = false, codexReady = false, peerReady = false;
 
+  // Some readers only poll their signal. Combining each timeout with the directory's
+  // lifetime via AbortSignal.any can retain those reads until the directory is gone.
+  const pendingReads = new Set<AbortController>();
+  async function withReadSignal<T>(timeoutMs: number | undefined, read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    stop.signal.throwIfAborted();
+    const controller = new AbortController();
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+      controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    }, timeoutMs).unref();
+    pendingReads.add(controller);
+    try { return await read(controller.signal); }
+    finally {
+      clearTimeout(timer);
+      pendingReads.delete(controller);
+    }
+  }
+
   // Match only a locally indexed session of the same provider. Hooks never create rows.
   type Activity = { provider: string; sessionKey: string; turnKey: string; state: ThreadState; start?: boolean };
   const turns = new Map<string, Activity>();
@@ -180,30 +197,31 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
     const timeout = target.local && provider === 'minimaxCode' ? 75_000
       : target.local && provider === 'antigravityCli' ? 45_000
       : useCodexActivity || provider === 'dsh' || provider === 'qoder' ? 30_000 : 8_000;
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(timeout)]);
     try {
       const rows = new Map<string, Thread>();
       let offset = 0, complete = false, activityComplete = false;
       // The activity request has its own deadline. A missing page must not hide
       // confirmed running tasks, and an activity timeout must not discard the page.
       const activity = useCodexActivity
-        ? ports.activeCodex(AbortSignal.any([stop.signal, AbortSignal.timeout(30_000)])).catch(() => undefined)
+        ? withReadSignal(30_000, signal => ports.activeCodex(signal)).catch(() => undefined)
         : undefined;
       let listed = false;
       try {
-        for (let page = 0; page < (useCodexActivity ? 1 : 4); page++) {
-          signal.throwIfAborted();
-          const result = await ports.list(target, offset, signal);
-          activityComplete ||= result.activityComplete === true;
-          for (const raw of result.threads) {
-            const row = thread(raw);
-            if (row) rows.set(row.id, row);
+        await withReadSignal(timeout, async signal => {
+          for (let page = 0; page < (useCodexActivity ? 1 : 4); page++) {
+            signal.throwIfAborted();
+            const result = await ports.list(target, offset, signal);
+            activityComplete ||= result.activityComplete === true;
+            for (const raw of result.threads) {
+              const row = thread(raw);
+              if (row) rows.set(row.id, row);
+            }
+            if (result.nextOffset == null) { complete = result.complete !== false; break; }
+            if (typeof result.nextOffset !== 'number' || !Number.isSafeInteger(result.nextOffset) || result.nextOffset <= offset) break;
+            offset = result.nextOffset;
           }
-          if (result.nextOffset == null) { complete = result.complete !== false; break; }
-          if (typeof result.nextOffset !== 'number' || !Number.isSafeInteger(result.nextOffset) || result.nextOffset <= offset) break;
-          offset = result.nextOffset;
-        }
-        signal.throwIfAborted();
+          signal.throwIfAborted();
+        });
         listed = true;
       } catch (error) {
         if (!useCodexActivity) throw error;
@@ -354,7 +372,7 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
     if (current !== scope) { scope = current; peers.clear(); notify(); peerReady = false; }
     if (!current) { peerReady = true; return; }
     let devices: Peer[];
-    try { devices = await ports.peers(stop.signal); }
+    try { devices = await withReadSignal(undefined, signal => ports.peers(signal)); }
     catch {
       if (peerReady) notify();
       peerReady = false;
@@ -374,8 +392,8 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
       if (!peer.online) rows = fallback('offline');
       else {
         try {
-          const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(6_000)]);
-          const remote = await ports.peerRead(peer.deviceId, localPath, signal) as { ready?: boolean; sources?: Source[] };
+          const remote = await withReadSignal(6_000, signal => ports.peerRead(peer.deviceId, localPath, signal)) as
+            { ready?: boolean; sources?: Source[] };
           if (remote.ready !== true || !Array.isArray(remote.sources)) throw new Error('Peer snapshot unavailable.');
           if (!remote.sources.length) rows = [{ ...absent(), state: 'ready', complete: true, activityComplete: true, observedAt: now() }];
           else rows = remote.sources.map(source => {
@@ -457,6 +475,7 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
     void listen();
     return async () => {
       stop.abort();
+      for (const controller of pendingReads) controller.abort(stop.signal.reason);
       clearTimeout(retry);
       clearTimeout(notification);
       stream?.cancel();

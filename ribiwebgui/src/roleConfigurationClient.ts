@@ -10,7 +10,11 @@ export type RoleRequestFailure = {
 
 export async function roleRequest<T>(url: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(url, { ...init, signal: AbortSignal.any([...(init.signal ? [init.signal] : []), AbortSignal.timeout(getTimeoutMs("webgui.role.configuration", 30000))]) });
-  const body = await response.json();
+  const body = await response.json().catch(error => {
+    // A proxy can return an HTML access denial. Retain the HTTP status for
+    // readers, but leave an unconfirmed write pending for reconciliation.
+    throw Object.assign(error, { status: response.status, uncertain: true });
+  });
   if (!response.ok || body.code !== 0) throw Object.assign(new Error(body.message || `角色请求失败 (${response.status})`), {
     status: response.status,
     uncertain: body.uncertain === true,

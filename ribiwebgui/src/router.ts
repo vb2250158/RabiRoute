@@ -4,6 +4,7 @@ import RouteLoadErrorPage from "./components/RouteLoadErrorPage.vue";
 import RouteLoadingPage from "./components/RouteLoadingPage.vue";
 import PluginCatalogRecoveryPage from "./pages/PluginCatalogRecoveryPage.vue";
 import { createImmediateRouteComponent } from "./immediateRouteComponent";
+import { finishRouteRender, startRouteRender } from "./performance/routeRender";
 import { createLazyRouteRecovery } from "./lazyRouteRecovery";
 import { pluginCatalogStore } from "./pluginCatalogStore";
 import {
@@ -22,7 +23,8 @@ function immediatePage(loader: AsyncComponentLoader) {
   return createImmediateRouteComponent(loader, RouteLoadingPage, {
     errorComponent: RouteLoadErrorPage,
     onLoadError: error => { lazyRouteRecovery.recover(error, router.currentRoute.value.fullPath); },
-    onLoadSuccess: () => lazyRouteRecovery.markReady()
+    onLoadSuccess: () => lazyRouteRecovery.markReady(),
+    onPageMounted: () => finishRouteRender(router)
   });
 }
 
@@ -118,11 +120,13 @@ onTrustedWebPageRegistrationChange(change => {
   }
 });
 
-router.afterEach(async (_to, _from, failure) => {
+router.beforeEach(startRouteRender);
+router.afterEach(async (to, _from, failure) => {
   if (failure) return;
   // Let Vue unmount the previous page before its bundle can release resources.
   await nextTick();
   const current = router.currentRoute.value;
+  if (to === current && to.name === PLUGIN_RECOVERY_ROUTE_NAME) finishRouteRender(router);
   setActiveTrustedWebPage(typeof current.meta.pluginRouteId === 'string' ? current.meta.pluginRouteId : '');
 });
 

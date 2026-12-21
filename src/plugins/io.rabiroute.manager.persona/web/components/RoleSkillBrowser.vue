@@ -11,6 +11,16 @@ const props = defineProps<{ roleId: string }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const state = reactive<RoleSkillState>({ roleId: '', items: [], detail: null, loading: false, detailLoading: false, error: false, detailError: false });
+const listErrorMessage = computed(() => {
+  if (state.listErrorStatus === 401) return label('请检查登录状态，重新登录后刷新技能目录。', 'Check your sign-in status. Sign in again, then refresh the skill list.');
+  if (state.listErrorStatus === 403) return label('没有读取该角色技能的权限。请检查访问权限后重试。', 'You do not have permission to view this role’s skills. Check your access and try again.');
+  if (state.listErrorStatus === 503) return state.items.length
+    ? label('技能服务暂时不可用，正在显示上次读取的列表。请稍后刷新。', 'The skill service is temporarily unavailable. Showing the last loaded list. Refresh later.')
+    : label('技能服务暂时不可用，请稍后刷新。', 'The skill service is temporarily unavailable. Refresh later.');
+  return state.items.length
+    ? label('技能目录未完整刷新，部分内容可能已过期。', 'Some skills could not be refreshed. The list may be out of date.')
+    : label('技能读取失败，请刷新重试。', 'Could not load skills. Refresh to retry.');
+});
 const browser = createRoleSkillBrowser(state, usePersonaService().fetch);
 const query = ref<string | null>('');
 const detailOpen = ref(false);
@@ -42,6 +52,9 @@ watch(() => props.roleId, role => {
   selected.value = undefined;
   void browser.load(role);
 }, { immediate: true });
+watch(() => state.error && !state.items.length, unavailable => {
+  if (unavailable) { detailOpen.value = false; selected.value = undefined; }
+});
 onBeforeUnmount(browser.dispose);
 </script>
 
@@ -61,14 +74,14 @@ onBeforeUnmount(browser.dispose);
           :disabled="!roleId" :loading="state.loading" @click="browser.load(roleId)" />
       </div>
     </div>
+    <v-alert v-if="state.error" :type="state.items.length ? 'warning' : 'error'" variant="tonal" role="alert">{{ listErrorMessage }}</v-alert>
     <v-alert v-if="!roleId" type="warning" variant="tonal">{{ label('请先选择角色。', 'Select a role first.') }}</v-alert>
-    <div v-else-if="state.loading" role="status" :aria-label="label('正在读取技能目录', 'Loading skills')">
+    <div v-else-if="state.loading && !state.items.length" role="status" :aria-label="label('正在读取技能目录', 'Loading skills')">
       <RrSkeleton variant="cards" :lines="3" />
     </div>
-    <v-alert v-else-if="state.error" type="error" variant="tonal" role="alert">{{ label('技能读取失败，请刷新重试。', 'Could not load skills. Refresh to retry.') }}</v-alert>
-    <RrEmptyState v-else-if="!state.items.length" compact icon="mdi-school-outline" :title="label('这个角色还没有保存技能。', 'This role has no saved skills.')" />
-    <RrEmptyState v-else-if="!matches.length" compact icon="mdi-magnify" :title="label('没有找到匹配的技能。', 'No matching skills.')" />
-    <TransitionGroup v-else name="rr-list" tag="ul" class="skill-grid">
+    <RrEmptyState v-else-if="!state.items.length && !state.error" compact icon="mdi-school-outline" :title="label('这个角色还没有保存技能。', 'This role has no saved skills.')" />
+    <RrEmptyState v-else-if="state.items.length && !matches.length" compact icon="mdi-magnify" :title="label('没有找到匹配的技能。', 'No matching skills.')" />
+    <TransitionGroup v-else-if="matches.length" name="rr-list" tag="ul" class="skill-grid">
       <li v-for="item in matches" :key="item.id">
         <button type="button" class="skill-card" @click="openDetail(item)">
           <span class="skill-card-heading">

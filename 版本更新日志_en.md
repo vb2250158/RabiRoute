@@ -119,6 +119,42 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - With Windows Agent 0.4.60, the viewer can use the local pointer without a second cursor in the video. Motion skips outdated positions while preserving presses, drag endpoints and releases in order. Motion and keepalives no longer wait for the first recording frame.
 - When the local service restarts and its address cache stays stale, the desktop viewer checks the active Host and verifies the Manager instance before connecting.
 
+## 0.15.257 - 2026-12-21
+
+- The gateway continues receiving WeChat messages when the status file is busy. Stopping the endpoint cancels pending status retries.
+- Node refresh checks the peer directory. A fresh read can start after the configured deadline. The skill catalog distinguishes sign-out, missing permission and temporary service errors.
+- Parallel QA supports `--repeat 3` with a fresh browser each round and a dedicated running Manager per scenario.
+- QQ Bot loads its route configuration with the channel management setting intact.
+- Empty node lists read just the release version and signer. The core management plugin updates with the device page so refresh feedback follows the request. WorkBuddy includes the built web entry and keeps existing account and session bindings.
+- Independent API contracts compile in short batches with cancellation, deadlines and atomic registration. Diagnostics keeps its running instance when other services start. Unconfirmed shutdowns keep their original cause across plugin changes. The request type distinguishes live call events from a record with the same name.
+- Developers can run `npm run qa:parallel` to exercise nodes and skills in isolated instances with step screenshots. Use `-DistributionOnly` to prepare a local Windows candidate without building the installer or portable archive.
+- Updated plugins follow.
+  - io.rabiroute.manager.core 0.1.203
+  - io.rabiroute.manager.diagnostics 0.1.27
+  - io.rabiroute.agent.workbuddy 0.1.35
+  - io.rabiroute.endpoint.qqbot 0.1.12
+  - io.rabiroute.manager.persona 0.1.191
+  - io.rabiroute.endpoint.weixin 0.1.14
+
+## 0.15.256 - 2026-12-21
+
+- Host-only updates can keep the current signed common node release and skip automatic update notices on reconnect. The Manager reuses verified metadata while both the manifest and signing identity remain unchanged. [See the setting](docs/lan-rabi-agent-bootstrap_en.md).
+- Session scans release timers and cancellation signals as each read ends. Each routing decision reads the worker lists once and looks up only the relevant message records. Device authorization reuses parsed settings while the file is unchanged and checks for replacement, revocation and deletion on each read.
+- The Manager watches the selected and retained package versions. Gateways coalesce file notifications and prepare changed packages. Plugin and desktop overlay settings wait for file replacement asynchronously. Standalone message accounts skip implicit persona plan lookups. Connection observers retry transient status read failures.
+- Role edits survive background refreshes. Skills remain visible during temporary refresh failures and disappear when access is revoked. Node refresh waits for the actual result. Leaving an uncached page skips the document scan. Page timing includes content mounting, and slower starts show a placeholder.
+- The Windows viewer drops unsent input when video stalls, releases held controls, combines adjacent wheel movements in the same direction and drains complete frames as soon as missing packets arrive.
+- Repeated QQ quotes return the original delivery ID. Concurrent message-processing requests that share one send each get a durable receipt. An asynchronous temporary index supports receipt lookup. Scheduled tasks back off while checking unresolved receipts. Telegram retries when connectivity fails at startup. Existing data needs no conversion.
+- Web builds use Vite 6.4.6. This release updates the following plugins.
+  - io.rabiroute.agent.dsh 0.1.42
+  - io.rabiroute.endpoint.heartbeat 0.1.12
+  - io.rabiroute.endpoint.napcat 0.1.47
+  - io.rabiroute.endpoint.weixin 0.1.13
+  - io.rabiroute.endpoint.telegram 0.1.2
+  - io.rabiroute.manager.agent-communication 0.1.18
+  - io.rabiroute.manager.agent-thread-control 0.1.27
+  - io.rabiroute.manager.persona 0.1.190
+  - io.rabiroute.manager.desktop 0.1.25
+
 ## 0.15.255 - 2026-12-18
 
 - RabiLink now checks for new requests again when a notification arrives during a pending check. A slow receipt for a completed read no longer holds up the next Agent directory request through every retry. The PC preserves the original response when retrying delivery.

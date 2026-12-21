@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from aioice.ice import Connection, StunProtocol
 from aiortc import RTCConfiguration, RTCPeerConnection
 from aiortc.rtp import RtpPacket
+from aiortc.rtcrtpparameters import RTCRtpCodecParameters
 
 from session import DecodeQueue, DesktopBuffer, IceReadBurst, close_video, ice_datagrams, independent_picture, offer
 
@@ -80,6 +81,28 @@ class PlayoutTests(unittest.TestCase):
         self.assertFalse(self.receive(1.21, 5, KEY))
         self.assertEqual(self.queue.qsize(), 1)
         self.assertEqual(self.queue.get()[1].data, KEY)
+
+    def test_gap_fill_emits_all_contiguous_frames_before_next_idle_refresh(self):
+        self.receive(0, 100, KEY)
+        self.receive(.034, 102, DELTA)
+        self.receive(.035, 104, b"end", stamp=103)
+        self.receive(.036, 103, DELTA, False)
+        self.receive(.039, 101, DELTA)
+        self.assertEqual(self.queue.qsize(), 4)
+        frames = [self.queue.get()[1] for _ in range(4)]
+        self.assertEqual([frame.timestamp for frame in frames], [100, 101, 102, 103])
+        self.assertEqual(frames[-1].data, DELTA + b"end")
+        self.assertFalse(self.receive(.514, 105, DELTA))
+        self.assertEqual(self.queue.get()[1].timestamp, 105)
+
+    def test_partial_gap_fill_keeps_deadline_for_the_remaining_hole(self):
+        self.receive(0, 100, KEY)
+        self.receive(.01, 102, DELTA)
+        self.receive(.02, 104, DELTA)
+        self.receive(.03, 101, DELTA)
+        self.assertEqual(self.queue.qsize(), 3)
+        self.assertTrue(self.receive(.08, 105, DELTA))
+        self.assertTrue(self.buffer.waiting_for_key)
 
     def test_natural_keyframe_avoids_an_extra_request(self):
         self.receive(0, 0, KEY)
@@ -285,6 +308,29 @@ class WindowsReadTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PeerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_aiortc_gap_fill_maps_each_picture_across_timestamp_wrap(self):
+        peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+        try:
+            receiver = peer.addTransceiver("video", direction="recvonly").receiver
+            buffer = DesktopBuffer()
+            with patch("aioice.ice.get_host_addresses", return_value=["127.0.0.1"]):
+                await offer(peer, 60, buffer)
+            codec = RTCRtpCodecParameters(mimeType="video/H264", clockRate=90000, payloadType=96)
+            # Keep the real depacketizer and timestamp mapper, but consume the
+            # decoder queue here so the test never has to race a decoder thread.
+            with (patch.object(receiver, "_RTCRtpReceiver__decoder_thread", True),
+                  patch.object(receiver, "_RTCRtpReceiver__codecs", {96: codec})):
+                for index in (0, 2, 1, 3):
+                    packet = RtpPacket(payload_type=96, sequence_number=(65534 + index) & 65535,
+                                       timestamp=((index - 2) * 1500) & 0xffffffff, marker=1, payload=DELTA[4:])
+                    await receiver._handle_rtp_packet(packet, arrival_time_ms=100)
+                    if index == 1:
+                        self.assertEqual(buffer.decode_queue.qsize(), 3)
+                self.assertEqual(buffer.decode_queue.qsize(), 4)
+                self.assertEqual([buffer.decode_queue.get()[1].timestamp for _ in range(4)], [0, 1500, 3000, 4500])
+        finally:
+            await close_video(peer)
+
     async def test_queue_is_bound_before_decoder_start(self):
         peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         try:

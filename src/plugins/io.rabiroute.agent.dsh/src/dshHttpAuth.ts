@@ -11,6 +11,23 @@ const cookies = new Map<string, { value: string; expires: number }>();
 // Only legacy calls without request-scoped authority may share an exchange.
 const pending = new Map<string, Promise<string>>();
 let connectionStore: DshConnectionStore | undefined;
+
+// Preserve only the connection classification. Native errors can contain a login URL or other private details.
+function fetchFailure(publicError: Error, failure: unknown): Error {
+  if (!(failure instanceof Error)) return publicError;
+  const system = failure as NodeJS.ErrnoException;
+  const code = (failure.cause as NodeJS.ErrnoException | undefined)?.code ?? (system.syscall === 'connect' ? system.code : undefined);
+  if (code === 'ECONNREFUSED' || code === 'ENETUNREACH' || code === 'EHOSTUNREACH' || code === 'UND_ERR_CONNECT_TIMEOUT') {
+    Object.defineProperty(publicError, 'cause', { value: { code } });
+  }
+  return publicError;
+}
+
+// Only failures establishing the shared login qualify. A bot's own 401/403 must remain local to its request.
+function unavailableLogin(error: Error): Error {
+  return Object.defineProperty(error, 'cause', { value: { code: 'DSH_LOGIN_UNAVAILABLE' } });
+}
+
 function currentConnectionStore(): DshConnectionStore {
   const file = dshConnectionFile();
   if (connectionStore?.filePath !== file) connectionStore = new DshConnectionStore(file);
@@ -82,7 +99,7 @@ async function exchange(origin: string, logPath: string, strict = false, signal?
     } finally { await file.close(); }
   } catch {
     await assertAuthorized?.();
-    throw new Error('DSH launch log is unreadable; configure the current owner launch log.');
+    throw unavailableLogin(new Error('DSH launch log is unreadable; configure the current owner launch log.'));
   }
   await assertAuthorized?.();
   let launch: URL | undefined;
@@ -94,7 +111,7 @@ async function exchange(origin: string, logPath: string, strict = false, signal?
           /^[A-Za-z0-9_-]+$/.test(candidate.searchParams.get('token') || '')) launch = candidate;
     } catch { /* Ignore unrelated or malformed log entries without echoing them. */ }
   }
-  if (!launch) throw new Error('DSH current launch URL is absent from the configured log.');
+  if (!launch) throw unavailableLogin(new Error('DSH current launch URL is absent from the configured log.'));
   const credential = await exchangeLaunchUrl(launch, strict, signal, assertAuthorized);
   await assertAuthorized?.();
   cookies.set(`${origin}\n${logPath}`, { value: credential.cookie, expires: Math.min(credential.expiresAt, Date.now() + 5 * 60 * 1000) });
@@ -105,9 +122,9 @@ async function exchangeLaunchUrl(launch: URL, strict = false, signal?: AbortSign
   await assertAuthorized?.();
   let response: Response;
   try { response = await fetch(launch, { redirect: 'manual', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("agent.dsh.launch", 10000))]) : AbortSignal.timeout(getTimeoutMs("agent.dsh.launch", 10000)) }); }
-  catch {
+  catch (error) {
     await assertAuthorized?.();
-    throw new Error('DSH authentication exchange failed; no RPC was sent.');
+    throw fetchFailure(new Error('DSH authentication exchange failed; no RPC was sent.'), error);
   }
   await assertAuthorized?.();
   const location = response.headers.get('location');
@@ -118,7 +135,7 @@ async function exchangeLaunchUrl(launch: URL, strict = false, signal?: AbortSign
       rootRedirect = target.origin === launch.origin && target.pathname === '/' && !target.search && !target.hash && !target.username && !target.password;
     } catch { /* malformed redirect is rejected */ }
   }
-  if (response.status !== 303 || !rootRedirect) throw new Error('DSH authentication exchange rejected; reopen the current owner launch URL.');
+  if (response.status !== 303 || !rootRedirect) throw unavailableLogin(new Error('DSH authentication exchange rejected; reopen the current owner launch URL.'));
   const values = response.headers.getSetCookie();
   const valid = values.filter(value => /^dsh-auth-[A-Za-z0-9_-]+=[A-Za-z0-9_.-]+;/.test(value) && /;\s*HttpOnly(?:;|$)/i.test(value) && /;\s*Path=\/(?:;|$)/i.test(value));
   if (valid.length !== 1) throw new Error('DSH authentication exchange did not issue one supported session cookie.');
@@ -227,12 +244,12 @@ async function verifyDshCredential(origin: string, cookie: string, signal?: Abor
     response = await fetch(`${origin}/api/session/list`, { method: 'POST', redirect: 'manual', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("agent.dsh.verify", DSH_CONNECTION_VERIFY_TIMEOUT_MS))]) : AbortSignal.timeout(getTimeoutMs("agent.dsh.verify", DSH_CONNECTION_VERIFY_TIMEOUT_MS)),
       headers: { 'content-type': 'application/json', cookie },
       body: JSON.stringify({ type: 'client-request', rpcId, method: 'session/list', payload: { args: { _request: { paged: true } } } }) });
-  } catch {
+  } catch (error) {
     assertAuthorized?.();
-    throw new DshConnectionError('DSH connection verification failed; no task message was sent.', 502);
+    throw fetchFailure(new DshConnectionError('DSH connection verification failed; no task message was sent.', 502), error);
   }
   assertAuthorized?.();
-  if (response.status === 401) throw new DshConnectionError('DSH rejected connection verification; reconnect using the current login link.', 401);
+  if (response.status === 401) throw unavailableLogin(new DshConnectionError('DSH rejected connection verification; reconnect using the current login link.', 401));
   if (!response.ok) throw new DshConnectionError('DSH session API verification failed; saved authorization was not changed.', 502);
   const reader = response.body?.getReader();
   if (!reader) throw new DshConnectionError('DSH connection verification returned no response.', 502);
@@ -279,7 +296,7 @@ async function restoreDshOwner(origin: string, store: DshConnectionStore, signal
   const revision = store.readMetadata().revision;
   const logPath = await launchLogFor(origin);
   await assertAuthorized?.();
-  if (!logPath) throw new DshConnectionError('DSH authorization is expired; the current local launch log is unavailable; reconnect in WebGUI.', 401);
+  if (!logPath) throw unavailableLogin(new DshConnectionError('DSH authorization is expired; the current local launch log is unavailable; reconnect in WebGUI.', 401));
   const credential = await exchange(origin, logPath, true, signal, assertAuthorized);
   await verifyDshCredential(origin, credential.cookie, signal, assertAuthorized);
   await assertAuthorized?.();
@@ -304,9 +321,9 @@ async function authenticatedFetch(baseUrl: string, method: string, body: string,
   let response: Response;
   try {
     response = await dispatchDshRpc(origin, method, body, cookie, signal);
-  } catch {
+  } catch (error) {
     await assertAuthorized?.();
-    throw new Error('DSH RPC transport failed; result may be unknown, check the original receipt before retrying.');
+    throw fetchFailure(new Error('DSH RPC transport failed; result may be unknown, check the original receipt before retrying.'), error);
   }
   await assertAuthorized?.();
   if (response.status === 401) {

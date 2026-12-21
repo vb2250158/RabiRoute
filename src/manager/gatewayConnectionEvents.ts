@@ -2,6 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 
 const statusName = "gateway-status.json";
+const retryDelays = [80, 320, 1_250, 4_000];
+
+function retryableRead(error: unknown): boolean {
+  const failure = error as { code?: string; message?: string } | null;
+  if (failure?.code === "busy" || failure?.code === "timeout") return true;
+  // Third-party endpoints may still replace the status JSON in place.
+  return error instanceof SyntaxError || (failure?.code === "worker_failed"
+    && /JSON|Unexpected end of input/i.test(failure.message ?? ""));
+}
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? value as Record<string, unknown> : {};
@@ -36,35 +45,60 @@ export function watchGatewayConnection(directory: string, options: {
   let pending = false;
   let reading = false;
   let published: string | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  let retries = 0;
+
+  function schedule(delay = 35): void {
+    if (signal.aborted) return;
+    pending = true;
+    if (timer || reading) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      void refresh();
+    }, delay);
+    timer.unref();
+  }
 
   async function refresh(): Promise<void> {
-    pending = true;
-    if (reading) return;
+    if (reading || signal.aborted) return;
+    pending = false;
     reading = true;
+    let delay: number | undefined;
     try {
-      while (pending && !signal.aborted) {
-        pending = false;
-        try {
-          const next = connectionSignature(await options.load(statusFile, signal));
-          if (signal.aborted || next === published) continue;
-          await options.changed(signal);
-          published = next;
-        } catch (error) {
-          if (!signal.aborted) options.onError(error);
+      let status: Record<string, unknown>;
+      try {
+        status = await options.load(statusFile, signal);
+      } catch (error) {
+        if (retryableRead(error) && retries < retryDelays.length) {
+          delay = retryDelays[retries++];
+          return;
         }
+        throw error;
       }
-    } finally { reading = false; }
+      retries = 0;
+      const next = connectionSignature(status);
+      if (signal.aborted || next === published) return;
+      await options.changed(signal);
+      published = next;
+    } catch (error) {
+      retries = 0;
+      if (!signal.aborted) options.onError(error);
+    } finally {
+      reading = false;
+      if (pending || delay !== undefined) schedule(delay);
+    }
   }
 
   function stop(): void {
     controller.abort();
+    if (timer) clearTimeout(timer);
     watcher?.close();
     watcher = undefined;
   }
 
   try {
     watcher = fs.watch(directory, { persistent: false }, (_event, filename) => {
-      if (filename == null || filename === statusName) void refresh();
+      if (filename == null || filename === statusName) schedule();
     });
     watcher.on("error", error => {
       stop();

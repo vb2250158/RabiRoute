@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { PluginProfileSettings, PluginSettingsConflict } from "./profileSettings.js";
 import { parsePluginProfile } from "../plugin-kernel/profile.js";
 
@@ -139,6 +140,58 @@ test("stale plugin edits conflict and revoked writes do not change the accepted 
   await assert.rejects(f.owner.update("manager:a", { expectedRevision: old.revision, enabled: true }), PluginSettingsConflict);
   await assert.rejects(f.owner.update("manager:b", { expectedRevision: current.revision, enabled: false }, () => { throw new Error("revoked"); }), /revoked/);
   assert.deepEqual((await f.owner.snapshot()).profile.instances.map(row => row.enabled), [false, true]);
+});
+
+test("a settings replacement lets a Windows reader close its handle before retrying", { skip: process.platform !== "win32" }, async t => {
+  const f = await fixture(t);
+  const saved = await f.owner.update("manager:a", { expectedRevision: (await f.owner.snapshot()).revision, enabled: false });
+  const file = path.join(f.settingsRoot, createHash("sha256").update("manager:a").digest("hex") + ".json");
+  const reader = await fs.open(file, "r");
+  let finished = false;
+  // Release from this same event loop only once the replacement is in progress.
+  // A synchronous retry loop prevents the reader from ever getting this turn.
+  const release = (async () => {
+    while (!finished && !(await fs.readdir(f.settingsRoot)).some(name => name.endsWith(".tmp"))) await delay(5);
+    await reader.close();
+  })();
+  try {
+    const next = await f.owner.update("manager:a", { expectedRevision: saved.revision, enabled: true });
+    assert.equal(next.profile.instances[0]?.enabled, true);
+    assert.notEqual(next.revision, saved.revision);
+  } finally {
+    finished = true;
+    await release;
+  }
+  assert.deepEqual(await fs.readdir(f.settingsRoot), [path.basename(file)]);
+});
+
+test("settings retries keep the writer lock and recheck ownership before publication", async t => {
+  const f = await fixture(t);
+  const saved = await f.owner.update("manager:a", { expectedRevision: (await f.owner.snapshot()).revision, enabled: false });
+  const include = { expectedRevision: saved.revision, enabled: true };
+  const revoked = Object.assign(new Error("settings owner revoked"), { code: "EPERM" });
+  const selection = { schemaVersion: 1 as const, instances: [], excluded: ["manager:a"] };
+  for (const write of [
+    (check: () => void) => f.owner.update("manager:a", include, check),
+    (check: () => void) => f.owner.uninstall("manager:a", saved.revision, check),
+    (check: () => void) => f.owner.selectVersions(selection, saved.revision, check, "test-release")
+  ]) {
+    let attempts = 0;
+    const rename = t.mock.method(fs, "rename", async () => {
+      attempts++;
+      await assert.rejects(f.owner.update("manager:b", include), /Timed out waiting for file lock/);
+      assert.equal((await f.owner.snapshot()).revision, saved.revision);
+      throw Object.assign(new Error("transient sharing violation"), { code: "EPERM" });
+    });
+    await assert.rejects(write(() => { if (attempts) throw revoked; }), error => error === revoked);
+    rename.mock.restore();
+    assert.equal(attempts, 1);
+    assert.equal((await f.owner.snapshot()).revision, saved.revision);
+    assert.equal((await fs.readdir(f.settingsRoot, { recursive: true })).filter(name => name !== "selections").length, 1);
+  }
+  await f.owner.selectVersions(selection, saved.revision, () => {}, "test-release");
+  assert.deepEqual(await f.owner.selections("test-release"), selection);
+  assert.equal((await f.owner.update("manager:a", include)).profile.instances[0]?.enabled, true);
 });
 
 test("a malformed instance keeps its raw data and only disables that instance", async t => {

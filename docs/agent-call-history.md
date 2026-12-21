@@ -22,6 +22,10 @@ Manager HTTP 入口在原请求读写链上记录阶段，复用请求 ID，按�
 | manager.calls.config.save | PUT /api/diagnostics/calls/config | 采集开关、正文开关与大小 |
 | manager.calls.events | GET /api/diagnostics/calls/events | 合并后的变化通知和心跳 |
 
+订阅变化时发送 `Accept: text/event-stream`。浏览器的 `EventSource` 会自动发送该请求头。要读取调用 ID 恰好为 `events` 的记录，在同一路径发送 `Accept: application/json`，需要单个阶段时附上 `spanId` 和 `boundary`。
+
+这个固定路径优先匹配 `manager.calls.events`。使用 `x-rabiroute-api-contract` 的客户端在此路径上应使用该操作的当前合同摘要，无论读取 JSON 还是订阅事件。使用 `manager.calls.read` 的摘要会返回 HTTP 409 与 `API_CONTRACT_CHANGED`。其他调用 ID 仍使用 `manager.calls.read`。
+
 列表筛选包含 source、status、sessionId、query、from、to。query 匹配接口、工具、路径和调用 ID。limit 默认 50，最大 200。游标绑定筛选条件和首次查询水位。列表仅查索引，阶段正文按需读取。
 
 设备操控记录从 SQLite 的设备调用索引读取最新一页。每组按首次查询水位内最新的匹配调用排序，展开时可查看完整步骤。控制方和动作筛选项随调用事务增量维护。旧库首次打开时从已有摘要重建派生索引，耗时随历史规模增长。

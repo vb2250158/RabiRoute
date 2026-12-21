@@ -460,6 +460,34 @@ test("enable settings reuse healthy immutable siblings, while re-enabling prepar
   assert.deepEqual(loads.sort(), ["io.test.one", "io.test.two"], "ordinary source/manual loading keeps full validation");
 });
 
+test("selective source refresh isolates versions while preserving failed replacement fallback", async t => {
+  const input = controlledInput(t, ["one", "two"]);
+  const first = input.profile.instances[0]!;
+  input.profile = parsePluginProfile({ ...input.profile, instances: [
+    ...input.profile.instances, { ...first, id: "second-version", version: "2.0.0" }
+  ] });
+  const loads: string[] = [];
+  let broken = false;
+  t.mock.method(input.packageCatalog, "loadPackage", async (id: string, version: string) => {
+    loads.push(id + "@" + version);
+    if (broken) throw new Error("invalid replacement");
+    const pkg = controlledPackage(id);
+    return { ...pkg, manifest: { ...pkg.manifest, version }, revision: id + "@" + version };
+  });
+  const previous = await loadPluginProfile(input);
+  assert.equal(loads.length, 3);
+  loads.length = 0;
+  broken = true;
+  const next = await loadPluginProfile({ ...input, previous,
+    reuseUnchangedPackages: (id, version) => id !== first.package || version !== "2.0.0" });
+  assert.deepEqual(loads, ["io.test.one@2.0.0"]);
+  assert.deepEqual(next.loadFailures.map(item => [item.instanceId, item.retainedRevision]),
+    [["second-version", "io.test.one@2.0.0"]]);
+  assert.equal(next.packages[0]?.package, previous.packages[0]?.package);
+  assert.equal(next.packages[1]?.package, previous.packages[1]?.package);
+  assert.equal(next.candidates[2], previous.candidates[2]);
+});
+
 test("changed package identity, config, grants or policy cannot borrow an unchanged settings proof", async t => {
   const input = controlledInput(t, ["one"]), loads: string[] = [];
   t.mock.method(input.packageCatalog, "loadPackage", async (id: string) => { loads.push(id); return controlledPackage(id); });

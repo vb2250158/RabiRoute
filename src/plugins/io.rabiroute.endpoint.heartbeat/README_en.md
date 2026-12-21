@@ -8,6 +8,8 @@ The Persona plugin owns configuration reads, change notifications and native rol
 
 When a rule addressed to DS Bot fires, the scheduler stores its original execution ID, scheduled time and delivery fingerprint. It checks pending records at startup and when a remote instance reconnects. It also probes local DSH and peer Manager connections while deliveries are pending. Delivery resumes when the original role, rule text and destination still match. An attempt with an unknown outcome is checked against its original receipt only.
 
+The scheduler checks up to eight pending receipts per batch and yields between batches. A confirmed connection outage triggers a shared probe for that destination. The retry delay starts at 30 seconds and doubles up to five minutes. Reconnecting the original instance prompts an earlier check. A problem with a single receipt delays only that record. Logs identify the original execution and distinguish lookup failures, delivery failures and pending outcomes. Consecutive identical errors for a record are logged once.
+
 The internal `heartbeat` ID preserves the existing execution, delivery, and history contract without a second engine. The official persona configuration upgrade retains legacy task IDs, enabled states, and Route scopes. An inherited busy policy preserves differences between existing Routes. Configure new tasks directly in Automation.
 
 During Gateway retirement, the scheduler closes admission and clears its timers. It hands over ownership after accepted scripts and deliveries finish writing their original receipts. A failed start uses the same cleanup. Once cleanup succeeds, the host can retry the plugin in the existing process.

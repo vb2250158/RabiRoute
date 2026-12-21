@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { atomicWriteFileSync } from "@rabiroute/host-api/shared/filePersistence";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import QRCode from "qrcode";
@@ -69,43 +70,78 @@ function messageHistoryPath(memoryDataDir: string): string {
   return path.join(memoryDataDir, "weixin-messages.jsonl");
 }
 
-function readGatewayStatus(dataDir: string): GatewayStatus {
-  const statusPath = gatewayStatusPath(dataDir);
-  if (!fs.existsSync(statusPath)) return {};
-  try { return JSON.parse(fs.readFileSync(statusPath, "utf8")) as GatewayStatus; } catch { return {}; }
-}
-
-function patchWeixinStatus(dataDir: string, patch: Record<string, unknown>, now = new Date()): void {
-  fs.mkdirSync(dataDir, { recursive: true });
-  const statusPath = gatewayStatusPath(dataDir);
-  const status = readGatewayStatus(dataDir);
-  const current = status.messageAdapters?.weixin ?? {};
-  const next = {
-    ...current,
-    ...patch,
-    type: "weixin",
-    maturity: "experimental",
-    updatedAt: now.toISOString()
-  };
+function readGatewayStatus(statusPath: string): GatewayStatus {
   try {
-    fs.writeFileSync(statusPath, JSON.stringify({
-      ...status,
-      messageAdapters: { ...status.messageAdapters, weixin: next }
-    }, null, 2), "utf8");
-    recordDataMutationAudit({
-      group: "gateway",
-      event: "weixin_adapter_status_committed",
-      owner: "weixin-adapter",
-      action: "patch-runtime-status",
-      target: { type: "message-adapter", id: "weixin" },
-      dataSource: { kind: "runtime", id: "gateway-status" },
-      outcome: "committed",
-      changes: Object.keys(patch).sort().map(field => ({ field }))
-    });
+    const parsed = JSON.parse(fs.readFileSync(statusPath, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)
+        || (parsed.messageAdapters !== undefined && (!parsed.messageAdapters
+          || typeof parsed.messageAdapters !== "object" || Array.isArray(parsed.messageAdapters)))) {
+      throw new Error("Invalid gateway status snapshot");
+    }
+    return parsed;
   } catch (error) {
-    recordDataMutationAudit({ level: "error", group: "gateway", event: "weixin_adapter_status_write_failed", owner: "weixin-adapter", action: "patch-runtime-status", target: { type: "message-adapter", id: "weixin" }, dataSource: { kind: "runtime", id: "gateway-status" }, outcome: "failed", error });
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw error;
   }
+}
+
+// The status card is a projection. Never replay a poll, a login or a delivery to repair it.
+function createWeixinStatusWriter(dataDir: string, now: () => Date) {
+  const statusPath = gatewayStatusPath(dataDir);
+  const delays = [50, 200, 800];
+  let pending: Record<string, unknown> = {};
+  let messages = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  function cancelRetry(): void {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+
+  function flush(attempt: number): void {
+    try {
+      // Other endpoints own their own sections. Re-read the current snapshot on every retry.
+      const status = readGatewayStatus(statusPath);
+      const current = status.messageAdapters?.weixin ?? {};
+      const fields = messages ? { ...pending, messageCount: Number(current.messageCount || 0) + messages } : pending;
+      const next = { ...current, ...fields, type: "weixin", maturity: "experimental" };
+      atomicWriteFileSync(statusPath, JSON.stringify({
+        ...status,
+        messageAdapters: { ...status.messageAdapters, weixin: next }
+      }, null, 2), { maxRenameAttempts: 1 });
+      pending = {};
+      messages = 0;
+      recordDataMutationAudit({
+        group: "gateway", event: "weixin_adapter_status_committed", owner: "weixin-adapter",
+        action: "patch-runtime-status", target: { type: "message-adapter", id: "weixin" },
+        dataSource: { kind: "runtime", id: "gateway-status" }, outcome: "committed",
+        changes: Object.keys(fields).sort().map(field => ({ field }))
+      });
+    } catch (error) {
+      recordDataMutationAudit({
+        level: "error", group: "gateway", event: "weixin_adapter_status_write_failed", owner: "weixin-adapter",
+        action: "patch-runtime-status", target: { type: "message-adapter", id: "weixin" },
+        dataSource: { kind: "runtime", id: "gateway-status" }, outcome: "failed", error
+      });
+      if (!stopped && attempt < delays.length) {
+        timer = setTimeout(() => flush(attempt + 1), delays[attempt]);
+        timer.unref();
+      }
+    }
+  }
+
+  return {
+    publish(patch: Record<string, unknown>): void {
+      cancelRetry();
+      pending = { ...pending, ...patch, updatedAt: now().toISOString() };
+      if (patch.lastMessageAt) messages++;
+      flush(0);
+    },
+    stop(): void {
+      stopped = true;
+      cancelRetry();
+    }
+  };
 }
 
 function rememberMessageId(recentMessageIds: Set<string>, messageId: string): void {
@@ -173,6 +209,7 @@ type WeixinLifecycle = {
   memoryDataDir: string;
   baseUrl: string;
   botType: string;
+  status: ReturnType<typeof createWeixinStatusWriter>;
   recentMessageIds: Set<string>;
   pendingDeliveries: Set<Promise<void>>;
   now(): Date;
@@ -203,7 +240,7 @@ function appendWeixinRuntimeLog(
 
 function patchActiveWeixinStatus(lifecycle: WeixinLifecycle, patch: Record<string, unknown>): void {
   if (!lifecycle.active) return;
-  patchWeixinStatus(lifecycle.dataDir, patch, lifecycle.now());
+  lifecycle.status.publish(patch);
 }
 
 async function recordFromInbound(
@@ -302,13 +339,11 @@ async function processInbound(
     repliedMessage: record.quotedText
   }).then(disposition => {
     if (lifecycle.active) {
-      const current = readGatewayStatus(lifecycle.dataDir).messageAdapters?.weixin;
       patchActiveWeixinStatus(lifecycle, {
         status: "running",
         loggedIn: true,
         lastError: "",
         lastMessageAt: lifecycle.now().toISOString(),
-        messageCount: Number(current?.messageCount || 0) + 1,
         message: disposition === "forwarded" ? "微信机器人消息已交给 RabiRoute。" : "微信机器人媒体消息已记录；无可读取附件。"
       });
     }
@@ -502,6 +537,7 @@ async function runWeixinAdapter(lifecycle: WeixinLifecycle): Promise<void> {
       if (!lifecycle.liveState) {
         lifecycle.liveState = state;
         await lifecycle.notifyConnection(state, true, lifecycle.controller.signal).catch(() => undefined);
+        if (!lifecycle.active) break;
       }
       const pollAbort = new AbortController();
       lifecycle.pollAbort = pollAbort;
@@ -572,16 +608,19 @@ export function createWeixinAdapter(
   return {
     type: "weixin",
     start(startup?: { onFailure(cleanup: MessageAdapterDispose): void }) {
+      const dataDir = dependencies.dataDir?.() ?? config.dataDir;
+      const now = dependencies.now ?? (() => new Date());
       const lifecycle: WeixinLifecycle = {
         active: true,
         controller: new AbortController(),
-        dataDir: dependencies.dataDir?.() ?? config.dataDir,
+        dataDir,
+        status: createWeixinStatusWriter(dataDir, now),
         memoryDataDir: dependencies.memoryDataDir?.() ?? config.memoryDataDir,
         baseUrl: dependencies.baseUrl?.() ?? config.weixinBaseUrl,
         botType: dependencies.botType?.() ?? config.weixinBotType,
         recentMessageIds: new Set<string>(),
         pendingDeliveries: new Set<Promise<void>>(),
-        now: dependencies.now ?? (() => new Date()),
+        now,
         sleep: dependencies.sleep ?? waitForDelay,
         readState: dependencies.readState ?? readWeixinState,
         writeState: dependencies.writeState ?? writeWeixinState,
@@ -606,6 +645,7 @@ export function createWeixinAdapter(
       let logoutWatcher: fs.FSWatcher | undefined;
       const stopWork = () => closing ??= (async () => {
         lifecycle.active = false;
+        lifecycle.status.stop();
         lifecycle.controller.abort();
         logoutWatcher?.close();
         try { await runPromise; }
@@ -614,30 +654,31 @@ export function createWeixinAdapter(
       startup?.onFailure(stopWork);
       lifecycle.recentMessageIds = loadRecentMessageIds(lifecycle.memoryDataDir);
       const state = lifecycle.readState(lifecycle.dataDir, lifecycle.baseUrl);
-      patchWeixinStatus(lifecycle.dataDir, {
+      lifecycle.status.publish({
         ...statusPatch(describeWeixinStartup(state)),
         identityNamespace: weixinIdentityNamespace(state) ?? "",
         maturity: "experimental"
-      }, lifecycle.now());
+      });
       logoutWatcher = fs.watch(lifecycle.dataDir, { persistent: false }, (_, filename) => {
         if ((!filename || filename === WEIXIN_LOGOUT_REQUEST_FILE) && hasWeixinLogoutRequest(lifecycle.dataDir)) lifecycle.pollAbort?.abort();
       });
       runPromise = runWeixinAdapter(lifecycle).catch((error) => {
         if (!lifecycle.active) return;
         const message = error instanceof Error ? error.message : String(error);
-        patchWeixinStatus(lifecycle.dataDir, {
+        lifecycle.status.publish({
           status: "error",
           polling: false,
           loggedIn: false,
           lastError: message,
           message
-        }, lifecycle.now());
-        appendWeixinRuntimeLog(lifecycle, { level: "error", event: "runtime_failed", message });
+        });
+        try { appendWeixinRuntimeLog(lifecycle, { level: "error", event: "runtime_failed", message }); }
+        catch (logError) { console.error("Failed to record the Weixin runtime error", logError); }
       });
       let disposal: Promise<void> | undefined;
       const dispose: MessageAdapterDispose = () => disposal ??= (async () => {
         await stopWork();
-        patchWeixinStatus(lifecycle.dataDir, {
+        lifecycle.status.publish({
           status: "disabled",
           polling: false,
           loggedIn: false,
@@ -647,7 +688,7 @@ export function createWeixinAdapter(
           qrCodeDataUrl: "",
           qrExpiresAt: "",
           message: "微信机器人消息端已停止。"
-        }, lifecycle.now());
+        });
         appendWeixinRuntimeLog(lifecycle, { event: "disabled", message: "Weixin adapter disabled" });
       })();
       return dispose;

@@ -1,6 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectAgentThreadRouteId, type AgentThreadRouteCandidate } from "./agentThreadRouteSelection.js";
+import { requestMessageOwnerLookup, selectAgentThreadRouteId, type AgentThreadRouteCandidate } from "./agentThreadRouteSelection.js";
+
+test("ten routes read each pool once per request, sharing hits and misses without retaining a stale owner", () => {
+  let reads = 0, lookups = 0;
+  const routes = Array.from({ length: 10 }, (_, i) => ({ id: String(i), session: i === 7 ? "bound" : "" }));
+  const begin = () => requestMessageOwnerLookup((route: typeof routes[number]) => {
+    reads++;
+    return route.session;
+  }, (id, workers) => {
+    lookups++;
+    const matches = routes.filter(route => workers(route) === id);
+    return matches.length === 1 ? matches[0].id : undefined;
+  });
+  const current = begin();
+  for (const _ of routes) {
+    assert.equal(current("missing"), undefined);
+    assert.equal(current("bound"), "7");
+  }
+  assert.equal(lookups, 2);
+  assert.equal(reads, 10);
+  routes[8].session = "bound";
+  assert.equal(begin()("bound"), undefined);
+  assert.equal(reads, 20);
+});
 
 function candidate(id: string, overrides: Partial<AgentThreadRouteCandidate> = {}): AgentThreadRouteCandidate {
   return {

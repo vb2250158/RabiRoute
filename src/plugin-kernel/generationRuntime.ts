@@ -46,7 +46,7 @@ export type PluginCleanupDiagnostic = Readonly<{
   activationId: string;
   phase: "rollback" | "superseded" | "runtime_failure" | "shutdown";
   message: string;
-  /** The ordinary retirement budget expired, then application shutdown joined the actual owner. */
+  /** The ordinary retirement budget expired, then the original owner confirmed completion. */
   lateConfirmed?: true;
 }>;
 
@@ -457,9 +457,9 @@ export class GenerationRuntime {
   async settle(instanceId?: string): Promise<PluginGeneration> {
     await this.#joinWork(instanceId);
     if (this.#pumpFailure !== undefined) throw this.#pumpFailure;
-    const unconfirmed = [...this.#unconfirmedRetirements].flatMap(([id, states]) =>
-      !instanceId || id === instanceId ? [...states].filter(state => !state.scope.retirementConfirmed()) : []);
-    if (unconfirmed.length) throw new Error(`Plugin retirement is unconfirmed: ${unconfirmed.map(state => state.identity.instanceId).join(", ")}.`);
+    this.#pruneConfirmedRetirements(instanceId);
+    const unconfirmed = [...this.#unconfirmedRetirements.keys()].filter(id => !instanceId || id === instanceId);
+    if (unconfirmed.length) throw new Error(`Plugin retirement is unconfirmed: ${unconfirmed.join(", ")}.`);
     return this.#current;
   }
 
@@ -467,6 +467,21 @@ export class GenerationRuntime {
     const work = { instances: new Set(instances), completion };
     this.#ownedWork.add(work);
     void completion.then(() => this.#ownedWork.delete(work), () => this.#ownedWork.delete(work));
+  }
+
+  #recordCleanupDiagnostics(diagnostics: readonly PluginCleanupDiagnostic[]): void {
+    if (!diagnostics.length) return;
+    // The same failed flight can be joined repeatedly while sibling components publish.
+    // A retirement belongs to its original activation, not the latest instance revision.
+    const byActivation = new Map(this.#current.cleanupDiagnostics.map(item => [item.activationId, item]));
+    for (const item of diagnostics) {
+      const earlier = byActivation.get(item.activationId);
+      if (!earlier) byActivation.set(item.activationId, item);
+      else if (item.lateConfirmed && !earlier.lateConfirmed) {
+        byActivation.set(item.activationId, Object.freeze({ ...earlier, lateConfirmed: true as const }));
+      }
+    }
+    this.#current = Object.freeze({ ...this.#current, cleanupDiagnostics: Object.freeze([...byActivation.values()]) });
   }
 
   #cancelInitialization(flight: InitializationFlight): void {
@@ -500,8 +515,7 @@ export class GenerationRuntime {
       owned.add(state); this.#unconfirmedRetirements.set(state.identity.instanceId, owned);
     }
     const completion = this.#retireStates(states, phase).then(diagnostics => this.#enqueue(async () => {
-      if (diagnostics.length) this.#current = Object.freeze({ ...this.#current,
-        cleanupDiagnostics: Object.freeze([...this.#current.cleanupDiagnostics, ...diagnostics]) });
+      this.#recordCleanupDiagnostics(diagnostics);
       return diagnostics;
     }));
     this.#trackWork(states.map(state => state.identity.instanceId), completion);
@@ -881,10 +895,13 @@ export class GenerationRuntime {
                   contributions: Object.freeze(pluginContributions)
                 }));
               } catch (error) {
-                cleanupDiagnostics.push(...await this.#retireStates([Object.freeze({ candidate, identity, manifest: candidate.manifest,
+                const diagnostics = await this.#retireStates([Object.freeze({ candidate, identity, manifest: candidate.manifest,
                   signature: signatures.get(instanceId)!, scope, publication,
                   services: Object.freeze(pluginServices), contributions: Object.freeze(pluginContributions)
-                })], "rollback"));
+                })], "rollback");
+                // This initialization outlives the switch that created it. Publish its
+                // rollback result through the queue, never into a stale local snapshot.
+                if (diagnostics.length) await this.#enqueue(async () => this.#recordCleanupDiagnostics(diagnostics));
                 throw Object.freeze({ instanceId, error }) satisfies ComponentFailure;
               }
             }
@@ -903,9 +920,7 @@ export class GenerationRuntime {
           owner.prepared = prepared; owner.failure = failure; owner.settled = true;
           if (owner.cancelled || this.#initializations.get(key) !== owner || this.#disposed) {
             const diagnostics = await this.#retireStates(prepared, "rollback");
-            if (diagnostics.length) await this.#enqueue(async () => {
-              this.#current = Object.freeze({ ...this.#current, cleanupDiagnostics: Object.freeze([...this.#current.cleanupDiagnostics, ...diagnostics]) });
-            });
+            if (diagnostics.length) await this.#enqueue(async () => this.#recordCleanupDiagnostics(diagnostics));
             return;
           }
           await this.#continueInitialization();
@@ -1025,6 +1040,7 @@ export class GenerationRuntime {
       throw error;
     }
     const hasDegradedPlugins = missingReadyCapabilities.length > 0 || records.some(record => record.status !== "active" || Boolean(record.error));
+    this.#pruneConfirmedRetirements();
     let generation: PluginGeneration = Object.freeze({
       id: randomUUID(),
       sequence,
@@ -1040,7 +1056,7 @@ export class GenerationRuntime {
       records: Object.freeze([...records].sort((left, right) => left.identity.instanceId.localeCompare(right.identity.instanceId))),
       services: serviceSnapshot,
       contributions: contributionSnapshot,
-      cleanupDiagnostics: Object.freeze([...cleanupDiagnostics])
+      cleanupDiagnostics: Object.freeze([...this.#current.cleanupDiagnostics.filter(item => !item.lateConfirmed), ...cleanupDiagnostics])
     });
 
     // No await or external observer is allowed between reversible pointer
@@ -1124,10 +1140,7 @@ export class GenerationRuntime {
       const retirement = this.#retireStates([state], "superseded");
       const recorded = retirement.then(diagnostics => {
         if (!diagnostics.length) return;
-        return this.#enqueue(async () => {
-          this.#current = Object.freeze({ ...this.#current,
-            cleanupDiagnostics: Object.freeze([...this.#current.cleanupDiagnostics, ...diagnostics]) });
-        });
+        return this.#enqueue(async () => this.#recordCleanupDiagnostics(diagnostics));
       });
       this.#trackWork([state.identity.instanceId], recorded);
       return [state.identity.instanceId, retirement] as const;
@@ -1351,21 +1364,29 @@ export class GenerationRuntime {
   }
 
   #assertRetirementConfirmed(instanceId: string): void {
-    const unconfirmed = this.#unconfirmedRetirements.get(instanceId);
-    if (!unconfirmed) return;
+    this.#pruneConfirmedRetirements(instanceId);
+    if (this.#unconfirmedRetirements.has(instanceId)) throw new Error(`Previous plugin activation retirement is unconfirmed: ${instanceId}.`);
+  }
+
+  #pruneConfirmedRetirements(instanceId?: string): void {
+    if (!this.#unconfirmedRetirements.size) return;
     const confirmedIds = new Set<string>();
-    for (const state of unconfirmed) if (state.scope.retirementConfirmed()) {
-      confirmedIds.add(state.identity.activationId);
-      unconfirmed.delete(state);
+    for (const id of instanceId ? [instanceId] : this.#unconfirmedRetirements.keys()) {
+      const unconfirmed = this.#unconfirmedRetirements.get(id);
+      if (!unconfirmed) continue;
+      for (const state of unconfirmed) if (state.scope.retirementConfirmed()) {
+        confirmedIds.add(state.identity.activationId);
+        unconfirmed.delete(state);
+      }
+      if (!unconfirmed.size) this.#unconfirmedRetirements.delete(id);
     }
+    if (!confirmedIds.size) return;
     // A later publication can still reject; retain the original scope's proof
     // before pruning its last reference from the retirement gate.
     if (this.#current.cleanupDiagnostics.some(diagnostic => confirmedIds.has(diagnostic.activationId) && !diagnostic.lateConfirmed)) this.#current = Object.freeze({ ...this.#current,
       cleanupDiagnostics: Object.freeze(this.#current.cleanupDiagnostics.map(diagnostic =>
         confirmedIds.has(diagnostic.activationId) ? Object.freeze({ ...diagnostic, lateConfirmed: true as const }) : diagnostic
       )) });
-    if (!unconfirmed.size) { this.#unconfirmedRetirements.delete(instanceId); return; }
-    throw new Error(`Previous plugin activation retirement is unconfirmed: ${instanceId}.`);
   }
 
   #enqueue<T>(operation: () => Promise<T>): Promise<T> {

@@ -132,6 +132,78 @@ test('Rabi reads cached running tasks across owners, retains exact identity, and
     source.state === 'stale' && source.threads.some(row => row.state === 'running')));
 });
 
+test('settled directory reads detach from later deadlines and shutdown, including failed owners', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settled: AbortSignal[] = [];
+  const directory = createAgentThreadDirectory({
+    targets: () => ['codex', 'claudeCode', 'codebuddy'].map(provider => ({ instanceId: 'host', agentId: provider,
+      provider, computer: 'PC', label: provider, online: true, supported: true, local: true })),
+    async list(target, _offset, signal) {
+      // Some native readers only check the signal without installing an abort listener.
+      signal.throwIfAborted();
+      settled.push(signal);
+      if (target.provider === 'codebuddy') throw new Error('index unavailable');
+      return { threads: [] };
+    },
+    async activeCodex(signal) { settled.push(signal); return { activeSessions: [] }; },
+    peerScope: () => 'scope',
+    async peers(signal) { settled.push(signal); return [{ deviceId: 'peer', name: 'Peer', online: true }]; },
+    async peerRead(_device, _path, signal) { settled.push(signal); return { ready: true, sources: [] }; },
+    read: async () => ({}), authorize: () => true, peerRequest: () => false
+  }, { interval: 15_000 });
+  const close = directory.start();
+  for (let round = 0; round < 12; round++) {
+    if (round) t.mock.timers.tick(15_000);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  await close();
+  t.mock.timers.tick(90_000);
+  assert.equal(settled.length, 12 * 6);
+  assert.equal(settled.filter(signal => signal.aborted).length, 0);
+  const sources = directory.snapshot().sources;
+  assert.equal(sources.find(row => row.provider === 'claudeCode')?.state, 'ready');
+  assert.equal(sources.find(row => row.provider === 'codebuddy')?.state, 'unavailable');
+});
+
+test('directory deadlines are independent and shutdown cancels only outstanding reads', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const waits = new Map<string, AbortSignal>();
+  async function pending(name: string, signal: AbortSignal): Promise<never> {
+    waits.set(name, signal);
+    await once(signal, 'abort');
+    throw signal.reason;
+  }
+  const directory = createAgentThreadDirectory({
+    targets: () => ['codex', 'claudeCode', 'minimaxCode'].map(provider => ({ instanceId: 'host', agentId: provider,
+      provider, computer: 'PC', label: provider, online: true, supported: true, local: true })),
+    async list(target, _offset, signal) {
+      if (target.provider === 'codex') return { threads: [{ id: 'kept', title: 'Kept' }] };
+      return pending(target.provider, signal);
+    },
+    activeCodex: signal => pending('activity', signal),
+    peerScope: () => 'scope', peers: async () => [{ deviceId: 'peer', name: 'Peer', online: true }],
+    peerRead: (_device, _path, signal) => pending('peer', signal),
+    read: async () => ({}), authorize: () => true, peerRequest: () => false
+  }, { interval: 90_000 });
+  const close = directory.start();
+  t.after(close);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(waits.size, 4);
+  for (const [name, elapsed] of [['peer', 6_000], ['claudeCode', 2_000], ['activity', 22_000]] as const) {
+    t.mock.timers.tick(elapsed - 1);
+    assert.equal(waits.get(name)?.aborted, false);
+    t.mock.timers.tick(1);
+    assert.equal(waits.get(name)?.reason?.name, 'TimeoutError');
+  }
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const codex = directory.snapshot().sources.find(row => row.provider === 'codex');
+  assert.equal(codex?.threads[0]?.id, 'kept');
+  assert.equal(codex?.activityComplete, false);
+  assert.equal(waits.get('minimaxCode')?.aborted, false);
+  await close();
+  assert.equal(waits.get('minimaxCode')?.reason?.name, 'AbortError');
+});
+
 test('Codex activity refreshes independently and one failed owner read cannot discard the other', async t => {
   const target = { instanceId: 'host', agentId: 'local:codex', provider: 'codex', computer: 'PC',
     label: 'Codex', online: true, supported: true, local: true };

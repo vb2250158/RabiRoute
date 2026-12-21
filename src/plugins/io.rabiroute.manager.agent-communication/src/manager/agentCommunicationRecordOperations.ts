@@ -51,9 +51,9 @@ export async function cancelAgentRequest(id: string, body: unknown, context: Con
   catch { report(); }
   return { status: 200, body: { code: 0, data } };
 }
-export function readAgentSendTraces(url: URL, context: Context): ApiOperationResult {
+export async function readAgentSendTraces(url: URL, context: Context): Promise<ApiOperationResult> {
   try {
-    const matches = context.findSendTraces({ channel: url.searchParams.get("channel"), sentMessageId: url.searchParams.get("sentMessageId"), routeId: url.searchParams.get("routeId") });
+    const matches = await context.findSendTraces({ channel: url.searchParams.get("channel"), sentMessageId: url.searchParams.get("sentMessageId"), routeId: url.searchParams.get("routeId") });
     return { status: 200, body: { code: 0, data: { matches } } };
   } catch (value) { return failure(value); }
 }

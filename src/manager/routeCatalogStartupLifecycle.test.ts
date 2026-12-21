@@ -477,7 +477,7 @@ test("Manager publishes fenced READY before route catalog recovery and gates HTT
   assert.match(desktopSource, /await context\.writeAdapterConfigFile\(route\)/);
   assert.match(desktopPluginSource, /ensureRoleFile: runtime\.ensureRoleFile/);
   assert.match(routeControlPluginSource, /await shared\.prepareModules\(hostModules\)/);
-  assert.match(routeControlPluginSource, /createImplementation\(shared\)\.createOwnedRuntime\(shared,\s*context\.lifecycle\.signal\)/);
+  assert.match(routeControlPluginSource, /createImplementation\(shared\)\.createOwnedRuntime\(shared,\s*context\.lifecycle\.signal,\s*bridgeId\s*=>\s*http\.publishManagerEvent\("plugin_event",\s*\{[\s\S]*?name:\s*"android\.adb\.install\.changed",\s*data:\s*\{\s*bridgeId\s*\}/);
   assert.match(routeControlPluginSource, /registerOperationsAsync\(context\.identity\.instanceId,\s*runtime\.createRabiControlOperations\(\), context\.lifecycle\.signal\)/);
   const routeControlRuntimeSource = fs.readFileSync(new URL("../plugins/io.rabiroute.manager.route-control/hostRuntime.mjs", import.meta.url), "utf8");
   assert.match(routeControlRuntimeSource, /createRabiControlOperations:\s*\(\) => createRabiControlOperations\([\s\S]*?readManagerConfig: ports\.readManagerConfig,[\s\S]*?writeManagerConfig: ports\.writeManagerConfig,[\s\S]*?ensureDataDirs: ports\.ensureDataDirs/);

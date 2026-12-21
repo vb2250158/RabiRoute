@@ -142,6 +142,46 @@ test("independent owners reload before writes and never clobber another node gra
   assert.ok(authority.authenticate(b.token));
 });
 
+test("repeated computer requests share one validated file version and cannot mutate it", t => {
+  const { authority, statePath } = fixture(t);
+  const { token } = enroll(authority);
+  const stored = JSON.parse(fs.readFileSync(statePath, "utf8"));
+  stored.nodes[0].computerSettings = { features: { input: false } };
+  fs.writeFileSync(statePath, JSON.stringify(stored));
+  const reads = t.mock.method(fs, "readFileSync");
+  const settings = authority.getComputerSettingsRaw("node-a") as typeof stored.nodes[0]["computerSettings"];
+  settings.features.input = true;
+  for (let i = 0; i < 50; i++) {
+    assert.ok(authority.acquireConnectionLease(token));
+    assert.equal(authority.isNodeEnabled("node-a"), true);
+    assert.deepEqual(authority.getComputerSettingsRaw("node-a"), { features: { input: false } });
+  }
+  assert.equal(reads.mock.calls.filter(call => call.arguments[0] === statePath).length, 1);
+});
+
+test("a same-size replacement, deletion and failed load take effect even with warm authority projections", t => {
+  const { authority, statePath } = fixture(t);
+  const { token } = enroll(authority);
+  const other = new LanAgentAuthority({ statePath });
+  const before = authority.getComputerSettings("node-a");
+  const lease = authority.acquireConnectionLease(token)!;
+  const stat = fs.statSync(statePath);
+  const changed = other.enroll(other.issueBootstrapTicket().ticket, "node-a", "v".repeat(43));
+  fs.utimesSync(statePath, stat.atime, stat.mtime);
+  assert.equal(fs.statSync(statePath).size, stat.size);
+  assert.throws(() => authority.assertConnectionLease(token, lease), /revoked or replaced/);
+  assert.ok(authority.authenticate(changed.token));
+  other.setNodeEnabled("node-a", false);
+  assert.notEqual(authority.getComputerSettings("node-a").revision, before.revision);
+  assert.equal(authority.isNodeEnabled("node-a"), false);
+  fs.writeFileSync(statePath, "{");
+  assert.throws(() => authority.getComputerSettings("node-a"), /Invalid/);
+  assert.throws(() => authority.authenticate(changed.token), /Invalid/);
+  fs.unlinkSync(statePath);
+  assert.equal(authority.authenticate(changed.token), null);
+  assert.throws(() => authority.getComputerSettings("node-a"), /not enrolled/);
+});
+
 
 test("failed enrollment write neither creates identity nor consumes ticket", t => {
   const { authority, statePath } = fixture(t);

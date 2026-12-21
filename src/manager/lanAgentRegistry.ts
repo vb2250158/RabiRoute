@@ -446,7 +446,7 @@ export class LanAgentRegistry {
     listPeerComputers?: () => Promise<{ computers: Record<string, unknown>[]; sourceErrors: Array<{ ownerDeviceId: string; message: string }> }>;
     localComputerVersion?: () => string;
     latestComputerVersion?: () => string;
-    currentRelease?: (nodeId: string) => Readonly<{ version: string; releaseDigest: string }>;
+    currentRelease?: (nodeId: string) => Readonly<{ version: string; releaseDigest: string }> | undefined;
     createLocalComputer?: (instanceId: string, emit: (event: Record<string, unknown>) => void) => ManagerLocalComputer;
   }) {
     this.statePath = path.resolve(options.statePath);

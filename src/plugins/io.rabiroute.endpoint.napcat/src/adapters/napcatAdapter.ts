@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { atomicWriteFileSync } from "@rabiroute/host-api/shared/filePersistence";
 import { readNapcatApiManifest } from "../manager/napcatApiManifest.js";
 import { appendNapcatApiEvent } from "../manager/napcatApiEvents.js";
 import type http from "node:http";
@@ -110,10 +111,10 @@ function readGatewayStatus(dataDir = config.dataDir): GatewayStatus {
 
 function writeGatewayStatus(nextStatus: GatewayStatus, dataDir = config.dataDir): void {
   const statusPath = gatewayStatusPath(dataDir);
-  fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(statusPath, JSON.stringify({ ...nextStatus, pid: process.pid,
+  atomicWriteFileSync(statusPath, JSON.stringify({ ...nextStatus, pid: process.pid,
     gatewayGenerationId: process.env.RABIROUTE_GATEWAY_GENERATION_ID,
-    startedAt: gatewayProcessStartedAt, updatedAt: new Date().toISOString() }, null, 2), "utf8");
+    startedAt: gatewayProcessStartedAt, updatedAt: new Date().toISOString() }, null, 2),
+    { maxRenameAttempts: 3, retryDelayMs: 5 });
 }
 
 function configuredNapcatInstanceIds(instances = config.napcatInstances): Set<string> {

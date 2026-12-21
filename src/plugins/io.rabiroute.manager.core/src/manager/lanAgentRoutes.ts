@@ -235,9 +235,14 @@ async function run(context: LanAgentRoutesContext, route: ManagementRoute | Comp
         guard(); return output(200, { code: 0, result });
       }
       case "nodes.list": {
-        const release = context.releases.manifest();
         const currentNodes = context.registry.listNodes();
-        const digests = context.releases.nodeReleaseDigests(currentNodes.map(node => node.nodeId), release);
+        // Earlier Hosts expose only manifest(). Preserve their original lookup until upgraded.
+        const manifest = !currentNodes.length && typeof context.releases.commonDirectoryInfo === "function"
+          ? undefined : context.releases.manifest();
+        const release = manifest ?? context.releases.commonDirectoryInfo();
+        const digests = manifest
+          ? context.releases.nodeReleaseDigests(currentNodes.map(node => node.nodeId), manifest)
+          : new Map<string, string>();
         const nodes = currentNodes.map(node => {
           const releaseDigest = digests.get(node.nodeId);
           return releaseDigest ? { ...node, releaseDigest } : { ...node, releaseSelectionIssue: "invalid_selection" };

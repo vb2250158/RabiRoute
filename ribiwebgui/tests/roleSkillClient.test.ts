@@ -37,3 +37,61 @@ test('dispose aborts outstanding work and prevents stale error state', async () 
   const pending = browser.load('role'); browser.dispose(); reject(new Error('old error')); await pending;
   assert.equal(s.error, false);
 });
+test('same-role refresh preserves valid cards during a transient failure and isolates malformed rows', async () => {
+  const s = state();
+  let reply = response([skill('one'), skill('two')]);
+  const browser = createRoleSkillBrowser(s, async () => reply);
+  await browser.load('example');
+  const original = s.items;
+  reply = new Response(null, { status: 503 });
+  const refresh = browser.load('example');
+  assert.equal(s.items, original);
+  await refresh;
+  assert.equal(s.items, original);
+  assert.equal(s.error, true);
+  assert.equal(s.listErrorStatus, 503);
+  reply = response([skill('three'), null, skill('four')]);
+  await browser.load('example');
+  assert.equal(s.listErrorStatus, undefined);
+  assert.deepEqual(s.items.map(item => item.id), ['three', 'four']);
+  assert.equal(s.error, true);
+  reply = response([]);
+  await browser.load('example');
+  assert.deepEqual(s.items, []);
+  assert.equal(s.error, false);
+});
+
+test('role changes and access denial clear a previous skill list', async () => {
+  const s = state();
+  let reply = response([]);
+  const browser = createRoleSkillBrowser(s, async () => reply);
+  for (const status of [401, 403, 404, 503]) {
+    reply = response([skill()]);
+    await browser.load('example');
+    assert.equal(s.items.length, 1);
+    assert.equal(s.listErrorStatus, undefined);
+    reply = new Response(null, { status });
+    await browser.load(status === 503 ? 'other' : 'example');
+    assert.equal(s.items.length, 0);
+    assert.equal(s.listErrorStatus, status);
+    assert.equal(s.error, true);
+  }
+});
+
+test('a late detail opened from an old card cannot survive access revocation', async () => {
+  const s = state();
+  const pending: Array<(reply: Response) => void> = [];
+  const browser = createRoleSkillBrowser(s, async () => new Promise<Response>(resolve => { pending.push(resolve); }));
+  const initial = browser.load('example');
+  pending.shift()!(response([skill()]));
+  await initial;
+  const refreshed = browser.load('example');
+  const detail = browser.select('one');
+  pending.shift()!(new Response(null, { status: 403 }));
+  await refreshed;
+  pending.shift()!(response(skill()));
+  await detail;
+  assert.equal(s.items.length, 0);
+  assert.equal(s.detail, null);
+  assert.equal(s.detailLoading, false);
+});

@@ -34,6 +34,15 @@ export type DurableDeliveryOutcome<TResult> =
   | { state: "completed"; deliveryId: string; duplicate: boolean; result: TResult }
   | { state: "in_progress" | "uncertain" | "conflict"; deliveryId: string; duplicate: boolean; reason: string };
 
+/** Internal synchronous maintenance only. No admission, disclosure or delivery work here. */
+type CompletionObserver<TResult> = (receipt: Readonly<DurableDeliveryReceipt<TResult>>) => void;
+
+function notifyCompletion<TResult>(observer: CompletionObserver<TResult> | undefined, receipt: DurableDeliveryReceipt<TResult>): void {
+  // Publication precedes revocation checks and asynchronous cleanup. Failure of a
+  // derived index cannot turn a durable commit into a retryable delivery.
+  try { observer?.(receipt); } catch { /* The persisted receipt remains authoritative. */ }
+}
+
 export type DurableDeliveryOptions<TResult> = {
   rootDir: string;
   namespace: string;
@@ -44,6 +53,7 @@ export type DurableDeliveryOptions<TResult> = {
   executionScope?: string;
   /** Internal original-admission fence; never part of payload, audit or digest. */
   requestAuthority?: () => void;
+  onCompletionCommitted?: CompletionObserver<TResult>;
   deliver: () => Promise<TResult>;
   recover?: (error: unknown) => Promise<
     | { state: "completed"; result: TResult }
@@ -74,6 +84,7 @@ export type DurableDeliveryReconcileOptions<TResult> = {
   payload: unknown;
   /** Nonserialized admission fence, checked before disclosure and durable commit. */
   requestAuthority?: () => void;
+  onCompletionCommitted?: CompletionObserver<TResult>;
   verify: (receipt: Readonly<DurableDeliveryReceipt<TResult>>) => Promise<DurableDeliveryVerification<TResult>>;
 };
 
@@ -647,6 +658,7 @@ export async function reconcileDurableDelivery<TResult>(
         leaseDurationMs: undefined,
         renewal: undefined
       });
+      notifyCompletion(options.onCompletionCommitted, committed);
       options.requestAuthority?.();
       const readback = readDurableDeliveryReceiptSnapshot<TResult>(options.rootDir, options.namespace, deliveryId);
       options.requestAuthority?.();
@@ -936,6 +948,7 @@ function settleOwnedResult<TResult>(
       duplicate
     );
   }
+  if (!retryable) notifyCompletion(options.onCompletionCommitted, settled);
   options.requestAuthority?.();
   return { state: "completed", deliveryId: receipt.deliveryId, duplicate, result };
 }

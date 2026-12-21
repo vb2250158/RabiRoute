@@ -22,6 +22,10 @@ A callId correlates phases. The phase key contains callId, spanId and boundary, 
 | manager.calls.config.save | PUT /api/diagnostics/calls/config | Capture switches and size limit |
 | manager.calls.events | GET /api/diagnostics/calls/events | Coalesced change notifications and heartbeat |
 
+Send `Accept: text/event-stream` to subscribe. A browser's `EventSource` sends this header automatically. To read a call whose literal ID is `events`, send `Accept: application/json` to the same path. Add `spanId` and `boundary` to read a single stage.
+
+This exact path matches `manager.calls.events` first. Clients that send `x-rabiroute-api-contract` must use the current digest of this operation for both JSON and event streams on this path. Sending the digest of `manager.calls.read` returns HTTP 409 with `API_CONTRACT_CHANGED`. Other call IDs still use `manager.calls.read`.
+
 List filters include source, status, sessionId, query, from and to. query matches operations, tools, paths and call IDs. limit defaults to 50 with a maximum of 200. Cursors bind filters and the first-page sequence watermark. Listing reads the index. Payloads load on demand.
 
 Device control history reads the latest page from the SQLite device-call index. Groups sort by the newest matching call within the first-page watermark, and expandable details show every step. Controller and action options update in the same transaction as each call. The first open of an older database rebuilds the derived indexes from existing summaries. Rebuild time varies with history size.

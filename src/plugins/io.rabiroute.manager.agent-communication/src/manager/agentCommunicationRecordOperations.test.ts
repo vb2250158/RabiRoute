@@ -16,7 +16,7 @@ test("executable record routes use the existing store, preserve terminal cancell
   const registry = new ManagerPluginRouteRegistry();
   const registration = registry.registerOperations("records", createAgentCommunicationRecordOperations({
     agentRequests: store, publishManagerEvent: type => { events.push(type); },
-    findSendTraces: query => { assert.deepEqual(query, { channel: "napcat", sentMessageId: "example-message", routeId: null }); return []; }
+    findSendTraces: async query => { assert.deepEqual(query, { channel: "napcat", sentMessageId: "example-message", routeId: null }); return []; }
   }));
   const server = http.createServer((request, response) => {
     if (!registry.handle(request, new URL(request.url!, "http://localhost"), response)) { response.statusCode = 404; response.end(); }

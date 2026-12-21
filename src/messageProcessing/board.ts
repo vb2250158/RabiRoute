@@ -1420,6 +1420,15 @@ export class MessageProcessingBoardStore {
     return this.findBySourceMessage(routeId, messageId)[0];
   }
 
+  findByWorkerThread(threadId: string): MessageProcessingRequirement[] {
+    if (!threadId) return [];
+    const result: MessageProcessingRequirement[] = [];
+    for (const item of this.requirements.values()) {
+      if (item.worker?.threadId === threadId) result.push(structuredClone(item));
+    }
+    return result;
+  }
+
   findBySourceMessage(routeId: string, messageId: string): MessageProcessingRequirement[] {
     const normalizedRouteId = String(routeId || "").trim();
     const normalizedMessageId = String(messageId || "").trim();

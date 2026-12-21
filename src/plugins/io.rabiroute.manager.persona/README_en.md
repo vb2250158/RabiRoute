@@ -54,3 +54,5 @@ Opening history, switching tasks and automatic updates read saved message summar
 Select a tag in Agent capabilities to see what it does. The ellipsis opens the first hidden item. Switch features in the same dialog. Hook details list registered events, context and automation settings for the selected agent.
 
 In **Hook → Events & context**, pick a stage to see how Rabi selects information, what it adds or sends, and what you can change. Expand the examples and binding instructions as needed. **Open agent rules** goes to that agent in **Automation → Agent rules** for the current role. The guide describes capabilities. Check actual switches on the rules page.
+
+Role refresh preserves local edits. A transient skill refresh error keeps the last list available for retry. When sign-in expires or access is revoked, the list clears and the page explains whether to sign in again or check permissions.

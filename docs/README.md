@@ -88,6 +88,8 @@
 
 ## 维护开发：架构、构建与诊断
 
+- [多实例并发验收](parallel-qa.md) — 在同一构建上隔离测试角色和端口，核对节点刷新、技能读取和失败截图。
+
 - [官网维护](site-homepage-redesign.md) — 首页演示、兼容清单、下载链接和 Pages 发布。
 - [插件源码、版本与公开配置](plugin-source-layout.md)
 

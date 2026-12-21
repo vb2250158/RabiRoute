@@ -49,17 +49,18 @@ function assertWritableNode(state: AuthorityState, nodeId: string): void {
   }
 }
 
+function credentialVersion(statePath: string): string | undefined {
+  const stat = fs.lstatSync(statePath, { bigint: true, throwIfNoEntry: false });
+  if (!stat) return undefined;
+  if (!stat.isFile() || stat.size > MAX_STATE_BYTES) throw new Error("Invalid computer credential file.");
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.mode].join(":");
+}
+
 /** One-time retirement of session grants. Preserve credentials and their incarnation; keep exact private recovery bytes. */
-function loadState(statePath: string, migrate = false): AuthorityState {
-  let text: string;
-  try {
-    const stat = fs.lstatSync(statePath);
-    if (!stat.isFile() || stat.size > MAX_STATE_BYTES) throw new Error("Invalid computer credential file.");
-    text = fs.readFileSync(statePath, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { schemaVersion: 2, nodes: [] };
-    throw error;
-  }
+function loadState(statePath: string, migrate = false, version = credentialVersion(statePath)): AuthorityState {
+  if (!version) return { schemaVersion: 2, nodes: [] };
+  const text = fs.readFileSync(statePath, "utf8");
+  if (version !== credentialVersion(statePath)) throw new Error("Computer credential file changed while reading.");
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { throw new Error("Invalid computer credential JSON."); }
   if (!isRecord(parsed) || ![1, 2].includes(parsed.schemaVersion as number) || !Array.isArray(parsed.nodes) || parsed.nodes.length > MAX_NODES
@@ -104,6 +105,7 @@ export function inspectLanAgentCredentialState(statePath: string): { schemaVersi
 /** Computer credentials authenticate the connection. Agent type and session ID belong to each invocation. */
 export class LanAgentAuthority {
   private readonly statePath: string;
+  private validated?: { version: string; state: AuthorityState };
   private readonly now: () => number;
   private readonly bootstrapTtlMs: number;
   private readonly maxBootstrapTickets: number;
@@ -234,10 +236,10 @@ export class LanAgentAuthority {
 
     getComputerFeaturePolicy(nodeId:string,feature:ComputerFeature,refresh=false):ComputerFeaturePolicy {
     const definition=this.getComputerSettingsDefinition();
-    if(refresh)this.computerFeaturePolicyCache.delete(nodeId);
+    const state=this.readState(refresh);
     const cached=this.computerFeaturePolicyCache.get(nodeId)?.get(feature);if(cached)return cached;
-    const node=this.readState().nodes.find(item=>item.nodeId===nodeId);if(!node)throw new Error("Computer is not enrolled.");
-    const policy=definition.projectFeaturePolicy(node.computerSettings,feature,node.enabled===false?false:undefined);
+    const node=state.nodes.find(item=>item.nodeId===nodeId);if(!node)throw new Error("Computer is not enrolled.");
+    const policy=definition.projectFeaturePolicy(structuredClone(node.computerSettings),feature,node.enabled===false?false:undefined);
     const policies=this.computerFeaturePolicyCache.get(nodeId)??new Map<ComputerFeature,ComputerFeaturePolicy>();policies.set(feature,policy);this.computerFeaturePolicyCache.set(nodeId,policies);return policy;
   }
 
@@ -247,26 +249,30 @@ export class LanAgentAuthority {
     return value;
   }
   private computerSettingsSnapshot(node:NodeCredential,definition:ComputerSettingsDefinition):ComputerSettingsRead {
-    const rawSettings=node.computerSettings,settings=definition.materialize(rawSettings,node.enabled===false?false:undefined);
+    const rawSettings=structuredClone(node.computerSettings),settings=definition.materialize(rawSettings,node.enabled===false?false:undefined);
     const revision='"sha256:'+hashSecret(JSON.stringify([definition.digest,node.enabled===false,rawSettings===undefined?{absent:true}:{present:true,value:rawSettings}]))+'"';
     return {settings,rawSettings,revision,schema:definition.schema,defaults:definition.defaults,definitionDigest:definition.digest,diagnostics:definition.diagnose(settings)};
   }
   getComputerExecutionSettings(nodeId:string):unknown {
-    const definition=this.getComputerSettingsDefinition(),cached=this.computerExecutionSettingsCache.get(nodeId);if(cached)return cached.value;
-    const value=definition.materialize(this.getComputerSettingsRaw(nodeId));this.computerExecutionSettingsCache.set(nodeId,{value});return value;
+    const definition=this.getComputerSettingsDefinition(),state=this.readState();
+    const cached=this.computerExecutionSettingsCache.get(nodeId);if(cached)return cached.value;
+    const value=definition.materialize(this.rawSettings(state, nodeId));this.computerExecutionSettingsCache.set(nodeId,{value});return value;
   }
   getComputerSettingsRaw(nodeId: string): unknown {
-    const node = this.readState().nodes.find(item => item.nodeId === nodeId);
+    return this.rawSettings(this.readState(), nodeId);
+  }
+  private rawSettings(state: AuthorityState, nodeId: string): unknown {
+    const node = state.nodes.find(item => item.nodeId === nodeId);
     if (!node) throw new Error("Computer is not enrolled.");
-    const value = node.computerSettings;
+    const value = structuredClone(node.computerSettings);
     return node.enabled === false && (value === undefined || isRecord(value)) ? { ...(value ?? {}), enabled: false } : value;
   }
 
     getComputerSettings(nodeId: string, refresh = false): ComputerSettingsRead {
     const definition=this.getComputerSettingsDefinition();
-    if(refresh){this.computerSettingsCache.delete(nodeId);this.computerExecutionSettingsCache.delete(nodeId);this.computerFeaturePolicyCache.delete(nodeId);}
+    const state=this.readState(refresh);
     const cached=this.computerSettingsCache.get(nodeId);if(cached)return cached;
-    const node=this.readState().nodes.find(item=>item.nodeId===nodeId);if(!node)throw new Error("Computer is not enrolled.");
+    const node=state.nodes.find(item=>item.nodeId===nodeId);if(!node)throw new Error("Computer is not enrolled.");
     const value=this.computerSettingsSnapshot(node,definition);this.computerSettingsCache.set(nodeId,value);return value;
   }
 
@@ -306,21 +312,37 @@ export class LanAgentAuthority {
     return node;
   }
 
-  private readState(): AuthorityState {
-    try { return loadState(this.statePath); } catch (error) {
+  private invalidateState(): void {
+    this.validated = undefined;
+    this.computerSettingsCache.clear();
+    this.computerExecutionSettingsCache.clear();
+    this.computerFeaturePolicyCache.clear();
+  }
+
+  /** Revalidate the storage identity on every access, including cached projections. No TTL for revocations. */
+  private readState(refresh = false): AuthorityState {
+    try {
+      const version = credentialVersion(this.statePath);
+      if (!refresh && version && this.validated?.version === version) return this.validated.state;
+      this.invalidateState();
+      if (!version) return { schemaVersion: 2, nodes: [] };
+      const state = loadState(this.statePath, false, version);
+      this.validated = { version, state };
+      return state;
+    } catch (error) {
+      this.invalidateState();
       this.audit("load", "failed");
       throw error;
     }
   }
 
   private mutate(action: string, update: (state: AuthorityState) => boolean): void {
-    this.computerSettingsCache.clear();
-    this.computerExecutionSettingsCache.clear();
-    this.computerFeaturePolicyCache.clear();
+    this.invalidateState();
     this.audit(action, "started");
     try {
       withFileLockSync(`${this.statePath}.lock`, () => {
-        const state = this.readState();
+        // A failed update must never leak a partially mutated state into read paths.
+        const state = loadState(this.statePath);
         if (!update(state)) {
           this.audit(action, "no_change");
           return;
