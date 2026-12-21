@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Windows checkouts now use LF for the plugin catalog and its type dependencies so that line endings alone no longer trigger a source patch migration error.
 - Session refresh discovers goose asynchronously without repeated PATH scans. (`io.rabiroute.agent.goose` 0.1.3)
 - Gemini CLI session and history lookups read local files in batches and stop scanning on cancellation. (`io.rabiroute.agent.gemini-cli` 0.1.3)
 - Windows parallel QA can cap the combined CPU use of a test run. See [Parallel QA](docs/parallel-qa_en.md) to check nodes, skills and role settings together.

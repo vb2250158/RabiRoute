@@ -119,6 +119,8 @@ Recovery assigns a higher source revision within the same Manager so stale publi
 
 ## Local tests
 
+Source patches check the text of both the entry point and its transitive type dependencies. The repository pins these files to LF in `.gitattributes` so that Windows checkouts match packaged builds. A CRLF conversion can otherwise trigger a migration error. If the tests below flag an existing checkout, preserve your edits and convert only the listed files to LF. Add a `text eol=lf` rule for each new local type dependency.
+
 Run `npm run hot-patch:compile -- --source module.ts --output-directory data/.runtime/source-patches/candidates` to create a candidate. Add `--baseline <previous-candidate-file>` to check compatibility and skip unchanged implementations. Output filenames use their content SHA-256 and never overwrite previous candidates. This compiles only; it does not activate a patch.
 
 ```powershell

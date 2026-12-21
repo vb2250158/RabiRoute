@@ -116,6 +116,8 @@ Host 源码已接入 `--command source-patch` 与 `--command source-patch-reconc
 
 ## 本地测试
 
+源码热补丁会核对入口和间接类型依赖的文本。仓库在 `.gitattributes` 中将这些文件固定为 LF，避免 Windows 检出时自动转换为 CRLF，导致同一份代码被判定为需要迁移。已有工作区如果在下方测试中发现换行差异，请保留本地编辑，只把列出的文件转换为 LF。添加新的本地类型依赖时，同步为对应路径声明 `text eol=lf`。
+
 使用 `npm run hot-patch:compile -- --source module.ts --output-directory data/.runtime/source-patches/candidates` 生成候选。可增加 `--baseline <旧候选文件>` 检查兼容性并跳过没有实现变化的输入。输出文件以内容 SHA-256 命名，不覆盖旧候选；这一步只编译，不激活补丁。
 
 ```powershell

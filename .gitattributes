@@ -1,0 +1,14 @@
+# Match release bytes for source patches and their transitive TypeScript inputs.
+/plugins/contracts/plugin-sdk/publication.d.ts text eol=lf
+/src/manager/pluginCatalogPresentation.ts text eol=lf
+/src/plugin-kernel/capabilityGraph.ts text eol=lf
+/src/plugin-kernel/capabilityGraphIsolation.ts text eol=lf
+/src/plugin-kernel/contributionRegistry.ts text eol=lf
+/src/plugin-kernel/effectScope.ts text eol=lf
+/src/plugin-kernel/generationRuntime.ts text eol=lf
+/src/plugin-kernel/permissionGate.ts text eol=lf
+/src/plugin-kernel/pluginActivationContext.ts text eol=lf
+/src/plugin-kernel/pluginExecutor.ts text eol=lf
+/src/plugin-kernel/runtimeTimeouts.ts text eol=lf
+/src/plugin-kernel/serviceRegistry.ts text eol=lf
+/src/plugin-kernel/types.ts text eol=lf

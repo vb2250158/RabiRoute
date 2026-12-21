@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import ts from "typescript";
 import test from "node:test";
 import { compileHotPatchModule, diffHotPatchModules } from "./lib/hot-patch-compiler.mjs";
 import { HotPatchModule } from "../src/plugin-kernel/hotPatchModule.ts";
@@ -6,6 +8,29 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { buildHotPatchCandidate } from "./compile-hot-patch.mjs";
+
+test("source patch inputs use LF across Windows and packaged builds", async () => {
+  // Compatibility checks include the text of transitive type dependencies,
+  // including linked workspace packages. The release uses Git blob contents.
+  const root = path.resolve(import.meta.dirname, "..");
+  const catalog = JSON.parse(await fs.readFile(path.join(root, "source-patches/modules.json"), "utf8"));
+  const program = ts.createProgram(catalog.modules.map(entry => path.resolve(root, entry.source)), {
+    module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [], noEmit: true
+  });
+  const inputs = program.getSourceFiles().filter(file => !program.isSourceFileDefaultLibrary(file))
+    .map(file => ({ name: path.relative(root, file.fileName).replaceAll("\\", "/"), text: file.text }))
+    .filter(file => !file.name.startsWith("../") && !file.name.startsWith("node_modules/"));
+  assert.ok(inputs.length >= catalog.modules.length);
+  assert.deepEqual(inputs.filter(file => file.text.includes("\r\n")).map(file => file.name), [],
+    "Convert affected patch inputs to LF, preserving any local edits.");
+  if (await fs.stat(path.join(root, ".git")).catch(() => undefined)) {
+    const names = inputs.map(file => file.name);
+    const attrs = execFileSync("git", ["check-attr", "-z", "eol", "--", ...names],
+      { cwd: root, encoding: "utf8", windowsHide: true }).split("\0");
+    assert.deepEqual(names.filter((_, index) => attrs[index * 3 + 2] !== "lf"), [],
+      "Pin LF for new source patch inputs in .gitattributes.");
+  }
+});
 
 test("compiled symbols include source maps with original source content", () => {
   const source = "export function read(value: number) { return value + 1; }";
