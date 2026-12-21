@@ -107,9 +107,11 @@ function asynchronousOperation(index: number): ApiOperationDefinition {
     handler: () => ({ status: 200, body: { ok: true, value: index } }) };
 }
 
-test("async API preparation yields between operations and mounts one complete batch", async () => {
+test("async API preparation yields between bounded VM slices and publishes one complete batch", async t => {
   const registry = new ManagerPluginRouteRegistry(), controller = new AbortController();
-  const definitions = Array.from({ length: 8 }, (_, index) => asynchronousOperation(index));
+  // Keep the native watchdog, freeze only the slice clock so each slice can fill.
+  t.mock.method(performance, "now", () => 0);
+  const definitions = Array.from({ length: 17 }, (_, index) => asynchronousOperation(index));
   let turns = 0, finished = false;
   const heartbeat = () => {
     if (finished) return;
@@ -121,7 +123,7 @@ test("async API preparation yields between operations and mounts one complete ba
   try {
     const registration = await registry.registerOperationsAsync("async", definitions, controller.signal);
     finished = true;
-    assert.ok(turns >= definitions.length);
+    assert.equal(turns, Math.ceil(definitions.length / 8) + 1, "One turn per slice, plus a final publication fence.");
     assert.equal(registry.catalogSnapshot().operations.length, definitions.length);
     await registration.dispose();
     assert.equal(registry.catalogSnapshot().operations.length, 0);

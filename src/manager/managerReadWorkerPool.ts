@@ -273,16 +273,23 @@ export class ManagerReadWorkerPool {
     ManagerReadWorkerPool.instances.add(this);
   }
 
-  stop(): Promise<void> {
+  // Keep the join handle on the instance. A hot-patched method wraps each
+  // promise result separately, even when the underlying operation is shared.
+  readonly stop = (): Promise<void> => {
     if (this.stopPromise) return this.stopPromise;
     if (this.stopped && this.workers.size === 0 && this.active === 0) return Promise.resolve();
-    const flight = this.stopOnce();
-    this.stopPromise = flight.catch(error => {
-      this.stopPromise = undefined;
-      throw error;
+
+    // Publish before stopOnce can synchronously re-enter via abort or kill.
+    let resolve!: () => void;
+    let reject!: (reason: unknown) => void;
+    const flight = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+    this.stopPromise = flight;
+    void this.stopOnce().then(resolve, error => {
+      if (this.stopPromise === flight) this.stopPromise = undefined;
+      reject(error);
     });
-    return this.stopPromise;
-  }
+    return flight;
+  };
 
   private async stopOnce(): Promise<void> {
     this.accepting = false;
@@ -1037,7 +1044,7 @@ export class ManagerReadWorkerPool {
 /** One resident child per admitted role. Initialization is not an HTTP lease. */
 export function createPlanPageCatalogService() {
   return new PlanPageCatalogLifecycle<ResidentPlanReadInput, unknown>({
-    maxRoles: 4,
+    maxRoles: 6,
     maxQueriesPerRole: 32,
     buildTimeoutMs: getTimeoutMs("backend.manager.managerReadWorkerPool.createPlanPageCatalogService.buildTimeoutMs", 5 * 60_000),
     create: roleDir => {
@@ -1103,7 +1110,10 @@ export const managerCatalogWorkerPool = new ManagerReadWorkerPool({ timeoutKey: 
   maxConcurrency: 1,
   maxQueue: 16,
   timeoutMs: 5 * 60_000,
-  setWorkerPriority: (pid) => os.setPriority(pid, os.constants.priority.PRIORITY_LOW)
+  // Windows idle-class workers can starve before IPC is ready on a busy host.
+  // Share normal scheduling with interactive reads, still limited to one child.
+  setWorkerPriority: pid => os.setPriority(pid, process.platform === "win32"
+    ? os.constants.priority.PRIORITY_NORMAL : os.constants.priority.PRIORITY_LOW)
 });
 export const managerPerformanceWorkerPool = new ManagerReadWorkerPool({ timeoutKey: "worker.performance",
   maxConcurrency: 1,

@@ -15,7 +15,7 @@ export type LoadedPluginPackage = Readonly<{
   execution: PluginExecutionMode;
 }>;
 
-type PackageFile = Readonly<{ relative: string; absolute: string }>;
+type PackageFile = Readonly<{ relative: string; absolute: string; bytes: number }>;
 
 function ignored(name: string): boolean {
   return name === ".git" || name === "node_modules" || name === ".rabi-runtime";
@@ -33,50 +33,61 @@ async function assertPlainDirectory(directory: string, field: string): Promise<v
   }
 }
 
-async function packageFiles(directory: string, root = directory): Promise<PackageFile[]> {
-  await assertPlainDirectory(directory, "Plugin package directory");
-  const entries = await fs.readdir(directory, { withFileTypes: true });
-  const files: PackageFile[] = [];
-  for (const entry of entries) {
-    if (ignored(entry.name)) continue;
-    const absolute = path.join(directory, entry.name);
-    const stat = await fs.lstat(absolute);
-    if (entry.isSymbolicLink() || stat.isSymbolicLink()) {
-      throw new Error(`Plugin package contains a symlink or reparse point: ${path.relative(root, absolute)}.`);
-    }
-    if (stat.isDirectory()) files.push(...await packageFiles(absolute, root));
-    else if (stat.isFile()) files.push(Object.freeze({
-      relative: path.relative(root, absolute).replace(/\\/g, "/"),
-      absolute
-    }));
-    else throw new Error(`Plugin package contains an unsupported filesystem entry: ${path.relative(root, absolute)}.`);
-  }
-  return files.sort((left, right) => left.relative.localeCompare(right.relative));
+// Every metadata child owns a small amount of parallel local I/O. Observe the
+// whole group before continuing or failing, including during staging cleanup.
+const fileBatch = 4;
+async function readBatch<T, R>(entries: readonly T[], read: (entry: T) => Promise<R>): Promise<R[]> {
+  const results = await Promise.allSettled(entries.map(read));
+  return results.map(result => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
 }
 
-async function copyPackageTree(source: string, destination: string, root = source): Promise<void> {
-  await assertPlainDirectory(source, "Plugin package source");
-  await fs.mkdir(destination, { recursive: true });
-  for (const entry of await fs.readdir(source, { withFileTypes: true })) {
-    if (ignored(entry.name)) continue;
-    const sourcePath = path.join(source, entry.name);
-    const destinationPath = path.join(destination, entry.name);
-    const stat = await fs.lstat(sourcePath);
-    if (entry.isSymbolicLink() || stat.isSymbolicLink()) {
-      throw new Error(`Plugin package contains a symlink or reparse point: ${path.relative(root, sourcePath)}.`);
+async function visitPackage(directory: string, destination?: string, root = directory, files: PackageFile[] = []): Promise<PackageFile[]> {
+  await assertPlainDirectory(directory, destination ? "Plugin package source" : "Plugin package directory");
+  if (destination) await fs.mkdir(destination, { recursive: true });
+  const entries = (await fs.readdir(directory, { withFileTypes: true })).filter(entry => !ignored(entry.name));
+  for (let i = 0; i < entries.length; i += fileBatch) {
+    const batch = await readBatch(entries.slice(i, i + fileBatch), async entry => {
+      const absolute = path.join(directory, entry.name);
+      const relative = path.relative(root, absolute).replace(/\\/g, "/");
+      const stat = await fs.lstat(absolute);
+      if (entry.isSymbolicLink() || stat.isSymbolicLink()) {
+        throw new Error(`Plugin package contains a symlink or reparse point: ${relative}.`);
+      }
+      const output = destination && path.join(destination, entry.name);
+      if (stat.isDirectory()) return { kind: "directory" as const, absolute, output };
+      if (!stat.isFile()) throw new Error(`Plugin package contains an unsupported filesystem entry: ${relative}.`);
+      if (output) await fs.copyFile(absolute, output);
+      else return { kind: "file" as const, relative, absolute, bytes: stat.size };
+      return undefined;
+    });
+    // Visit subdirectories in sequence to keep the limit independent of depth.
+    for (const child of batch) {
+      if (child?.kind === "directory") await visitPackage(child.absolute, child.output, root, files);
+      else if (child) files.push(child);
     }
-    if (stat.isDirectory()) await copyPackageTree(sourcePath, destinationPath, root);
-    else if (stat.isFile()) await fs.copyFile(sourcePath, destinationPath);
-    else throw new Error(`Plugin package contains an unsupported filesystem entry: ${path.relative(root, sourcePath)}.`);
   }
+  return files;
 }
 
 export async function hashPluginPackage(packageRoot: string): Promise<string> {
-  const root = path.resolve(packageRoot);
   const digest = createHash("sha256");
-  for (const file of await packageFiles(root)) {
-    digest.update(file.relative, "utf8").update("\0");
-    digest.update(await fs.readFile(file.absolute)).update("\0");
+  const files = await visitPackage(path.resolve(packageRoot));
+  files.sort((left, right) => left.relative.localeCompare(right.relative));
+  for (let i = 0; i < files.length;) {
+    // Read large assets alone. Update the digest in the existing path order.
+    let end = i + 1, bytes = files[i]!.bytes;
+    while (end < files.length && end - i < fileBatch && bytes + files[end]!.bytes <= 2 * 1024 * 1024) {
+      bytes += files[end++]!.bytes;
+    }
+    const batch = files.slice(i, end);
+    const data = await readBatch(batch, file => fs.readFile(file.absolute));
+    for (const [index, file] of batch.entries()) {
+      digest.update(file.relative, "utf8").update("\0").update(data[index]!).update("\0");
+    }
+    i = end;
   }
   return digest.digest("hex");
 }
@@ -122,12 +133,51 @@ export async function verifyRuntimePackage(
   return Object.freeze({ manifest, ...entry });
 }
 
+async function runtimeDirectory(base: string, manifest: PluginManifest, layout: "revision" | undefined, create: boolean): Promise<string> {
+  if (layout === "revision") return base;
+  const identity = path.join(base, encodeURIComponent(manifest.id));
+  if (create) await fs.mkdir(identity, { recursive: true });
+  await assertPlainDirectory(identity, "Plugin runtime identity root");
+  const version = path.join(identity, manifest.version);
+  if (create) await fs.mkdir(version, { recursive: true });
+  await assertPlainDirectory(version, "Plugin runtime version root");
+  return version;
+}
+
+async function existingRevision(source: string, base: string, layout: "revision" | undefined) {
+  const file = path.join(source, PLUGIN_MANIFEST_FILE);
+  const stat = await fs.lstat(file);
+  if (!stat.isFile() || stat.isSymbolicLink()) return;
+  const manifest = parsePluginManifest(JSON.parse(await fs.readFile(file, "utf8")) as unknown);
+  let directory: string;
+  try { directory = await runtimeDirectory(base, manifest, layout, false); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  // A source hash can identify a candidate, never authorize its runtime bytes.
+  const revision = await hashPluginPackage(source);
+  const target = path.join(directory, revision);
+  try { await assertPlainDirectory(target, "Plugin runtime revision"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  return { target, revision, manifest };
+}
+
+async function verifiedPackage(source: string, target: string, revision: string, manifest: PluginManifest, host: PluginHost): Promise<LoadedPluginPackage> {
+  const verified = await verifyRuntimePackage(target, { revision, id: manifest.id, version: manifest.version }, host);
+  return Object.freeze({ sourceRoot: source, runtimeRoot: target, manifest: verified.manifest, revision,
+    entryPath: verified.entryPath, execution: verified.execution });
+}
+
 export async function loadPluginPackage(sourceRoot: string, runtimeRoot: string, host: PluginHost,
   options: Readonly<{ stagingId?: string; layout?: "revision" }> = {}): Promise<LoadedPluginPackage> {
   const source = path.resolve(sourceRoot);
   const runtimeBase = path.resolve(runtimeRoot);
   await assertPlainDirectory(source, "Plugin package source");
-  await fs.mkdir(runtimeBase, { recursive: true });
+  const newRuntime = await fs.mkdir(runtimeBase, { recursive: true });
   await assertPlainDirectory(runtimeBase, "Plugin runtime root");
 
   const stagingParent = path.join(runtimeBase, ".staging");
@@ -138,24 +188,20 @@ export async function loadPluginPackage(sourceRoot: string, runtimeRoot: string,
   const staging = path.join(stagingParent, stagingId);
   await fs.mkdir(staging);
   try {
-    await copyPackageTree(source, staging);
-    // The staged tree is authoritative. Hashing the source before copying would
-    // allow source mutation to select a revision for different runtime bytes.
+    const existing = newRuntime ? undefined : await existingRevision(source, runtimeBase, options.layout);
+    if (existing) {
+      const verified = await verifiedPackage(source, existing.target, existing.revision, existing.manifest, host);
+      await fs.rmdir(staging);
+      return verified;
+    }
+    await visitPackage(source, staging);
+    // The source may change after a cache miss. Only the staged bytes select
+    // the revision that will be published.
     const revision = await hashPluginPackage(staging);
     const manifest = parsePluginManifest(JSON.parse(await fs.readFile(path.join(staging, PLUGIN_MANIFEST_FILE), "utf8")) as unknown);
     await resolveEntry(staging, manifest, host);
 
-    let target: string;
-    if (options.layout === "revision") target = path.join(runtimeBase, revision);
-    else {
-      const packageRuntimeRoot = path.join(runtimeBase, encodeURIComponent(manifest.id));
-      await fs.mkdir(packageRuntimeRoot, { recursive: true });
-      await assertPlainDirectory(packageRuntimeRoot, "Plugin runtime identity root");
-      const versionRuntimeRoot = path.join(packageRuntimeRoot, manifest.version);
-      await fs.mkdir(versionRuntimeRoot, { recursive: true });
-      await assertPlainDirectory(versionRuntimeRoot, "Plugin runtime version root");
-      target = path.join(versionRuntimeRoot, revision);
-    }
+    const target = path.join(await runtimeDirectory(runtimeBase, manifest, options.layout, true), revision);
     try {
       await fs.rename(staging, target);
     } catch (error) {
@@ -166,19 +212,10 @@ export async function loadPluginPackage(sourceRoot: string, runtimeRoot: string,
         if ((targetError as NodeJS.ErrnoException).code === "ENOENT") throw error;
         throw targetError;
       }
-      await verifyRuntimePackage(target, { revision, id: manifest.id, version: manifest.version }, host);
       await fs.rm(staging, { recursive: true, force: true });
     }
 
-    const verified = await verifyRuntimePackage(target, { revision, id: manifest.id, version: manifest.version }, host);
-    return Object.freeze({
-      sourceRoot: source,
-      runtimeRoot: target,
-      manifest: verified.manifest,
-      revision,
-      entryPath: verified.entryPath,
-      execution: verified.execution
-    });
+    return await verifiedPackage(source, target, revision, manifest, host);
   } catch (error) {
     await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
     throw error;

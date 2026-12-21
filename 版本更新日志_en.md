@@ -119,6 +119,16 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - With Windows Agent 0.4.60, the viewer can use the local pointer without a second cursor in the video. Motion skips outdated positions while preserving presses, drag endpoints and releases in order. Motion and keepalives no longer wait for the first recording frame.
 - When the local service restarts and its address cache stays stale, the desktop viewer checks the active Host and verifies the Manager instance before connecting.
 
+## 0.15.258 - 2026-12-21
+
+- Concurrent requests to stop a reader pool now share one shutdown and wait for the same exit confirmation.
+- Parallel QA now checks the backend module catalog too. If a rebuild changes the fingerprint or removes an output at the final check, QA preserves the scenario evidence and fails the run.
+- Fixed speech event streams disconnecting after about 15 seconds of inactivity on Windows. RabiSpeech now keeps the connection open on Python 3.10 so playback changes reach the same subscriber.
+- Switching between roles keeps up to six plan catalogs available on demand. Opening the same new role concurrently replaces only one idle catalog, reducing repeated waits.
+- Backend and Web build metadata now share one source snapshot to reduce repeated reads on busy machines.
+- On busy Windows computers, role directory and gateway status queries load only what they need. The catalog reader still runs in a single process and can get CPU time sooner, reducing restarts caused by timeouts.
+- During startup and plugin checks, RabiRoute reuses a verified runtime copy when its contents match the source. Plugins with many API operations prepare them in small batches to reduce scheduling delays.
+
 ## 0.15.257 - 2026-12-21
 
 - The gateway continues receiving WeChat messages when the status file is busy. Stopping the endpoint cancels pending status retries.

@@ -400,9 +400,9 @@ export class ManagerPluginRouteRegistry {
     const compiled: CompiledApiOperation[] = [];
     // Per-operation timed VM calls can spend more time creating and joining
     // watchdog threads than compiling the schemas on a busy Windows host.
-    // Keep one cancellable admission turn per entry, with bounded read-ahead
-    // under the same timeout. Registry-dependent definitions must stay in turn.
-    const prepared: CompiledApiOperation[] = [];
+    // Yield at each timed slice and before publication. Already compiled
+    // entries need no separate event-loop turn to move into the same batch.
+    // Definitions using the shared schema registry still run individually.
     let failure: { error: unknown } | undefined;
     // Start no further work after 8ms or 1% of the configured guard. Very
     // short custom timeouts therefore keep the single-operation behaviour.
@@ -410,29 +410,26 @@ export class ManagerPluginRouteRegistry {
     while (compiled.length < preparation.length) {
       await yieldImmediate(undefined, { signal });
       signal.throwIfAborted();
-      if (!prepared.length) {
-        if (failure) throw failure.error;
-        runPluginSynchronousWork(() => {
-          const until = performance.now() + sliceMs;
-          const first = preparation[compiled.length]!;
-          prepared.push(first());
-          if (!first.selfContained()) return;
-          while (prepared.length < 8 && performance.now() < until) {
-            const next = preparation[compiled.length + prepared.length];
-            if (!next) break;
-            try {
-              if (!next.selfContained() || performance.now() >= until) break;
-              signal.throwIfAborted();
-              prepared.push(next());
-            } catch (error) {
-              // A cancellation before this entry's turn still takes priority.
-              failure = { error };
-              break;
-            }
+      if (failure) throw failure.error;
+      runPluginSynchronousWork(() => {
+        const until = performance.now() + sliceMs;
+        const end = Math.min(compiled.length + 8, preparation.length);
+        const first = preparation[compiled.length]!;
+        compiled.push(first());
+        if (!first.selfContained()) return;
+        while (compiled.length < end && performance.now() < until) {
+          const next = preparation[compiled.length]!;
+          try {
+            if (!next.selfContained() || performance.now() >= until) break;
+            signal.throwIfAborted();
+            compiled.push(next());
+          } catch (error) {
+            // Check cancellation on the next turn before reporting this error.
+            failure = { error };
+            break;
           }
-        }, "API operation contract compilation", compileTimeoutMs);
-      }
-      compiled.push(prepared.shift()!);
+        }
+      }, "API operation contract compilation", compileTimeoutMs);
     }
     // Leave a turn for cancellation and outstanding requests before validating
     // the batch against the latest routes and publishing it atomically.

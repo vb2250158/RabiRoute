@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { configureTimeouts } from "../shared/timeoutSettings.js";
 import { parentPort, workerData } from "node:worker_threads";
 import type { ManagerReadWorkerTask, ManagerReadWorkerMessage, ManagerReadWorkerRequest } from "./managerReadWorkerTasks.js";
@@ -21,6 +23,17 @@ async function execute(task: ManagerReadWorkerTask): Promise<unknown> {
   if (task.type === "knowledge_search_delta") {
     const { readKnowledgeStorageDelta } = await import("./knowledgeSearchStorage.js");
     return readKnowledgeStorageDelta(task.roleDir, task.previous);
+  }
+  // Short catalog and status reads must fit their first-request deadline even
+  // before the knowledge, timeline and diagnostics modules have been loaded.
+  if (task.type === "role_directories") {
+    return fs.readdirSync(task.rolesRoot, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => path.join(task.rolesRoot, entry.name));
+  }
+  if (task.type === "gateway_status_snapshot") {
+    const { readGatewayStatusInWorker } = await import("./gatewayStatusSnapshot.js");
+    return readGatewayStatusInWorker(task.statusPath);
   }
   const tasks = await import("./managerReadWorkerTasks.js");
   return tasks.execute(task);

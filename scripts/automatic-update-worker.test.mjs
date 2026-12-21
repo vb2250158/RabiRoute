@@ -3,9 +3,49 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { captureAutomaticInputs } from "./lib/automatic-update-inputs.mjs";
+import { captureAutomaticWebInputs } from "./lib/automatic-web-build.mjs";
 import ts from "typescript";
 import { instrumentAutomaticCode } from "./instrument-automatic-code.mjs";
 import { prepareAutomaticCodeUpdate } from "./automatic-update-worker.mjs";
+
+test("the build CLI and async updates use the same Web digest, source bytes and catalog order", async context => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "instrument-build-"));
+  context.after(() => fs.rm(root, { recursive: true, force: true }));
+  for (const dir of ["docs", "src/shared", "src/plugins/fixture", "dist/shared", "source-patches"]) {
+    await fs.mkdir(path.join(root, dir), { recursive: true });
+  }
+  const source = "export function value() { return 42; }\r\n";
+  const compiled = path.join(root, "dist/shared/module.js");
+  const catalog = path.join(root, "dist/automatic-code/catalog.json");
+  for (const [file, text] of Object.entries({
+    "source-patches/modules.json": '{"modules":[]}', "package.json": "{}", "tsconfig.json": "{}",
+    "src/shared/module.ts": source, "src/plugins/fixture/rabi.plugin.json": "{}",
+    "docs/guide.md": "Web input only"
+  })) await fs.writeFile(path.join(root, file), text);
+  await fs.writeFile(compiled, source);
+  const web = await captureAutomaticWebInputs(root);
+  const backend = await captureAutomaticInputs(root, ["src", "package.json", "package-lock.json", "tsconfig.json"]);
+  const hashes = Object.fromEntries([...backend.files].map(([file, bytes]) => [file, createHash("sha256").update(bytes).digest("hex")]));
+  await instrumentAutomaticCode(root);
+  const expected = await fs.readFile(catalog, "utf8");
+  const output = await fs.readFile(compiled, "utf8");
+  const record = JSON.parse(expected);
+  assert.equal(record.webInputDigest, web.webDigest);
+  assert.deepEqual(Object.entries(record.inputHashes), Object.entries(hashes));
+  assert.equal(record.modules.length, 1);
+  assert.equal(record.modules[0].sourceHash, hashes["src/shared/module.ts"]);
+  await fs.writeFile(compiled, source);
+  await fs.unlink(catalog);
+  await promisify(execFile)(process.execPath, [fileURLToPath(new URL("./instrument-automatic-code.mjs", import.meta.url))],
+    { cwd: root, windowsHide: true });
+  assert.equal(await fs.readFile(catalog, "utf8"), expected);
+  assert.equal(await fs.readFile(compiled, "utf8"), output);
+});
 
 async function baseline(context) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "automatic-worker-"));

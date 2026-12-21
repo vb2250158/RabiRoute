@@ -57,7 +57,6 @@ import type {
 import { buildPerformanceSummary, isPerformanceSample } from "./performanceStore.js";
 import { listOpenPlanFeedbackRecoveryCandidates } from "./planFeedbackRecoveryDiscovery.js";
 import type { GatewayDiagnosticsWorkerInput } from "./gatewayDiagnosticsSnapshot.js";
-import { readGatewayStatusInWorker } from "./gatewayStatusSnapshot.js";
 
 import { verifyCriticalProjectFactRecord, type CriticalProjectFactRecordVerificationInput } from "../messageProcessing/criticalFactRecord.js";
 import { readCodexHookContextInputAsync, readCodexHookKnowledgeBatch, readCodexHookPlanCatalog,
@@ -301,14 +300,12 @@ async function readRecentPerformanceSamples(logDirectory: string, limit: number)
     .slice(-safeLimit);
 }
 
-export async function execute(task: Exclude<ManagerReadWorkerTask, { type: "message_history_search" | "message_history_index" | "knowledge_search_delta" | "conversation_window" }>): Promise<unknown> {
+export async function execute(task: Exclude<ManagerReadWorkerTask, { type: "message_history_search" | "message_history_index" | "knowledge_search_delta" | "conversation_window" | "role_directories" | "gateway_status_snapshot" }>): Promise<unknown> {
   switch (task.type) {
     case "all_day_recording_read": {
       const { readAllDayStorage } = await import("./allDayRecordingReadStorage.js");
       return readAllDayStorage(task.input);
     }
-    case "gateway_status_snapshot":
-      return readGatewayStatusInWorker(task.statusPath);
     case "desktop_pet_catalog": {
       const { listDesktopPetPacks } = await import("../plugins/io.rabiroute.manager.desktop-pet/src/manager/desktopPetRoutes.js");
       return listDesktopPetPacks(task.roleId, task.roleDir, task.cacheRoot, task.options);
@@ -323,10 +320,6 @@ export async function execute(task: Exclude<ManagerReadWorkerTask, { type: "mess
       return readMessageProcessingProjection(task.input);
     case "plan_feedback_recovery_candidates":
       return await listOpenPlanFeedbackRecoveryCandidates(task.rolesRoot);
-    case "role_directories":
-      return fs.readdirSync(task.rolesRoot, { withFileTypes: true })
-        .filter(entry => entry.isDirectory())
-        .map(entry => path.join(task.rolesRoot, entry.name));
     case "role_panel_timeline_read": {
       const roleId = sanitizeRoleId(task.roleId);
       if (!roleId || roleId !== task.roleId) throw new Error("Role panel timeline roleId is invalid.");

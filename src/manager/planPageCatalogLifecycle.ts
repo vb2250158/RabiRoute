@@ -31,6 +31,9 @@ type Entry<Input, Output> = {
 /** Owns preparation, not plan truth. Request cancellation never cancels prepare. */
 export class PlanPageCatalogLifecycle<Input, Output> {
   private readonly entries = new Map<string, Entry<Input, Output>>();
+  // A burst for one cold role needs only one free slot. Keep the evicted role
+  // counted until its own process has really stopped.
+  private readonly admissions = new Map<string, Promise<void>>();
   private stopped = false;
   private readonly shutdown = new AbortController();
   private stopFlight?: Promise<void>;
@@ -66,6 +69,11 @@ export class PlanPageCatalogLifecycle<Input, Output> {
       existing.subscribers++;
       return existing;
     }
+    const pending = this.admissions.get(key);
+    if (pending) {
+      await pending;
+      return this.ensure(key);
+    }
     if (this.entries.size >= this.options.maxRoles) {
       const idle = [...this.entries.entries()].find(([, entry]) =>
         entry.prepared && !entry.invalidated && !entry.stopFlight
@@ -74,9 +82,15 @@ export class PlanPageCatalogLifecycle<Input, Output> {
       const [idleKey, entry] = idle;
       entry.invalidated = true;
       // Keep admission occupied until the old owner's actual resources stop.
-      await this.stopOwner(entry);
-      if (this.entries.get(idleKey) === entry) this.entries.delete(idleKey);
-      return this.ensure(roleDir);
+      const release = this.stopOwner(entry);
+      this.admissions.set(key, release);
+      try {
+        await release;
+        if (this.entries.get(idleKey) === entry) this.entries.delete(idleKey);
+      } finally {
+        this.admissions.delete(key);
+      }
+      return this.ensure(key);
     }
     const owner = this.options.create(key);
     const entry: Entry<Input, Output> = { owner, ready: Promise.resolve(), prepared: false, activeQueries: 0, subscribers: 1, invalidated: false };

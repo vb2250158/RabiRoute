@@ -9,6 +9,7 @@ import { appendPlanFeedback, createPlanFeedbackRecord } from "../planFeedback.js
 import { createPlan, createRecentMemory, listRecentMemories, publishedRolePlans } from "../roleKnowledge.js";
 import { appendRolePanelTimelineMessageIfAbsent } from "../rolePanelTimeline.js";
 import {
+  managerCatalogWorkerPool,
   ManagerReadWorkerError,
   ManagerReadWorkerPool,
   type ManagerReadWorkerChild
@@ -25,6 +26,32 @@ test("the retired history IPC task cannot bypass the versioned search contract",
     await assert.rejects(pool.run(retired), (error: unknown) => error instanceof ManagerReadWorkerError
       && error.code === "worker_failed" && /Unsupported Manager read task/.test(error.message));
   } finally { await pool.stop(); }
+});
+
+test("Windows catalog reads use one normal worker for the first directory and status queries", {
+  skip: process.platform !== "win32", timeout: 60_000
+}, async () => {
+  const rolesRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-catalog-ready-"));
+  const role = path.join(rolesRoot, "readable");
+  const statusPath = path.join(rolesRoot, "gateway.json");
+  try {
+    fs.mkdirSync(role);
+    fs.writeFileSync(statusPath, JSON.stringify({ ready: true }));
+    assert.deepEqual(await managerCatalogWorkerPool.run({ type: "role_directories", rolesRoot }, { timeoutMs: 30_000 }), [role]);
+    const worker = managerCatalogWorkerPool.status();
+    assert.equal(worker.maxConcurrency, 1);
+    assert.equal(worker.workerPids.length, 1);
+    assert.equal(os.getPriority(worker.workerPids[0]!), os.constants.priority.PRIORITY_NORMAL);
+    assert.deepEqual(await managerCatalogWorkerPool.run({ type: "gateway_status_snapshot", statusPath }), { ready: true, statusPath });
+    fs.unlinkSync(statusPath);
+    assert.deepEqual(await managerCatalogWorkerPool.run({ type: "gateway_status_snapshot", statusPath }),
+      { statusPath, napcat: { connected: false } });
+    assert.deepEqual(managerCatalogWorkerPool.status().workerPids, worker.workerPids);
+  } finally {
+    await managerCatalogWorkerPool.stop();
+    managerCatalogWorkerPool.start();
+    fs.rmSync(rolesRoot, { recursive: true, force: true });
+  }
 });
 
 class FakeReadWorker extends EventEmitter implements ManagerReadWorkerChild {
@@ -590,6 +617,28 @@ test("manager read workers build performance summaries and JSON outside the main
     await store.stop();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a synchronous worker shutdown callback joins the original stop", async () => {
+  let pool!: ManagerReadWorkerPool;
+  let nested: Promise<void> | undefined;
+  const worker = new FakeReadWorker(56_300, (request, child) => {
+    queueMicrotask(() => child.respond(request, []));
+  }, (_signal, child) => {
+    if (child.signals.length === 1) nested = pool.stop();
+    child.close(0, "SIGTERM");
+  });
+  pool = new ManagerReadWorkerPool({ maxConcurrency: 1, workerFactory: () => worker, setWorkerPriority: () => {} });
+  try {
+    await pool.run({ type: "role_directories", rolesRoot: process.cwd() });
+    const first = pool.stop();
+    const second = pool.stop();
+    await Promise.all([first, second, nested]);
+    assert.strictEqual(second, first);
+    assert.strictEqual(nested, first);
+    assert.deepEqual(worker.signals, ["SIGTERM"]);
+    assert.equal(pool.status().workers, 0);
+  } finally { await pool.stop(); }
 });
 
 test("manager read worker pools stop active and queued work, reject new work, and restart", async () => {

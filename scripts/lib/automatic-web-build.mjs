@@ -23,6 +23,10 @@ function extractVueScript(text) {
 
 export async function captureAutomaticWebInputs(root) {
   const snapshot = await captureAutomaticInputs(root, automaticWebInputs);
+  return { ...snapshot, webDigest: automaticWebDigest(root, snapshot) };
+}
+
+export function automaticWebDigest(root, snapshot) {
   const isShellInput = relative => isWebPatchInput(relative) && !relative.startsWith("src/plugins/")
     && !/\.test\.[cm]?[jt]sx?$/.test(relative);
   const relevant = new Set([...snapshot.files.keys()].filter(isShellInput));
@@ -66,7 +70,7 @@ export async function captureAutomaticWebInputs(root) {
     if (snapshot.files.has(filename)) relevant.add(filename);
   }
   const inventory = [...relevant].sort().map(filename => [filename, createHash("sha256").update(snapshot.files.get(filename)).digest("hex")]);
-  return { ...snapshot, webDigest: createHash("sha256").update(JSON.stringify(inventory)).digest("hex") };
+  return createHash("sha256").update(JSON.stringify(inventory)).digest("hex");
 }
 
 async function runNode(root, arguments_, signal) {

@@ -289,3 +289,52 @@ test("optional prepared queries never create a cold role or evict a busy owner",
     await lifecycle.invalidate("warm"); assert.equal(lifecycle.tryQueryPrepared("warm", "after"), undefined); assert.equal(creates, 1);
   } finally { releases(); await lifecycle.stop(); }
 });
+
+test("concurrent reads for one cold role release only one idle catalog", async () => {
+  let releaseStop!: () => void;
+  const retiring = new Promise<void>(resolve => { releaseStop = resolve; });
+  const stops: string[] = [], created: string[] = [];
+  const lifecycle = new PlanPageCatalogLifecycle<string, string>({
+    maxRoles: 4, buildTimeoutMs: 10000,
+    create: role => {
+      created.push(role);
+      return { prepare: async () => {}, query: async input => input,
+        stop: async () => { stops.push(role); await retiring; } };
+    }
+  });
+  try {
+    for (let i = 0; i < 4; i++) await lifecycle.prepare("warm-" + i);
+    const reads = Promise.allSettled(Array.from({ length: 5 }, (_, i) =>
+      lifecycle.query("next", "read-" + i)));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    releaseStop();
+    const results = await reads;
+    assert.equal(stops.length, 1);
+    assert.equal(created.length, 5);
+    assert.deepEqual(results.map(item => item.status === "fulfilled" ? item.value : undefined),
+      ["read-0", "read-1", "read-2", "read-3", "read-4"]);
+    for (let i = 1; i < 4; i++) {
+      assert.equal(await lifecycle.tryQueryPrepared("warm-" + i, "warm"), "warm");
+    }
+  } finally { releaseStop(); await lifecycle.stop(); }
+});
+
+test("failed retirement rejects all subscribers to one admission without disturbing other roles", async () => {
+  const failure = new Error("retirement not confirmed");
+  let attempt = 0;
+  const lifecycle = new PlanPageCatalogLifecycle<string, string>({
+    maxRoles: 2, buildTimeoutMs: 10000,
+    create: () => ({ prepare: async () => {}, query: async item => item, stop: async () => {
+      if (!attempt++) throw failure;
+    } })
+  });
+  try {
+    await lifecycle.prepare("first");
+    await lifecycle.prepare("second");
+    const calls = await Promise.allSettled([lifecycle.query("incoming", "A"), lifecycle.query("incoming", "B")]);
+    assert.equal(calls.length, 2);
+    assert(calls.every(call => call.status === "rejected" && call.reason === failure));
+    assert.equal(attempt, 1);
+    assert.equal(await lifecycle.tryQueryPrepared("second", "still resident"), "still resident");
+  } finally { await lifecycle.stop(); }
+});

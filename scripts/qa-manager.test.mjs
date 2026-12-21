@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { writeQaReport } from "./lib/qa-manager-report.mjs";
-import { parseOptions, runQueue, runScenario } from "./qa-manager.mjs";
+import { buildIdentity, buildUnchanged, parseOptions, runQueue, runScenario } from "./qa-manager.mjs";
 import { scenarios, selectProfile } from "./lib/qa-manager-scenarios.mjs";
 
 const desktop = {
@@ -18,6 +18,25 @@ test("defaults cover both browser paths and each can be replayed alone", () => {
   assert.deepEqual(single, { jobs: 1, repeat: 1, cases: ["nodes"], browser: false, full: true });
   for (const invalid of [["--case", "__proto__"], ["--case", "nodes", "--case", "nodes"], ["--jobs", "0"],
     ["--repeat", "0"], ["--repeat", "1.5"], ["--jobs", "1.5"], ["--case"], ["--manager-url", "unexpected"]]) assert.throws(() => parseOptions(invalid));
+});
+
+test("a backend-only rebuild or missing output invalidates the shared QA input", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "qa-input-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const file of ["manager.js", "manager/controlPlaneRoutes.js", "automatic-code/catalog.json",
+    "plugins/profiles/desktop.json", "plugins/build-evidence.json", "web-patches/latest.json"]) {
+    const full = path.join(root, "dist", file);
+    await mkdir(path.dirname(full), { recursive: true });
+    await writeFile(full, "{}");
+  }
+  const initial = await buildIdentity(root);
+  assert.ok(await buildUnchanged(initial, root));
+  const catalog = path.join(root, "dist/automatic-code/catalog.json");
+  await writeFile(catalog, '{"inputHashes":{"src/manager/managerReadWorkerPool.ts":"new"}}');
+  assert.equal(await buildUnchanged(initial, root), false);
+  await rm(catalog);
+  assert.equal(await buildUnchanged(initial, root), false);
+  await assert.rejects(buildIdentity(root), { code: "ENOENT" });
 });
 
 test("focused profiles do not change the build, invent versions or enable disabled plugins", () => {

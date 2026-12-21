@@ -56,7 +56,8 @@ class SpeechEventHub:
                 try:
                     event_type, data = await asyncio.wait_for(subscriber.queue.get(), timeout=15.0)
                     yield _frame(event_type, data)
-                except TimeoutError:
+                except asyncio.TimeoutError:
+                    # Python 3.10 uses a distinct timeout type for asyncio.wait_for.
                     yield ": keepalive\n\n"
         finally:
             self._subscribers.discard(subscriber)

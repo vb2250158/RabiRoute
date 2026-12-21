@@ -69,13 +69,23 @@ export async function runQueue(cases, jobs, execute, signal) {
   return rows;
 }
 
-async function buildIdentity() {
+export async function buildIdentity(repoRoot = root) {
   const sha = createHash("sha256");
-  for (const name of ["dist/manager.js", "dist/manager/controlPlaneRoutes.js", "dist/plugins/profiles/desktop.json",
-    "dist/plugins/build-evidence.json", "dist/web-patches/latest.json"]) {
-    sha.update(await readFile(path.join(root, name)));
+  for (const name of ["dist/manager.js", "dist/manager/controlPlaneRoutes.js", "dist/automatic-code/catalog.json",
+    "dist/plugins/profiles/desktop.json", "dist/plugins/build-evidence.json", "dist/web-patches/latest.json"]) {
+    sha.update(name).update("\0").update(createHash("sha256").update(await readFile(path.join(repoRoot, name))).digest());
   }
   return sha.digest("hex");
+}
+
+export async function buildUnchanged(input, repoRoot = root) {
+  try {
+    return input === await buildIdentity(repoRoot);
+  } catch (error) {
+    // Another build can clear dist during QA. Keep the completed scenario evidence.
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    throw error;
+  }
 }
 
 export async function runScenario({ options, desktop, output, signal, start = startQaManager, check = checkScenario, verify = verifyIdentity }, name, row) {
@@ -165,7 +175,7 @@ export async function main(argv) {
     const signal = controller.signal;
     const rows = await runQueue(options.cases, options.jobs,
       (name, row) => runScenario({ options, desktop, output, signal }, name, row), signal);
-    const unchanged = input === await buildIdentity();
+    const unchanged = await buildUnchanged(input);
     const identities = rows.map(row => row.identity?.managerInstanceId);
     const distinct = identities.every(Boolean) && new Set(identities).size === rows.length;
     const passed = unchanged && distinct && !signal.aborted && rows.every(row => row.passed);
