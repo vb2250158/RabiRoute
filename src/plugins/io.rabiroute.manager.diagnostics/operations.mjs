@@ -58,7 +58,7 @@ function createCallHistoryRoutes(owner) {
       action: { type: "string", minLength: 1, maxLength: 80 }, match: { enum: ["any", "all"] },
       controller: { type: "string", maxLength: 520, pattern: "^(device:.+/)?(agent|session|source):.+" },
       targetKey: { type: "string", maxLength: 272, pattern: "^(computer|phone|android-display):.+" } })
-  }, async input => ok(await owner.list(input.query)));
+  }, async input => ok(await owner.list(input.query, input.signal)));
   const searchable = { scope: "device-control", legend: "设备操控调用，按意图、操作、设备、请求或录像 ID 查询 / recorded device control calls", kinds: ["device_control"] };
   list.contract.searchable = searchable;
   list.searchLanes = () => [{
@@ -69,7 +69,7 @@ function createCallHistoryRoutes(owner) {
       const terms = query.q.split(/[\s,，、]+/u).filter(term => term && !aliases.test(term));
       const toIso = value => value === undefined ? undefined : new Date(value * 1000).toISOString();
       const page = await owner.list({ deviceControl: "1", limit: 200, query: terms.join(" "),
-        match: query.match, from: toIso(query.from), to: toIso(query.to) });
+        match: query.match, from: toIso(query.from), to: toIso(query.to) }, signal);
       signal.throwIfAborted();
       const items = page.items.map(call => {
         const detailUrl = "/api/diagnostics/calls/" + encodeURIComponent(call.callId);

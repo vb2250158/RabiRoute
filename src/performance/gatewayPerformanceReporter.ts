@@ -3,6 +3,9 @@ import { normalizePerformanceMonitoringConfig } from "../shared/performanceContr
 import { createNodePerformanceCollector } from "./nodePerformanceCollector.js";
 import { installPerformanceOperationSink } from "./performanceInstrumentation.js";
 
+const refreshMs = 30_000;
+const maxQueued = 20;
+
 export function startGatewayPerformanceReporter(options: {
   managerUrl?: string;
   gatewayId?: string;
@@ -12,64 +15,113 @@ export function startGatewayPerformanceReporter(options: {
   if (!managerUrl || !gatewayId) return () => undefined;
   let stopped = false;
   let config: PerformanceMonitoringConfig = normalizePerformanceMonitoringConfig(undefined);
+  let collecting = false;
   let refreshTimer: NodeJS.Timeout | undefined;
+  let checking: AbortController | undefined;
+  let sending: AbortController | undefined;
   let queued: PerformanceSample[] = [];
-  let sending = false;
+  let retryMs = 1_000;
 
-  const sendQueued = async (): Promise<void> => {
-    if (sending || stopped || !queued.length) return;
-    sending = true;
-    const batch = queued.splice(0, 20);
+  // One status poll owns recovery. New samples can fill the bounded queue while
+  // history loads, but cannot start parallel retry chains.
+  function scheduleRefresh(retry: boolean): void {
+    if (stopped || checking) return;
+    if (refreshTimer) clearTimeout(refreshTimer);
+    const delay = retry ? retryMs : refreshMs;
+    if (retry) retryMs = Math.min(retryMs * 2, refreshMs / 2);
+    refreshTimer = setTimeout(() => { void refreshStatus(); }, delay);
+    refreshTimer.unref();
+  }
+
+  async function sendQueued(): Promise<void> {
+    if (sending || !collecting || stopped || !queued.length) return;
+    const request = new AbortController();
+    sending = request;
+    const batch = queued.splice(0, maxQueued);
+    const timeout = setTimeout(() => request.abort(), refreshMs).unref();
+    let admitted = false;
     try {
       const response = await fetch(`${managerUrl}/api/performance/batches`, {
-        method: "POST",
+        method: "POST", signal: request.signal,
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ samples: batch })
       });
-      if (!response.ok) queued = [...batch.slice(-5), ...queued].slice(-20);
+      admitted = response.ok;
+      await response.body?.cancel();
     } catch {
-      queued = [...batch.slice(-5), ...queued].slice(-20);
+      // A transport failure uses the same retry budget as a rejected batch.
     } finally {
-      sending = false;
-      if (queued.length) setTimeout(() => { void sendQueued(); }, 1_000).unref();
+      clearTimeout(timeout);
+      if (sending === request) {
+        sending = undefined;
+        if (!stopped && config.enabled) {
+          if (admitted) {
+            retryMs = 1_000;
+            void sendQueued();
+          } else {
+            queued = [...batch, ...queued].slice(-maxQueued);
+            collecting = false;
+            scheduleRefresh(true);
+          }
+        }
+      }
     }
-  };
+  }
 
   const collector = createNodePerformanceCollector({
     sourceKind: "gateway",
     sourceId: gatewayId,
     emit(sample) {
       queued.push(sample);
-      if (queued.length > 20) queued = queued.slice(-20);
+      if (queued.length > maxQueued) queued.shift();
       void sendQueued();
     }
   });
   const uninstallOperationSink = installPerformanceOperationSink(record => collector.recordOperation(record));
 
-  const refreshConfig = async (): Promise<void> => {
-    if (stopped) return;
+  async function refreshStatus(): Promise<void> {
+    if (stopped || checking) return;
+    const request = new AbortController();
+    checking = request;
+    const timeout = setTimeout(() => request.abort(), refreshMs).unref();
+    let retry = true;
     try {
-      const response = await fetch(`${managerUrl}/api/performance/config`, { headers: { accept: "application/json" } });
-      const payload = await response.json() as { data?: unknown };
-      if (response.ok) {
-        config = normalizePerformanceMonitoringConfig(payload.data);
-        collector.update(config);
+      // The status operation returns both configuration and actual collector
+      // readiness. Config.enabled alone is true during history hydration.
+      const response = await fetch(`${managerUrl}/api/performance/status`, {
+        headers: { accept: "application/json" }, signal: request.signal
+      });
+      const payload = await response.json() as { config?: unknown; data?: { collecting?: boolean } };
+      if (stopped || !response.ok || !payload.config || typeof payload.data?.collecting !== "boolean") return;
+      config = normalizePerformanceMonitoringConfig(payload.config);
+      collector.update(config);
+      collecting = config.enabled && payload.data.collecting;
+      retry = config.enabled && !collecting;
+      if (!config.enabled) {
+        retryMs = 1_000;
+        queued = [];
+        sending?.abort();
+        sending = undefined;
+      } else if (collecting) {
+        void sendQueued();
       }
     } catch {
-      // Manager may be restarting; the last confirmed setting remains active.
+      // Keep the last confirmed settings when the Manager cannot be reached.
     } finally {
-      if (!stopped) {
-        refreshTimer = setTimeout(() => { void refreshConfig(); }, 30_000);
-        refreshTimer.unref();
-      }
+      clearTimeout(timeout);
+      checking = undefined;
+      scheduleRefresh(retry);
     }
-  };
+  }
 
   collector.start(config);
-  void refreshConfig();
+  void refreshStatus();
   return () => {
+    if (stopped) return;
     stopped = true;
     if (refreshTimer) clearTimeout(refreshTimer);
+    checking?.abort();
+    sending?.abort();
     uninstallOperationSink();
     collector.stop();
     queued = [];

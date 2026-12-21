@@ -5,19 +5,98 @@ import path from "node:path";
 import test from "node:test";
 import { writeQaReport } from "./lib/qa-manager-report.mjs";
 import { buildIdentity, buildUnchanged, parseOptions, runQueue, runScenario } from "./qa-manager.mjs";
-import { scenarios, selectProfile } from "./lib/qa-manager-scenarios.mjs";
+import { draftFixture } from "./lib/qa-manager-draft.mjs";
+import { checkScenario, recordReadiness, scenarios, selectProfile } from "./lib/qa-manager-scenarios.mjs";
 
 const desktop = {
   schemaVersion: 2, readyRequires: ["manager.core@1"],
-  instances: [...scenarios.nodes.instances, "manager:unrelated"].map(id => ({ id, enabled: true, version: "1.0.1" }))
+  instances: [...new Set([...scenarios.nodes.instances, ...scenarios.draft.instances]), "manager:unrelated"].map(id => ({ id, enabled: true, version: "1.0.1" }))
 };
 
-test("defaults cover both browser paths and each can be replayed alone", () => {
-  assert.deepEqual(parseOptions([]), { jobs: 2, repeat: 1, cases: ["nodes", "skills"], browser: true, full: false });
+test("defaults cover all browser paths and each can be replayed alone", () => {
+  assert.deepEqual(parseOptions([]), { jobs: 2, repeat: 1, cases: ["nodes", "skills", "draft"], browser: true, full: false });
+  assert.deepEqual(parseOptions(["--case", "draft"]).cases, ["draft"]);
+  assert.equal(parseOptions(["--jobs", "3"]).jobs, 3);
   const single = parseOptions(["--jobs", "1", "--case", "nodes", "--api-only", "--full-profile"]);
   assert.deepEqual(single, { jobs: 1, repeat: 1, cases: ["nodes"], browser: false, full: true });
   for (const invalid of [["--case", "__proto__"], ["--case", "nodes", "--case", "nodes"], ["--jobs", "0"],
     ["--repeat", "0"], ["--repeat", "1.5"], ["--jobs", "1.5"], ["--case"], ["--manager-url", "unexpected"]]) assert.throws(() => parseOptions(invalid));
+});
+
+test("QA polls activation progress and loads the full instance catalog only for final version verification", async t => {
+  const id = "qa-instance";
+  const manager = { baseUrl: "http://qa.invalid", pid: 11, identity: { managerInstanceId: id, applicationGenerationId: "qa" } };
+  const profile = { instances: [{ id: "one", enabled: true, version: "1" }, { id: "off", enabled: false }] };
+  let samples = 0, lists = 0, runningVersion = "1", failed = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    switch (new URL(url).pathname) {
+      case "/meta": return Response.json({ ...manager.identity, health: { pid: 11, live: true, state: "healthy", requiredReady: true } });
+      case "/api/plugins/reconciliation": {
+        const ready = samples++ > 0;
+        return Response.json({ code: 0, data: { active: ready && !failed.length ? ["one"] : [], waiting: ready ? [] : ["one"], failed } });
+      }
+      case "/api/plugins/instances":
+        lists++;
+        return Response.json({ code: 0, data: { managerInstanceId: id, instances: [{ instanceId: "one", status: "active", runningVersion }] } });
+      case "/api/personas": return Response.json({ personas: [{ personaId: "qa" }] });
+      case "/api/lan-agent/instances": return Response.json({ instances: [] });
+      default: throw new Error("Unexpected request");
+    }
+  });
+  const trace = [];
+  const check = () => checkScenario(manager, "qa", scenarios.nodes, profile, AbortSignal.timeout(5000), trace);
+  assert.equal((await check()).plugins, 1);
+  assert.equal(lists, 1);
+  assert.equal(samples, 2);
+  assert.deepEqual(trace.map(step => step.active), [0, 1]);
+  assert.deepEqual(trace[0].waiting, [["one", "waiting_dependency"]]);
+  runningVersion = "2";
+  await assert.rejects(check(), /one/);
+  assert.equal(lists, 2);
+  failed = ["one"];
+  await assert.rejects(check(), /Plugin activation failed for one/);
+  assert.equal(lists, 2);
+});
+
+test("the startup trace records transitions without storing instance configuration", () => {
+  const trace = [];
+  const wanted = Array.from({ length: 12 }, (_, i) => ({ id: "fixture-" + i }));
+  const list = new Map(wanted.map(row => [row.id, { status: "inactive", config: "sensitive" }]));
+  const sample = (t, ready = false) => recordReadiness(trace, wanted, list, ready, t);
+  sample(20);
+  sample(40);
+  assert.equal(trace.length, 1);
+  assert.equal(trace[0].waiting.length, 8);
+  for (const plugin of list.values()) plugin.status = "active";
+  list.delete("fixture-11");
+  sample(60);
+  assert.deepEqual(trace.at(-1).waiting, [["fixture-11", "missing"]]);
+  list.set("fixture-11", { status: "active" });
+  sample(80);
+  sample(100, true);
+  assert.deepEqual(trace.map(x => [x.elapsedMs, x.active, x.requiredReady]), [
+    [20, 0, false], [60, 11, false], [80, 12, false], [100, 12, true]
+  ]);
+  assert.doesNotMatch(JSON.stringify(trace), /sensitive/);
+});
+
+test("a delayed QA read returns its snapshot and stale saves cannot replace the next revision", async () => {
+  const initial = { revision: "initial", config: { speechTriggerKeywords: [] } };
+  const a = draftFixture(initial), b = draftFixture(initial);
+  const get = { method: () => "GET" };
+  const put = { method: () => "PUT", headers: () => ({ "idempotency-key": "test" }),
+    postDataJSON: () => ({ expectedRevision: "initial", config: { speechTriggerKeywords: ["小白"] } }) };
+  const delayed = a.respond(get, true);
+  const first = a.respond(put);
+  assert.deepEqual((await a.respond(get)).json.data, initial);
+  a.write.resolve();
+  assert.equal((await first).json.data.revision, "qa-revision-1");
+  a.read.resolve();
+  assert.deepEqual((await delayed).json.data, initial);
+  assert.equal((await a.respond(put)).status, 409);
+  assert.deepEqual((await a.respond(get)).json.data.config.speechTriggerKeywords, ["小白"]);
+  assert.deepEqual((await b.respond(get)).json.data, initial);
+  assert.equal(b.saves.length, 0);
 });
 
 test("a backend-only rebuild or missing output invalidates the shared QA input", async t => {
@@ -69,7 +148,7 @@ test("parallel scheduling caps work, isolates failures and preserves selection o
   assert.ok(cancelled.every(r => !r.passed && r.error.includes("aborted")));
 });
 
-test("an assertion failure shuts down only its own Manager and releases both temporary roots", async t => {
+test("an assertion failure shuts down only its own Manager and releases all temporary roots", async t => {
   const output = await mkdtemp(path.join(os.tmpdir(), "rabi-qa-report-"));
   t.after(() => rm(output, { recursive: true, force: true }));
   const closed = [], directories = new Set();
@@ -84,14 +163,14 @@ test("an assertion failure shuts down only its own Manager and releases both tem
   const options = parseOptions(["--api-only"]);
   const config = { options, desktop, output, signal: controller.signal, start,
     check: async (_manager, roleId) => { if (roleId.startsWith("Qanodes")) throw new Error("needle"); return { roleId }; },
-    verify: async manager => assert.ok(manager.identity.managerInstanceId.startsWith("Qaskills")) };
+    verify: async manager => assert.ok(/^Qa(skills|draft)/.test(manager.identity.managerInstanceId)) };
   const rows = await runQueue(options.cases, 2, (name, row) => runScenario(config, name, row));
-  assert.deepEqual(rows.map(r => r.passed), [false, true]);
+  assert.deepEqual(rows.map(r => r.passed), [false, true, true]);
   assert.equal(rows[0].error, "needle");
   assert.equal(rows[0].stage, "business");
   assert.equal(rows[1].stage, "done");
-  assert.equal(new Set(closed).size, 2);
-  assert.equal(directories.size, 2);
+  assert.equal(new Set(closed).size, 3);
+  assert.equal(directories.size, 3);
   for (const dir of directories) await assert.rejects(stat(dir), { code: "ENOENT" });
 });
 
@@ -132,11 +211,14 @@ test("the offline QA report shows failed screenshots and escapes browser message
   await writeFile(path.join(folder, "unlisted.png"), "");
   const result = { input: "a".repeat(64), jobs: 1, repeat: 2, elapsedMs: 3400, browser: true,
     rows: [{ name: "nodes", passed: false, error: "<script>unexpected()</script>", stage: "browser",
-      rounds: [{ checks: { plugins: 6 } }, {}], rerun: "npm run qa:parallel -- --case nodes --repeat 2" }] };
+      rounds: [{ checks: { plugins: 6 } }, { readiness: [{ active: 5, total: 6, elapsedMs: 3700,
+        waiting: [["manager:gateway-runtime", "<script>"]] }] }], rerun: "npm run qa:parallel -- --case nodes --repeat 2" }] };
   await writeQaReport(output, result);
   const html = await readFile(path.join(output, "index.html"), "utf8");
   assert.match(html, /nodes\/round-2\/failed\.png/);
   assert.match(html, /--case nodes --repeat 2/);
+  assert.match(html, /5 \/ 6/);
+  assert.match(html, /manager:gateway-runtime.*&lt;script&gt;/);
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>|unlisted\.png|https?:\/\//);
   await assert.rejects(writeQaReport(output, result), { code: "EEXIST" });

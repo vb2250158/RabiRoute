@@ -28,9 +28,9 @@ function snapshotId(routeId: string, routeKind: ForwardRouteKind, situation: Con
   return `situation-${safeId([routeId, routeKind, situation.conversationId ?? "", ...situation.messageIds].join("\u0000"))}`;
 }
 
-function readSnapshot(filePath: string): ConversationSituationSnapshot | undefined {
+function parseSnapshot(contents: string): ConversationSituationSnapshot | undefined {
   try {
-    const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<ConversationSituationSnapshot>;
+    const raw = JSON.parse(contents) as Partial<ConversationSituationSnapshot>;
     if (raw.schemaVersion !== 1 || typeof raw.id !== "string" || typeof raw.createdAt !== "string" || typeof raw.routeId !== "string" || typeof raw.routeKind !== "string") return undefined;
     if (!raw.speaker || !raw.addressing || !raw.topic || !raw.evidence || !raw.decisions || !Array.isArray(raw.messageIds)) return undefined;
     return raw as ConversationSituationSnapshot;
@@ -39,18 +39,53 @@ function readSnapshot(filePath: string): ConversationSituationSnapshot | undefin
   }
 }
 
-export function listConversationSituations(roleDir: string, limit = 30): ConversationSituationSnapshot[] {
+function readSnapshot(filePath: string): ConversationSituationSnapshot | undefined {
+  try { return parseSnapshot(fs.readFileSync(filePath, "utf8")); }
+  catch { return undefined; }
+}
+
+function newestSnapshots(items: ConversationSituationSnapshot[], limit: number): ConversationSituationSnapshot[] {
+  return items.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))
+    .slice(0, Math.max(1, Math.min(1_000, Math.floor(limit))));
+}
+
+function isSnapshot(entry: fs.Dirent): boolean {
+  return entry.isFile() && entry.name.endsWith(".json");
+}
+
+async function readSituationPage(directory: string, limit: number, signal?: AbortSignal): Promise<ConversationSituationSnapshot[]> {
+  signal?.throwIfAborted();
+  const files = await fs.promises.readdir(directory, { withFileTypes: true }).catch(error => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const entries = files.filter(isSnapshot);
+  const snapshots: ConversationSituationSnapshot[] = [];
+  // Limit outstanding file handles even if a damaged retention window is large.
+  // Check cancellation between batches and never publish a partial page on abort.
+  for (let start = 0; start < entries.length; start += 8) {
+    signal?.throwIfAborted();
+    const batch = await Promise.all(entries.slice(start, start + 8).map(async entry => {
+      try { return parseSnapshot(await fs.promises.readFile(path.join(directory, entry.name), "utf8")); }
+      catch { return undefined; } // Retention can remove a snapshot while a reader is active.
+    }));
+    for (const row of batch) if (row) snapshots.push(row);
+  }
+  signal?.throwIfAborted();
+  return newestSnapshots(snapshots, limit);
+}
+
+// The retention writer owns a synchronous file lock. Interactive callers use
+// the async option on the same store so both paths use identical validation and order.
+export function listConversationSituations(roleDir: string, limit?: number): ConversationSituationSnapshot[];
+export function listConversationSituations(roleDir: string, limit: number, options: { async: true; signal?: AbortSignal }): Promise<ConversationSituationSnapshot[]>;
+export function listConversationSituations(roleDir: string, limit = 30, options?: { async: true; signal?: AbortSignal }) {
   const directory = situationsDir(roleDir);
+  if (options?.async) return readSituationPage(directory, limit, options.signal);
   if (!fs.existsSync(directory)) return [];
-  const bounded = Math.max(1, Math.min(1_000, Math.floor(limit)));
-  return fs.readdirSync(directory, { withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name.endsWith(".json"))
-    .flatMap(entry => {
-      const snapshot = readSnapshot(path.join(directory, entry.name));
-      return snapshot ? [snapshot] : [];
-    })
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))
-    .slice(0, bounded);
+  const items = fs.readdirSync(directory, { withFileTypes: true }).filter(isSnapshot)
+    .flatMap(entry => readSnapshot(path.join(directory, entry.name)) ?? []);
+  return newestSnapshots(items, limit);
 }
 
 export function recordConversationSituation(

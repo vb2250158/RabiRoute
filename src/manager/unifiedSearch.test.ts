@@ -825,3 +825,26 @@ test('scenario 13 — many role lanes are queued by the search, not rejected as 
   assert.equal(response.body.data.items.length, 5);
   assert.equal(response.body.data.coverage.sources.find(item => item.source === 'notes')?.status, 'ok');
 });
+
+test('search drops late results and never starts queued readers beyond the original deadline', async t => {
+  const snapshot = { searchSources: [{ scope: 'notes', legend: 'fixture', kinds: ['note'], operationId: 'fixture.notes' }] } as unknown as ReturnType<ManagerPluginRouteRegistry['catalogSnapshot']>;
+  const query = parseSearchQuery(new URLSearchParams('scope=notes&q=sample&budgetMs=5000'), snapshot);
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
+  const started: number[] = [];
+  const lanes: SearchLane[] = Array.from({ length: 25 }, (_, i) => ({
+    key: 'notes:' + i, source: 'notes', agent: 'role-' + i,
+    async read() {
+      started.push(i);
+      if (i === 1) now += 6000;
+      return { complete: true, version: 'one', items: [] };
+    }
+  }));
+  const result = await runUnifiedSearch({ snapshot, query, lanes });
+  assert.deepEqual(started, [0, 1]);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.data.coverage.state, 'partial');
+  assert.equal(result.body.data.degraded.length, 24);
+  assert.ok(result.body.data.degraded.every(row => row.errorCode === 'DEADLINE_EXCEEDED'));
+  assert.deepEqual(result.body.data.coverage.sources[0].coverage.map(row => row.agent), ['role-0']);
+});

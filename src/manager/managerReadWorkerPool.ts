@@ -3,6 +3,7 @@ import { attachNativeStorageWork, beginNativeStorageWork, captureNativeStorageWo
 import { fork } from "node:child_process";
 import os from "node:os";
 import { PlanPageCatalogLifecycle } from "./planPageCatalogLifecycle.js";
+import { PlanCatalogReaders } from "./planCatalogReaders.js";
 import { planReadFence } from "../planReadInvalidation.js";
 import { fileURLToPath } from "node:url";
 import { recordPerformanceOperation } from "../performance/performanceInstrumentation.js";
@@ -1041,14 +1042,18 @@ export class ManagerReadWorkerPool {
   }
 }
 
-/** One resident child per admitted role. Initialization is not an HTTP lease. */
+/** Bounded serial readers serve multiple independently fenced role catalogs. */
 export function createPlanPageCatalogService() {
+  const maxQueriesPerRole = 32;
+  const rolesPerReader = 3;
+  const readers = new PlanCatalogReaders(6, rolesPerReader, () =>
+    new ManagerReadWorkerPool({ maxConcurrency: 1, maxQueue: rolesPerReader * (maxQueriesPerRole + 1) }));
   return new PlanPageCatalogLifecycle<ResidentPlanReadInput, unknown>({
-    maxRoles: 6,
-    maxQueriesPerRole: 32,
+    maxRoles: readers.maxRoles,
+    maxQueriesPerRole,
     buildTimeoutMs: getTimeoutMs("backend.manager.managerReadWorkerPool.createPlanPageCatalogService.buildTimeoutMs", 5 * 60_000),
     create: roleDir => {
-      const pool = new ManagerReadWorkerPool({ maxConcurrency: 1, maxQueue: 32 });
+      const { pool, release } = readers.acquire(roleDir);
       return {
         prepare: async () => {
           await withoutNativeStorageWork(() => pool.run({
@@ -1060,7 +1065,10 @@ export function createPlanPageCatalogService() {
         query: async input => {
           const fence = planReadFence(roleDir);
           if ("type" in input) {
-            // Only metadata messages enter the resident lane; all target/package IO stays in the default pool.
+            // A point lookup must not wait behind another role's preparation
+            // or cold-start a new reader just to request an optional hint.
+            const status = pool.status();
+            if (status.active || status.queued || !status.workers || status.globalActive >= status.globalMaxConcurrency) return undefined;
             return pool.run({ type: "role_plan_point_hint", roleDir, planId: input.planId,
               fence: input.fence, token: input.token }, input.options);
           }
@@ -1071,7 +1079,7 @@ export function createPlanPageCatalogService() {
           }
           return result;
         },
-        stop: () => pool.stop()
+        stop: release
       };
     }
   });

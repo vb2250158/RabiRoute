@@ -7,6 +7,10 @@ export type { ManagerReadWorkerTask, ManagerReadWorkerMessage, ManagerReadWorker
 
 /** Search tasks must not initialize unrelated diagnostics, delivery or media modules. */
 async function execute(task: ManagerReadWorkerTask): Promise<unknown> {
+  if (task.type === "agent_call_history_page") {
+    const { readCallHistoryPage } = await import("./agentCallHistoryQuery.js");
+    return readCallHistoryPage(task.databasePath, task.request);
+  }
   if (task.type === "conversation_window") {
     const { readConversationWindow } = await import("../conversationMessageQuery.js");
     return readConversationWindow(task.dataDir, task.filter, task.query);

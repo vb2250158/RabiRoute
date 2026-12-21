@@ -40,7 +40,10 @@ export class PersonaHistoryIndex {
   constructor(private readonly file: string, private readonly parse: (line: string) => PersonaChatReply) {
     this.db = new DatabaseSync(file + '.index.sqlite');
     try {
-      this.db.exec(`PRAGMA cache_size=-2048; CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, start INTEGER, end INTEGER, valid INTEGER, textHash TEXT);
+      // One schema transaction avoids flushing the journal once for every
+      // table and index on a cold search. Closing on failure rolls it back.
+      this.db.exec(`PRAGMA cache_size=-2048; BEGIN;
+        CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, start INTEGER, end INTEGER, valid INTEGER, textHash TEXT);
         CREATE INDEX IF NOT EXISTS history_position ON history(start); CREATE TABLE IF NOT EXISTS checkpoint (value TEXT);`);
       if (!this.db.prepare('PRAGMA table_info(history)').all().some(row => row.name === 'category')) {
         this.db.exec('ALTER TABLE history ADD COLUMN category TEXT; DELETE FROM checkpoint;');
@@ -55,7 +58,8 @@ export class PersonaHistoryIndex {
         CREATE TABLE IF NOT EXISTS task_summary (category TEXT, taskKey TEXT, latest INTEGER, descriptor TEXT, PRIMARY KEY(category,taskKey));
         CREATE INDEX IF NOT EXISTS task_summary_page ON task_summary(category,latest DESC,taskKey);
         CREATE TABLE IF NOT EXISTS task_peer_summary (category TEXT, peerKey TEXT, taskKey TEXT, latest INTEGER, descriptor TEXT, PRIMARY KEY(category,peerKey,taskKey));
-        CREATE INDEX IF NOT EXISTS task_peer_summary_page ON task_peer_summary(category,peerKey,latest DESC,taskKey);`);
+        CREATE INDEX IF NOT EXISTS task_peer_summary_page ON task_peer_summary(category,peerKey,latest DESC,taskKey);
+        COMMIT;`);
     } catch (error) { this.db.close(); throw error; }
   }
   close() { this.db.close(); }

@@ -9834,7 +9834,7 @@ get runtimes() { return runtimes; },
 get remoteAgentHub() { return remoteAgentHub; },
 set remoteAgentHub(value) { remoteAgentHub = value; } }) }),
     Object.freeze({ capability: "host.manager.call-history@1", value: Object.freeze({
-      list: (query: Parameters<AgentCallHistory["list"]>[0]) => agentCallHistory.list(query),
+      list: (query: Parameters<AgentCallHistory["list"]>[0], signal?: AbortSignal) => agentCallHistory.list(query, signal),
       detail: (callId: string, spanId?: string, boundary?: string) => agentCallHistory.detail(callId, spanId, boundary),
       listStages: (callId: string) => agentCallHistory.listStages(callId),
       ingest: (value: unknown) => agentCallHistory.ingest(value),
@@ -11054,5 +11054,3 @@ createManagerEventOperationDefinition
     await failManagerStartup("manager_runtime_construction", error);
   }
 }
-
-

@@ -15,7 +15,7 @@ English | <a href="./README_zh.md">简体中文</a> | <a href="./README_ja.md">�
 <p align="center">
   <a href="https://github.com/vb2250158/RabiRoute/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/vb2250158/RabiRoute?color=19bfc1"></a>
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f2c744"></a>
-  <img alt="Current version: 0.15.258" src="https://img.shields.io/badge/version-0.15.258-3178c6">
+  <img alt="Current version: 0.15.259" src="https://img.shields.io/badge/version-0.15.259-3178c6">
   <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-19bfc1">
   <a href="#community"><img alt="QQ community: 1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
@@ -49,11 +49,11 @@ Home lets you resume the last conversation, answer a waiting question or connect
 
 ## Support and extensions
 
-The repository version is `0.15.258`. Check the release page for the version of the downloadable installer. [Windows releases](https://github.com/vb2250158/RabiRoute/releases/latest)
+The repository version is `0.15.259`. Check the release page for the version of the downloadable installer. [Windows releases](https://github.com/vb2250158/RabiRoute/releases/latest)
 
 - **Chat platforms and Agent hosts.** The project has verified the QQ (NapCat / OneBot) to Codex Desktop path. Check each integration’s maturity and setup requirements for other platforms and hosts. [Capability matrix](docs/current-capabilities_en.md) · [Agent compatibility list](https://rabiroute.cottongame.com/#agents)
 - **Other devices.** Available actions depend on the host platform and connected services. [Linux, mobile and wearable clients](apps/README_en.md)
-- **Develop an extension.** RabiRoute routes messages and records delivery. The selected Agent host runs the task and manages tool permissions. Plugins expose operations to Agents through HTTP, CLI and MCP. [API reference](docs/api-reference_en.md) · [Architecture](docs/architecture_en.md) · [Contributing](CONTRIBUTING.md)
+- **Develop an extension.** RabiRoute routes messages and records delivery. The selected Agent host runs the task and manages tool permissions. Plugins expose operations to Agents through HTTP, CLI and MCP. [API reference](docs/api-reference_en.md) · [Architecture](docs/architecture_en.md) · [Parallel QA](docs/parallel-qa_en.md) · [Contributing](CONTRIBUTING.md)
 
 [User guide](docs/user-guide/README_en.md) · [Documentation index](docs/README_en.md) · [Changelog](版本更新日志_en.md)
 

@@ -49,11 +49,51 @@ export function assertPackageEntries(packageRoot) {
   }
   return { name: pkg.name, entryTargets: [...new Set(required)], files: paths.sort().map(file => ({ path: file, sha256: hash(path.join(packageRoot, file)) })) };
 }
-export function materializeLocalDependencies({ repo, payload, packList }) {
+// One npm process amortizes startup across the local packages. Keep the
+// aggregate inspection budget and validate the results by name, not position.
+function npmFileLists(repo, dependencies, run) {
+  const npmBin = 'node_modules/npm/bin/npm-cli.js';
+  const candidates = [process.env.npm_execpath, path.join(path.dirname(process.execPath), npmBin)];
+  if (process.platform === 'win32') {
+    for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+      if (path.isAbsolute(dir)) candidates.push(path.join(dir, npmBin));
+    }
+  }
+  const cli = candidates.find(file => file && fs.existsSync(file));
+  const useCmd = !cli && process.platform === 'win32';
+  // A Windows command shim only receives fixed arguments. Paths never pass through the shell.
+  const batches = useCmd ? dependencies.map(dep => [dep]) : [dependencies];
+  const lists = new Map();
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'rabi-pack-cache-'));
+  try {
+    for (const batch of batches) {
+      const names = new Set(batch.map(dep => dep.name));
+      const flags = ['pack', '--dry-run', '--json', '--ignore-scripts', '--offline', '--no-update-notifier'];
+      const args = useCmd ? flags : [...(cli ? [cli] : []), ...flags, ...batch.map(dep => dep.source)];
+      const result = run(cli ? process.execPath : useCmd ? 'npm.cmd' : 'npm', args, {
+        cwd: useCmd ? batch[0].source : repo, env: { ...process.env, npm_config_cache: cache },
+        encoding: 'utf8', windowsHide: true, shell: useCmd,
+        timeout: batch.length * 60_000, maxBuffer: batch.length * 1024 * 1024
+      });
+      if (result.error || result.status !== 0) {
+        const reason = result.error?.code ?? result.signal ?? 'exit ' + result.status;
+        throw new Error(`Unable to inspect local dependency npm package contents (${[...names].join(', ')} - ${reason}).`);
+      }
+      const records = JSON.parse(result.stdout);
+      if (!Array.isArray(records) || records.length !== batch.length) throw new Error('Incomplete local npm package listing.');
+      for (const record of records) {
+        if (!names.delete(record?.name) || !Array.isArray(record.files)) throw new Error('Unexpected local npm package listing.');
+        lists.set(record.name, record.files.map(file => file.path));
+      }
+    }
+    return lists;
+  } finally { fs.rmSync(cache, { recursive: true, force: true }); }
+}
+export function materializeLocalDependencies({ repo, payload, packList, runNpm = spawnSync }) {
   repo = path.resolve(repo); payload = path.resolve(payload);
   if (repo === payload || payload.startsWith(repo + path.sep)) throw new Error('Release payload must be outside the source repository.');
   const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
-  const records = [];
+  const dependencies = [];
   for (const [name, spec] of Object.entries({ ...pkg.dependencies, ...pkg.optionalDependencies })) {
     if (typeof spec !== 'string' || !spec.startsWith('file:')) continue;
     if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(name)) throw new Error('Invalid local dependency package name.');
@@ -61,18 +101,16 @@ export function materializeLocalDependencies({ repo, payload, packList }) {
     assertNoLinkedParents(repo, path.join(source, 'package.json'));
     const sourceManifest = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'));
     if (sourceManifest.name !== name) throw new Error('Local dependency package name mismatch.');
+    dependencies.push({ name, source, relative });
+  }
+  if (!dependencies.length) return [];
+  const lists = packList ? undefined : npmFileLists(repo, dependencies, runNpm);
+  const records = [];
+  for (const { name, source, relative } of dependencies) {
     const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'rabi-local-package-'));
     try {
-      let files;
-      if (packList) files = packList(source);
-      else {
-        const npmCli = process.env.npm_execpath || path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
-        const cli = fs.existsSync(npmCli) ? { command: process.execPath, args: [npmCli] } : { command: process.platform === 'win32' ? 'npm.cmd' : 'npm', args: [] };
-        const result = spawnSync(cli.command, [...cli.args, 'pack', '--dry-run', '--json', '--ignore-scripts', '--cache', path.join(temporary, 'npm-cache')],
-          { cwd: source, encoding: 'utf8', windowsHide: true, shell: cli.command.endsWith('.cmd'), timeout: 60_000 });
-        if (result.status !== 0) throw new Error('Unable to inspect local dependency npm package contents.');
-        files = JSON.parse(result.stdout)[0].files.map(file => file.path);
-      }
+      const files = packList ? packList(source) : lists.get(name);
+      assertNoLinkedParents(repo, path.join(source, 'package.json'));
       const staged = path.join(temporary, 'package'); fs.mkdirSync(staged);
       const frozen = files.map(file => {
         const absolute = inside(source, file); assertNoLinkedParents(source, absolute);
@@ -82,6 +120,7 @@ export function materializeLocalDependencies({ repo, payload, packList }) {
         return { path: file, sha256 };
       });
       const inspection = assertPackageEntries(staged);
+      if (inspection.name !== name) throw new Error('Local dependency package name changed during snapshot.');
       for (const file of frozen) if (hash(inside(source, file.path)) !== file.sha256) throw new Error('Local dependency source changed during snapshot.');
       const packagedSource = inside(payload, relative), installed = inside(path.join(payload, 'node_modules'), name);
       for (const destination of [packagedSource, installed]) {

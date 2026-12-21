@@ -25,6 +25,44 @@ test('local file dependency includes npm files and every runtime/types export ev
   assert.equal(fs.readFileSync(path.join(payload,'node_modules/@fixture/sdk/publication.mjs'),'utf8'),contents['publication.mjs']);
 });
 
+test('local npm inspection batches packages, matches names and stops before writing on incomplete output', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rabi-npm-list-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'repo with spaces'), payload = path.join(root, 'payload');
+  const names = ['@fixture/one', '@fixture/two'];
+  const sources = names.map((name, i) => {
+    const source = path.join(repo, 'pkg-' + i);
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({ name, version: '1.0.0', main: i + '.mjs' }));
+    fs.writeFileSync(path.join(source, i + '.mjs'), 'export default ' + i);
+    return source;
+  });
+  fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({
+    dependencies: { [names[0]]: 'file:pkg-0' }, optionalDependencies: { [names[1]]: 'file:pkg-1' }
+  }));
+  const entries = names.map((name, i) => ({ name, files: [{ path: 'package.json' }, { path: i + '.mjs' }] }));
+  let calls = 0;
+  const inspect = result => materializeLocalDependencies({ repo, payload, runNpm: (_command, args, options) => {
+    calls++;
+    assert.equal(options.shell, false);
+    assert.deepEqual(args.slice(-2), sources);
+    assert.ok(['pack', '--dry-run', '--ignore-scripts', '--offline'].every(flag => args.includes(flag)));
+    assert.equal(options.timeout, 120_000);
+    return result;
+  } });
+  const response = data => ({ status: 0, stdout: JSON.stringify(data) });
+  assert.throws(() => inspect(response([entries[0]])), /Incomplete local npm package listing/);
+  assert.throws(() => inspect(response([entries[0], entries[0]])), /Unexpected local npm package listing/);
+  assert.throws(() => inspect({ status: null, error: { code: 'ETIMEDOUT' }, stdout: '[]', stderr: 'private' }),
+    error => error.message.includes('ETIMEDOUT') && error.message.includes(names[1]) && !error.message.includes('private'));
+  assert.equal(fs.existsSync(payload), false);
+  calls = 0;
+  const records = inspect(response([...entries].reverse()));
+  assert.equal(calls, 1);
+  assert.deepEqual(records.map(row => row.name), names);
+  assert.deepEqual(records.map(row => row.entryTargets), [['0.mjs'], ['1.mjs']]);
+});
+
 test('npm package listing includes the actual SDK publication and type contract', () => {
   const repo=path.resolve(new URL('../../',import.meta.url).pathname.replace(/^\/(\w:)/,'$1'));
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rabi-sdk-pack-test-'));

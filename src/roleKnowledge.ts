@@ -2397,6 +2397,7 @@ function ensurePlanListWatchers(roleDir: string): boolean {
   if (watchers.has(directory)) return true;
   try {
     const watcher = fs.watch(directory, { persistent: false, recursive: true }, (_eventType, fileName) => {
+      if (planListWatchers.get(cacheKey)?.get(directory) !== watcher) return;
       if (!fs.existsSync(directory)) {
         planPageStrongInvalidations.add(cacheKey);
         watcher.close();
@@ -2446,6 +2447,7 @@ function ensurePlanListWatchers(roleDir: string): boolean {
     });
     watcher.unref();
     watcher.on("error", () => {
+      if (planListWatchers.get(cacheKey)?.get(directory) !== watcher) return;
       planPageStrongInvalidations.add(cacheKey);
       watcher.close();
       watchers?.delete(directory);
@@ -2606,6 +2608,20 @@ export function planPageReadDiagnostics(roleDir: string): { reasons: string[]; r
   const key = planListCacheKey(roleDir);
   const state = planPageWorkerState.get(key);
   return { reasons: [...(planPageReadReasons.get(key) ?? [])], revision: state?.revision, checkedAt: state?.checkedAt, reconciliation:planPageReconcileTimings.get(key), watchEvents:[...(planPageWatchEvents.get(key)??[])] };
+}
+
+/** Runs on the same serial reader after this role's last page or hint. */
+export function releasePlanPageCatalogInWorker(roleDir: string): void {
+  const key = planListCacheKey(roleDir);
+  clearPlanListCache(roleDir);
+  planListGeneration.delete(key);
+  planPageWorkerRoles.delete(key);
+  planPageWorkerState.delete(key);
+  planPageReadReasons.delete(key);
+  planPageWatchEvents.delete(key);
+  planPageStrongInvalidations.delete(key);
+  planPageReconcileTimings.delete(key);
+  publishedPlanPackageRecovery.delete(key);
 }
 
 /** Resident read-worker only. Managed commit fences are consumed before reply. */

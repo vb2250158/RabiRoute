@@ -404,3 +404,62 @@ test("native diagnostic contracts expose real CLI requests, responses, details a
   assert.deepEqual(toolResult, JSON.parse(JSON.stringify(returned)));
   assert.deepEqual(mcpDetail?.stages.map(stage => stage.boundary).sort(), ["client", "server", "tool"]);
 });
+
+test("device history search never runs page scans on the writer and preserves its cursor", async t => {
+  const { history } = await fixture(t);
+  const device = { operationId: "manager.device-control.execute", intent: "open QA", targetKey: "computer:test" };
+  history.record(observation("old", device));
+  history.record(observation("unrelated"));
+  history.record(observation("new", device));
+  const original = DatabaseSync.prototype.prepare;
+  const inline: string[] = [];
+  t.mock.method(DatabaseSync.prototype, "prepare", function(this: DatabaseSync, sql: string) {
+    if (/SELECT \* FROM calls|FROM device_call_facets WHERE kind/i.test(sql)) inline.push(sql);
+    return original.call(this, sql);
+  });
+  const query = { deviceControl: "1", query: "new old", match: "any", limit: 1 } as const;
+  const first = await history.list(query);
+  assert.equal(first.items[0]?.callId, "new");
+  assert.ok(first.nextCursor);
+  history.record(observation("newer", device));
+  const next = await history.list({ ...query, cursor: first.nextCursor });
+  assert.deepEqual(next.items.map(row => row.callId), ["old"]);
+  assert.equal(next.nextCursor, null);
+  assert.equal((await history.list({ ...query, match: "all" })).items.length, 0);
+  assert.equal(inline.length, 0);
+});
+
+test("call-history reads honor cancellation without losing writes or accepting an old cursor", async t => {
+  const { history } = await fixture(t);
+  const controller = new AbortController();
+  history.record(observation("saved"));
+  const pending = history.list({ query: "saved" }, controller.signal);
+  controller.abort(new Error("aborted by caller"));
+  await assert.rejects(pending, /abort/i);
+  await assert.rejects(history.list({ cursor: "invalid" }), { statusCode: 400 });
+  assert.equal((await history.list()).items[0]?.callId, "saved");
+});
+
+test("device searches use the ordered partial index through a read-only connection", async t => {
+  const { root, history } = await fixture(t);
+  const { prepareCallHistoryQuery, readCallHistoryPage } = await import("./agentCallHistoryQuery.js");
+  const query = prepareCallHistoryQuery({ deviceControl: "1", query: "keyword", limit: 2 }, 500);
+  const missing = path.join(root, "missing.sqlite");
+  assert.throws(() => readCallHistoryPage(missing, query));
+  await assert.rejects(fs.stat(missing), { code: "ENOENT" });
+  history.record(observation("record-keyword", { operationId: "manager.device-control.execute" }));
+  await history.list();
+  const original = DatabaseSync.prototype.prepare;
+  const plans: string[] = [];
+  t.mock.method(DatabaseSync.prototype, "prepare", function(this: DatabaseSync, sql: string) {
+    if (sql.startsWith("SELECT * FROM calls")) {
+      const rows = original.call(this, "EXPLAIN QUERY PLAN " + sql).all(500, 500, "keyword", 3);
+      plans.push(...rows.map(row => String(row.detail)));
+    }
+    return original.call(this, sql);
+  });
+  const page = readCallHistoryPage(path.join(history.directory, "calls.sqlite"), query);
+  assert.equal(page.items[0]?.callId, "record-keyword");
+  assert.match(plans.join(" "), /calls_device_sequence/);
+  assert.doesNotMatch(plans.join(" "), /TEMP B-TREE/);
+});

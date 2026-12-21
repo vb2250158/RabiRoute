@@ -8,7 +8,7 @@ import { startQaManager } from "./lib/qa-manager-instance.mjs";
 import { checkScenario, loadDesktop, scenarios, selectProfile, verifyIdentity } from "./lib/qa-manager-scenarios.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const usage = "npm run qa:parallel -- [--jobs 2] [--repeat 3] [--case nodes|skills] [--api-only] [--full-profile] [--output DIR]";
+const usage = "npm run qa:parallel -- [--jobs 2] [--repeat 3] [--case nodes|skills|draft] [--api-only] [--full-profile] [--output DIR]";
 
 export function parseOptions(argv) {
   const options = { jobs: 2, repeat: 1, cases: [], browser: true, full: false };
@@ -121,7 +121,8 @@ export async function runScenario({ options, desktop, output, signal, start = st
       const detail = repeat === 1 ? row : { round, directory: "round-" + round };
       if (repeat > 1) row.rounds.push(detail);
       row.stage = "business";
-      detail.checks = await check(manager, roleId, scenario, profile ?? desktop, scope);
+      detail.readiness = [];
+      detail.checks = await check(manager, roleId, scenario, profile ?? desktop, scope, detail.readiness);
       if (round === 1) row.businessMs = Math.round(performance.now() - begin);
       if (options.browser) {
         row.stage = "browser";
@@ -184,7 +185,7 @@ export async function main(argv) {
     await writeFile(path.join(output, "report.json"), JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
     await writeQaReport(output, report);
     console.log("QA report " + path.join(output, "index.html"));
-    for (const row of rows) console.log(row.name, row.passed ? "PASS" : "FAIL", row.stage, row.elapsedMs + "ms", row.error ?? "");
+    for (const row of rows) console.log(row.name, row.passed ? "PASS" : "FAIL", row.stage, row.elapsedMs + "ms", [...new Set([row.cause, row.error].filter(Boolean))].join(" / "));
     if (!passed) process.exitCode = 1;
   } finally {
     process.off("SIGINT", cancel);

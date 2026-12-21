@@ -44,3 +44,38 @@ test("conversation situation shadow records retain a bounded review window", () 
   }
   assert.equal(listConversationSituations(roleDir, 1_000).length, 200);
 });
+
+test("interactive situation pages skip unreadable rows, preserve tie ordering and yield between batches", async t => {
+  const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-situation-page-"));
+  t.after(() => fs.rmSync(roleDir, { recursive: true, force: true }));
+  const options = { async: true } as const;
+  assert.deepEqual(await listConversationSituations(roleDir, 2, options), []);
+  const directory = path.join(roleDir, "conversation", "situations");
+  fs.mkdirSync(directory, { recursive: true });
+  for (let i = 0; i < 20; i++) {
+    const id = "snapshot-" + i;
+    fs.writeFileSync(path.join(directory, id + ".json"), JSON.stringify({
+      schemaVersion: 1, id, createdAt: new Date(i % 4 * 1_000).toISOString(), routeId: "local",
+      routeKind: "group_message", messageIds: ["sample"], addressing: {}, speaker: {}, topic: {}, evidence: {}, decisions: {}
+    }));
+  }
+  fs.writeFileSync(path.join(directory, "broken.json"), "{");
+  fs.writeFileSync(path.join(directory, "empty.json"), "{}");
+  const expected = listConversationSituations(roleDir, 9);
+  assert.equal(expected.length, 9);
+  const originalRead = fs.readFileSync;
+  let syncReads = 0;
+  t.mock.method(fs, "readFileSync", (file: string, ...args: unknown[]) => {
+    if (String(file).startsWith(directory)) syncReads++;
+    return Reflect.apply(originalRead, fs, [file, ...args]);
+  });
+  const page = listConversationSituations(roleDir, 9, options);
+  assert.ok(page instanceof Promise);
+  assert.deepEqual(await page, expected);
+  assert.equal(syncReads, 0);
+  const controller = new AbortController();
+  const pending = listConversationSituations(roleDir, 100, { async: true, signal: controller.signal });
+  controller.abort(new Error("expired query"));
+  await assert.rejects(pending, /expired query/);
+  await assert.rejects(listConversationSituations(roleDir, 20, { async: true, signal: controller.signal }), /expired query/);
+});

@@ -23,6 +23,7 @@ import {
   listRoleSkills,
   readPlanCatalogDiagnostics,
   readPlanPageCatalogInWorker,
+  releasePlanPageCatalogInWorker,
   readRoleKnowledgeCatalogSnapshot,
   roleKnowledgeFileCountsInWorker,
   roleMemoryCounts,
@@ -64,6 +65,7 @@ import { readCodexHookContextInputAsync, readCodexHookKnowledgeBatch, readCodexH
 import { RoleLifecycleError } from "../roleLifecycle.js";
 
 export type ManagerReadWorkerTask =
+  | { type: "agent_call_history_page"; databasePath: string; request: import("./agentCallHistoryQuery.js").CallHistoryRead }
   | { type: "role_recent_memory_catalog"; roleDir: string }
   | { type: "role_memory_catalogs"; roleDir: string }
   | { type: "codex_hook_context_read"; input: CodexHookContextReadRequest }
@@ -150,6 +152,7 @@ export type ManagerReadWorkerTask =
       /** Private physical candidates, never an HTTP input or cached PlanItem. */
       candidateFiles?: string[];
     }
+  | { type: "role_plan_release"; roleDir: string }
   | { type: "role_plan_point_hint"; roleDir: string; planId: string; fence: PlanReadFence; token?: string }
   | {
       type: "role_knowledge_file_counts";
@@ -401,6 +404,9 @@ export async function execute(task: Exclude<ManagerReadWorkerTask, { type: "mess
       const plan = getPlan(task.roleDir, task.planId);
       return plan ? { plan, approval: planFeedbackSummary(task.roleDir, plan.id) } : null;
     }
+    case "role_plan_release":
+      releasePlanPageCatalogInWorker(task.roleDir);
+      return null;
     case "role_plan_point_hint": {
       // Native watcher callbacks may invalidate the memory snapshot; this is not an OS flush guarantee.
       await new Promise<void>(resolve => setImmediate(resolve));

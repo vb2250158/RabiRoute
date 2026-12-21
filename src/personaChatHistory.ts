@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open, mkdir } from "node:fs/promises";
+import { open, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { withPersonaHistoryIndex, type PersonaHistoryIndex } from "./personaChatHistoryIndex.js";
 import { recordDataMutationAudit } from "./observability/dataMutationAudit.js";
@@ -117,13 +117,25 @@ export async function appendPersonaAiuiExchange(roleDir: string, input: { sessio
 }
 
 /** Reads backwards by byte offset, so paging never reloads the complete history. */
+
+// The JSONL file is authoritative. Negative lookups must not create a database
+// or a directory. A concurrent append is ordered before this read by its writer.
+async function hasChatRecords(file: string): Promise<boolean> {
+  await writes.get(file)?.catch(() => undefined);
+  try { return (await stat(file)).size > 0; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 export async function readPersonaChatHistory(roleDir: string, cursor?: number, limit = 50, options: { summary?: boolean; includeOffsets?: boolean; direction?: "older" | "newer"; id?: string; category?: ChatHistoryCategory; taskKey?: string; lookupId?: string } = {}): Promise<PersonaChatHistoryPage> {
   if (options.category && !CHAT_HISTORY_CATEGORIES.includes(options.category)) throw new Error('Invalid chat history category.');
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("limit must be an integer from 1 to 100.");
   if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor < 0)) throw new Error("Invalid chat history cursor.");
   if (options.lookupId) {
     const file = path.resolve(roleDir, HISTORY_PATH);
-    await writes.get(file)?.catch(() => undefined);
+    if (!await hasChatRecords(file)) return { entries: [], nextCursor: null, invalidRecords: 0 };
     return withPersonaHistoryIndex(file, parseReply, async index => {
       const rows = index.findByIdentifier(options.lookupId!, limit + 1, cursor);
       const entries = await Promise.all(rows.slice(0, limit).map(async row => ({
@@ -134,7 +146,10 @@ export async function readPersonaChatHistory(roleDir: string, cursor?: number, l
   }
   if (options.taskKey && !options.id) {
     const file=path.resolve(roleDir,HISTORY_PATH);
-    await writes.get(file)?.catch(()=>undefined);
+    if (!await hasChatRecords(file)) {
+      if (cursor) throw new Error('Chat history changed; refresh the list.');
+      return { entries: [], nextCursor: null, invalidRecords: 0, ...(options.direction === "newer" ? { newerCursor: null } : {}) };
+    }
     return withPersonaHistoryIndex(file,parseReply,async index=>{
       if(cursor!==undefined&&cursor>index.size)throw new Error('Chat history changed; refresh the list.');
       const newer=options.direction==='newer',rows=index.taskHistory(options.taskKey!,options.category,cursor,limit,newer),selected=rows.slice(0,limit);
@@ -290,13 +305,16 @@ async function readForwardHistory(roleDir: string, cursor: number, limit: number
 }
 export async function readPersonaChatHistoryCategories(roleDir: string): Promise<ChatHistoryCategory[]> {
   const file = path.resolve(roleDir, HISTORY_PATH);
-  await writes.get(file)?.catch(() => undefined);
+  if (!await hasChatRecords(file)) return [];
   return withPersonaHistoryIndex(file, parseReply, async index => index.categories());
 }
 
-export async function readPersonaHistoryTasks(roleDir:string,options:{category?:ChatHistoryCategory;cursor?:string;query?:string;peerOf?:string;limit?:number}={}) {
+export async function readPersonaHistoryTasks(roleDir:string,options:{category?:ChatHistoryCategory;cursor?:string;query?:string;peerOf?:string;limit?:number}={}): Promise<ReturnType<PersonaHistoryIndex["tasks"]>> {
   if(options.category&&!CHAT_HISTORY_CATEGORIES.includes(options.category))throw new Error('Invalid chat history category.');
   if(options.limit!==undefined&&(!Number.isInteger(options.limit)||options.limit<1||options.limit>100))throw new Error('Invalid task list limit.');
-  const file=path.resolve(roleDir,HISTORY_PATH);await writes.get(file)?.catch(()=>undefined);
+  const file = path.resolve(roleDir, HISTORY_PATH);
+  // Keep cursor validation in the index, including its query and category scope.
+  if (options.cursor) await writes.get(file)?.catch(() => undefined);
+  else if (!await hasChatRecords(file)) return { items: [], nextCursor: null, invalidRecords: 0 };
   return withPersonaHistoryIndex(file,parseReply,async index=>index.tasks(options));
 }

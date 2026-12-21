@@ -459,6 +459,18 @@ startManager();
 不要再把控制面逻辑塞回这个文件。
 
 
+### 统一搜索的等待时间
+
+所有来源共用一次查询的截止时间。查询在队列中到期后直接报告缺口，已返回的其他来源仍可查看。大批候选结果分段处理，给其他请求留出响应时间。
+
+会话情景列表每批异步读取最多 8 个文件。读取结束后再次检查原连接、角色目录和取消状态。查询聊天编号、分类或首屏任务时，空记录不创建索引。已有记录以 JSONL 为准，首次建立 SQLite 索引时在同一个事务内准备表和索引。
+
+Manager 等待调用记录写入完成后，校验翻页游标并确定本次查询的序号上限。最多两个独立进程以只读方式分页查询 SQLite。设备操控记录复用已有的顺序索引。取消请求会停止对应的排队或在途读取，记录写入可以继续。
+
+### 网关性能上报
+
+网关通过 `GET /api/performance/status` 同时读取采样配置和 Manager 的接收状态。加载历史数据期间，网关只保留最近 20 份样本，等 `data.collecting` 为真再成批上报。恢复期间只安排一次状态检查，重试间隔从 1 秒逐步增加到 15 秒。正常运行时每 30 秒检查一次。停用采集会取消上报并清空待发样本。网关退出会取消状态读取、上报和定时器。
+
 ### Manager 插件运行时
 
 源码热补丁的清单校验由 `sourcePatchCatalog.ts` 统一提供给构建与监听；`SourcePatchWatcher` 自动发现新模块并按依赖分组编译。`ManagerSourcePatchService` 持有动态注册记录、不可变基线、模块 Worker 和发布回执，插件通过通用 `host.manager.source-patches@1` 调用导出函数，不向核心增加模块名分支。新增模块的依赖初值与后续迁移边界见[源码热补丁](source-hot-patches.md)。
@@ -512,7 +524,7 @@ Manager 端点、身份、完整必需插件集与 handler READY 不等待计划
 
 它还负责创建共享服务、组装插件 hook、启动 HTTP server、维护配置 watcher 和执行进程级关闭。新增业务 HTTP 分支应进入对应插件的专用 route/service 模块，不再直接追加到中央请求链。
 
-可能遍历大量历史文件的读操作不能直接占用 Manager 的 HTTP 主线程。用户请求的完整计划列表、计划历史和记忆整理记录复用 `managerKnowledgePageWorkerPool` 的有界交互队列；后台诊断继续使用 `managerCatalogWorkerPool`，该队列阻塞或无法确认退出只影响其所属任务。分页计划按需为最多 6 个角色保留独立的目录进程，每个角色最多接受 32 个未完成的查询，由一个进程依次执行。容量已满时，同一新角色的并发请求共用一次替换，旧进程确认退出前仍占用名额。没有空闲目录时继续返回容量错误。首次打开未就绪的目录时，页面仍需按提示重试。`manager/managerReadWorkerPool.ts` 使用常驻子进程。Windows 上的目录读取进程采用普通优先级，`managerCatalogWorkerPool` 仍限一个进程。角色目录与网关状态读取按需加载依赖。各个池分别处理语音历史、记忆目录、Agent 扫描、性能 JSONL 解析、性能汇总和响应 JSON 序列化，并分别限制同时执行数、等待队列和执行时限；所有池合计最多执行 6 项重任务，避免一次 Agent 扫描让其他只读请求长期排队。一个池的子进程退出无法确认时，只拒绝该池的新任务并保留其并发额度；其他读池仍可使用剩余的全局额度，不能被跨池封锁。请求断开或超时时终止对应子进程，后续请求再创建替代进程。子进程在请求之间复用模块缓存，避免记忆目录读取反复支付进程启动和模块加载成本。范围相同且只要统计的并发语音请求、相同参数的并发 Agent 扫描及相同性能查询共享一个任务。性能池同时执行 1 项、等待 1 项、超时 60 秒；队列满时返回 503，不在主线程回退。Codex 任务扫描按 200 条分页，Desktop 任务目录阶段最多等待 8 秒，并记录 `manager.agent_scan.desktop_ready` 与 `manager.agent_scan.codex_catalog`；WebGUI 只在用户要求时继续加载后续页。消息处理看板列表只构建界面摘要，附件、原始回复上下文和完整证据由单项详情接口读取。计划目录冷读使用异步并发文件 I/O，同一角色的并发请求共享一个缓存填充任务；热读直接复用内存目录，文件监听只刷新变化项。Manager 开始监听后在后台预热各角色计划目录，不延迟 HTTP 就绪。单计划创建、修改和绑定更新提交后只读取该计划的投影，并增量更新父进程中的完整目录缓存；只有会改变整套状态定义或其它角色级元数据的命令才重新读取完整目录。`messageContextStore.ts` 先用归档索引的起止时间过滤文件，再读取可能命中的正文。性能存储启动时按流逐条读取已有 JSONL，不整文件读取和拆分。`manager/operationalLog.ts` 接收 Manager 和 Gateway 的统一数据变动事件，按时间片异步追加到同一份日分片；记录包含 owner、action、target、dataSource、outcome 和请求追踪字段，不包含业务正文。失败批次保留在内存中退避重试，并通过 `/meta.operationalLog` 和 Manager 健康状态报告降级。默认按 30 天和 512 MiB 历史分片上限清理。正常退出会等待消息处理快照和操作日志完成写入，再结束进程。控制面诊断通过 `manager/jsonlTail.ts` 从文件尾部读取有限记录，同一次响应使用请求级缓存，避免不同卡片重复读取同一份日志。`/meta.readWorkers`、`/meta.catalogWorkers`、`/meta.agentScanWorkers`、`/meta.performanceWorkers`、`/meta.messageProcessingPersistence`、`/meta.operationalLog` 和 `/meta.httpLimits` 提供不含业务正文的运行诊断；各子进程状态中的 `executionMode`、`workerPids`、`globalActive`、`globalMaxConcurrency`、`terminationBlocked`、`workers` 与 `spawnedWorkers` 用于检查隔离方式、总预算和异常重启。
+可能遍历大量历史文件的读操作不能直接占用 Manager 的 HTTP 主线程。用户请求的完整计划列表、计划历史和记忆整理记录复用 `managerKnowledgePageWorkerPool` 的有界交互队列；后台诊断继续使用 `managerCatalogWorkerPool`，该队列阻塞或无法确认退出只影响其所属任务。分页计划按需启动最多 6 个读取进程，每个进程依次处理最多 3 个角色的目录。每个角色分别维护目录变更版本、文件监听和查询上限，最多接受 32 个未完成的请求。18 个名额都占用后，优先回收最久未用的空闲目录。同一新角色的并发请求共用一次替换。释放目录会关闭该角色的文件监听并清空缓存。最后一个角色退出时等待进程关闭确认。没有空闲目录时继续返回容量错误。首次打开未就绪的目录时，页面仍需按提示重试。`manager/managerReadWorkerPool.ts` 使用常驻子进程。Windows 上的目录读取进程采用普通优先级，`managerCatalogWorkerPool` 仍限一个进程。角色目录与网关状态读取按需加载依赖。各个池分别处理语音历史、记忆目录、Agent 扫描、性能 JSONL 解析、性能汇总和响应 JSON 序列化，并分别限制同时执行数、等待队列和执行时限；所有池合计最多执行 6 项重任务，避免一次 Agent 扫描让其他只读请求长期排队。一个池的子进程退出无法确认时，只拒绝该池的新任务并保留其并发额度；其他读池仍可使用剩余的全局额度，不能被跨池封锁。请求断开或超时时终止对应子进程，后续请求再创建替代进程。子进程在请求之间复用模块缓存，避免记忆目录读取反复支付进程启动和模块加载成本。范围相同且只要统计的并发语音请求、相同参数的并发 Agent 扫描及相同性能查询共享一个任务。性能池同时执行 1 项、等待 1 项、超时 60 秒；队列满时返回 503，不在主线程回退。Codex 任务扫描按 200 条分页，Desktop 任务目录阶段最多等待 8 秒，并记录 `manager.agent_scan.desktop_ready` 与 `manager.agent_scan.codex_catalog`；WebGUI 只在用户要求时继续加载后续页。消息处理看板列表只构建界面摘要，附件、原始回复上下文和完整证据由单项详情接口读取。计划目录冷读使用异步并发文件 I/O，同一角色的并发请求共享一个缓存填充任务；热读直接复用内存目录，文件监听只刷新变化项。Manager 开始监听后在后台预热各角色计划目录，不延迟 HTTP 就绪。单计划创建、修改和绑定更新提交后只读取该计划的投影，并增量更新父进程中的完整目录缓存；只有会改变整套状态定义或其它角色级元数据的命令才重新读取完整目录。`messageContextStore.ts` 先用归档索引的起止时间过滤文件，再读取可能命中的正文。性能存储启动时按流逐条读取已有 JSONL，不整文件读取和拆分。`manager/operationalLog.ts` 接收 Manager 和 Gateway 的统一数据变动事件，按时间片异步追加到同一份日分片；记录包含 owner、action、target、dataSource、outcome 和请求追踪字段，不包含业务正文。失败批次保留在内存中退避重试，并通过 `/meta.operationalLog` 和 Manager 健康状态报告降级。默认按 30 天和 512 MiB 历史分片上限清理。正常退出会等待消息处理快照和操作日志完成写入，再结束进程。控制面诊断通过 `manager/jsonlTail.ts` 从文件尾部读取有限记录，同一次响应使用请求级缓存，避免不同卡片重复读取同一份日志。`/meta.readWorkers`、`/meta.catalogWorkers`、`/meta.agentScanWorkers`、`/meta.performanceWorkers`、`/meta.messageProcessingPersistence`、`/meta.operationalLog` 和 `/meta.httpLimits` 提供不含业务正文的运行诊断；各子进程状态中的 `executionMode`、`workerPids`、`globalActive`、`globalMaxConcurrency`、`terminationBlocked`、`workers` 与 `spawnedWorkers` 用于检查隔离方式、总预算和异常重启。
 
 它已经接入：
 

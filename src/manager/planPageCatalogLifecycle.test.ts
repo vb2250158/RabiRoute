@@ -338,3 +338,21 @@ test("failed retirement rejects all subscribers to one admission without disturb
     assert.equal(await lifecycle.tryQueryPrepared("second", "still resident"), "still resident");
   } finally { await lifecycle.stop(); }
 });
+
+test("a recent role stays resident across overflow while an older idle role is released", async () => {
+  const stopped: string[] = [];
+  const lifecycle = new PlanPageCatalogLifecycle<string, string>({
+    maxRoles: 2, buildTimeoutMs: 10000,
+    create: role => ({ prepare: async () => {}, query: async value => value, stop: async () => { stopped.push(role); } })
+  });
+  try {
+    await lifecycle.prepare("first");
+    await lifecycle.prepare("second");
+    await lifecycle.query("first", "page", undefined, true);
+    await lifecycle.prepare("third");
+    assert.equal(stopped.length, 1);
+    assert.ok(stopped[0].endsWith("second"));
+    assert.equal(await lifecycle.tryQueryPrepared("first", "warm"), "warm");
+    assert.equal(lifecycle.tryQueryPrepared("second", "cold"), undefined);
+  } finally { await lifecycle.stop(); }
+});

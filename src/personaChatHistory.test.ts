@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
-import { appendPersonaChatReply, readPersonaChatHistory, readPersonaChatHistoryCategories } from "./personaChatHistory.js";
+import { appendPersonaChatReply, readPersonaChatHistory, readPersonaChatHistoryCategories, readPersonaHistoryTasks } from "./personaChatHistory.js";
 import { CodexHookContextService } from "./manager/codexHookContext.js";
 import { publishRoleKnowledgeCatalogSnapshot, readRoleKnowledgeCatalogSnapshot } from "./roleKnowledge.js";
 
@@ -233,4 +233,44 @@ test("a complete old record missing only its newline is recovered before replay 
   const page = await readPersonaChatHistory(roleDir, undefined, 50, { summary: true });
   assert.equal(page.entries.length, 1);
   assert.equal(page.entries[0].text, input.text);
+});
+
+test("searches, tasks and categories leave a role without any chat records untouched", async t => {
+  const { roleDir } = await fixture(t);
+  const folder = path.join(roleDir, "chat-history");
+  const empty = { entries: [], nextCursor: null, invalidRecords: 0 };
+  const lookup = () => readPersonaChatHistory(roleDir, undefined, 20, { lookupId: "delivery-example" });
+  assert.deepEqual(await lookup(), empty);
+  assert.deepEqual(await readPersonaChatHistory(roleDir, undefined, 20, { taskKey: "unknown" }), empty);
+  await assert.rejects(readPersonaChatHistory(roleDir, 10, 20, { taskKey: "missing" }), /refresh/);
+  assert.deepEqual(await readPersonaHistoryTasks(roleDir), { items: [], nextCursor: null, invalidRecords: 0 });
+  assert.deepEqual(await readPersonaChatHistoryCategories(roleDir), []);
+  await assert.rejects(fs.stat(folder), { code: "ENOENT" });
+  await fs.mkdir(folder);
+  const file = path.join(folder, "final-replies.jsonl");
+  await fs.writeFile(file, "");
+  assert.deepEqual(await lookup(), empty);
+  await assert.rejects(fs.stat(file + ".index.sqlite"), { code: "ENOENT" });
+  await appendPersonaChatReply(roleDir, { sessionId: "task", turnId: "new", text: "New reply" });
+  const [reply] = (await readPersonaChatHistory(roleDir)).entries;
+  assert.deepEqual((await readPersonaChatHistory(roleDir, undefined, 20, { lookupId: reply.id })).entries.map(row => row.id), [reply.id]);
+  await fs.truncate(file);
+  assert.deepEqual((await readPersonaChatHistory(roleDir, undefined, 20, { lookupId: reply.id })).entries, []);
+  await assert.rejects(readPersonaHistoryTasks(roleDir, { cursor: "invalid" }), /Invalid task list cursor/);
+});
+
+test("cold history index failure rolls back schema changes as one unit", async t => {
+  const { roleDir } = await fixture(t);
+  const folder = path.join(roleDir, "chat-history");
+  await fs.mkdir(folder);
+  const file = path.join(folder, "final-replies.jsonl");
+  await fs.writeFile(file, "\n");
+  const db = new DatabaseSync(file + ".index.sqlite");
+  try {
+    db.exec("CREATE TABLE task_peer_summary (unsupported INTEGER)");
+    await assert.rejects(readPersonaChatHistoryCategories(roleDir), /no such column/i);
+    assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name='history'").get(), undefined);
+    db.exec("DROP TABLE task_peer_summary");
+    assert.deepEqual(await readPersonaChatHistoryCategories(roleDir), []);
+  } finally { db.close(); }
 });

@@ -119,6 +119,16 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - With Windows Agent 0.4.60, the viewer can use the local pointer without a second cursor in the video. Motion skips outdated positions while preserving presses, drag endpoints and releases in order. Motion and keepalives no longer wait for the first recording frame.
 - When the local service restarts and its address cache stays stale, the desktop viewer checks the active Host and verifies the Manager instance before connecting.
 
+## 0.15.259 - 2026-12-22
+
+- Packaging inspects local dependencies in one npm call when the CLI supports direct arguments. Missing or duplicate results and timeouts stop the build before files are copied.
+- Windows packaging checks file attributes directly for each path component to reduce preparation time. It still verifies paths, directory links and file contents before each copy.
+- Run three QA instances together with `npm run qa:parallel -- --jobs 3`. The new `draft` case checks that edits survive a delayed refresh and a pending save.
+- Searching device control history now runs in a separate process so the rest of Manager stays responsive during long scans.
+- Conversation situation searches now let other pages respond while files load. Searches skip empty chat indexes and stop queued work at the deadline while keeping results from other sources.
+- Up to six background processes now keep plan catalogs for up to 18 roles, reducing repeated loading when switching between roles.
+- Gateways buffer recent performance samples during startup and upload them when Manager is ready. Retries back off after a connection failure.
+
 ## 0.15.258 - 2026-12-21
 
 - Concurrent requests to stop a reader pool now share one shutdown and wait for the same exit confirmation.

@@ -200,6 +200,45 @@ test("tracked release manifests accept only the stable shared runtime contracts"
   }
 });
 
+test("tracked release paths reject junctions and missing entries while preserving literal file names", { skip: process.platform !== "win32" }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-path-"));
+  const helper = fileURLToPath(new URL("./lib/release-tracked-manifest.ps1", import.meta.url));
+  const directory = path.join(root, "scripts", "source");
+  const target = path.join(root, "fixture");
+  const linked = path.join(root, "scripts", "link");
+  try {
+    for (const dir of [directory, target]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "[1].mjs"), "test");
+    }
+    fs.symlinkSync(target, linked, "junction");
+    const env = { ...process.env, TEST_TRACKED_ROOT: root, TEST_TRACKED_HELPER: helper };
+    for (const key of Object.keys(env)) if (key.toLowerCase() === "psmodulepath") delete env[key];
+    const script = `
+      $ErrorActionPreference = 'Stop'
+      . $env:TEST_TRACKED_HELPER
+      $root = $env:TEST_TRACKED_ROOT
+      function Assert-TrackedRejection([string]$name, [string]$expected) {
+        try { $null = Resolve-ReleaseTrackedSourcePath $name $root }
+        catch { if ($_.Exception.Message -notlike $expected) { throw }; return }
+        throw "Accepted unexpected entry $name"
+      }
+      $expected = [IO.Path]::Combine($root, 'scripts', 'source', '[1].mjs')
+      if ((Resolve-ReleaseTrackedSourcePath 'scripts/source/[1].mjs' $root) -ne $expected) { throw 'Literal path changed' }
+      Assert-TrackedRejection 'scripts/source' 'Tracked entry is not a file*'
+      Assert-TrackedRejection 'scripts/source/no.mjs' 'Missing tracked file*'
+      Assert-TrackedRejection 'scripts/missing/no.mjs' 'Missing tracked file*'
+      Assert-TrackedRejection 'scripts/link/[1].mjs' 'Tracked path contains a reparse point*'
+      Assert-TrackedRejection 'scripts/source/[1].mjs/' 'Unsafe or duplicate tracked path*'
+    `;
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script],
+      { encoding: "utf8", env, windowsHide: true });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Windows PowerShell 5.1 removes a payload junction without deleting its target", {
   skip: process.platform !== "win32",
 }, () => {

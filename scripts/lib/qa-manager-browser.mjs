@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { chromium } from "playwright";
-import { scenarios } from "./qa-manager-scenarios.mjs";
+import { draftFixture, exerciseDraft } from "./qa-manager-draft.mjs";
+import { readDraft, scenarios } from "./qa-manager-scenarios.mjs";
 
 const sample = {
   id: "weather", title: "天气预报", summary: "整理当天的气温和降水情况。", status: "active",
@@ -97,13 +98,22 @@ export async function exercisePage({ manager, roleId, scenario, artifacts, signa
       serviceWorkers: "block", acceptDownloads: false });
     await ctx.routeWebSocket("**/*", route => route.close());
     const endpoint = scenario.endpoint(roleId);
+    const initial = scenario === scenarios.draft ? await readDraft(manager, roleId, signal) : undefined;
+    if (initial) {
+      state.draft = draftFixture(initial);
+      fixtures.add("in-browser-role-configuration");
+    }
     await ctx.route("**/*", async route => {
       const req = route.request();
       const { origin, pathname } = new URL(req.url());
       if (origin !== manager.baseUrl) return route.abort();
       // Mirror only the test persona preference in this browser. The read-only
       // Manager must never receive a real settings write.
-      if (scenario === scenarios.skills && pathname === "/api/desktop/settings" && req.method() === "PATCH") {
+      if (state.draft && pathname === endpoint && ["GET", "PUT"].includes(req.method())) {
+        requests.push(state.phase);
+        return route.fulfill(await state.draft.respond(req, state.phase === "delayed"));
+      }
+      if ((scenario === scenarios.skills || state.draft) && pathname === "/api/desktop/settings" && req.method() === "PATCH") {
         const change = req.postDataJSON();
         if (change?.lastRoleSelection?.roleId === roleId && Object.keys(change).length === 1) {
           fixtures.add("persona-selection");
@@ -151,20 +161,31 @@ export async function exercisePage({ manager, roleId, scenario, artifacts, signa
     assert.equal(res.status(), 200);
     await page.locator("main.shell-main").waitFor();
     const shellMs = Math.round(performance.now() - t0);
-    await (scenario === scenarios.nodes ? nodes : skills)(page, state, capture);
+    let draft;
+    if (state.draft) {
+      await exerciseDraft(page, state, capture);
+      const after = await readDraft(manager, roleId, signal);
+      assert.equal(after.revision, initial.revision, "A browser write reached the Manager");
+      assert.deepEqual(after.config, initial.config);
+      draft = { saves: state.draft.saves.length, serverUnchanged: true };
+    } else {
+      await (scenario === scenarios.nodes ? nodes : skills)(page, state, capture);
+    }
     assert.ok(requests.includes("recover"), "Recovery request missing");
     assert.equal(await page.getByText(/角色选择保存失败/).first().isVisible(), false, "Persona selection failed");
     assert.deepEqual(errors, []);
     const required = scenario === scenarios.nodes ? "/RabiLinkPage-" : "/PersonaTemplatePage-";
     const entry = modules.find(r => new URL(r.url()).pathname.includes(required));
     assert.ok(entry, "No page module loaded for " + required);
-    return { version: browser.version(), shellMs, elapsedMs: Math.round(performance.now() - t0), requests, captures, fixtures: [...fixtures],
+    return { version: browser.version(), draft, shellMs, elapsedMs: Math.round(performance.now() - t0), requests, captures, fixtures: [...fixtures],
       module: new URL(entry.url()).pathname, sha256: createHash("sha256").update(await entry.body()).digest("hex") };
   } catch (error) {
     if (page && !page.isClosed()) await capture("failed").catch(() => {});
     throw error;
   } finally {
     state.release.resolve();
+    state.draft?.read.resolve();
+    state.draft?.write.resolve();
     signal.removeEventListener("abort", cancel);
     await browser.close();
   }

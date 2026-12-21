@@ -17,6 +17,11 @@ export const scenarios = {
     instances: common,
     route: role => "/roles/" + encodeURIComponent(role) + "/config?tab=skills",
     endpoint: role => "/api/roles/" + encodeURIComponent(role) + "/skills"
+  },
+  draft: {
+    instances: [...common, "manager:speech", "manager:voice-assistant"],
+    route: role => "/roles/" + encodeURIComponent(role) + "/config?tab=expression",
+    endpoint: role => "/api/roles/" + encodeURIComponent(role) + "/configuration"
   }
 };
 
@@ -58,16 +63,56 @@ export async function verifyIdentity(manager, signal) {
   return meta;
 }
 
-export async function checkScenario(manager, roleId, scenario, profile, signal) {
+function draftData(result, roleId) {
+  assert.equal(result.code, 0);
+  assert.equal(result.data.roleId, roleId);
+  assert.equal(typeof result.data.revision, "string");
+  assert.deepEqual(result.data.config.speechTriggerKeywords ?? [], []);
+  return result.data;
+}
+
+export async function readDraft(manager, roleId, signal) {
+  return draftData(await get(manager, scenarios.draft.endpoint(roleId), signal), roleId);
+}
+
+// Keep startup evidence when a round times out. Never copy configuration,
+// plugin output or Manager credentials into the report.
+export function recordReadiness(trace, wanted, instances, requiredReady, elapsedMs) {
+  const pending = wanted.filter(row => instances.get(row.id)?.status !== "active");
+  const waiting = pending.slice(0, 8).map(row => [row.id, instances.get(row.id)?.status ?? "missing"]);
+  const active = wanted.length - pending.length;
+  const last = trace.at(-1);
+  if (last && last.active === active && last.requiredReady === requiredReady
+    && JSON.stringify(last.waiting) === JSON.stringify(waiting)) return;
+  trace.push({ elapsedMs, active, total: wanted.length, requiredReady, waiting });
+}
+
+export async function checkScenario(manager, roleId, scenario, profile, signal, trace = []) {
+  const started = performance.now();
   const wanted = profile.instances.filter(row => row.enabled);
+  const ready = (instances, requiredReady) => {
+    recordReadiness(trace, wanted, instances, requiredReady, Math.round(performance.now() - started));
+    const failed = wanted.filter(row => instances.get(row.id)?.status === "failed");
+    assert.ok(!failed.length, "Plugin activation failed for " + failed.map(x => x.id).join(", "));
+    return requiredReady && wanted.every(row => instances.get(row.id)?.status === "active");
+  };
   for (;;) {
     const meta = await verifyIdentity(manager, signal);
+    // Inactive instance listings read package manifests. During cold start, poll
+    // the published runtime state and only read the full catalog to verify versions.
+    const { data: progress } = await get(manager, "/api/plugins/reconciliation", signal);
+    const states = new Map(wanted.map(row => [row.id, { status: "pending" }]));
+    for (const id of progress.active) states.set(id, { status: "active" });
+    for (const id of progress.waiting) states.set(id, { status: "waiting_dependency" });
+    for (const id of progress.failed) states.set(id, { status: "failed" });
+    if (!ready(states, meta.health.requiredReady)) {
+      await delay(500, undefined, { signal });
+      continue;
+    }
     const { data } = await get(manager, "/api/plugins/instances", signal);
     assert.equal(data.managerInstanceId, manager.identity.managerInstanceId);
     const instances = new Map(data.instances.map(item => [item.instanceId, item]));
-    const failed = wanted.filter(row => instances.get(row.id)?.status === "failed");
-    assert.ok(!failed.length, "Plugin activation failed for " + failed.map(x => x.id).join(", "));
-    if (meta.health.requiredReady && wanted.every(row => instances.get(row.id)?.status === "active")) {
+    if (ready(instances, meta.health.requiredReady)) {
       for (const row of wanted) assert.equal(instances.get(row.id).runningVersion, row.version, row.id);
       break;
     }
@@ -80,5 +125,6 @@ export async function checkScenario(manager, roleId, scenario, profile, signal) 
   assert.deepEqual(roles.personas.map(p => p.personaId), [roleId], "Unexpected QA persona catalog");
   if (scenario === scenarios.nodes) assert.ok(Array.isArray(result.instances));
   if (scenario === scenarios.skills) assert.ok(result.code === 0 && Array.isArray(result.data));
+  if (scenario === scenarios.draft) draftData(result, roleId);
   return { plugins: wanted.length, persona: roleId, endpoint: scenario.endpoint(roleId) };
 }

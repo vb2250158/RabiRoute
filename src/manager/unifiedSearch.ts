@@ -260,19 +260,36 @@ export async function runUnifiedSearch(options: {
         const controller = new AbortController();
         const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
         let timer: ReturnType<typeof setTimeout> | undefined;
+        const expired = () => new SearchError(503, 'DEADLINE_EXCEEDED', 'The shared search budget expired.');
+        const checkBudget = () => {
+            requestSignal.throwIfAborted();
+            if (performance.now() >= deadlineAt) throw expired();
+        };
         try {
-            // When the lane wins the race its timer still fires later and rejects this
-            // promise, which nothing awaits any more: one unhandled rejection takes the
-            // whole manager down. The rejection is only a signal for Promise.race, so
-            // keep it from surfacing once the race is over.
-            const timeout = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { const error = new SearchError(503, 'DEADLINE_EXCEEDED', 'The shared search budget expired.'); controller.abort(error); reject(error); }, Math.max(1, deadlineAt - performance.now())); });
-            timeout.catch(() => {});
+            // Queued sources share the original deadline. Never enter an owner
+            // after the deadline just because its timer has not run yet.
+            checkBudget();
             await yieldToEventLoop(undefined, { signal: requestSignal });
+            checkBudget();
+            const timeout = new Promise<never>((_resolve, reject) => {
+                timer = setTimeout(() => {
+                    const error = expired();
+                    controller.abort(error);
+                    reject(error);
+                }, Math.max(1, deadlineAt - performance.now()));
+            });
             const batch = await Promise.race([lane.read({ signal: requestSignal, deadlineAt, query, position: cursor?.positions[lane.key] ?? 0, snapshot: cursor?.snapshots?.[lane.key] }), timeout]);
-            signal?.throwIfAborted();
+            checkBudget();
             const retrievedAt = new Date().toISOString();
             const items: RankedItem[] = [], gaps = [...(batch.gaps ?? [])];
+            let processed = 0;
+            let sliceStart = performance.now();
             for (const item of batch.items) {
+                if (++processed % 128 === 0 && performance.now() - sliceStart >= 8) {
+                    await yieldToEventLoop(undefined, { signal: requestSignal });
+                    checkBudget();
+                    sliceStart = performance.now();
+                }
                 try {
                     const candidate = rank(item, terms, query, retrievedAt, rankCandidate);
                     if (candidate)
@@ -284,6 +301,7 @@ export async function runUnifiedSearch(options: {
                     gaps.push({ code: 'SEARCH_ITEM_UNAVAILABLE', message: 'One owner record could not be projected.' });
                 }
             }
+            checkBudget();
             const unique = [...new Map(items.map(item => [item.key, item])).values()];
             // A paged owner cursor advances over its original record order.
             if (batch.windowStart === undefined)
@@ -292,7 +310,7 @@ export async function runUnifiedSearch(options: {
         }
         catch (error) {
             signal?.throwIfAborted();
-            const cause = error as {
+            const cause = (controller.signal.aborted ? controller.signal.reason : error) as {
                 code?: string;
                 publicCode?: string;
                 publicDetails?: {

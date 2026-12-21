@@ -877,9 +877,10 @@
         "0.1.23",
         "0.1.24",
         "0.1.25",
-        "0.1.26"
+        "0.1.26",
+        "0.1.27"
       ],
-      "toVersion": "0.1.27"
+      "toVersion": "0.1.28"
     },
     {
       "packageId": "io.rabiroute.manager.gateway-runtime",
@@ -1184,9 +1185,10 @@
         "0.1.187",
         "0.1.188",
         "0.1.189",
-        "0.1.190"
+        "0.1.190",
+        "0.1.191"
       ],
-      "toVersion": "0.1.191"
+      "toVersion": "0.1.192"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

@@ -88,7 +88,7 @@ export function createPersonaHistoryOperations(context:PersonaHistoryContext):re
       const searchLanes: NonNullable<ApiOperationDefinition['searchLanes']> = ({ request, roles }) => roles.map(({ roleId }) => ({
         key: roleId, source: 'scenarios', agent: roleId,
         async read({ signal }) {
-          const records = situations.prepare(request, roleId, signal).read('1000');
+          const records = await situations.prepare(request, roleId, signal).read('1000');
           if (!Array.isArray(records)) throw new Error('CONVERSATION_SITUATIONS_UNAVAILABLE');
           const gaps: { code: string; message: string }[] = [];
           const items = records.flatMap(record => {

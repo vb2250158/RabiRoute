@@ -3,8 +3,10 @@ import path from "node:path";
 
 // An offline review artifact. Load only screenshots from this run, without
 // executing page content or exposing the Manager address or fixture secrets.
-const names = { nodes: "节点管理", skills: "角色技能" };
+const names = { nodes: "节点管理", skills: "角色技能", draft: "角色配置" };
 const labels = {
+  "01-initial": "打开语音设置", "02-before-read": "刷新时输入关键词", "03-before-save": "等待保存时继续输入",
+  "04-after-read": "再次刷新后保留三项输入",
   "01-loading": "等待刷新", "02-failure": "实例暂时不可用", "03-directory": "跨设备主机目录不可用",
   "04-recovered": "两个列表均已恢复", "01-loaded": "首次加载", "02-retained": "服务繁忙时保留上次结果",
   "03-denied": "权限不足", "04-signed-out": "登录失效", "05-detail": "恢复后打开技能详情", failed: "失败现场"
@@ -53,14 +55,18 @@ async function renderCase(output, row) {
         return `<a href="./${dir}/${name}"><img loading="lazy" alt="${label}" src="./${dir}/${name}">${n + 1} · ${label}</a>`;
       });
     const timing = run.browser ? "页面操作 " + duration(run.browser.elapsedMs) : "业务检查";
+    const last = run.readiness?.at(-1);
+    const waiting = last?.waiting.map(([id, status]) => id + " (" + status + ")").join("、");
+    const plugins = last ? `<p>本轮接口检查开始后 ${duration(last.elapsedMs)}，插件已就绪 ${text(last.active)} / ${text(last.total)}。${waiting ? "尚未就绪的插件包括 " + text(waiting) + "。" : ""}</p>` : "";
     panels.push(`<details${index === rounds.length - 1 ? " open" : ""}><summary>第 ${index + 1} 轮
       <small>${run.checks ? text(run.checks.plugins) + " 个插件 · " : ""}${text(timing)}</small></summary>
+      ${plugins}
       ${shots.length ? `<div class="shots">${shots.join("")}</div>` : `<p>${run.checks ? "接口验证已通过" : "本轮尚未完成接口验证"}。</p>`}
       </details>`);
   }
   const failure = [row.cause, row.error].filter(Boolean);
   return `<section><h2>${text(names[row.name] ?? row.name)} <strong class="${row.passed ? "" : "failed"}">${row.passed ? "通过" : "未通过"}</strong></h2>
-    <p class="metrics"><span>进程 ${text(row.pid || "未启动")}</span><span>启动至接口可用 ${duration(row.businessMs)}</span><span>场景总计 ${duration(row.elapsedMs)}</span></p>
+    <p class="metrics"><span>进程 ${text(row.pid || "未启动")}</span><span>控制面可用 ${duration(row.readyMs)}</span><span>启动至接口可用 ${duration(row.businessMs)}</span><span>场景总计 ${duration(row.elapsedMs)}</span></p>
     ${failure.length ? `<p class="failed">${text(stages[row.stage] ?? row.stage)} · ${text([...new Set(failure)].join(" / "))}</p>` : ""}
     ${panels.join("")}<code>${text(row.rerun)}</code></section>`;
 }

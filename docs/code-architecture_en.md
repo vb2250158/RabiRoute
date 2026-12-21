@@ -302,6 +302,18 @@ There is no persistent generic Action Queue. Future approval/retry work should b
 Starts the loopback Manager, loads route/role configuration, serves WebGUI/API, and coordinates route subprocesses and shared services.
 
 
+### Unified search deadlines
+
+All sources share the query deadline. A source that expires in the queue reports a coverage gap. Results already available from other sources remain visible. Large sets of candidates yield between batches so other requests can progress.
+
+Conversation situation pages read up to eight files asynchronously per batch and recheck the original connection, role directory and cancellation state before returning data. Identifier, category and first-page task lookups skip index creation when the chat ledger is empty or missing. For an existing ledger, JSONL remains authoritative. SQLite creates its tables and indexes in one transaction.
+
+Manager validates the call history cursor and fixes the upper sequence bound after pending writes finish. Up to two read-only processes serve pages from SQLite. Device history uses the existing sequence index. Cancelling a request stops its queued or active read without interrupting the recorder.
+
+### Gateway performance reporting
+
+A gateway checks `GET /api/performance/status` for the sampling configuration and for the Manager’s readiness to ingest data. During history loading, it retains the most recent 20 samples and waits until `data.collecting` is true before posting a batch. Recovery uses a single status poll with a delay that increases from one to 15 seconds. Normal status checks run every 30 seconds. Disabling collection cancels uploads and discards pending samples. Stopping the gateway cancels both requests and the timer.
+
 ### Manager plugin runtime
 
 `sourcePatchCatalog.ts` supplies shared validation to builds and watching. `SourcePatchWatcher` discovers new modules and compiles dependency groups. `ManagerSourcePatchService` owns dynamic registration records, immutable baselines, module Workers, and publication receipts. Plugins call exported functions through `host.manager.source-patches@1` without module-name branches in the core. See [source hot patches](source-hot-patches_en.md) for dependency initialization and migration boundaries.
@@ -598,7 +610,7 @@ Roles are independent objects. Configuration and knowledge use role identities; 
 
 ## Interactive reads and background diagnostics
 
-Full plan lists, plan history and memory-consolidation records use the bounded interactive `managerKnowledgePageWorkerPool`. Background diagnostics retain `managerCatalogWorkerPool`; a blocked task or unconfirmed process exit affects that lane. Paginated plans use a separate catalog process for each of up to six roles on demand. One process per role runs queries serially with up to 32 outstanding requests. At capacity, simultaneous requests for the same new role share one eviction. The retired process counts toward the limit until its exit is confirmed. If no idle catalog is available, the capacity error still applies. The first page request for a cold catalog may still require a retry.
+Full plan lists, plan history and memory-consolidation records use the bounded interactive `managerKnowledgePageWorkerPool`. Background diagnostics retain `managerCatalogWorkerPool`; a blocked task or unconfirmed process exit affects that lane. Paginated plans use up to six reader processes. Each reader handles requests serially for up to three role directories. Each role retains its own change tracking, file watchers and limit of 32 outstanding queries. When all 18 slots are occupied, concurrent requests for the same new role share one eviction of the least recently used idle catalog. Releasing a role closes its watchers and discards its cache. Releasing the last role waits for the process to exit. If no idle catalog is available, the capacity error still applies. The first page request for a cold catalog may still require a retry.
 
 The independent `src/plugins/io.rabiroute.manager.html-shares/` plugin owns snapshots, API registration and connection retirement. The host supplies existing RTC/channel implementations through `host.peer-transports@1`; the plugin publishes `manager.html-shares@1`. The existing Relay service and capability contract remain unchanged. A missing new extension point leaves only HTML sharing waiting for its dependency; ordinary messages, images and cross-device connections continue. Snapshots use stable private plugin storage, while original delivery receipts retain their existing owner.
 

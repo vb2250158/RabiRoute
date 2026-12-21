@@ -67,6 +67,9 @@ export class PlanPageCatalogLifecycle<Input, Output> {
     const existing = this.entries.get(key);
     if (existing) {
       existing.subscribers++;
+      // Evict the least recently used idle catalog when all readers are full.
+      this.entries.delete(key);
+      this.entries.set(key, existing);
       return existing;
     }
     const pending = this.admissions.get(key);

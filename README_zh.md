@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/vb2250158/RabiRoute/commits/main"><img alt="最近提交" src="https://img.shields.io/github/last-commit/vb2250158/RabiRoute?color=19bfc1"></a>
   <a href="./LICENSE"><img alt="许可证：MIT" src="https://img.shields.io/badge/license-MIT-f2c744"></a>
-  <img alt="当前版本：0.15.258" src="https://img.shields.io/badge/version-0.15.258-3178c6">
+  <img alt="当前版本：0.15.259" src="https://img.shields.io/badge/version-0.15.259-3178c6">
   <img alt="状态：积极开发中" src="https://img.shields.io/badge/status-active%20development-19bfc1">
   <a href="#交流与反馈"><img alt="QQ 交流群：1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
@@ -49,11 +49,11 @@
 
 ## 支持范围与扩展
 
-仓库当前版本为 `0.15.258`。可下载安装的版本以发行页为准。[Windows 发行版](https://github.com/vb2250158/RabiRoute/releases/latest)
+仓库当前版本为 `0.15.259`。可下载安装的版本以发行页为准。[Windows 发行版](https://github.com/vb2250158/RabiRoute/releases/latest)
 
 - **消息平台与 Agent。** QQ（NapCat / OneBot）到 Codex Desktop 的核心路径已验证。查看微信、企业微信、飞书和其他 Agent 的接入条件与成熟度。[能力矩阵](docs/current-capabilities.md) · [Agent 兼容列表](https://rabiroute.cottongame.com/#agents)
 - **其他设备。** 可用操作由目标平台和已连接服务决定。[Linux、移动端与穿戴设备](apps/README.md)
-- **开发扩展。** RabiRoute 负责消息路由与投递记录，Agent 宿主执行任务并管理工具权限。插件通过 HTTP、CLI 和 MCP 提供可发现的能力。[API 参考](docs/api-reference.md) · [架构](docs/architecture.md) · [参与贡献](CONTRIBUTING_zh.md)
+- **开发扩展。** RabiRoute 负责消息路由与投递记录，Agent 宿主执行任务并管理工具权限。插件通过 HTTP、CLI 和 MCP 提供可发现的能力。[API 参考](docs/api-reference.md) · [架构](docs/architecture.md) · [多实例并发验收](docs/parallel-qa.md) · [参与贡献](CONTRIBUTING_zh.md)
 
 [用户手册](docs/user-guide/README.md) · [文档索引](docs/README.md) · [版本更新](版本更新日志.md)
 
