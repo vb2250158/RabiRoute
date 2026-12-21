@@ -9,6 +9,7 @@ This Manager plugin keeps RabiLink wearable-health synchronization inside the cu
 - Manager's `ProcessLeaseRegistry` directly owns the PowerShell worker and releases its process tree when the plugin or application generation stops.
 - The worker uses only the dynamic Manager URL published by Host READY and sends `applicationGenerationId` plus `managerInstanceId` with every write.
 - Missing mobile, ADB, or PowerShell dependencies produce a diagnosable degraded state without a separate scheduled task or port probing.
+- If the local Manager times out, reports a temporary service error or is still starting, the worker skips the sync and checks identity and health on the next poll. It resumes only on the same live instance. Changes of address or identity, access denials and malformed identity documents stop the worker.
 
 Scripts under `resources/` are managed worker resources, not standalone lifecycle entry points.
 

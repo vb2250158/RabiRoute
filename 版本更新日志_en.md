@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Reopening full API help reuses the completed response until the catalog changes. Filtering, paging and cancellation remain available. (`io.rabiroute.manager.agent-communication` 0.1.19)
+- Wearable syncing pauses when the local service is busy and resumes after verifying the same service has recovered. Brief outages no longer consume the process restart budget. (`io.rabiroute.manager.wearable-companion` 0.1.6)
 - The Windows remote desktop viewer now processes incoming packets in small batches so mouse and keyboard acknowledgements spend less time waiting behind video data.
 - Node 0.4.67 reconnects sooner after a brief network outage. Existing terminals stay open and input is never replayed.
 - The Windows native desktop encoder now drains asynchronous Media Foundation output before shutdown, waits up to 180 ms, then falls back to a flush so high-frame-rate closes do not release in-use textures.

@@ -103,7 +103,10 @@ while ($true) {
         }
     } catch {
         $message = if ([string]::IsNullOrWhiteSpace($_.Exception.Message)) { "未知错误" } else { $_.Exception.Message }
-        if (Test-CleanUnavailable $message) {
+        if ($_.Exception.Data["RabiRoute.Companion.ProbeUnavailable"] -eq $true) {
+            Write-CompanionState -Status "degraded" -Reason $message
+            Write-CompanionLog -Event "manager_probe_unavailable" -Message $message -Data @{ retrySeconds = $nextDelaySeconds }
+        } elseif (Test-CleanUnavailable $message) {
             Write-CompanionState -Status "degraded" -Reason $message
             Write-CompanionLog -Event "companion_unavailable" -Message $message
             $nextDelaySeconds = [Math]::Max(60, $retry)

@@ -22,15 +22,36 @@ function Resolve-RabiRouteHostManagerIdentity {
         "x-rabiroute-expected-application-generation-id" = $generation
         "x-rabiroute-expected-manager-instance-id" = $manager
     }
+    # No work is admitted until the same Host identity is confirmed again.
+    $unavailable = [InvalidOperationException]::new("RabiRoute Manager /meta is temporarily unavailable.")
+    $unavailable.Data["RabiRoute.Companion.ProbeUnavailable"] = $true
     try {
-        $meta = Invoke-RestMethod -Uri "$baseUrl/meta" -Method Get -Headers $headers -TimeoutSec 5
+        $meta = Invoke-RestMethod -Uri "$baseUrl/meta" -Method Get -Headers $headers -TimeoutSec 5 -MaximumRedirection 0 -NoProxy -ErrorAction Stop
     } catch {
+        $failure = $_.Exception
+        $status = if ($failure.PSObject.Properties["Response"] -and $failure.Response) {
+            [int]$failure.Response.StatusCode
+        } elseif ($failure.PSObject.Properties["StatusCode"] -and $failure.StatusCode) {
+            [int]$failure.StatusCode
+        } else { 0 }
+        if ($status -in 408, 429 -or ($status -ge 500 -and $status -lt 600)) { throw $unavailable }
+        if ($status -eq 0) {
+            for ($cause = $failure; $null -ne $cause; $cause = $cause.InnerException) {
+                if ($cause -is [System.Net.Http.HttpRequestException] -or $cause -is [TimeoutException] -or
+                    $cause -is [OperationCanceledException] -or $cause -is [System.Net.Sockets.SocketException]) {
+                    throw $unavailable
+                }
+            }
+        }
         throw "RabiRoute Manager did not return a fenced identity document."
     }
     if ([string]$meta.managerBaseUrl -ne $baseUrl -or
         [string]$meta.applicationGenerationId -ne $generation -or
         [string]$meta.managerInstanceId -ne $manager) {
         throw "RabiRoute Manager identity does not match the Host-owned application generation."
+    }
+    if ($meta.health.live -isnot [bool] -or !$meta.health.live -or $meta.health.state -notin @("healthy", "degraded")) {
+        throw $unavailable
     }
     return [pscustomobject]@{
         ManagerBaseUrl = $baseUrl

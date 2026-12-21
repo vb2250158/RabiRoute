@@ -1,9 +1,9 @@
-import { ApiContractError, apiDigest, type ApiOperationContract, type ApiOperationDefinition, type ApiOperationInput, type ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
+import { ApiContractError, apiDigest, freezeApiData, isFrozenApiJsonData, type ApiOperationContract, type ApiOperationDefinition, type ApiOperationInput, type ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
 import { apiCatalogOpenApi, type ApiCatalogSnapshot, type ApiPublishedOperation } from "@rabiroute/host-api/manager/apiOperationCatalog";
 import type { ManagerPluginRouteRegistry } from "@rabiroute/host-api/manager/managerPluginRouteRegistry";
 import { apiContractPrecision } from "@rabiroute/host-api/manager/apiContractPrecision";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
-import { runPluginSynchronousWork } from "@rabiroute/host-api/plugin-kernel/synchronousExecution";
+import { PluginSynchronousExecutionTimeoutError, runPluginSynchronousWork } from "@rabiroute/host-api/plugin-kernel/synchronousExecution";
 import { prepareApiJsonBody } from "@rabiroute/host-api/manager/apiPreparedJson";
 import { apiDiscoveryIndex, prepareApiDiscoveryIndex, apiOperationDescription, apiOperationPage, apiDiscoveryQuality, type ApiOperationFilters } from "./apiDiscoveryIndex.js";
 
@@ -52,25 +52,42 @@ function queryValue(input: ApiOperationInput, name: string): string | undefined 
   return typeof value === "string" ? value.trim() : undefined;
 }
 
+// Cache only the unfiltered body. Headers, authority and cancellation still belong to each request.
+const fullHelpBodies = new WeakMap<ApiCatalogSnapshot, object>();
+const projectionLabel = "project API operation help batch";
+const maxProjectionResumes = 3;
 const projectedOperations = new WeakMap<ApiPublishedOperation, ReturnType<typeof projectApiHelp>>();
 
-async function projectOperations(operations: readonly ApiPublishedOperation[], signal?: AbortSignal) {
+async function projectOperations(snapshot: ApiCatalogSnapshot, operations: readonly ApiPublishedOperation[], signal?: AbortSignal) {
+  const owned = isFrozenApiJsonData(snapshot);
   const projected: ReturnType<typeof projectApiHelp>[] = [];
-  let index = 0;
-  while (index < operations.length) {
+  let resumes = 0;
+  while (projected.length < operations.length) {
     await yieldToEventLoop(undefined, { signal });
-    runPluginSynchronousWork(() => {
-      const started = performance.now();
-      for (let count = 0; count < 256 && index < operations.length; count++) {
-        signal?.throwIfAborted();
-        const operation = operations[index++]!;
-        const cached = projectedOperations.get(operation);
-        const result = cached ?? projectApiHelp(operation);
-        if (!cached && Object.isFrozen(operation) && Object.isFrozen(operation.contract)) projectedOperations.set(operation, result);
-        projected.push(result);
-        if (performance.now() - started >= 8) break;
-      }
-    }, "project API operation help batch");
+    const batchStart = projected.length;
+    try {
+      runPluginSynchronousWork(() => {
+        const started = performance.now();
+        for (let count = 0; count < 256 && projected.length < operations.length; count++) {
+          signal?.throwIfAborted();
+          const operation = operations[projected.length]!;
+          let result = owned ? projectedOperations.get(operation) : undefined;
+          if (!result) {
+            result = projectApiHelp(operation);
+            if (owned) projectedOperations.set(operation, freezeApiData(result));
+          }
+          projected.push(result);
+          if (performance.now() - started >= 5) break;
+        }
+      }, projectionLabel);
+    } catch (error) {
+      signal?.throwIfAborted();
+      // Only resume a pure projection of host-owned, deeply immutable JSON. An
+      // interrupted item never advances the offset until its whole result is appended.
+      if (!owned || !(error instanceof PluginSynchronousExecutionTimeoutError) || error.operation !== projectionLabel
+        || projected.length === batchStart || resumes >= maxProjectionResumes) throw error;
+      resumes++;
+    }
   }
   return projected;
 }
@@ -184,14 +201,23 @@ export function createApiDiscoveryOperations(registry: ManagerPluginRouteRegistr
     }, { type: "object", required: ["operationId"], properties: { operationId: { type: "string", minLength: 1 } }, additionalProperties: false }),
     define("manager.api.help", "/api/agent/help", "Discover operations from the active route and contract snapshot.", querySchema, successSchema, async input => {
       const snapshot = await activeSnapshot(registry, input.signal);
-      const page = runPluginSynchronousWork(() => readPage(input, snapshot), "select API help page");
+      const full = Object.keys(input.query).length === 0;
+      const page = full
+        ? { operations: snapshot.operations, count: snapshot.operations.length, total: snapshot.operations.length, nextCursor: "" }
+        : runPluginSynchronousWork(() => readPage(input, snapshot), "select API help page");
       const conditional = response(input, snapshot, undefined);
       if (conditional.status === 304) return conditional;
-      const operations = await projectOperations(page.operations, input.signal);
+      input.signal?.throwIfAborted();
+      const cacheable = full && isFrozenApiJsonData(snapshot);
+      const cached = cacheable ? fullHelpBodies.get(snapshot) : undefined;
+      if (cached) return { ...conditional, body: cached };
+      const operations = await projectOperations(snapshot, page.operations, input.signal);
       const body = await prepareApiJsonBody({ code: 0, data: { ...identity(snapshot), ...page, operations, coverage: snapshot.coverage,
         listeners: snapshot.listeners,
         refreshRule: "Invalidate on api.catalog.changed and re-read on event reconnect or identity changes.",
         errorRule: "Preserve original write keys and inspect receipts before any retry." } }, operations, input.signal);
+      input.signal?.throwIfAborted();
+      if (cacheable) fullHelpBodies.set(snapshot, body);
       return { ...conditional, body };
     }),
     define("manager.api.capabilities", "/api/lan-agent/capabilities", "Discover public operations without a second remote permission list.", empty,
@@ -201,7 +227,7 @@ export function createApiDiscoveryOperations(registry: ManagerPluginRouteRegistr
         const snapshot = await activeSnapshot(registry, input.signal);
         const conditional = response(input, snapshot, undefined);
         if (conditional.status === 304) return conditional;
-        const operations = await projectOperations(snapshot.operations, input.signal);
+        const operations = await projectOperations(snapshot, snapshot.operations, input.signal);
         const body = await prepareApiJsonBody({ code: 0, ...identity(snapshot), operations, listeners: snapshot.listeners, coverage: snapshot.coverage,
           resources: "/api/lan-agent/resources", help: { refreshRule: "Refresh on api.catalog.changed, reconnect, or Manager identity changes." } }, operations, input.signal);
         return { ...conditional, body };

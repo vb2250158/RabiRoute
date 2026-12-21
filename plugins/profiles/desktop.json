@@ -142,7 +142,7 @@
     {
       "id": "manager:wearable-companion",
       "package": "io.rabiroute.manager.wearable-companion",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "enabled": true,
       "config": {
         "enabled": true,
@@ -202,7 +202,7 @@
     {
       "id": "manager:agent-communication",
       "package": "io.rabiroute.manager.agent-communication",
-      "version": "0.1.18",
+      "version": "0.1.19",
       "enabled": true,
       "config": {},
       "grants": []
