@@ -20,7 +20,7 @@ from rabiroute_tray.widget_style import (DesktopSurface, WidgetColors, ACTION_SI
 from rabiroute_tray.theme import apply_menu_theme_for_application, apply_rabi_application_theme
 from rabiroute_tray.themes import register_custom_theme
 from desktop_theme_file import read_desktop_theme
-from session import MacPermissionError, Session, RATES, auto_rate
+from session import InputFailure, MacPermissionError, Session, RATES, auto_rate
 from starlight import SCENE, Starlight, artwork_path
 from window_layout import MINIMUM, ResizeFrame, WindowLayout
 from av.video.reformatter import VideoReformatter
@@ -253,7 +253,7 @@ class Surface(QWidget):
             box = QRect(QPoint(), image.size().scaled(self.size(), Qt.KeepAspectRatio))
             box.moveCenter(self.rect().center())
             p.drawImage(box, image)
-            if self.new_frame:
+            if self.new_frame and not image.isNull():
                 self.paints += 1
                 self.new_frame = False
         p.end()
@@ -403,13 +403,16 @@ class ConnectionHelp(QWidget):
 
     def display(self, problem):
         mac = isinstance(problem, MacPermissionError)
-        self.can_retry = mac and problem.can_retry
+        self.can_retry = isinstance(problem, (MacPermissionError, InputFailure)) and problem.can_retry
         self.feedback.stop()
         self.copy.setText(self.path)
         self.copy.setVisible(mac)
         self.retry.setVisible(self.can_retry)
         self.title.setText("远程连接已中断")
         text = str(problem)
+        if isinstance(problem, InputFailure):
+            self.title.setText("键鼠控制已停止")
+            text = "未能确认上次操作的结果，重连后请先检查远端画面。"
         if mac:
             self.title.setText("在 Mac 上允许键鼠控制" if problem.section == "辅助功能" else "在 Mac 上允许屏幕录制")
             text = (f"系统设置  ›  隐私与安全性  ›  {problem.section}\n"
@@ -487,6 +490,7 @@ class Viewer(DesktopSurface):
     monitors = Signal(list, object)
     notice = Signal(object)
     input_reset = Signal(int)
+    input_hint = Signal(str)
 
     def __init__(self, config):
         super().__init__(interactive=True)
@@ -510,6 +514,9 @@ class Viewer(DesktopSurface):
         self.indicator = ""
         self.lock = threading.Lock()
         self.latest = None
+        self.latest_epoch = self.input_epoch
+        self.presenting_epoch = None
+        self.paint_baseline = 0
         self.next_paint = 0.
         self.paint_timer = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer)
         self.paint_timer.timeout.connect(self.present)
@@ -522,6 +529,7 @@ class Viewer(DesktopSurface):
         self.setMouseTracking(True)
         self.bar = Toolbar(self)
         self.hint = Hint(self)
+        self.input_hint.connect(self.show_input_hint)
         self.help = ConnectionHelp(self)
         self.stall_hint = "画面停顿，键鼠已暂停"
         self.locked = False
@@ -883,6 +891,7 @@ class Viewer(DesktopSurface):
         with self.lock:
             notify = self.latest is None
             self.latest = image
+            self.latest_epoch = self.session.input_epoch
         if notify:
             self.ready.emit()
 
@@ -909,7 +918,13 @@ class Viewer(DesktopSurface):
             self.next_paint = 0.
         with self.lock:
             image, self.latest = self.latest, None
-        if not self.closing and not self.failed:
+            epoch = self.latest_epoch
+        if image is not None and epoch == self.session.input_epoch and not self.closing and not self.failed:
+            if epoch != self.presenting_epoch:
+                # Both D3D and painting a JPEG complete after display_frame.
+                # The old picture must stay inert until the new one is drawn.
+                self.presenting_epoch = epoch
+                self.paint_baseline = self.surface.paints
             self.surface.display_frame(image)
             if self.hint.isVisible() and self.hint.text == self.stall_hint and self.session.source is not None:
                 self.hint.hide()
@@ -993,13 +1008,21 @@ class Viewer(DesktopSurface):
         self.pause.setEnabled(False)
 
     def retry_connection(self):
-        # Only a pre-stream Mac permission denial with a confirmed empty lease reaches here.
+        # The previous worker has finished and the previous lease is gone.
         if self.closing or not self.failed or not self.help.can_retry or not self.session.stopped.is_set():
             return
         self.failed = self.help.can_retry = False
         self.help.hide()
         self.session = Session(self.config, self)
-        self.input_epoch = self.session.input_epoch
+        self.clear_input(self.session.input_epoch)
+        with self.lock:
+            self.latest = None
+            self.latest_epoch = self.input_epoch
+        self.presenting_epoch = None
+        self.surface.image = None
+        self.next_paint = 0.
+        self.previous, self.submitted, self.negotiated = 0, self.surface.paints, None
+        self.screens, self.selected, self.indicator = [], None, ""
         self.status = "连接中…"
         self.pause.setEnabled(True)
         self.last = time.monotonic()
@@ -1031,8 +1054,14 @@ class Viewer(DesktopSurface):
         self.previous, self.submitted = frames, self.surface.paints
 
     def input_source(self):
-        if not self.session.switch.is_set() and self.session.input_epoch == self.input_epoch:
+        if (not self.session.switch.is_set() and self.session.input_epoch == self.input_epoch == self.presenting_epoch
+                and self.surface.paints > self.paint_baseline):
             return self.session.source
+
+    @Slot(str)
+    def show_input_hint(self, text):
+        if self.connected and not self.closing and self.mode == "window" and not self.hint.isVisible():
+            self.hint.display(text)
 
     @Slot(int)
     def clear_input(self, epoch):

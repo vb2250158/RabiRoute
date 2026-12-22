@@ -17,7 +17,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtCore import QEvent, QPoint, Qt, QVariantAnimation
 from PySide6.QtWidgets import QApplication
 from viewer import Viewer, create_session_widget
-from session import (DesktopBuffer, DirectInput, MacPermissionError, Manager, Session, auto_rate, bound_source, display_request,
+from session import (DesktopBuffer, DirectInput, InputFailure, MacPermissionError, Manager, Session, auto_rate, bound_source, display_request,
                      negotiated_fps, offer)
 from aiortc import RTCConfiguration, RTCPeerConnection
 from aiortc.rtp import RtpPacket
@@ -522,6 +522,198 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(session.direct.pending)
             session.manager.call.assert_not_awaited()
 
+    async def test_release_after_a_dropped_press_is_not_forwarded_on_recovery(self):
+        for dropped_at_enqueue in (True, False):
+            session, channel, worker = self.input_session()
+            try:
+                with patch("session.time") as clock:
+                    session.last_frame = 10
+                    clock.monotonic.return_value = 12.1 if dropped_at_enqueue else 10.1
+                    session.enqueue(dict(type="press", button="left", x=4, y=8))
+                    session.enqueue(dict(type="keyDown", keys=["A"]))
+                    clock.monotonic.return_value = session.last_frame = session.recovered_at = 12.2
+                    session.enqueue(dict(type="release", button="left"))
+                    session.enqueue(dict(type="keyUp", keys=["A"]))
+                    session.enqueue(dict(type="scroll", x=4, y=8, deltaY=1))
+                    await channel.wait_sent(1)
+                    self.assertEqual(channel.sent[0]["actions"][0]["type"], "scroll")
+                    channel.reply(0)
+                    await asyncio.wait_for(session.actions.join(), 1)
+                    self.assertEqual(len(channel.sent), 1)
+            finally:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+
+    @staticmethod
+    def frame(number):
+        return dict(kind="desktop", frameId=f"frame-{number}", imageItemId=f"image-{number}",
+                    instanceId="pc", layoutRevision="layout", width=1920, height=1080)
+
+    @staticmethod
+    def expired(request, **overrides):
+        result = dict(requestId=request["requestId"], controlSessionId="lease", state="failed",
+                      reason="The referenced original source frame is no longer cached; observe the target again.",
+                      completedActions=0, injectedEvents=0, releaseState="released")
+        return {**result, **overrides}
+
+    async def test_expired_screenshot_drops_old_gesture_then_accepts_new_input(self):
+        session = Session({}, Mock())
+        session.control = "lease"
+        requests, pictures = [], []
+        pressed, respond, next_frame = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def call(action, **body):
+            self.assertEqual(body["controlSessionId"], "lease")
+            if action == "screen.capture":
+                number = len(pictures) + 1
+                pictures.append(number)
+                if number > 1:
+                    await next_frame.wait()
+                return dict(data="jpeg", source=self.frame(number))
+            self.assertEqual(action, "input.execute")
+            requests.append(body)
+            if len(requests) == 1:
+                pressed.set()
+                await respond.wait()
+                return self.expired(body)
+            return {"state": "injected"}
+
+        session.manager = Mock(call=call)
+        worker = asyncio.create_task(session.inputs())
+        stream = asyncio.create_task(session.screenshots(dict(controlSessionId="lease"), 15))
+        try:
+            # The failed press, its queued tail and new input can share a
+            # timestamp on Windows. Only the new gesture may run.
+            clock = patch("session.time", Mock(monotonic=lambda: 100))
+            clock.start()
+            self.addCleanup(clock.stop)
+            async with asyncio.timeout(2):
+                while session.source is None:
+                    await asyncio.sleep(.005)
+                session.enqueue(dict(type="press", button="left", x=7, y=2))
+                await pressed.wait()
+                session.enqueue(dict(type="move", x=18, y=4))
+                session.enqueue(dict(type="release", button="left"))
+                session.enqueue(dict(type="keyDown", keys=["A"]))
+                while len(pictures) < 2:
+                    await asyncio.sleep(.005)
+                respond.set()
+                await asyncio.wait({worker}, timeout=.02)
+                self.assertFalse(worker.done(), worker.exception() if worker.done() else "")
+                await session.actions.join()
+                self.assertIsNone(session.source)
+                session.view.input_reset.emit.assert_called_once_with(1)
+                session.view.input_hint.emit.assert_called_once()
+                self.assertFalse(session.held_buttons or session.held_keys)
+                next_frame.set()
+                while session.source is None:
+                    await asyncio.sleep(.005)
+                self.assertNotIn(session.source["frameId"], ("frame-1", "frame-2"))
+                session.enqueue(dict(type="scroll", x=5, y=4, deltaY=1), 0)
+                session.enqueue(dict(type="press", button="left", x=21, y=10), 1)
+                session.enqueue(dict(type="release", button="left"), 1)
+                await session.actions.join()
+                self.assertEqual([r["actions"][0]["type"] for r in requests], ["press", "press", "release"])
+                self.assertEqual(requests[1]["actions"][0]["x"], 21)
+                self.assertEqual(len({r["requestId"] for r in requests}), 3)
+                self.assertFalse(session.switch.is_set() or session.stopped.is_set())
+        finally:
+            session.stopped.set()
+            worker.cancel()
+            stream.cancel()
+            await asyncio.gather(worker, stream, return_exceptions=True)
+
+    async def test_screenshot_cache_does_not_run_away_while_input_is_pending(self):
+        session = Session({}, Mock())
+        session.control = "lease"
+        calls, gate = [], asyncio.Event()
+
+        async def call(action, **body):
+            if action == "screen.capture":
+                calls.append(action)
+                return dict(data="jpeg", source=self.frame(len(calls)))
+            await gate.wait()
+            return {"state": "injected"}
+
+        session.manager = Mock(call=call)
+        worker = asyncio.create_task(session.inputs())
+        stream = asyncio.create_task(session.screenshots(dict(controlSessionId="lease"), 15))
+        try:
+            async with asyncio.timeout(2):
+                while session.source is None:
+                    await asyncio.sleep(.005)
+                session.enqueue(dict(type="move", x=12, y=3))
+                session.enqueue(dict(type="press", x=12, y=3, button="left"))
+                session.enqueue(dict(type="release", button="left"))
+                while len(calls) < 2:
+                    await asyncio.sleep(.005)
+                await asyncio.sleep(.12)
+                self.assertEqual(len(calls), 2)
+                while len(calls) < 3:
+                    await asyncio.sleep(.005)
+                gate.set()
+                await session.actions.join()
+                while len(calls) < 4:
+                    await asyncio.sleep(.005)
+                self.assertFalse(worker.done())
+        finally:
+            session.stopped.set()
+            worker.cancel()
+            stream.cancel()
+            await asyncio.gather(worker, stream, return_exceptions=True)
+
+    async def test_expiry_requires_original_request_lease_and_proof_of_no_input(self):
+        for mismatch in (dict(controlSessionId="other"), dict(requestId="other"), dict(state="uncertain"),
+                         dict(releaseState="held"), dict(releaseState=None), dict(injectedEvents=1),
+                         dict(completedActions=1), dict(reason="The source display layout changed; observe again.")):
+            session = Session({}, Mock())
+            session.control, session.source = "lease", self.frame(1)
+            session.snapshot_inputs = {}
+            session.manager = Mock(call=AsyncMock(side_effect=lambda action, **body: self.expired(body, **mismatch)))
+            session.enqueue(dict(type="press", x=7, y=8, button="left"))
+            with self.assertRaises(InputFailure):
+                await asyncio.wait_for(session.inputs(), 1)
+            session.manager.call.assert_awaited_once()
+            session.view.input_reset.emit.assert_not_called()
+
+    async def test_unknown_input_never_replays_and_retry_requires_confirmed_end(self):
+        for cleanup, retry in (([dict(state="ended", controlSessionId="lease")], True),
+                               ([TimeoutError(), dict(state="absent")], True),
+                               ([TimeoutError(), dict(state="uncertain")], False),
+                               ([dict(state="ended", controlSessionId="other"), dict(state="uncertain")], False)):
+            session = Session({}, Mock())
+            manager = Mock(desktop_theme=Mock(return_value=("system", None)),
+                           call=AsyncMock(side_effect=[dict(state="active", webLiveInput=True, controlSessionId="lease"),
+                                                      dict(state="uncertain"), *cleanup]))
+
+            async def stream(_):
+                session.source = self.frame(1)
+                session.enqueue(dict(type="press", x=2, y=7, button="left"))
+                session.enqueue(dict(type="release", button="left"))
+                await asyncio.Future()
+
+            session.stream = stream
+            with patch("session.Manager", return_value=manager), self.assertRaises(RuntimeError) as caught:
+                await asyncio.wait_for(session.run(), 2)
+            self.assertEqual(getattr(caught.exception, "can_retry", False), retry)
+            self.assertTrue(session.stopped.is_set())
+            self.assertIsNone(session.source)
+            calls = manager.call.await_args_list
+            self.assertEqual([c.args[0] for c in calls],
+                             ["control.begin", "input.execute", "control.end", "control.status"][:2+len(cleanup)])
+            self.assertEqual(calls[1].kwargs["actions"][0]["type"], "press")
+            self.assertTrue(all(c.kwargs.get("controlSessionId") == "lease" for c in calls[1:]))
+
+    async def test_http_input_receipt_loss_never_retries_an_action(self):
+        for failure in (TimeoutError(), ConnectionResetError(), ValueError(), None):
+            session = Session({}, Mock())
+            session.control, session.source = "lease", self.frame(1)
+            session.manager = Mock(call=AsyncMock(side_effect=[failure]))
+            session.enqueue(dict(type="press", x=7, y=8, button="left"))
+            with self.assertRaises(InputFailure):
+                await asyncio.wait_for(session.inputs(), 1)
+            session.manager.call.assert_awaited_once()
+
     async def test_mac_retry_requires_a_confirmed_empty_lease(self):
         for status, retry in (({"state": "absent"}, True), ({"state": "ended"}, True),
                               ({"state": "active", "controlSessionId": "another"}, False),
@@ -824,6 +1016,10 @@ class WidgetTest(unittest.TestCase):
             view.release()
             view.send.assert_not_called()
             self.assertFalse(view.pending_alt)
+            self.assertIsNone(view.input_source())
+            view.publish(av.VideoFrame(640, 480, "yuv420p"))
+            QApplication.processEvents()
+            view.surface.grab()
             self.assertIs(view.input_source(), view.session.source)
             view.session.switch.set()
             self.assertIsNone(view.input_source())

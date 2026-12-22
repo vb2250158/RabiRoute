@@ -10,12 +10,12 @@ from unittest.mock import Mock, patch
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import av
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt
-from PySide6.QtGui import QKeyEvent, QSurfaceFormat
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QPoint, QRect, Qt
+from PySide6.QtGui import QImage, QKeyEvent, QSurfaceFormat
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication
 from rabiroute_tray.widget_position import Placement
-from session import MacPermissionError
+from session import InputFailure, MacPermissionError
 from viewer import Viewer, create_session_widget, create_viewer_application
 
 
@@ -39,6 +39,8 @@ class WindowTest(unittest.TestCase):
         view.open_widget()
         view.session.source = dict(width=1920, height=1080)
         view.connected = True
+        view.presenting_epoch = view.input_epoch
+        view.surface.paints = 1
         view.surface.show()
         view.refresh_buttons()
         return view
@@ -335,6 +337,64 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(view.stats.isActive())
         self.assertTrue(view.pause.isEnabled())
         self.assertIn("连接中", view.status)
+
+    def test_new_coordinates_wait_until_the_new_picture_is_drawn(self):
+        view = self.open()
+        self.assertIsNotNone(view.input_source())
+        data = QBuffer()
+        data.open(QIODevice.WriteOnly)
+        image = QImage(32, 18, QImage.Format_RGB32)
+        image.fill(Qt.white)
+        self.assertTrue(image.save(data, "JPEG"))
+        jpeg = bytes(data.data().toBase64()).decode("ascii")
+        view.publish(jpeg)
+        view.session.input_epoch = 1
+        view.clear_input(1)
+        view.session.source = dict(width=32, height=18)
+        self.app.processEvents()
+        self.assertIsNone(view.input_source())
+        view.publish(jpeg)
+        self.assertIsNone(view.input_source())
+        view.present()
+        self.assertIsNone(view.input_source())
+        view.surface.grab()
+        self.assertIs(view.input_source(), view.session.source)
+
+    def test_input_notice_and_explicit_retry_do_not_restore_old_gestures_or_frames(self):
+        view = self.open()
+        old = view.session
+        view.input_hint.emit("画面已过期，请在刷新后重新操作")
+        self.assertTrue(view.hint.isVisible())
+        self.assertTrue(view.hint.testAttribute(Qt.WA_TransparentForMouseEvents))
+        view.hint.display(view.exit_hint)
+        view.input_hint.emit("等待刷新")
+        self.assertEqual(view.hint.text, view.exit_hint)
+        old.stopped.set()
+        old.source = None
+        problem = InputFailure("输入回执中断")
+        view.failure(problem)
+        self.assertTrue(view.help.retry.isHidden())
+        problem.can_retry = True
+        view.failure(problem)
+        self.assertTrue(view.help.retry.isVisible())
+        self.assertTrue(view.help.copy.isHidden())
+        self.assertIn("检查远端画面", view.help.body.toPlainText())
+        view.buttons.add("left")
+        view.keys.add("Ctrl")
+        view.pending_alt = True
+        view.latest = view.surface.image = object()
+        view.previous, view.negotiated = 193, 120
+        with patch.object(view, "start_connection") as start:
+            QTest.mouseClick(view.help.retry, Qt.LeftButton)
+            view.retry_connection()
+            start.assert_called_once()
+        self.assertIsNot(view.session, old)
+        self.assertFalse(view.buttons or view.keys or view.pending_alt)
+        self.assertIsNone(view.latest)
+        self.assertIsNone(view.surface.image)
+        self.assertIsNone(view.negotiated)
+        self.assertEqual(view.previous, 0)
+        self.assertFalse(view.failed or view.connected)
 
     def test_long_non_permission_failures_are_plain_text_with_vertical_scroll(self):
         view = self.open()

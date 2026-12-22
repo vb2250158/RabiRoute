@@ -26,7 +26,7 @@ def uid():
 
 
 class MacPermissionError(RuntimeError):
-    """Only a refused control.begin can offer a fresh connection in this window."""
+    """A refused control.begin can offer a fresh connection after a lease check."""
     sections = {"COMPUTER_MAC_INPUT_PERMISSION": "辅助功能",
                 "COMPUTER_MAC_SCREEN_PERMISSION": "屏幕与系统录音"}
 
@@ -34,6 +34,11 @@ class MacPermissionError(RuntimeError):
         super().__init__(f"请在 Mac 的「{section}」中允许「RabiRoute 远程控制」")
         self.section = section
         self.can_retry = False
+
+
+class InputFailure(RuntimeError):
+    """Only a confirmed control.end allows the user to open a new lease."""
+    can_retry = False
 
 
 class Manager:
@@ -466,7 +471,7 @@ class DirectInput:
             self.ready = False
             for receipt in self.pending.values():
                 if not receipt.done():
-                    receipt.set_exception(RuntimeError("输入回执中断，已停止控制"))
+                    receipt.set_exception(InputFailure("输入回执中断，已停止控制"))
 
         @channel.on("message")
         def receive(raw):
@@ -497,7 +502,7 @@ class DirectInput:
             self.channel.send(data)
             return await asyncio.wait_for(receipt, 5)
         except asyncio.TimeoutError as error:
-            raise RuntimeError("输入回执超时，已停止控制") from error
+            raise InputFailure("输入回执超时，已停止控制") from error
         finally:
             self.pending.pop(request, None)
 
@@ -558,6 +563,7 @@ class Session:
         self.input_epoch = 0
         self.held_keys, self.held_buttons = set(), set()
         self.pending_pointer = None
+        self.snapshot_inputs = None
         self.discard_inputs = False
         self.recovered_at = 0
         self.selected = None
@@ -606,6 +612,10 @@ class Session:
             return
         item = (action, self.source, time.monotonic())
         self.pending_pointer = item if immediate or kind == "scroll" else None
+        if self.snapshot_inputs is not None and kind in ("move", "press", "release", "scroll"):
+            # HTTP input is serial. The last pointer receipt for this picture
+            # covers all earlier gestures referencing the same cached frame.
+            self.snapshot_inputs[id(self.source)] = (item, asyncio.Event())
         self.actions.put_nowait(item)
 
     async def retire_source(self):
@@ -630,6 +640,36 @@ class Session:
         finally:
             self.discard_inputs = False
 
+    def recover_expired_snapshot(self, result, payload):
+        # These nodes report cache eviction by reason, before input injection.
+        # Never infer that a timeout, a layout change or a partial action is safe.
+        source = payload.get("source")
+        if (self.snapshot_inputs is None or not source or not source.get("frameId")
+                or "desktopCoordinateId" in source or not self.control
+                or result.get("requestId") != payload["requestId"]
+                or result.get("controlSessionId") != self.control
+                or result.get("state") != "failed" or result.get("releaseState") != "released"
+                or result.get("completedActions") != 0 or result.get("injectedEvents") != 0
+                or result.get("reason") != "The referenced original source frame is no longer cached; observe the target again."):
+            return False
+        # Invalidate both the worker queue and any old Qt callbacks. Only a
+        # capture started after this rejection can make the surface interactive.
+        self.source = self.pending_pointer = None
+        self.held_keys.clear()
+        self.held_buttons.clear()
+        # Screenshot input has one serial worker. Drain its unsent tail before
+        # yielding, including commands queued in the very same clock tick.
+        while not self.actions.empty():
+            self.actions.get_nowait()
+            self.actions.task_done()
+        for _, done in self.snapshot_inputs.values():
+            done.set()
+        self.snapshot_inputs.clear()
+        self.input_epoch += 1
+        self.view.input_reset.emit(self.input_epoch)
+        self.view.input_hint.emit("画面已过期，请在刷新后重新操作")
+        return True
+
     async def transmit(self, item, windowed):
         try:
             action, source, queued = item
@@ -637,7 +677,7 @@ class Session:
             # A preceding receipt or move barrier may have outlived the video.
             # Only a press actually dispatched can require a matching release.
             stale = queued < self.recovered_at or self.input_stalled()
-            if stale and not self.held_release(action):
+            if (stale or kind in ("release", "keyUp")) and not self.held_release(action):
                 return
             if kind == "keyDown":
                 self.held_keys.update(action["keys"])
@@ -657,16 +697,28 @@ class Session:
             if result is None:
                 if windowed:
                     # Never let HTTP overtake an outstanding data-channel move.
-                    raise RuntimeError("输入通道中断，已停止控制")
-                result = await self.manager.call("input.execute", controlSessionId=self.control,
-                                                 webLiveInput=True, inputMode="shared", **payload)
+                    raise InputFailure("输入通道中断，已停止控制")
+                try:
+                    result = await self.manager.call("input.execute", controlSessionId=self.control,
+                                                     webLiveInput=True, inputMode="shared", **payload)
+                except (OSError, http.client.HTTPException, ValueError) as error:
+                    raise InputFailure("输入回执中断，已停止控制") from error
+            if not isinstance(result, dict):
+                raise InputFailure("输入回执无效，已停止控制")
             if windowed and result.get("state") == "superseded":
                 return
             if result.get("state") not in ("injected", "completed"):
-                raise RuntimeError("输入未确认，请重新连接")
+                if self.recover_expired_snapshot(result, payload):
+                    return
+                raise InputFailure("输入未确认，已停止控制")
             self.queue_ms = round(1000 * (start - queued))
             self.input_ms = round(1000 * (time.monotonic() - start))
         finally:
+            if self.snapshot_inputs:
+                pending = self.snapshot_inputs.get(id(item[1]))
+                if pending and pending[0] is item:
+                    del self.snapshot_inputs[id(item[1])]
+                    pending[1].set()
             self.actions.task_done()
 
     async def inputs(self):
@@ -804,9 +856,26 @@ class Session:
     async def screenshots(self, request, fps):
         self.view.rate.emit(0)
         layout = None
-        retry = time.monotonic() + 20
+        start = time.monotonic()
+        retry = start + 20
+        self.snapshot_inputs = {}
         try:
             while not self.switch.is_set() and time.monotonic() < retry:
+                # Keep one newer capture in flight, then pace JPEG polling to
+                # avoid evicting the frame on which a queued click depends.
+                # Under sustained pressure, allow a refresh every 250 ms.
+                # Count capture time instead of adding a fixed delay.
+                if self.snapshot_inputs:
+                    item, done = next(iter(self.snapshot_inputs.values()))
+                    remaining = .25 - (time.monotonic() - start)
+                    if item[1] is not self.source and remaining > 0:
+                        try:
+                            await asyncio.wait_for(done.wait(), remaining)
+                        except asyncio.TimeoutError:
+                            pass
+                        if self.switch.is_set() or self.stopped.is_set():
+                            break
+                epoch = self.input_epoch
                 start = time.monotonic()
                 image = await self.manager.call("screen.capture", **request)
                 if self.switch.is_set():
@@ -814,13 +883,18 @@ class Session:
                 if layout is not None and layout != image["source"]["layoutRevision"]:
                     raise RuntimeError("显示器布局已更改，请重新连接")
                 layout = image["source"]["layoutRevision"]
+                if epoch != self.input_epoch:
+                    continue
                 if image.get("data"):
                     self.frames += 1
                     self.source = image["source"]
                     self.view.publish(image["data"])
                 await self.wait(max(.001, 1 / min(15, fps) - (time.monotonic() - start)))
         finally:
-            await self.retire_source()
+            try:
+                await self.retire_source()
+            finally:
+                self.snapshot_inputs = None
 
     async def stream(self, direct):
         try:
@@ -864,6 +938,7 @@ class Session:
             return
         begin = uid()
         tasks = []
+        input_failure = None
         try:
             try:
                 opened = await self.manager.call("control.begin", requestId=begin, captureAfter=False)
@@ -892,6 +967,9 @@ class Session:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
+        except InputFailure as error:
+            input_failure = error
+            raise
         finally:
             self.stopped.set()
             self.source = None
@@ -902,18 +980,25 @@ class Session:
             try:
                 if self.control:
                     await self.end_control()
+                    if input_failure is not None:
+                        input_failure.can_retry = True
             finally:
                 await asyncio.gather(*tasks, return_exceptions=True)
 
     async def end_control(self):
+        def confirmed(receipt):
+            return (isinstance(receipt, dict) and receipt.get("state") in ("ended", "absent")
+                    and receipt.get("controlSessionId", self.control) == self.control)
+
         try:
             result = await self.manager.call("control.end", controlSessionId=self.control)
         except Exception:
             result = {}
-        if result.get("state") in ("ended", "absent"):
+        if confirmed(result):
             return
         state = await self.manager.call("control.status", controlSessionId=self.control)
-        if state.get("state") == "active" and state.get("controlSessionId") == self.control:
+        if (isinstance(state, dict) and state.get("state") == "active"
+                and state.get("controlSessionId") == self.control):
             state = await self.manager.call("control.end", controlSessionId=self.control)
-        if state.get("state") not in ("ended", "absent"):
+        if not confirmed(state):
             raise RuntimeError("退出状态待确认")

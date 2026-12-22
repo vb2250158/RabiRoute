@@ -71,6 +71,10 @@ Starting with Windows Agent 0.4.62, native capture reuses the last frame when on
 
 The Windows desktop viewer reads bursts of packets in order to reduce delays in mouse and keyboard acknowledgements during high frame rate streaming. Each window handles its own traffic automatically.
 
+If video is temporarily unavailable, the viewer switches to screenshots. It slows down capture while waiting for pointer input to finish. If the node confirms that the screenshot expired, the action did not run and all keys and buttons were released, the window stays connected. Wait for a fresh image before trying the action again.
+
+If the viewer cannot confirm the outcome of an action, it stops control. Once the previous session has ended, you can select **Reconnect** in the same window. Check the remote screen before repeating the action. The viewer never resends a click or keystroke automatically.
+
 Frame rate and width default to Auto. Windows desktop widget 1.1.0 starts with the local display’s refresh rate and physical width. On a multi-monitor PC, the primary display opens first. Use the monitor icon on the top bar to switch to another display or the entire desktop. Manual choices set upper limits. Supported nodes (rabi-agent 0.4.57 or later) accept 90, 120, 144, 165 and 240 FPS. Browsers and older nodes are limited to 60 FPS.
 
 On Auto, the desktop viewer requests the next supported frame rate when the reported refresh rate falls short by up to 1 Hz. For example, it requests 60 FPS for a 59 Hz reading and 120 FPS for 119 Hz. Manual limits stay unchanged.

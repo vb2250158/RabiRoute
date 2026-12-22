@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Windows desktop control stays connected when a screenshot expires and the node confirms no input was applied and all keys and buttons were released. Wait for the new picture to continue. If an input result is unknown, reconnect in the same window once the old session ends.
 - Windows checkouts now use LF for the plugin catalog and its type dependencies so that line endings alone no longer trigger a source patch migration error.
 - Session refresh discovers goose asynchronously without repeated PATH scans. (`io.rabiroute.agent.goose` 0.1.3)
 - Gemini CLI session and history lookups read local files in batches and stop scanning on cancellation. (`io.rabiroute.agent.gemini-cli` 0.1.3)
