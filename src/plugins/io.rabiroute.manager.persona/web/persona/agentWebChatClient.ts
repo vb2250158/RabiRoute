@@ -4,7 +4,7 @@ import type { PersonaSessionAgent } from './agentSessionClient';
 
 export type WebChatTarget = { key: string; agent: PersonaSessionAgent; threadId: string };
 export type WebChatIntent = { deliveryId: string; prompt: string; webChatAttachments: WebChatAttachment[] };
-export type WebChatResult = { state: 'accepted' | 'failed' | 'uncertain' | 'retry'; message?: string };
+export type WebChatResult = { state: 'accepted' | 'failed' | 'uncertain' | 'retry'; message?: string; reason?: 'codexDesktopUnavailable' };
 type WebChatCallerReceipt = {
   data?: { state?: string; deliveryId?: string; canSubmitSameIntent?: boolean; receipt?: { endpoint?: { sessionId?: string } } };
   message?: string;
@@ -44,8 +44,9 @@ export function createAgentWebChatClient(request: typeof fetch) {
       const response = await lookup();
       const body = await response.json() as WebChatCallerReceipt;
       if (response.ok && acceptedReceipt(body, target.threadId)) return { state: 'accepted' };
-      if (response.ok && body.data?.state === 'prepared' && body.data.canSubmitSameIntent
-        || response.status === 404 && body.errorCode === 'DELIVERY_NOT_RESERVED' && body.canSubmitSameIntent) return { state: 'retry' };
+      if (response.ok && body.data?.state === 'prepared' && body.data.canSubmitSameIntent === true
+        || mode === 'reconcile' && response.status === 404 && body.errorCode === 'DELIVERY_NOT_RESERVED'
+          && body.canSubmitSameIntent === true) return { state: 'retry' };
 
       // Resolve the original Manager ID from the authenticated caller lookup.
       // This endpoint checks native evidence without re-dispatching the message.
@@ -75,6 +76,13 @@ export function createAgentWebChatClient(request: typeof fetch) {
         const body = await response.json();
         const message = body.message ?? body.error?.message;
         if (response.ok && body.status === 'delivered' && body.delivery?.targetThreadId === threadId) return { state: 'accepted' };
+        // The owner can prove that no prompt crossed the boundary even when the HTTP request failed.
+        if (response.status === 503 && !body.uncertain && body.status === 'failed'
+          && body.delivery?.targetThreadId === threadId && body.delivery.status === 'prepared' && body.delivery.retryable === true
+          && body.error?.code === 'DELIVERY_NOT_SENT' && body.error.commitState === 'not_started' && body.error.retryable !== false) {
+          const desktopUnavailable = agent.provider === 'codex' && /Codex Desktop (?:未就绪|IPC pipe is not present)/i.test(body.error.message);
+          return desktopUnavailable ? { state: 'retry', reason: 'codexDesktopUnavailable' } : { state: 'retry', message };
+        }
         if (agent.provider === 'workbuddy' && body.status === 'delivery_unconfirmed') {
           const checked = await receipt(target, intent);
           if (checked.state === 'accepted') return checked;

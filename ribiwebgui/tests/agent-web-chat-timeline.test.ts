@@ -136,6 +136,66 @@ test('uncertain results use caller lookup only, confirmed failure retries the sa
   assert.equal(box.rows(target.key).length,1);
 });
 
+const notSent = {
+  status: 'failed', threadId: target.threadId,
+  delivery: { deliveryId: 'agent-original', status: 'prepared', targetThreadId: target.threadId, retryable: true },
+  error: { code: 'DELIVERY_NOT_SENT', commitState: 'not_started', retryable: true,
+    message: 'Codex Desktop 未就绪。Codex Desktop IPC pipe is not present.' }
+};
+
+test('an explicit no-send proof allows a manual retry of the original Codex message without a receipt round trip', async t => {
+  const { storage } = withPreviewStorage(t);
+  const box = createWebChatOutbox(), calls: string[] = [];
+  const codex = { ...target, agent: { ...target.agent, provider: 'codex' } };
+  const request: typeof fetch = async (_, init) => {
+    calls.push(String(init?.body));
+    return calls.length === 1 ? Response.json(notSent, {status:503}) : accepted();
+  };
+  await box.enqueue(codex,'question',[],request);
+  const [row] = box.rows(codex.key);
+  assert.equal(row.state,'retry');
+  assert.equal(row.reason,'codexDesktopUnavailable');
+  assert.equal(row.message,undefined);
+  assert.equal(createWebChatOutbox().rows(codex.key)[0].reason,row.reason);
+  assert.doesNotMatch([...storage.values()].join(''), /IPC pipe/);
+  await box.check(codex,row.deliveryId,request);
+  assert.equal(calls.length,1);
+  await Promise.all([box.act(codex,row.deliveryId,request),box.act(codex,row.deliveryId,request)]);
+  assert.deepEqual(calls,[calls[0],calls[0]]);
+  assert.equal(row.state,'accepted');
+  assert.equal(row.reason,undefined);
+});
+
+test('a partial, conflicting or non-retryable 503 is never proof that the original message can be sent again', async () => {
+  for (const change of [
+    { uncertain:true }, { status:'delivery_unconfirmed' }, { error:undefined },
+    { error:{...notSent.error,commitState:'unknown'} }, { error:{...notSent.error,code:'DELIVERY_EVIDENCE_UNAVAILABLE'} },
+    { delivery:{...notSent.delivery,targetThreadId:'another'} }, {delivery:{...notSent.delivery,retryable:false}},
+    { delivery:{...notSent.delivery,status:'dispatching'} }
+  ]) {
+    const box = createWebChatOutbox();
+    await box.enqueue(target,'question',[],async () => Response.json({...notSent,...change},{status:503}));
+    assert.equal(box.rows(target.key)[0].state,'uncertain');
+  }
+});
+
+test('passive lookup recovers a reserved, retryable draft without posting or treating a missing reservation as proof', async () => {
+  for (const reserved of [true,false]) {
+    const box = createWebChatOutbox(), calls: string[] = [];
+    const request: typeof fetch = async (_,init) => {
+      calls.push(init?.method ?? 'GET');
+      if (init?.method === 'POST') throw new TypeError('lost response');
+      return reserved ? Response.json({data:{state:'prepared',deliveryId:'agent-original',canSubmitSameIntent:true}})
+        : Response.json({errorCode:'DELIVERY_NOT_RESERVED',canSubmitSameIntent:true},{status:404});
+    };
+    await box.enqueue(target,'draft',[],request);
+    const [row] = box.rows(target.key);
+    await box.check(target,row.deliveryId,request);
+    assert.equal(row.state,reserved ? 'retry' : 'uncertain');
+    assert.deepEqual(calls,['POST','GET']);
+  }
+});
+
 test('timeouts, conflicts and receipts for another session do not authorize a second POST', async () => {
   for (const status of [408,409,502]) {
     const box = createWebChatOutbox();
@@ -194,13 +254,18 @@ test('a removed queue item cannot borrow the completion of another message', () 
   assert.notEqual(result.messages[0].progress?.state,'finished');
 });
 
-test('restoring the per-tab view never retransmits an in-flight request and does not cross roles or Manager origins', async t => {
+function withPreviewStorage(t: import('node:test').TestContext) {
   const storage = new Map<string,string>();
   const browser = {sessionStorage:{getItem:(k:string)=>storage.get(k),setItem:(k:string,v:string)=>storage.set(k,v),removeItem:(k:string)=>storage.delete(k)},
     __RABI_MANAGER_API_BASE__:'host'};
   const prior=Object.getOwnPropertyDescriptor(globalThis,'window');
   Object.defineProperty(globalThis,'window',{configurable:true,value:browser});
   t.after(()=>{if(prior)Object.defineProperty(globalThis,'window',prior);else Reflect.deleteProperty(globalThis,'window');});
+  return { browser, storage };
+}
+
+test('restoring the per-tab view never retransmits an in-flight request and does not cross roles or Manager origins', async t => {
+  const { browser, storage } = withPreviewStorage(t);
   let finish!:(value:Response)=>void;
   const box=createWebChatOutbox();
   const send=box.enqueue(target,'pending text',[],async()=>new Promise<Response>(r=>{finish=r;}));
@@ -238,6 +303,23 @@ test('the Manager formatter preserves pasted block headings and hides only its o
   assert.equal(result?.text,'first\n\n> [回传参数]\nlast\n\n> [WebChat 附件]\nend');
   assert.deepEqual(result?.attachments,[{name:'document.md',size:12,kind:'file'}]);
   assert.doesNotMatch(JSON.stringify(result),/private-file-path|responsePolicy/);
+});
+
+test('a delayed prepared lookup cannot authorize retry after a newer manual check', async () => {
+  const box = createWebChatOutbox();
+  const results: ((value: Response) => void)[] = [];
+  const request: typeof fetch = async (_,init) => init?.method === 'POST'
+    ? Response.json({status:'delivery_unconfirmed'}, {status:202})
+    : new Promise<Response>(resolve => results.push(resolve));
+  await box.enqueue(target,'draft',[],request);
+  const [row] = box.rows(target.key);
+  const automatic = box.check(target,row.deliveryId,request);
+  const manual = box.act(target,row.deliveryId,request);
+  results[1](Response.json({data:{state:'dispatching'}}));
+  await manual;
+  results[0](Response.json({data:{state:'prepared',canSubmitSameIntent:true}}));
+  await automatic;
+  assert.equal(row.state,'uncertain');
 });
 
 test('a confirmed receipt wins over an overlapping manual check that loses its connection', async () => {

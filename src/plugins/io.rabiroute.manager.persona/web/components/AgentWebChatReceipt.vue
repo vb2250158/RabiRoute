@@ -37,6 +37,7 @@ const canInspect = computed(() => state.value === 'queued' || state.value === 'p
   || state.value === 'interrupted' || state.value === 'accepted' && !!props.progress.attachments);
 const detail = computed(() => {
   if (retry.value && missingFiles.value) return '请重新选择附件后发送。';
+  if (retry.value && props.progress.reason === 'codexDesktopUnavailable') return '无法连接目标电脑上的 Codex Desktop。请在该电脑上打开桌面端并检查直连，再重试原消息。';
   if (state.value === 'uncertain') return '暂未收到回执，请先查询原消息。';
   if (state.value === 'paused' || state.value === 'interrupted') return props.progress.message;
   if (retry.value) return props.progress.message ? userFacingError(props.progress.message) : '消息发送失败。';

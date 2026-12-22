@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Agent chats show “Not delivered” when the destination confirms that the message was never sent. Once the connection is restored, choose “Retry original message” to reuse the message and its ID. If the outcome is unknown, check the receipt. The page never resends automatically. (`io.rabiroute.manager.persona` 0.1.194)
+
 - Agent sessions now show running tasks first, keeping pins and recent activity in order within each group. Recent conversations on the phone home screen also show running tasks first. (`io.rabiroute.manager.persona` 0.1.193, RabiLink Android 0.3.164-dev / 167)
 
 - Windows desktop control stays connected when a screenshot expires and the node confirms no input was applied and all keys and buttons were released. Wait for the new picture to continue. If an input result is unknown, reconnect in the same window once the old session ends.

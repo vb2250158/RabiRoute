@@ -4,7 +4,7 @@ import type { ChatAttachment } from '../../../../../ribiwebgui/src/chatMarkdown'
 import { createAgentWebChatClient, createWebChatIntent, webChatDeliveryId, type WebChatResult, type WebChatTarget } from './agentWebChatClient';
 
 export type SendState = WebChatResult['state'] | 'waiting' | 'sending' | 'checking' | 'queued' | 'processing' | 'paused' | 'interrupted' | 'finished';
-export type WebChatProgress = { deliveryId: string; state: SendState; message?: string };
+export type WebChatProgress = { deliveryId: string; state: SendState; message?: string; reason?: WebChatResult['reason'] };
 export type Outgoing = WebChatProgress & {
   text: string; time: string; after?: string; attachments: ChatAttachment[]; files?: File[];
 };
@@ -41,14 +41,15 @@ function restore(key: string): Outgoing[] {
       : row.state === 'waiting' ? 'retry' : row.state;
     const attachments = row.attachments.flatMap(a => typeof a?.name === 'string' ? [{ name: a.name, kind: 'file' }] : []);
     const after = typeof row.after === 'string' ? row.after : undefined;
-    return [{ deliveryId: row.deliveryId, text: row.text, time: row.time, after, state, attachments }];
+    const reason = state === 'retry' && row.reason === 'codexDesktopUnavailable' ? row.reason : undefined;
+    return [{ deliveryId: row.deliveryId, text: row.text, time: row.time, after, state, attachments, reason }];
   });
 }
 
 export function createWebChatOutbox() {
   const boxes = reactive(new Map<string, Outgoing[]>());
   const lanes = new Map<string, Promise<void>>();
-  const checked = new WeakSet<Outgoing>();
+  const checked = new WeakMap<Outgoing, symbol>();
   function rows(key: string) {
     if (!boxes.has(key)) boxes.set(key, restore(key));
     return boxes.get(key)!;
@@ -56,8 +57,8 @@ export function createWebChatOutbox() {
   function save(key: string) {
     // The shared per-tab preview is cleared with WebGUI credentials. Never persist uploads or server errors.
     const address = previewKey(key);
-    const list = rows(key).map(({ deliveryId, text, time, after, state, attachments }) =>
-      ({ deliveryId, text, time, after, state, attachments }));
+    const list = rows(key).map(({ deliveryId, text, time, after, state, attachments, reason }) =>
+      ({ deliveryId, text, time, after, state, attachments, reason }));
     if (!list.length) { clearPreviewPrefix(address); return; }
     const body = JSON.stringify(list);
     if (body.length <= 2 * partSize) { writePreview(address, list); return; }
@@ -85,6 +86,7 @@ export function createWebChatOutbox() {
       if (!history.confirmed.has(item.deliveryId) || item.state === 'accepted') continue;
       item.state = 'accepted';
       item.message = undefined;
+      item.reason = undefined;
       item.files = undefined;
       changed = true;
     }
@@ -94,6 +96,7 @@ export function createWebChatOutbox() {
     if (!rows(key).includes(item) || item.state === 'accepted') return;
     item.state = result.state;
     item.message = result.message;
+    item.reason = result.reason;
     if (result.state === 'accepted') item.files = undefined;
     save(key);
   }
@@ -102,6 +105,7 @@ export function createWebChatOutbox() {
     checked.delete(item);
     item.state = 'waiting';
     item.message = undefined;
+    item.reason = undefined;
     save(key);
     // Reloading can reject the active fetch and wake the next job before the old page is gone.
     // Only stop work that has not issued a POST. In-flight delivery still needs its own receipt.
@@ -156,7 +160,7 @@ export function createWebChatOutbox() {
     if (!item) return;
     const client = createAgentWebChatClient(request);
     if (item.state === 'uncertain') {
-      checked.add(item);
+      checked.set(item, Symbol());
       item.state = 'checking';
       update(target.key, item, await client.receipt(target, item));
     } else if ((item.state === 'retry' || item.state === 'failed') && (!item.attachments.length || item.files?.length === item.attachments.length)) {
@@ -166,10 +170,11 @@ export function createWebChatOutbox() {
   async function check(target: WebChatTarget, id: string, request: typeof fetch) {
     const item = rows(target.key).find(row => row.deliveryId === id);
     if (item?.state !== 'uncertain' || checked.has(item)) return;
-    checked.add(item);
+    const lookup = Symbol();
+    checked.set(item, lookup);
     const result = await createAgentWebChatClient(request).receipt(target, item, 'lookup');
-    // A later manual lookup can be in flight. Neither it nor a delayed transport error can undo a positive receipt.
-    if (result.state === 'accepted') update(target.key, item, result);
+    // A prepared receipt predating a manual check or a new attempt cannot authorize another retry.
+    if (result.state === 'accepted' || result.state === 'retry' && checked.get(item) === lookup) update(target.key, item, result);
   }
   return { rows, enqueue, act, check, reconcile, remove };
 }

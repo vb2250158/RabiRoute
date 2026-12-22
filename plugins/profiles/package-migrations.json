@@ -1188,9 +1188,10 @@
         "0.1.189",
         "0.1.190",
         "0.1.191",
-        "0.1.192"
+        "0.1.192",
+        "0.1.193"
       ],
-      "toVersion": "0.1.193"
+      "toVersion": "0.1.194"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

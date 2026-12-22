@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.persona
 
+Agent chats show “Not delivered” when the destination confirms that the message was never sent. Once the connection is restored, choose “Retry original message” to reuse the message and its ID. If the outcome is unknown, check the receipt. The page never resends automatically.
+
 0.1.176 uses the [Email plugin sign-in card](../io.rabiroute.endpoint.email/README_en.md) for account login and provider sign-in.
 
 The directory shows previous results while refreshing in the background. Cached entries are read-only. Once local checks finish, install or update Hooks and Skills or configure supported MCP servers. The directory checks the result after each action.
