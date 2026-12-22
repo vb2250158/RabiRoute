@@ -203,6 +203,21 @@ test("resolveWorkbuddyTask follows the standard order for a saved ID", () => {
   assert.match(conflict.outcome === "invalid" ? conflict.reason : "", /不一致/);
 });
 
+test("a restarted task uses its live owner even when older descriptors sort first", t => {
+  const sessionId = "restarted";
+  const { root, databasePath } = createTaskDatabase([{ id: sessionId, cwd: process.cwd() }]);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const descriptor = (pid: number, kind = "interactive", lastHeartbeat = Date.now()) =>
+    parseWorkbuddySessionDescriptor({
+      pid, sessionId, kind, lastHeartbeat, endpoint: `http://127.0.0.1:${5000 + pid}`
+    }, { alive: value => value !== 1 })!;
+  const previous = [descriptor(1), descriptor(2, "interactive", 1), descriptor(3, "prewarm")];
+  const current = descriptor(4);
+  const task = readWorkbuddyTask(sessionId, { databasePath, descriptors: [...previous, current] });
+  assert.equal(task?.live?.endpoint, current.endpoint);
+  assert.equal(readWorkbuddyTask(sessionId, { databasePath, descriptors: previous })?.live, null);
+});
+
 test("resolveWorkbuddyTask picks the newest name match and asks on a tie", () => {
   const { databasePath } = createTaskDatabase([
     { id: "newer", cwd: "C:\\Data\\Project", custom_title: "RabiRoute", updated_at: 8_000 },

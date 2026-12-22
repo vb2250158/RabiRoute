@@ -60,7 +60,14 @@ function originsFromLaunchLog(logPath: string): string[] {
     const origin = loopbackOrigin(match[1]);
     if (origin && origins[origins.length - 1] !== origin) origins.push(origin);
   }
-  return origins;
+  return origins.reverse();
+}
+
+/** Only the latest banner in the active Home's current log can announce a new listener. */
+export function currentDshLaunch(homeDir = dshHomeDir()) {
+  const logPath = path.join(homeDir, "logs", "web-host.stdout.log");
+  const origins = originsFromLaunchLog(logPath);
+  return { logPath, origin: origins[0], origins };
 }
 
 function newestMatchingLog(logsDir: string, prefix: string, suffix: string): string | undefined {
@@ -105,8 +112,8 @@ export function discoverLocalDsh(options: DshDiscoveryOptions = {}): DshLocalDis
   pushUnique(discoveredBaseUrls, loopbackOrigin(env.DSH_WEB_URL?.trim() || ""));
 
   const logsDir = path.join(homeDir, "logs");
-  const currentLog = path.join(logsDir, "web-host.stdout.log");
-  for (const origin of originsFromLaunchLog(currentLog)) pushUnique(discoveredBaseUrls, origin);
+  const { logPath: currentLog, origins } = currentDshLaunch(homeDir);
+  for (const origin of origins) pushUnique(discoveredBaseUrls, origin);
   const previousLog = newestMatchingLog(logsDir, "dsh-web-", ".stdout.log");
   if (previousLog && path.resolve(previousLog) !== path.resolve(currentLog)) {
     for (const origin of originsFromLaunchLog(previousLog)) pushUnique(discoveredBaseUrls, origin);

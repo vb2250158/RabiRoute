@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { discoverLocalDsh } from "./dshDiscovery.js";
-import { connectDshOwner } from "./dshHttpAuth.js";
+import { connectDshOwner, movedDshOwner } from "./dshHttpAuth.js";
 import { DshConnectionStore, dshLocalOrigin } from "./dshConnectionStore.js";
 import { createDshSession, DEFAULT_DSH_SESSION_NAME, inspectDshBinding, isDshSessionId, type DshBindingInspection, type DshPrimaryBinding } from "./dshSessionBridge.js";
 
@@ -23,6 +23,7 @@ export type DshConfiguredBinding = {
 
 export type DshOwnerRecoveryPorts = {
   discover(): { homeDir: string; discoveredBaseUrls: string[] };
+  movedOrigin?(baseUrl: string): string | undefined;
   reachable(baseUrl: string): Promise<boolean>;
   authorize(baseUrl: string, homeDir: string, context?: DshRecoveryContext): Promise<void>;
   verify(baseUrl: string, binding: DshPrimaryBinding): Promise<void>;
@@ -60,7 +61,8 @@ export class DshOwnerRecovery {
 
     let discovery = this.ports.discover();
     const find = async () => {
-      const candidates = [...new Set([original, ...discovery.discoveredBaseUrls.slice().reverse().map(localOrigin)])];
+      const moved = original && this.ports.movedOrigin?.(original);
+      const candidates = moved ? [moved] : [...new Set([original, ...discovery.discoveredBaseUrls.map(localOrigin)])];
       for (const candidate of candidates) {
         await assertCurrent();
         if (!candidate || !await this.ports.reachable(candidate)) continue;
@@ -70,6 +72,7 @@ export class DshOwnerRecovery {
         // A moved owner can prove ownership with the exact session and workspace.
         // Absence from a different listener does not prove deletion.
         if (candidate === original || result.status === "ready" || result.status === "archived") return result;
+        if (moved) throw new Error("The current DSH owner could not verify the original session and workspace.");
       }
       return undefined;
     };
@@ -139,9 +142,11 @@ export class DshOwnerRecovery {
   }
   private async recover(binding: DshPrimaryBinding): Promise<string> {
     let discovery = this.ports.discover();
-    const candidates = () => [...new Set([binding.baseUrl, ...discovery.discoveredBaseUrls.slice().reverse()].map(localOrigin).filter((v): v is string => !!v))];
+    this.ports.assertStartAllowed?.(binding.baseUrl);
     const find = async () => {
-      for (const baseUrl of candidates()) {
+      const moved = this.ports.movedOrigin?.(binding.baseUrl);
+      const candidates = moved ? [moved] : [...new Set([binding.baseUrl, ...discovery.discoveredBaseUrls].map(localOrigin).filter((v): v is string => !!v))];
+      for (const baseUrl of candidates) {
         if (!await this.ports.reachable(baseUrl)) continue;
         // A reachable but different/unauthorized owner must not cause a new session.
         await this.ports.authorize(baseUrl, discovery.homeDir);
@@ -163,6 +168,7 @@ function localDshRecoveryPorts(): DshOwnerRecoveryPorts {
   const store = new DshConnectionStore();
   return {
     discover: () => discoverLocalDsh(),
+    movedOrigin: movedDshOwner,
     reachable: async baseUrl => {
       try {
         const response = await fetch(baseUrl + "/", { redirect: "manual", signal: AbortSignal.timeout(getTimeoutMs("agent.dsh.recoveryProbe", 2000)) });

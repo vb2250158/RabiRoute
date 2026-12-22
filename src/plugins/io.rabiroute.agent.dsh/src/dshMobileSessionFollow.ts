@@ -3,6 +3,7 @@ import { on, once } from "node:events";
 import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
 import WebSocket, { type RawData } from "ws";
 import { dshVerifyErrorDetail, prepareDshAuthentication } from "./dshHttpAuth.js";
+import { resolveBoundDshAddress } from "./dshSessionBridge.js";
 
 export type DshMobileTurnRecord = {
   type: string;
@@ -50,7 +51,8 @@ function wireText(raw: RawData): string {
 export async function observeDshMobileSession(options: FollowOptions): Promise<void> {
   if (typeof options.sessionId !== "string" || !options.sessionId.trim()) throw new Error("The original DSH session ID is required.");
   if (options.signal?.aborted) return;
-  const auth = await prepareDshAuthentication(options.baseUrl, options.assertAuthorized, options.signal);
+  const baseUrl = await resolveBoundDshAddress(options.sessionId, options.baseUrl, undefined, options.assertAuthorized, options.signal);
+  const auth = await prepareDshAuthentication(baseUrl, options.assertAuthorized, options.signal);
   options.signal?.throwIfAborted();
   options.assertAuthorized?.();
   const url = new URL("/api/remote.mux", auth.origin);

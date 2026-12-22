@@ -5,7 +5,7 @@ import { pluginStorageRoot } from "@rabiroute/host-api/shared/pluginStorage";
 import { applicationRuntimeLayout } from "@rabiroute/host-api/shared/runtimeLayout";
 import { DshConnectionStore, DshConnectionError, dshLocalOrigin, type DshSessionCredential, dshConnectionFile } from "./dshConnectionStore.js";
 import { createHash, randomUUID } from "node:crypto";
-import { discoverLocalDsh } from "./dshDiscovery.js";
+import { currentDshLaunch } from "./dshDiscovery.js";
 
 const cookies = new Map<string, { value: string; expires: number }>();
 // Only legacy calls without request-scoped authority may share an exchange.
@@ -42,6 +42,27 @@ function originOf(value: string): string {
   return url.origin;
 }
 
+function currentLaunchLog(origin: string) {
+  if (process.env.RABI_DSH_AUTH_FILE?.trim()) return undefined;
+  const current = currentDshLaunch();
+  return current.origin === origin ? current.logPath : undefined;
+}
+
+/** A candidate for an existing binding only. The caller must verify the native identity before use. */
+export function movedDshOwner(baseUrl: string): string | undefined {
+  if (process.env.RABI_DSH_AUTH_FILE?.trim() || process.env.RABI_DSH_LOCAL_OWNER_URL?.trim() || process.env.DSH_WEB_URL?.trim()) return;
+  let original: string;
+  try { original = dshLocalOrigin(baseUrl); } catch { return; }
+  const { origin } = currentDshLaunch();
+  if (!origin || origin === original) return;
+  const from = new URL(original), to = new URL(origin);
+  if (from.protocol !== to.protocol || from.hostname !== to.hostname) return;
+  const previous = currentConnectionStore().readMetadata().connections.find(entry => entry.baseUrl === original);
+  if (previous?.state === "disconnected") throw new DshConnectionError("DSH authorization was explicitly disconnected; reconnect in WebGUI.", 401);
+  // Rotation can remove the original banner. Only the exact native binding can prove continuity.
+  return origin;
+}
+
 /** Configuration contains only endpoint and local log paths, never credentials. */
 async function launchLogFor(origin: string): Promise<string | undefined> {
   const configPath = process.env.RABI_DSH_AUTH_FILE?.trim() || path.join(pluginStorageRoot("io.rabiroute.agent.dsh", undefined, applicationRuntimeLayout(process.env)), "auth.json");
@@ -50,9 +71,7 @@ async function launchLogFor(origin: string): Promise<string | undefined> {
   try { text = await fs.readFile(configPath, 'utf8'); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !process.env.RABI_DSH_AUTH_FILE?.trim()) {
-      const local = discoverLocalDsh();
-      // Only the known local owner's current log is eligible, never another origin.
-      return local.discoveredBaseUrls.includes(origin) ? path.join(local.homeDir, 'logs', 'web-host.stdout.log') : undefined;
+      return currentLaunchLog(origin);
     }
     throw new Error('DSH authentication configuration is unreadable.');
   }
@@ -64,7 +83,7 @@ async function launchLogFor(origin: string): Promise<string | undefined> {
   if (matches.length > 1) throw new Error('DSH authentication has duplicate endpoint configuration.');
   // Legacy credentials are optional per origin, not an allowlist of accessible owners.
   // Never borrow another origin's launch credential; let the requested owner authenticate.
-  if (!matches.length) return undefined;
+  if (!matches.length) return currentLaunchLog(origin);
   const logPath = matches[0].launchLogPath;
   if (typeof logPath !== 'string' || !path.isAbsolute(logPath)) throw new Error('DSH launchLogPath must be absolute.');
   // A local launch credential must never be sent to a remote endpoint.
@@ -75,8 +94,8 @@ async function launchLogFor(origin: string): Promise<string | undefined> {
     try { await fs.access(logPath); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('DSH launch log is unreadable; configure the current owner launch log.');
-      const local = discoverLocalDsh();
-      if (local.discoveredBaseUrls.includes(origin)) return path.join(local.homeDir, 'logs', 'web-host.stdout.log');
+      const current = currentLaunchLog(origin);
+      if (current) return current;
     }
   }
   return logPath;

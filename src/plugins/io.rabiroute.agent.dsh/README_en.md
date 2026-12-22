@@ -10,7 +10,9 @@ See the [Agent integration requirements](../../../../docs/agent-adapter-standard
 
 Gateways with scoped handover can adopt a message-processing session binding in place. The existing pool finishes its pending writes before the replacement opens the same store using the latest binding. Shared consumers such as memory consolidation keep their existing lifecycle.
 
-When you set `dshBaseUrl`, address resolution uses it directly and skips the local log scan. Otherwise, local discovery uses the explicit `DSH_WEB_URL` and original startup-log addresses. A missing owner address is reported as unconfigured and RPC is rejected. Discovery never falls back to a fixed port or starts, restarts or changes DSH.
+Use `dshBaseUrl` for an initial address. If omitted, Rabi uses `DSH_WEB_URL` or the local startup log. Discovery never scans ports or falls back to a fixed port.
+
+For an existing local binding, Rabi checks the latest launch in the current DSH Home when only the port changes. It authenticates at the new address and verifies the original session ID and any bound workspace, or the original DSBot scope and bot ID. If verification fails, delivery stops. Rabi never forwards the old cookie or replays a write after a lost receipt.
 
 In Agent services → Agent directory, the Windows adapter reads the running plugin list with the existing authorization for the exact local service. It does not refresh login or install anything. Only one enabled, active `rabi-dsh-context` is reported as installed. Not loaded, disabled, load failure, duplicate registration and authorization problems are distinct; absence from the runtime list does not prove the package is missing.
 

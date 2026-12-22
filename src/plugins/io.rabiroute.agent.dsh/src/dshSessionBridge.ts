@@ -19,7 +19,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { applicationRuntimeLayout } from "@rabiroute/host-api/shared/runtimeLayout";
-import { dshAuthenticatedFetch, fetchDshPluginInventory } from "./dshHttpAuth.js";
+import { dshAuthenticatedFetch, fetchDshPluginInventory, movedDshOwner } from "./dshHttpAuth.js";
 import { DEFAULT_DSH_BASE_URL, resolveDshBaseUrl } from "./dshDiscovery.js";
 
 export { DEFAULT_DSH_BASE_URL };
@@ -139,7 +139,7 @@ export async function ensureDshSessionPreset(baseUrl: string, session: DshSessio
   const selected = await dshRpc<string>(baseUrl, "agentPresets/select", { agentId: session.id, agentPreset: wanted }, assertAuthorized, signal);
   if (!selected.ok) throw new Error(`无法应用 DSH 会话模式 ${wanted}：${selected.error.message}。已开始对话的会话请明确选择新会话。`);
   if (selected.value !== wanted) throw new Error("DSH returned an unexpected session mode.");
-  const current = await readDshSession(session.id, baseUrl, assertAuthorized, signal);
+  const current = await readDshSessionAt(session.id, baseUrl, assertAuthorized, signal);
   if (current.agentPreset !== wanted) throw new Error("DSH mode selection could not be verified.");
   await assertAuthorized?.();
   session.agentPreset = wanted;
@@ -531,8 +531,11 @@ export async function renameDshSession(params: {
   if (!isDshSessionId(sessionId)) throw new Error(`Invalid DSH session id: ${params.sessionId}`);
   if (!title) throw new Error("DSH session title is required.");
   if (!cwd) throw new Error("DSH session workspace is required.");
-  const baseUrl = normalizedDshBaseUrl(params.baseUrl);
-  const existing = (await readDshSessionCatalog(baseUrl)).find((item) => item.id === sessionId);
+  const original = normalizedDshBaseUrl(params.baseUrl);
+  const baseUrl = movedDshOwner(original) ?? original;
+  const row = await findDshSessionRow(baseUrl, sessionId);
+  if (baseUrl !== original && (row?.origin === "subagent" || row?.archived)) throw new Error("The original DSH session is unavailable.");
+  const existing = row && dshSessionSummary(row);
   if (!existing) throw new Error(`DSH session was not found: ${sessionId}`);
   if (!existing.cwd || !sameDshWorkspace(existing.cwd, cwd)) {
     throw new Error(`DSH session workspace different from requested workspace: ${existing.cwd || "unknown"} != ${cwd}`);
@@ -585,7 +588,7 @@ export async function createDshSession(params: {
     }
   }
   const listed = params.resumeReserved
-    ? await readDshSession(sessionId, baseUrl, assertAuthorized, signal)
+    ? await readDshSessionAt(sessionId, baseUrl, assertAuthorized, signal)
     : (await readDshSessionCatalog(baseUrl, assertAuthorized, signal)).find((item) => item.id === sessionId);
   if (!listed) throw new Error(`DSH session was created but is missing from the owner catalog: ${sessionId}`);
   if (!sameDshWorkspace(listed.cwd, cwd)) {
@@ -683,13 +686,15 @@ export async function resolveDshSession(params: {
 }): Promise<DshSessionResolution> {
   const title = params.title.trim();
   const cwd = params.cwd.trim();
-  const baseUrl = normalizedDshBaseUrl(params.baseUrl);
   if (!title) throw new Error("DSH session title is required.");
   if (!cwd) throw new Error("DSH session workspace is required.");
   const sessionId = params.sessionId?.trim() || "";
+  const original = normalizedDshBaseUrl(params.baseUrl);
+  const baseUrl = isDshSessionId(sessionId) ? movedDshOwner(original) ?? original : original;
   if (isDshSessionId(sessionId)) {
     const row = await findDshSessionRow(baseUrl, sessionId);
     const exact = row && dshSessionSummary(row);
+    if (baseUrl !== original && (!exact || exact.archived || row?.origin === "subagent")) return { kind: "missing" };
     if (exact && !exact.archived) {
       if (!exact.cwd || !sameDshWorkspace(exact.cwd, cwd)) {
         return { kind: "workspace-mismatch", thread: exact };
@@ -744,7 +749,12 @@ export async function readDshSession(
   assertAuthorized?: () => void | Promise<void>,
   signal?: AbortSignal
 ): Promise<DshSessionSummary> {
-  const item = await findDshSessionRow(normalizedDshBaseUrl(baseUrl), sessionId, assertAuthorized, signal);
+  const original = normalizedDshBaseUrl(baseUrl);
+  return readDshSessionAt(sessionId, movedDshOwner(original) ?? original, assertAuthorized, signal);
+}
+
+async function readDshSessionAt(sessionId: string, baseUrl: string, assertAuthorized?: () => void | Promise<void>, signal?: AbortSignal) {
+  const item = await findDshSessionRow(baseUrl, sessionId, assertAuthorized, signal);
   const summary = item ? dshSessionSummary(item) : null;
   if (!summary) throw new DshSessionNotFoundError(sessionId);
   return { ...summary, cwd: typeof item!.cwd === "string" && item!.cwd.trim() ? item!.cwd : undefined };
@@ -773,6 +783,35 @@ export async function inspectDshBinding(
   return { status, baseUrl, sessionId, workspace: row.cwd };
 }
 
+/** Verify a port change before any mutation. Keep the resulting origin for the entire operation. */
+export async function resolveBoundDshAddress(
+  sessionId: string, baseUrl?: string, workspace?: string,
+  assertAuthorized?: () => void | Promise<void>, signal?: AbortSignal
+): Promise<string> {
+  await assertAuthorized?.();
+  signal?.throwIfAborted();
+  const original = normalizedDshBaseUrl(baseUrl);
+  const candidate = movedDshOwner(original);
+  if (!candidate) return original;
+  if (workspace === undefined) {
+    await readDshSessionAt(sessionId, candidate, assertAuthorized, signal);
+  } else {
+    const binding = await inspectDshBinding(candidate, sessionId, workspace, assertAuthorized, signal);
+    if (binding.status !== "ready") throw new Error(`The current DSH owner could not verify the original session and workspace (${binding.status}).`);
+  }
+  await assertAuthorized?.();
+  signal?.throwIfAborted();
+  return candidate;
+}
+
+/** Remote tasks carry a native session ID but no workspace. Require an active primary session at the new port. */
+export async function sendMovedDshTask(baseUrl: string, sessionId: string, prompt: string,
+  assertAuthorized?: () => void | Promise<void>, signal?: AbortSignal) {
+  const row = await findDshSessionRow(baseUrl, sessionId, assertAuthorized, signal);
+  if (!row?.cwd?.trim() || row.archived || row.origin === "subagent") throw new Error("The original DSH session is unavailable.");
+  await sendDshSessionMessageAt(baseUrl, { sessionId, prompt, cwd: row.cwd, assertAuthorized, signal });
+}
+
 /** URL understood by DSH Web to select one exact session without sending it a prompt. */
 export function dshSessionFocusUrl(sessionId: string, baseUrl?: string): string {
   const id = sessionId.trim();
@@ -787,7 +826,7 @@ export function dshSessionFocusUrl(sessionId: string, baseUrl?: string): string 
 
 /** Open the DSH Web owner with an exact session-selection request. */
 export async function openDshSession(sessionId: string, baseUrl?: string): Promise<void> {
-  const target = dshSessionFocusUrl(sessionId, baseUrl);
+  const target = dshSessionFocusUrl(sessionId, await resolveBoundDshAddress(sessionId, baseUrl));
   const command = process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open";
   const child = spawn(command, [target], { detached: true, windowsHide: true, stdio: "ignore" });
   child.unref();
@@ -848,10 +887,14 @@ export async function sendDshSessionMessage(params: {
   /** Reuse across retries of the same delivery; persisted by the owner on the user message. */
   requestId?: string;
 }): Promise<DshSessionDelivery> {
-  const baseUrl = resolveDshBaseUrl(params.baseUrl);
+  const baseUrl = await resolveBoundDshAddress(params.sessionId, params.baseUrl, params.cwd, params.assertAuthorized, params.signal);
+  return sendDshSessionMessageAt(baseUrl, params);
+}
+
+export async function sendDshSessionMessageAt(baseUrl: string, params: Parameters<typeof sendDshSessionMessage>[0]): Promise<DshSessionDelivery> {
   await params.assertAuthorized?.();
   if (params.agentPreset?.trim()) {
-    const session = await readDshSession(params.sessionId, baseUrl, params.assertAuthorized, params.signal);
+    const session = await readDshSessionAt(params.sessionId, baseUrl, params.assertAuthorized, params.signal);
     await ensureDshSessionPreset(baseUrl, session, params.agentPreset, params.assertAuthorized, params.signal);
   }
   await applyDshSessionModel(baseUrl, params.sessionId, params.modelSelection, params.assertAuthorized, params.signal);

@@ -310,7 +310,7 @@ export function toWorkbuddyTask(
   descriptors: WorkbuddySessionDescriptor[] = []
 ): WorkbuddyTask {
   const live = descriptors.find(descriptor =>
-    descriptor.sessionId === row.id && Boolean(descriptor.endpoint));
+    descriptor.sessionId === row.id && descriptor.deliverable);
   return {
     id: row.id,
     name: row.customTitle || row.title,

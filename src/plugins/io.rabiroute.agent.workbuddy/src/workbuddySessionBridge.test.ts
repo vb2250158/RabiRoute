@@ -293,6 +293,23 @@ test("empty delivery text is rejected before any network call", async () => {
   }
 });
 
+test("a task stays bound while its owner has yet to publish the new port", () => {
+  const home = tempDir();
+  const previous = process.env.RABI_WORKBUDDY_HOME;
+  process.env.RABI_WORKBUDDY_HOME = home;
+  try {
+    const route = { workbuddySessionId: "same-task", workbuddyCwd: home };
+    const binding = readWorkbuddyPrimaryBinding(undefined, route);
+    assert.equal(binding?.sessionId, route.workbuddySessionId);
+    assert.equal(binding?.endpoint, "");
+    assert.equal(readWorkbuddyPrimaryBinding(undefined, { ...route, workbuddyCwd: "" }), null);
+  } finally {
+    if (previous === undefined) delete process.env.RABI_WORKBUDDY_HOME;
+    else process.env.RABI_WORKBUDDY_HOME = previous;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("binding reads the route config and prefers the live session endpoint", () => {
   const dir = tempDir();
   const home = path.join(dir, "home");

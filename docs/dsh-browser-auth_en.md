@@ -18,7 +18,9 @@ Current DSH Web exchanges its process launch URL for a cookie at the root path. 
 
 The session bridge first uses an explicit `dshBaseUrl` from call options, then the address of a complete DSH primary binding, and finally the shared `resolveDshBaseUrl()`. Without a complete primary binding, default read and list requests also use existing local discovery: `DSH_WEB_URL` first, then clean loopback origins from known launch logs under `DSH_HOME`. If neither provides an address, the original `DEFAULT_DSH_BASE_URL` remains the fallback. An address without a valid session ID and working directory is not a complete primary binding.
 
-Discovery does not scan ports or switch owners. Authentication uses only the target origin's launch log. A session-list 401 may restore authentication and retry once; writes never replay automatically.
+For an existing local binding, Rabi checks the latest launch in the current DSH Home when only the port changes. It authenticates at the new address and verifies the original session ID and any bound workspace, or the original DSBot scope and bot ID. If verification fails, delivery stops. Rabi never forwards the old cookie or replays a write after a lost receipt.
+
+Explicit `DSH_WEB_URL`, `RABI_DSH_LOCAL_OWNER_URL` or `RABI_DSH_AUTH_FILE` settings disable automatic port changes for bound requests. A session-list 401 may restore authentication and retry once.
 
 ## Automatically connect to a running local DSH
 
@@ -41,7 +43,7 @@ Browser login is reused only when the user clicks Connect. The backend selects t
 
 Authorization is stored only in this computer's `stateRoot/data/dsh-connections/`, outside persona synchronization. Windows uses current-user DPAPI; other platforms use encryption with a restricted local key. DSH grants access to the entire Web owner, not a delivery-only or session-specific scope. Removing authorization stops RabiRoute from using it; it does not revoke other clients.
 
-An unexpired authorization survives ordinary DSH restarts at the same address with the same signing configuration. Expiry or signing changes may recover through the local launch log. Hostname/port changes still use the explicitly selected address; RabiRoute does not scan ports or silently select another instance. Connection-management APIs retain the current connection authentication contract. Authorize each computer separately; do not share cookies.
+An unexpired authorization survives ordinary DSH restarts at the same address with the same signing configuration. Expiry or signing changes may recover through the local launch log. Select a new address explicitly when the hostname or protocol changes. Rabi never scans ports. Connection-management APIs retain the current connection authentication contract. Authorize each computer separately; do not share cookies.
 
 ### API and security boundaries
 

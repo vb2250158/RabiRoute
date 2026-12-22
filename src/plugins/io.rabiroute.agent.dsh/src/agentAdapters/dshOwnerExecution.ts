@@ -1,4 +1,6 @@
-import { readDshSession, sendDshSessionMessage } from "../dshSessionBridge.js";
+import { inspectDshBinding, sendDshSessionMessageAt } from "../dshSessionBridge.js";
+import { movedDshOwner } from "../dshHttpAuth.js";
+import { resolveDshBaseUrl } from "../dshDiscovery.js";
 import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
 import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
 import type { AgentThreadRequestOptions } from "@rabiroute/host-api/agentThreads";
@@ -8,19 +10,22 @@ export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, opti
   assertAuthorized: () => void | Promise<void>, signal?: AbortSignal) {
   const endpoint = delivery.target;
   const { cwd, model, reasoningEffort, sandbox, dshDeliveryMode } = delivery.executionOptions;
+  let baseUrl: string;
   try {
     await assertAuthorized();
     signal?.throwIfAborted();
     assertEndpointOwnerDirectory(cwd);
     if (model !== undefined || reasoningEffort !== undefined || sandbox !== undefined) throw new Error("DSH owner protocol cannot apply model, reasoningEffort or sandbox.");
-    const thread = await readDshSession(endpoint.sessionId, options.dshBaseUrl, assertAuthorized, signal);
+    const original = resolveDshBaseUrl(options.dshBaseUrl);
+    baseUrl = movedDshOwner(original) ?? original;
+    const binding = await inspectDshBinding(baseUrl, endpoint.sessionId, cwd, assertAuthorized, signal);
     await assertAuthorized();
     signal?.throwIfAborted();
-    if (!thread || !thread.cwd || !sameCodexWorkspace(thread.cwd, cwd)) throw new Error("Exact DSH owner is unavailable.");
+    if (binding.status !== "ready" || !binding.workspace || !sameCodexWorkspace(binding.workspace, cwd)) throw new Error("Exact DSH owner is unavailable.");
   } catch (error) {
     throw new EndpointDeliveryNotSentError(error);
   }
-  return sendDshSessionMessage({ sessionId: endpoint.sessionId, prompt: delivery.prompt, cwd, baseUrl: options.dshBaseUrl,
+  return sendDshSessionMessageAt(baseUrl, { sessionId: endpoint.sessionId, prompt: delivery.prompt, cwd,
     requestId: delivery.deliveryId, mode: dshDeliveryMode, assertAuthorized, signal,
     imagePaths: delivery.executionOptions.localImages?.map(image => image.path) });
 }
@@ -40,6 +45,15 @@ export async function executeDsBotRequestOnOwner(request: import("@rabiroute/hos
   const endpoint = catalog ? "rabi-automation-catalog" : request.action === "ds_bot_deliver" ? "rabi-automation-deliver" : request.action === "ds_bot_reconcile" ? "rabi-automation-reconcile" : undefined;
   if (!endpoint) throw new Error("Unsupported DSBot operation.");
   const payload = { schemaVersion: 1 as const, ...(catalog ? {} : { ...request.dsBot, deliveryId: request.deliveryId, message: request.prompt }) };
+  const moved = options.baseUrl && movedDshOwner(options.baseUrl);
+  if (moved && !catalog) {
+    options = { ...options, baseUrl: moved };
+    const owner = await invoke("rabi-automation-catalog", { schemaVersion: 1 }, options);
+    await options.assertAuthorized?.();
+    if (!("bots" in owner) || owner.botScopeId !== request.dsBot?.botScopeId || !owner.bots.some(bot => bot.botId === request.dsBot?.botId)) {
+      throw new Error("The current DSH owner could not verify the original DSBot destination.");
+    }
+  }
   if (endpoint === "rabi-automation-deliver") {
     const original = await invoke("rabi-automation-reconcile", payload, options);
     await options.assertAuthorized?.();

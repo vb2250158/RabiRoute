@@ -2,6 +2,7 @@ import { DshConnectionStore } from "../dshConnectionStore.js";
 import { observeDshMobileSession, type DshMobileRecordListener, type DshMobileSnapshotListener } from "../dshMobileSessionFollow.js";
 import { createDshNativeOperations, readDshNativeHistory } from "../manager/providerNativeOperations.js";
 import { sendDshTask } from "../../apps/rabi-agent/lib/dsh.mjs";
+import { movedDshOwner } from "../dshHttpAuth.js";
 import * as endpointOwner from "./dshOwnerExecution.js";
 import * as runtime from '../dshSessionBridge.js';
 import { createDshConnectionOperations } from '../manager/dshConnectionOperations.js';
@@ -56,8 +57,14 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         return endpointOwner.executeDsBotRequestOnOwner(payload.request, { baseUrl: payload.baseUrl, assertAuthorized: invocation?.assertCurrent,
           assertNewAgentTask: typeof guard === "function" ? () => guard() : undefined, signal: invocation?.signal });
       },
-      "remote.task": (payload, invocation) => {
-        invocation?.assertCurrent?.();
+      "remote.task": async (payload, invocation) => {
+        await invocation?.assertCurrent?.();
+        const moved = movedDshOwner(payload.baseUrl);
+        if (moved) {
+          const abort = invocation?.signal ? AbortSignal.any([signal, invocation.signal]) : signal;
+          await runtime.sendMovedDshTask(moved, payload.threadId, payload.prompt, invocation?.assertCurrent, abort);
+          return;
+        }
         return sendDshTask({ baseUrl: payload.baseUrl, sessionId: payload.threadId }, payload.prompt);
       },
       "endpoint.execute": (_payload, invocation) => {

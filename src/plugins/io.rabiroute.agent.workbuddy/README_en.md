@@ -2,6 +2,8 @@
 
 # WorkBuddy
 
+When WorkBuddy restarts, Rabi keeps the original task ID and workspace even while the new port is pending. Delivery looks up the live task again and skips stale processes and prewarmed sessions.
+
 The route gateway reports connection checks, submission and admission alongside the native task status and its update time. Acceptance means WorkBuddy received the message. Check the original task for the result. Reports exclude message text, gateway URLs and credentials.
 
 Call public `POST /api/agent/threads` with `agentAdapter: "workbuddy"` and `agentTargetId: "local:workbuddy"` to list tasks, read task metadata, and query native transcripts by exact `threadId`. Use `action: "read"` with `history: { limit: 200 }`, then pass the returned cursor unchanged as `history.cursor`. Pages preserve original events in file order. `coverage` and `warnings` report malformed rows and incomplete trailing records. Queries and explicit-ID delivery work independently, while persona bindings select default routing destinations.

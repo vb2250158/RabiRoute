@@ -2,6 +2,8 @@
 
 # WorkBuddy
 
+WorkBuddy 重启后，即使新端口尚未公布，Rabi 也会保留原任务 ID 和工作目录。投递时重新查找运行中的任务，跳过已失效的进程和预热会话。
+
 路由网关向原任务投递时会上报连接检查、投递和受理结果，并附上本机任务状态及更新时间。受理表示消息已进入 WorkBuddy，执行结果请在原任务中查看。状态上报不含正文、网关地址或凭据。
 
 通过公共 `POST /api/agent/threads` 指定 `agentAdapter: "workbuddy"` 与 `agentTargetId: "local:workbuddy"`，可直接列出任务、读取任务详情，并按完整 `threadId` 查询原生聊天记录。查询使用 `action: "read"` 和 `history: { limit: 200 }`，续页原样传回 `history.cursor`。记录按文件顺序返回，保留原始事件，坏行及未写完的尾行在 `coverage` 和 `warnings` 中报告。查询与指定 ID 投递可独立使用，角色绑定用于默认路由。

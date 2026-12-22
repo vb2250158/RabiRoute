@@ -188,13 +188,9 @@ export function readWorkbuddyPrimaryBinding(
       ? parsed.workbuddySessionName.trim()
       : "";
     const configuredEndpoint = typeof parsed.workbuddyEndpoint === "string" ? parsed.workbuddyEndpoint.trim() : "";
-    // The desktop port changes on every launch, so a persisted endpoint is only
-    // a fallback: the live session descriptor always wins when it exists.
-    const live = listWorkbuddySessionDescriptors().find(descriptor =>
-      descriptor.sessionId === sessionId && descriptor.deliverable && descriptor.endpoint);
-    const endpoint = live?.endpoint || configuredEndpoint;
-    if (!endpoint) return null;
-    return { sessionId, sessionName, cwd, endpoint };
+    // A task can be bound before its new port is published. Delivery resolves the live owner again.
+    const live = listWorkbuddySessionDescriptors({ sessionId }).find(descriptor => descriptor.deliverable);
+    return { sessionId, sessionName, cwd, endpoint: live?.endpoint || configuredEndpoint };
   } catch {
     return null;
   }

@@ -1,7 +1,7 @@
 import { normalizeDsBotConnectionOrigin } from "@rabiroute/host-api/shared/agentDeliveryTarget";
 import { apiDigest, type ApiOperationDefinition, type ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { SearchBatch, SearchItem, SearchLane } from "../../../../manager/unifiedSearch.js";
-import { DshSessionNotFoundError, dshRpc, createDshSessionCatalogReader, type DshSessionCatalogRead, filterAndPageDshSessions, cachedDshSessions, readDshSession, requestDshBotAutomation, type DshSessionSummary } from "../dshSessionBridge.js";
+import { DshSessionNotFoundError, dshRpc, createDshSessionCatalogReader, type DshSessionCatalogRead, filterAndPageDshSessions, cachedDshSessions, readDshSession, requestDshBotAutomation, resolveBoundDshAddress, type DshSessionSummary } from "../dshSessionBridge.js";
 import { discoverLocalDsh, resolveDshBaseUrl } from "../dshDiscovery.js";
 
 type NativeRpc = (method: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
@@ -16,7 +16,8 @@ export async function readDshNativeHistory(sessionId: string, options: {
     throw new Error("History cursor and page limit must be valid native integers.");
   }
   const rpc: NativeRpc = options.rpc ?? (async (method, args, signal) => {
-    const result = await dshRpc<unknown>(resolveDshBaseUrl(options.baseUrl), method, args, options.assertAuthorized, signal);
+    const origin = await resolveBoundDshAddress(options.parentSessionId ?? sessionId, options.baseUrl, undefined, options.assertAuthorized, signal);
+    const result = await dshRpc<unknown>(origin, method, args, options.assertAuthorized, signal);
     if (!result.ok) throw new Error(result.error.message || "DSH history is unavailable.");
     return result.value;
   });
