@@ -114,6 +114,41 @@ test("the retirement assertion rejects a live process identity and an unconfirme
   assert.throws(() => assertRetired({ process: { pid: process.pid, exitCode: 0, signalCode: null } as ChildProcess, closed: false }), /must really be gone/);
 });
 
+test("a lost watcher path compares complete package revisions in one joined metadata worker", { timeout: 60_000 }, async t => {
+  const app = await fixture(["ok", "edit", "extra", "missing", "redirect", "corrupt"]);
+  const preferred = path.join(app.root, "preferred");
+  const catalog = new PluginPackageCatalog([preferred, app.packages]);
+  t.after(async () => { await catalog.dispose(); await fs.rm(app.root, { recursive: true, force: true }); });
+  const values = [];
+  for (const row of app.entries) {
+    const { sourceRoot } = await catalog.resolve(row.package, row.version);
+    values.push(await loadPluginPackage(sourceRoot, app.runtimeRoot, "manager"));
+  }
+  const [unchanged, edited, extended, missing, redirected, corrupt] = values;
+  const before = observedChildren.length;
+  assert.equal((await catalog.checkPublishedPackages(values)).size, values.length);
+  assert.equal(observedChildren.length - before, 1);
+  assertRetired(observedChildren[before]!);
+
+  const module = path.join(edited!.sourceRoot, "manager.mjs");
+  const bytes = await fs.readFile(module);
+  const mtime = (await fs.stat(module)).mtime;
+  bytes[0] ^= 1;
+  await fs.writeFile(module, bytes);
+  await fs.utimes(module, mtime, mtime);
+  await fs.writeFile(path.join(extended!.sourceRoot, "extra"), "");
+  await fs.rm(path.join(missing!.sourceRoot, "manager.mjs"));
+  await fs.cp(redirected!.sourceRoot, path.join(preferred, "io.test.redirect", "1.0.0"), { recursive: true });
+  await fs.appendFile(corrupt!.entryPath, "// changed runtime");
+  const confirmed = await catalog.checkPublishedPackages(values);
+  assert.deepEqual([...confirmed], [unchanged]);
+  assert.equal(observedChildren.length - before, 2);
+  assertRetired(observedChildren[before + 1]!);
+  assert.deepEqual(catalog.snapshot().workerPids, []);
+  assert.equal((await catalog.checkPublishedPackages([])).size, 0);
+  assert.equal(observedChildren.length - before, 2);
+});
+
 test("metadata child excludes private parent environment, never imports plugin code and exits naturally", { timeout: 15_000 }, async t => {
   const app = await fixture(["good"]), workerURL = await testWorker(app.root);
   await fs.writeFile(path.join(app.packages, "io.test.good/1.0.0/manager.mjs"), "throw new Error('Plugin code must not execute during metadata loading'); export function activate() {};");

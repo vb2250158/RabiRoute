@@ -44,14 +44,27 @@ export function parseOptions(argv) {
   return options;
 }
 
-export async function runQueue(cases, jobs, execute, signal) {
+// Reproduce the load, including case order and the aggregate Windows CPU cap.
+// Choose a fresh destination each time and never put private output paths in a command.
+export function qaCommand(options, cases = options.cases) {
+  const cpu = options.windowsCpuPercent;
+  const parts = cpu ? ["python tests/qa-manager-windows.py", "--cpu-percent", cpu] : ["npm run qa:parallel --"];
+  if (cases.length > 1) parts.push("--jobs", Math.min(options.jobs, cases.length));
+  for (const name of cases) parts.push("--case", name);
+  if (options.repeat > 1) parts.push("--repeat", options.repeat);
+  if (options.full) parts.push("--full-profile");
+  if (options.browser === false) parts.push("--api-only");
+  return parts.join(" ");
+}
+
+export async function runQueue(cases, jobs, execute, signal, options = {}) {
   let cursor = 0;
   const rows = [];
   const worker = async () => {
     while (cursor < cases.length) {
       const i = cursor++, name = cases[i];
       const start = Date.now();
-      const row = { name, passed: false, startedAt: new Date(start).toISOString(), rerun: "npm run qa:parallel -- --case " + name };
+      const row = { name, passed: false, startedAt: new Date(start).toISOString() };
       rows[i] = row;
       try {
         signal?.throwIfAborted();
@@ -61,6 +74,7 @@ export async function runQueue(cases, jobs, execute, signal) {
       } catch (error) {
         row.error = String(error?.message ?? error).slice(0, 800);
       } finally {
+        row.rerun ??= qaCommand(options, [name]);
         row.elapsedMs = Date.now() - start;
       }
     }
@@ -71,7 +85,8 @@ export async function runQueue(cases, jobs, execute, signal) {
 
 export async function buildIdentity(repoRoot = root) {
   const sha = createHash("sha256");
-  for (const name of ["dist/manager.js", "dist/manager/controlPlaneRoutes.js", "dist/automatic-code/catalog.json",
+  for (const name of ["dist/manager.js", "dist/manager/controlPlaneRoutes.js", "dist/manager/bundledApiValidators.cjs",
+    "dist/automatic-code/catalog.json",
     "dist/plugins/profiles/desktop.json", "dist/plugins/build-evidence.json", "dist/web-patches/latest.json"]) {
     sha.update(name).update("\0").update(createHash("sha256").update(await readFile(path.join(repoRoot, name))).digest());
   }
@@ -89,6 +104,7 @@ export async function buildUnchanged(input, repoRoot = root) {
 }
 
 export async function runScenario({ options, desktop, output, signal, start = startQaManager, check = checkScenario, verify = verifyIdentity }, name, row) {
+  row.rerun = qaCommand(options, [name]);
   const scenario = scenarios[name];
   const profile = options.full ? undefined : selectProfile(desktop, scenario.instances);
   const roleId = "Qa" + name + randomUUID().slice(0, 8);
@@ -98,14 +114,9 @@ export async function runScenario({ options, desktop, output, signal, start = st
   const directory = await mkdtemp(path.join(parent, "rabiroute-qa-" + name + "-"));
   const begin = performance.now();
   const repeat = options.repeat ?? 1;
-  if (repeat > 1) {
-    row.rerun += " --repeat " + repeat;
-    row.rounds = [];
-  }
+  if (repeat > 1) row.rounds = [];
   let timeout;
   let manager, unconfirmed = false;
-  if (options.full) row.rerun += " --full-profile";
-  if (!options.browser) row.rerun += " --api-only";
   try {
     row.stage = "start";
     manager = await start({ repoRoot: root, directory, profile, roleId, signal, startupTimeoutMs: 120_000 });
@@ -161,6 +172,8 @@ export async function runScenario({ options, desktop, output, signal, start = st
 export async function main(argv) {
   const options = parseOptions(argv);
   if (options.help) { console.log(usage); return; }
+  const cpu = process.env.RABIROUTE_QA_WINDOWS_CPU_PERCENT;
+  if (process.platform === "win32" && /^(?:[1-9][0-9]?|100)$/.test(cpu ?? "")) options.windowsCpuPercent = Number(cpu);
   const started = Date.now();
   const input = await buildIdentity();
   const desktop = await loadDesktop(root);
@@ -175,12 +188,13 @@ export async function main(argv) {
   try {
     const signal = controller.signal;
     const rows = await runQueue(options.cases, options.jobs,
-      (name, row) => runScenario({ options, desktop, output, signal }, name, row), signal);
+      (name, row) => runScenario({ options, desktop, output, signal }, name, row), signal, options);
     const unchanged = await buildUnchanged(input);
     const identities = rows.map(row => row.identity?.managerInstanceId);
     const distinct = identities.every(Boolean) && new Set(identities).size === rows.length;
     const passed = unchanged && distinct && !signal.aborted && rows.every(row => row.passed);
-    const report = { schemaVersion: 1, input, unchanged, distinct, passed, jobs: Math.min(rows.length, options.jobs),
+    const report = { schemaVersion: 1, rerun: qaCommand(options), windowsCpuPercent: options.windowsCpuPercent,
+      input, unchanged, distinct, passed, jobs: Math.min(rows.length, options.jobs),
       profile: options.full ? "desktop" : "focused", browser: options.browser, repeat: options.repeat, elapsedMs: Date.now() - started, rows };
     await writeFile(path.join(output, "report.json"), JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
     await writeQaReport(output, report);

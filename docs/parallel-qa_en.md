@@ -53,6 +53,16 @@ npm run test:qa
 
 To add a case, define the required instances, route and read endpoint in `scripts/lib/qa-manager-scenarios.mjs`. Implement the browser actions and assertions in `scripts/lib/qa-manager-browser.mjs` and extend `scripts/qa-manager.test.mjs`. Keep fixtures separate from the installed Manager and user workspace.
 
+## Check cold startup
+
+The backend build generates the large request and response validators for the bundled computer and device control APIs. Reuse requires an exact match of the complete canonical schema. Run `npm run test:api-validators` after a backend build to compare valid and invalid inputs against ordinary Ajv compilation and check that changed schemas compile independently. Parallel QA includes this artifact in the build fingerprint. If the report shows `api.contractCompile`, check the failing instance and its time limit, then replay the same case with the same profile.
+
+## Gateway regression tests
+
+After `npm ci`, run `npm run test:gateway-watch` in the repository root. This runs the loader, file notification, Webhook and Heartbeat tests in up to two parallel test processes. The suite prepares its two test plugins and mounts Gateways on loopback with temporary state. It does not require a desktop build or a browser.
+
+For repeated runs with the same plugin sources and dependencies, you can set `RABI_PLUGIN_CANDIDATE_ROOT` for the test process to the absolute path of an existing matching `dist/plugins` build. Leave it unset when the inputs change.
+
 ## Limit QA CPU time on Windows
 
 When sharing the machine with other programs, run these commands from the repository root with Python 3. The launcher reuses the build and QA runner above. It requires only the Python standard library and `node.exe` on PATH.
@@ -63,9 +73,17 @@ python tests/qa-manager-windows.py --jobs 3 --api-only
 python tests/test_qa_manager_windows.py
 ```
 
-The first two commands run the browser and API checks respectively. The third tests the launcher. Each invocation creates a temporary Windows job object. The launcher and its descendants, including Managers and browsers, share a cap of 25% of total CPU time and run at Above Normal priority. Two concurrent invocations each have their own budget. The installed application and other processes keep their existing settings.
+The first two commands run the browser and API checks respectively. The third tests the launcher.
 
-The launcher passes arguments through to `qa-manager.mjs` and returns its exit code. Reports, timeouts and pass criteria stay the same. To rerun a case under the same limit, replace `npm run qa:parallel --` in the report command with `python tests/qa-manager-windows.py`. If Windows prevents job creation, configuration or assignment, the launcher reports the error and stops. You can run `npm run qa:parallel -- --jobs 1` separately in that environment.
+The default aggregate CPU cap is 25%. Use the following command to check cold startup under contention. It limits all three instances and their browsers to 10% of the machine’s CPU time. Set `--cpu-percent` to an integer from 1 to 100. Very low limits can cause timeouts.
+
+```powershell
+python tests/qa-manager-windows.py --cpu-percent 10 --jobs 3 --full-profile
+```
+
+Each invocation creates a temporary Windows job object. The launcher and all descendants, including Managers and browsers, share one CPU cap and run at Above Normal priority. Two concurrent invocations each have their own budget. The installed application and other processes keep their existing settings.
+
+The launcher forwards the remaining arguments to `qa-manager.mjs` and returns its exit code. Copy the group command from the report to rerun the same cases in the same order with the original concurrency, rounds, profile and CPU cap in a fresh output directory. The command under a case runs only that instance. If Windows prevents job creation, configuration or assignment, the launcher reports the error and stops. You can run `npm run qa:parallel -- --jobs 1` separately in that environment.
 
 ## Local Windows candidates
 

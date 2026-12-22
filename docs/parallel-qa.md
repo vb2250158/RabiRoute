@@ -53,6 +53,16 @@ npm run test:qa
 
 新增场景时，在 `scripts/lib/qa-manager-scenarios.mjs` 声明所需实例、入口和真实读接口，在 `scripts/lib/qa-manager-browser.mjs` 编写页面操作和断言，并补充 `scripts/qa-manager.test.mjs`。保持安装版和用户工作目录独立。
 
+## 检查冷启动
+
+后端构建会预先编译内置远程电脑和统一设备控制接口的大型请求和响应校验规则，只有完整规则规范化后完全一致才会复用。构建后运行 `npm run test:api-validators`，核对有效和无效输入与常规 Ajv 编译的结果，并验证改动过的规则会独立编译。并发 QA 会把生成文件纳入构建指纹。报告出现 `api.contractCompile` 时，查看失败实例和超时时限，用相同配置重跑该场景。
+
+## 网关专项回归
+
+在仓库根目录完成 `npm ci` 后，运行 `npm run test:gateway-watch`。最多两个测试进程并行验证加载器、文件通知、Webhook 和心跳插件。测试会准备所需的两个插件，用临时目录和本机回环地址启动网关，无需桌面构建或浏览器。
+
+同一份插件源码和依赖重复测试时，可为测试进程设置 `RABI_PLUGIN_CANDIDATE_ROOT`，指向已构建的 `dist/plugins` 绝对路径。插件或构建依赖有变化时，清除此设置，让测试重新准备插件。
+
 ## Windows 上限制验收进程的 CPU 用量
 
 同时运行其他程序时，可在仓库根目录用 Python 3 执行下列命令。它复用上面的构建和验收脚本，只依赖 Python 标准库，`node.exe` 需在 PATH 中。
@@ -63,9 +73,17 @@ python tests/qa-manager-windows.py --jobs 3 --api-only
 python tests/test_qa_manager_windows.py
 ```
 
-前两条命令分别执行浏览器验收和接口验收，第三条检查启动脚本。每次调用创建一个临时 Windows 作业对象，启动脚本、Manager 和浏览器等子进程合计最多使用整机 25% 的 CPU 时间，进程优先级为“高于正常”。同时启动两条命令会各自拥有一份预算。正式应用与其他进程保持原设置。
+前两条命令分别执行浏览器验收和接口验收，第三条检查启动脚本。
 
-脚本向 `qa-manager.mjs` 原样传递参数并返回它的退出码。报告、超时和失败判定沿用上面的规则。复测时把报告中 `npm run qa:parallel --` 换成 `python tests/qa-manager-windows.py` 即可复用这一限制。Windows 不允许创建、设置或加入作业时，脚本会报错并停止。此时可单独运行 `npm run qa:parallel -- --jobs 1`。
+默认合计 CPU 上限为 25%。下面这条命令把三个实例和浏览器限制在整机 10% 的 CPU 时间内，适合复测高负载下的冷启动。可把 `--cpu-percent` 设为 1 到 100 的整数。上限过低时可能触发超时。
+
+```powershell
+python tests/qa-manager-windows.py --cpu-percent 10 --jobs 3 --full-profile
+```
+
+每次调用创建一个临时 Windows 作业对象，同一次验收的启动脚本、Manager 和浏览器等子进程共享这份预算，进程优先级为“高于正常”。同时运行两条命令会各自拥有一份预算。正式应用与其他进程保持原设置。
+
+脚本把其余参数原样传给 `qa-manager.mjs` 并返回它的退出码。报告中的整组复测命令保留场景顺序、并发数、轮数、插件范围和 CPU 上限，直接复制可在新目录复测。场景下方的命令只重跑对应实例。Windows 不允许创建、设置或加入作业时，脚本会报错并停止。此时可单独运行 `npm run qa:parallel -- --jobs 1`。
 
 ## 本机 Windows 候选
 

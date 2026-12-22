@@ -87,13 +87,24 @@ export function recordReadiness(trace, wanted, instances, requiredReady, elapsed
   trace.push({ elapsedMs, active, total: wanted.length, requiredReady, waiting });
 }
 
+// Keep plugin-provided diagnostics private. Turn a known host timeout into a
+// reproducible stage and duration without copying raw errors or configuration.
+function activationLabel(id, instance) {
+  const error = instance?.error;
+  if (error?.code === "activation_failed" && typeof error.message === "string") {
+    const match = /^Plugin synchronous work exceeded (\d{1,10})ms: API operation contract compilation\.$/.exec(error.message);
+    if (match) return id + " (api.contractCompile " + match[1] + "ms)";
+  }
+  return id;
+}
+
 export async function checkScenario(manager, roleId, scenario, profile, signal, trace = []) {
   const started = performance.now();
   const wanted = profile.instances.filter(row => row.enabled);
   const ready = (instances, requiredReady) => {
     recordReadiness(trace, wanted, instances, requiredReady, Math.round(performance.now() - started));
     const failed = wanted.filter(row => instances.get(row.id)?.status === "failed");
-    assert.ok(!failed.length, "Plugin activation failed for " + failed.map(x => x.id).join(", "));
+    assert.ok(!failed.length, "Plugin activation failed for " + failed.map(x => activationLabel(x.id, instances.get(x.id))).join(", "));
     return requiredReady && wanted.every(row => instances.get(row.id)?.status === "active");
   };
   for (;;) {
@@ -104,7 +115,10 @@ export async function checkScenario(manager, roleId, scenario, profile, signal, 
     const states = new Map(wanted.map(row => [row.id, { status: "pending" }]));
     for (const id of progress.active) states.set(id, { status: "active" });
     for (const id of progress.waiting) states.set(id, { status: "waiting_dependency" });
-    for (const id of progress.failed) states.set(id, { status: "failed" });
+    for (const id of progress.failed) {
+      const diagnostic = progress.diagnostics?.find(item => item.identity?.instanceId === id && item.status === "failed");
+      states.set(id, { status: "failed", error: diagnostic?.error });
+    }
     if (!ready(states, meta.health.requiredReady)) {
       await delay(500, undefined, { signal });
       continue;

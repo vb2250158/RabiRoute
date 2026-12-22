@@ -7,7 +7,8 @@ import test from "node:test";
 import { hashPluginPackage, loadPluginPackage } from "./packageLoader.js";
 
 async function packageFixture(): Promise<{ root: string; runtime: string }> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-plugin-package-"));
+  // Compare like paths in the read probes, including a Windows TEMP using an 8.3 alias.
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "rabi-plugin-package-")));
   const source = path.join(root, "source");
   const runtime = path.join(root, "runtime");
   await fs.mkdir(source, { recursive: true });
@@ -53,11 +54,13 @@ test("loadPluginPackage rejects symlinked package content", async t => {
   try {
     await fs.symlink(outside, path.join(fixture.root, "linked.mjs"));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EPERM") {
-      t.skip("Windows developer mode or symlink privilege is unavailable.");
-      return;
-    }
-    throw error;
+    if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    // Directory junctions exercise the same package traversal check without
+    // requesting the Windows file symlink privilege.
+    const external = path.join(path.dirname(fixture.root), "outside");
+    await fs.mkdir(external);
+    await fs.writeFile(path.join(external, "linked.mjs"), "export function activate() {}\n");
+    await fs.symlink(external, path.join(fixture.root, "linked"), "junction");
   }
   await assert.rejects(loadPluginPackage(fixture.root, fixture.runtime, "manager"), /symlink or reparse point/);
 });

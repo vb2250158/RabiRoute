@@ -1,13 +1,12 @@
 import { operationIsReadOnly } from "../../apps/rabi-agent/lib/api-operation-effects.mjs";
 import { createHash } from "node:crypto";
 import { parseApiPathTemplate, validApiTail, type ApiPathSegment } from "../../apps/rabi-agent/lib/api-path-template.mjs";
-import { createRequire } from "node:module";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { validateHeaderValue } from "node:http";
 import { MIMEType } from "node:util";
 import type { Duplex } from "node:stream";
-import { Ajv2020 } from "ajv/dist/2020.js";
-import type { FormatsPlugin } from "ajv-formats";
+import type { Ajv2020 } from "ajv/dist/2020.js";
+import { createApiSchemaCompiler, findBundledApiValidator, precompiledSchemaBytes } from "./apiSchemaCompiler.js";
 import type { ValidateFunction } from "ajv";
 import type { ApiExternalListenerDefinition, ApiExternalListenerRegistration } from "./apiExternalListenerBinding.js";
 import type { SearchLane } from "./unifiedSearch.js";
@@ -256,13 +255,6 @@ export function freezeApiData<T>(value: T): T {
   return value;
 }
 
-const addFormats = createRequire(import.meta.url)("ajv-formats") as FormatsPlugin;
-function createApiSchemaCompiler(optimize: boolean): Ajv2020 {
-  const compiler = new Ajv2020({ strict: true, allErrors: true, validateFormats: true, code: { optimize } });
-  compiler.addKeyword({ keyword: "x-rabiroute-media", schemaType: "array", valid: true });
-  addFormats(compiler);
-  return compiler;
-}
 const ajv = createApiSchemaCompiler(true);
 let largeSchemaCompiler: Ajv2020 | undefined;
 // Code optimization dominates cold compilation for large action unions.
@@ -298,6 +290,15 @@ function compileApiSchema(schema: ApiSchema, selfContained = false): ValidateFun
   if (!selfContained && schemaHasExternalContext(schema)) return ajv.compile(schema);
   const key = canonicalApiJson(schema);
   const bytes = Buffer.byteLength(key, "utf8");
+  if (selfContained && bytes >= precompiledSchemaBytes) {
+    const prepared = findBundledApiValidator(key);
+    if (prepared) {
+      // Ajv standalone functions omit schema metadata. Error reporting uses
+      // the properties of this exact, immutable contract, never submitted data.
+      prepared.schema ??= schema;
+      return prepared;
+    }
+  }
   const compiler = bytes >= largeSchemaBytes ? (largeSchemaCompiler ??= createApiSchemaCompiler(false)) : ajv;
   if (bytes > maxCachedSchemaBytes) {
     const validate = compiler.compile(schema);

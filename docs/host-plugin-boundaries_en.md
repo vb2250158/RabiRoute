@@ -84,6 +84,14 @@ Message endpoints declare channel-qualified `payload.type` variants, parameter a
 
 The host owns sender authority, Route selection, send policy, confirmation, and idempotency. The plugin resolves the original platform instance or message source and returns the native receipt. An accepted invocation holds its original version through receipt persistence. Disabling the plugin stops new admissions while the ledger still serves the original delivery ID.
 
+## Gateway file notifications
+
+A Windows file read can change the last-access timestamp and trigger a notification in every Gateway. During verification, the package loader records a bounded set of file sizes and SHA-256 digests from the immutable Gateway revision. This requires no extra pass over the package. A Gateway can ignore a file change notification when the same regular file still matches the published revision. It checks file identity and size around the read.
+
+If the notification lacks a filename or a burst exceeds the path buffer, metadata workers compare complete source and runtime revisions in groups of up to 32. Only confirmed matches can be reused. A known rename, a missing or redirected path, a read error or a pending recovery sends the affected package through normal preparation. File digests cannot grant execution, replace full package verification or hide a failed replacement. See [Gateway regression tests](parallel-qa_en.md#gateway-regression-tests).
+
+The backend build uses the published computer and device control operation factories to generate standalone Ajv validators for large self-contained schemas. The host looks up the complete canonical schema when compiling a captured operation. Unknown schemas, external references and deployments without the optional artifact continue to use the runtime compiler. The same activation deadline and synchronous execution limits apply.
+
 ## Smallest failure scope
 
 | Problem | Affected scope | Still available |

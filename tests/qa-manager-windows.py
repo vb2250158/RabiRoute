@@ -2,6 +2,7 @@
 
 import ctypes as c
 from ctypes import wintypes as wt
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -36,7 +37,19 @@ def check(success):
         raise c.WinError(c.get_last_error())
 
 
-def join_job():
+def split_cpu_budget(args):
+    flag = "--cpu-percent"
+    if flag not in args:
+        return CPU_PERCENT, args
+    i = args.index(flag)
+    value = args[i + 1] if i + 1 < len(args) else ""
+    if (args.count(flag) != 1 or not value.isascii() or not value.isdecimal()
+            or len(value) > 3 or not 1 <= int(value) <= 100):
+        raise SystemExit("Specify --cpu-percent once with an integer from 1 to 100.")
+    return int(value), args[:i] + args[i + 2:]
+
+
+def join_job(percent=CPU_PERCENT):
     kernel = c.WinDLL("kernel32", use_last_error=True)
     handle, pointer, size = wt.HANDLE, wt.LPVOID, wt.DWORD
     kernel.CreateJobObjectW.argtypes = [pointer, wt.LPCWSTR]
@@ -58,7 +71,7 @@ def join_job():
             check(kernel.QueryInformationJobObject(job, kind, c.byref(actual), c.sizeof(actual), None))
             return actual
 
-        rate = CpuRate(CPU_ENABLE | CPU_HARD_CAP, CPU_PERCENT * 100)
+        rate = CpuRate(CPU_ENABLE | CPU_HARD_CAP, percent * 100)
         applied = configure(JOB_CPU_RATE, rate)
         if (applied.ControlFlags, applied.CpuRate) != (rate.ControlFlags, rate.CpuRate):
             raise RuntimeError("Windows did not apply the QA CPU budget")
@@ -88,14 +101,16 @@ def main():
     runner = Path(__file__).resolve().parents[1] / "scripts" / "qa-manager.mjs"
     if not runner.is_file():
         raise SystemExit(f"Missing QA runner {runner}")
+    percent, args = split_cpu_budget(sys.argv[1:])
     try:
-        join_job()
+        join_job(percent)
     except (OSError, RuntimeError) as error:
         raise SystemExit(f"Could not start the bounded QA job. {error}") from error
-    print(f"Windows QA job | CPU cap {CPU_PERCENT}% | AboveNormal", flush=True)
+    print(f"Windows QA job | CPU cap {percent}% | AboveNormal", flush=True)
     # Ctrl+C also reaches Node through the shared console. Wait for its report and shutdown.
     signal.signal(signal.SIGINT, lambda *_: None)
-    return subprocess.call([node, str(runner), *sys.argv[1:]])
+    env = {**os.environ, "RABIROUTE_QA_WINDOWS_CPU_PERCENT": str(percent)}
+    return subprocess.call([node, str(runner), *args], env=env)
 
 
 if __name__ == "__main__":

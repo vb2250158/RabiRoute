@@ -68,11 +68,11 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-test("real Webhook and Heartbeat packages disable, update and fail independently on one Gateway", { timeout: 240_000 }, async () => {
+test("real Webhook and Heartbeat packages disable, update and fail independently on one Gateway", { timeout: 240_000 }, async t => {
   const startedAt = Date.now();
   const stage = (name: string) => console.info("endpoint-package-stage", name, Date.now() - startedAt);
   stage("begin");
-  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "endpoint-packages-real-"));
+  const temporary = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "endpoint-packages-real-")));
   const host = new RabiCordisHost();
   const publications: GatewayListenerPublication[] = [];
   const listener = createGatewayListenerRuntime({ identity: { gatewayId: "test-gateway", gatewayGenerationId: "test-generation", pid: process.pid },
@@ -230,6 +230,13 @@ test("real Webhook and Heartbeat packages disable, update and fail independently
     await runtime.reconcile();
     assert.equal(activation("webhook"), routeWebhookActivation);
     assert.match(runtime.current().records.find(record => record.identity.instanceId === "endpoint:heartbeat")?.error?.message || "", /controlled endpoint failure/);
+    // A rejected Heartbeat update must not turn ordinary Webhook metadata
+    // changes into fresh loads of either package.
+    const probe = path.join(webhookPackage, "rabi.plugin.json");
+    const checked = t.mock.method(fs, "open");
+    await fs.utimes(probe, new Date(), new Date());
+    await waitFor(() => checked.mock.calls.some(call => call.arguments[0] === probe));
+    checked.mock.restore();
     const confirmedRevision = runtime.routeRevision();
     await assert.rejects(runtime.applyRouteSnapshot({ ...initialRoute, heartbeatMessage: "rejected heartbeat", webhookPath }, "rejected-heartbeat"), /preparation was rejected/);
     assert.equal(runtime.routeRevision(), confirmedRevision);
@@ -349,6 +356,66 @@ test("real Webhook and Heartbeat packages disable, update and fail independently
   }
 });
 
+
+test("a native file notification prepares only changed Gateway bytes and retries a rejected replacement", { timeout: 120_000 }, async t => {
+  const temporary = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "gateway-watch-")));
+  const host = new RabiCordisHost();
+  try {
+    const { packagesRoot } = await copyPackages(temporary, [heartbeat]);
+    const version = pluginSourceVersionForTests(heartbeat);
+    const root = path.join(packagesRoot, heartbeat, version);
+    const entry = path.join(root, "gateway.mjs");
+    const original = await fs.readFile(entry);
+    const marker = path.join(root, "marker.txt");
+    const profilePath = path.join(temporary, "profile.json");
+    const dataDir = path.join(temporary, "data");
+    await fs.mkdir(dataDir);
+    await fs.writeFile(marker, "first");
+    await fs.writeFile(profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [],
+      instances: [{ id: "automation:timer", package: heartbeat, version, enabled: true, config: {}, grants: [] }] }));
+    const definition = { id: "timer-route", gatewayPort: 0, enabled: true, automationScheduleSchemaVersion: 1, messageAdapters: [],
+      automationRules: [{ id: "scheduled-task", enabled: true, trigger: { type: "schedule", schedule: { id: "clock", type: "interval", intervalSeconds: 86400 } },
+        action: { type: "deliver_agent", message: "fixture only" } }] };
+    const scoped = { ...config, dataDir, routeProfiles: [definition], messageAdapterTypes: [] };
+    const shared = await createMessageEndpointHostPorts();
+    const loads = t.mock.method(PluginPackageCatalog.prototype, "loadPackage");
+    const runtime = await mountGatewayEndpointPlugins(host, { initialRouteDefinition: definition as GatewayDefinition,
+      profilePath, settingsRoot: path.join(temporary, "settings"), packageRoots: [packagesRoot],
+      runtimeRoot: path.join(temporary, "runtime"), stateRoot: temporary, adapterTypes: [], watch: true,
+      hostPorts: { prepareModules: ids => shared.prepareModules(ids), assertModules: ids => shared.assertModules(ids),
+        module<T>(id: string): T { return (id === "config" ? { config: scoped } :
+          id === "automation/personaAutomationRuntime" ? { collectScheduledAutomationTasks: () => [] } : shared.module(id)) as T; } } });
+    const current = () => runtime.current().records.find(record => record.status === "active");
+    const initial = current()?.identity;
+    assert.ok(initial);
+    const opened = t.mock.method(fs, "open");
+    const stamp = new Date(10000);
+    await fs.utimes(marker, stamp, stamp);
+    await waitFor(() => opened.mock.calls.some(call => call.arguments[0] === marker));
+    // A manual reconcile is queued behind the native comparison and always
+    // loads one package. No other preparation should have been scheduled.
+    await runtime.reconcile();
+    assert.equal(loads.mock.callCount(), 2);
+    assert.equal(current()?.identity.activationId, initial.activationId);
+    await fs.writeFile(marker, "other");
+    await fs.utimes(marker, stamp, stamp);
+    await waitFor(() => !!current() && current()?.identity.revision !== initial.revision);
+    const good = current()!.identity;
+    await fs.writeFile(entry, "export function activate() { throw new Error('watch controlled failure'); }\n");
+    await waitFor(() => !!current()?.error);
+    assert.equal(current()?.identity.activationId, good.activationId);
+    await fs.writeFile(entry, original);
+    await waitFor(() => current()?.identity.revision === good.revision && !current()?.error);
+    const beforeRename = loads.mock.callCount();
+    const replacement = path.join(temporary, "replacement.txt");
+    await fs.writeFile(replacement, "other");
+    await fs.rename(replacement, marker);
+    await waitFor(() => loads.mock.callCount() > beforeRename);
+  } finally {
+    await host.dispose();
+    await fs.rm(temporary, { recursive: true, force: true });
+  }
+});
 
 test("scheduled automation owns one native worker without a message connector card", { timeout: 120_000 }, async () => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "automation-worker-real-"));

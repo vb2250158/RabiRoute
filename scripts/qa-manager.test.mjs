@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { writeQaReport } from "./lib/qa-manager-report.mjs";
-import { buildIdentity, buildUnchanged, parseOptions, runQueue, runScenario } from "./qa-manager.mjs";
+import { buildIdentity, buildUnchanged, parseOptions, qaCommand, runQueue, runScenario } from "./qa-manager.mjs";
 import { draftFixture } from "./lib/qa-manager-draft.mjs";
 import { checkScenario, recordReadiness, scenarios, selectProfile } from "./lib/qa-manager-scenarios.mjs";
 
@@ -23,17 +23,27 @@ test("defaults cover all browser paths and each can be replayed alone", () => {
     ["--repeat", "0"], ["--repeat", "1.5"], ["--jobs", "1.5"], ["--case"], ["--manager-url", "unexpected"]]) assert.throws(() => parseOptions(invalid));
 });
 
+test("report commands retain workload and budget without retaining private output paths", () => {
+  const args = "--jobs 2 --case draft --case skills --repeat 3 --full-profile --api-only";
+  const options = parseOptions([...args.split(" "), "--output", "private-output"]);
+  assert.equal(qaCommand(options), "npm run qa:parallel -- " + args);
+  options.windowsCpuPercent = 10;
+  const prefix = "python tests/qa-manager-windows.py --cpu-percent 10 ";
+  assert.equal(qaCommand(options), prefix + args);
+  assert.equal(qaCommand(options, ["skills"]), prefix + "--case skills --repeat 3 --full-profile --api-only");
+});
+
 test("QA polls activation progress and loads the full instance catalog only for final version verification", async t => {
   const id = "qa-instance";
   const manager = { baseUrl: "http://qa.invalid", pid: 11, identity: { managerInstanceId: id, applicationGenerationId: "qa" } };
   const profile = { instances: [{ id: "one", enabled: true, version: "1" }, { id: "off", enabled: false }] };
-  let samples = 0, lists = 0, runningVersion = "1", failed = [];
+  let samples = 0, lists = 0, runningVersion = "1", failed = [], diagnostics = [];
   t.mock.method(globalThis, "fetch", async url => {
     switch (new URL(url).pathname) {
       case "/meta": return Response.json({ ...manager.identity, health: { pid: 11, live: true, state: "healthy", requiredReady: true } });
       case "/api/plugins/reconciliation": {
         const ready = samples++ > 0;
-        return Response.json({ code: 0, data: { active: ready && !failed.length ? ["one"] : [], waiting: ready ? [] : ["one"], failed } });
+        return Response.json({ code: 0, data: { active: ready && !failed.length ? ["one"] : [], waiting: ready ? [] : ["one"], failed, diagnostics } });
       }
       case "/api/plugins/instances":
         lists++;
@@ -54,7 +64,16 @@ test("QA polls activation progress and loads the full instance catalog only for 
   await assert.rejects(check(), /one/);
   assert.equal(lists, 2);
   failed = ["one"];
-  await assert.rejects(check(), /Plugin activation failed for one/);
+  await assert.rejects(check(), /Plugin activation failed for one$/);
+  const reason = "Plugin synchronous work exceeded 1000ms: API operation contract compilation.";
+  diagnostics = [
+    { identity: { instanceId: "other" }, status: "failed", error: { code: "activation_failed", message: reason } },
+    { identity: { instanceId: "one" }, status: "failed", error: { code: "activation_failed", message: reason + " private" } }
+  ];
+  await assert.rejects(check(), /Plugin activation failed for one$/);
+  diagnostics[1].error.message = reason;
+  await assert.rejects(check(), /one \(api\.contractCompile 1000ms\)$/);
+  assert.equal(JSON.stringify(trace).includes("private"), false);
   assert.equal(lists, 2);
 });
 
@@ -102,7 +121,7 @@ test("a delayed QA read returns its snapshot and stale saves cannot replace the 
 test("a backend-only rebuild or missing output invalidates the shared QA input", async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), "qa-input-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const file of ["manager.js", "manager/controlPlaneRoutes.js", "automatic-code/catalog.json",
+  for (const file of ["manager.js", "manager/controlPlaneRoutes.js", "manager/bundledApiValidators.cjs", "automatic-code/catalog.json",
     "plugins/profiles/desktop.json", "plugins/build-evidence.json", "web-patches/latest.json"]) {
     const full = path.join(root, "dist", file);
     await mkdir(path.dirname(full), { recursive: true });
@@ -110,6 +129,11 @@ test("a backend-only rebuild or missing output invalidates the shared QA input",
   }
   const initial = await buildIdentity(root);
   assert.ok(await buildUnchanged(initial, root));
+  const bundled = path.join(root, "dist/manager/bundledApiValidators.cjs");
+  await writeFile(bundled, "changed");
+  assert.equal(await buildUnchanged(initial, root), false);
+  await writeFile(bundled, "{}");
+  assert.equal(await buildUnchanged(initial, root), true);
   const catalog = path.join(root, "dist/automatic-code/catalog.json");
   await writeFile(catalog, '{"inputHashes":{"src/manager/managerReadWorkerPool.ts":"new"}}');
   assert.equal(await buildUnchanged(initial, root), false);
@@ -144,7 +168,8 @@ test("parallel scheduling caps work, isolates failures and preserves selection o
   assert.deepEqual(rows.map(r => [r.name, r.passed]), [["a", true], ["b", false], ["c", true]]);
   assert.equal(rows[1].error, "failure in b");
   assert.ok(rows[1].rerun.endsWith("--case b"));
-  const cancelled = await runQueue(["a", "b"], 1, () => assert.fail("unexpected launch"), AbortSignal.abort());
+  const cancelled = await runQueue(["a", "b"], 1, () => assert.fail("unexpected launch"), AbortSignal.abort(), { windowsCpuPercent: 10 });
+  assert.ok(cancelled.every(row => row.rerun.startsWith("python tests/qa-manager-windows.py --cpu-percent 10")));
   assert.ok(cancelled.every(r => !r.passed && r.error.includes("aborted")));
 });
 
@@ -209,7 +234,7 @@ test("the offline QA report shows failed screenshots and escapes browser message
   await mkdir(folder, { recursive: true });
   await writeFile(path.join(folder, "failed.png"), "");
   await writeFile(path.join(folder, "unlisted.png"), "");
-  const result = { input: "a".repeat(64), jobs: 1, repeat: 2, elapsedMs: 3400, browser: true,
+  const result = { input: "a".repeat(64), rerun: "python tests/qa-manager-windows.py --cpu-percent 10 <script>", windowsCpuPercent: 10, jobs: 1, repeat: 2, elapsedMs: 3400, browser: true,
     rows: [{ name: "nodes", passed: false, error: "<script>unexpected()</script>", stage: "browser",
       rounds: [{ checks: { plugins: 6 } }, { readiness: [{ active: 5, total: 6, elapsedMs: 3700,
         waiting: [["manager:gateway-runtime", "<script>"]] }] }], rerun: "npm run qa:parallel -- --case nodes --repeat 2" }] };
@@ -217,6 +242,8 @@ test("the offline QA report shows failed screenshots and escapes browser message
   const html = await readFile(path.join(output, "index.html"), "utf8");
   assert.match(html, /nodes\/round-2\/failed\.png/);
   assert.match(html, /--case nodes --repeat 2/);
+  assert.match(html, /CPU 上限 10%/);
+  assert.match(html, /--cpu-percent 10 &lt;script&gt;/);
   assert.match(html, /5 \/ 6/);
   assert.match(html, /manager:gateway-runtime.*&lt;script&gt;/);
   assert.match(html, /&lt;script&gt;/);

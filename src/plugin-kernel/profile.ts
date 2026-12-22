@@ -294,6 +294,24 @@ export class PluginPackageCatalog {
   loadPackage(packageId: string, packageVersion: string, runtimeRoot: string, host: PluginHost, options: Readonly<{ layout?: "revision" }> = {}): Promise<LoadedPluginPackage> {
     return this.#loader.load({ kind: "package", packageId, version: packageVersion, runtimeRoot: path.resolve(runtimeRoot), host, roots: this.#rootsFor(packageId, packageVersion), ...(options.layout ? { layout: options.layout } : {}) }) as Promise<LoadedPluginPackage>;
   }
+  /** Lost watcher paths require a full comparison. Group the reads in bounded
+   * metadata children without granting execution or publishing candidates. */
+  async checkPublishedPackages(packages: readonly LoadedPluginPackage[]): Promise<ReadonlySet<LoadedPluginPackage>> {
+    const confirmed = new Set<LoadedPluginPackage>();
+    const batchSize = 32;
+    for (let offset = 0; offset < packages.length; offset += batchSize) {
+      const batch = packages.slice(offset, offset + batchSize);
+      const results = await this.#loader.load({ kind: "check", packages: batch.map(pkg => ({
+        packageId: pkg.manifest.id, version: pkg.manifest.version,
+        roots: this.#rootsFor(pkg.manifest.id, pkg.manifest.version),
+        sourceRoot: pkg.sourceRoot, runtimeRoot: pkg.runtimeRoot, revision: pkg.revision
+      })) });
+      if (Array.isArray(results) && results.length === batch.length) {
+        batch.forEach((pkg, index) => { if (results[index] === true) confirmed.add(pkg); });
+      }
+    }
+    return confirmed;
+  }
   loadProfile(profilePath: string): Promise<PluginProfile> {
     return this.#loader.load({ kind: "profile", profilePath: path.resolve(profilePath) }) as Promise<PluginProfile>;
   }

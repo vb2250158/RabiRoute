@@ -125,6 +125,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - With Windows Agent 0.4.60, the viewer can use the local pointer without a second cursor in the video. Motion skips outdated positions while preserving presses, drag endpoints and releases in order. Motion and keepalives no longer wait for the first recording frame.
 - When the local service restarts and its address cache stays stale, the desktop viewer checks the active Host and verifies the Manager instance before connecting.
 
+## 0.15.260 - 2026-12-22
+
+- Host 0.15.260 precompiles request and response validators for the bundled computer and device control APIs to reduce startup failures under CPU contention. Parallel QA verifies the generated file and reports the contract compilation timeout when it occurs.
+- Host 0.15.260 avoids reloading an unchanged plugin when Windows reports a file read. Notifications with missing paths now use a batched content check. Real edits and recovery after a failed update still take effect. Run `npm run test:gateway-watch` to check the Gateway in isolation.
+- Windows QA instances share a CPU budget. Reports include commands for rerunning the suite or one scenario.
+
 ## 0.15.259 - 2026-12-22
 
 - Packaging inspects local dependencies in one npm call when the CLI supports direct arguments. Missing or duplicate results and timeouts stop the build before files are copied.

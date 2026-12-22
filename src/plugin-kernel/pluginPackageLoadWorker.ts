@@ -1,9 +1,15 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadPluginPackage } from "./packageLoader.js";
+import { hashPluginPackage, loadPluginPackage } from "./packageLoader.js";
 import { PluginPackageCatalog, readPluginProfile } from "./profile.js";
-import type { PluginPackageLoadReply, PluginPackageLoadRequest } from "./pluginPackageLoader.js";
+import type { PackageCatalogRoot, PluginPackageLoadReply, PluginPackageLoadRequest } from "./pluginPackageLoader.js";
+
+function taskCatalog(roots: readonly PackageCatalogRoot[]) {
+  return new PluginPackageCatalog(roots.map(root => root.path), {
+    trustedInProcessRoots: roots.filter(root => root.inProcessTrusted).map(root => root.path)
+  });
+}
 
 export async function executePluginPackageLoad(request: PluginPackageLoadRequest): Promise<PluginPackageLoadReply> {
   try {
@@ -20,9 +26,22 @@ export async function executePluginPackageLoad(request: PluginPackageLoadRequest
       await fs.rm(path.join(stagingRoot, task.stagingId), { recursive: true, force: true });
       return { id: request.id, ok: true, value: undefined };
     }
-    const catalog = new PluginPackageCatalog(task.roots.map(root => root.path), {
-      trustedInProcessRoots: task.roots.filter(root => root.inProcessTrusted).map(root => root.path)
-    });
+    if (task.kind === "check") {
+      const matches: boolean[] = [];
+      for (const pkg of task.packages) {
+        try {
+          const resolved = await taskCatalog(pkg.roots).resolve(pkg.packageId, pkg.version);
+          matches.push(resolved.sourceRoot === pkg.sourceRoot
+            && await hashPluginPackage(resolved.sourceRoot) === pkg.revision
+            && await hashPluginPackage(pkg.runtimeRoot) === pkg.revision);
+        } catch {
+          // An ambiguous or unreadable entry must go through full preparation.
+          matches.push(false);
+        }
+      }
+      return { id: request.id, ok: true, value: matches };
+    }
+    const catalog = taskCatalog(task.roots);
     const resolved = await catalog.resolve(task.packageId, task.version);
     const loaded = await loadPluginPackage(resolved.sourceRoot, task.runtimeRoot, task.host, { stagingId: request.id, layout: task.layout });
     if (loaded.manifest.id !== task.packageId || loaded.manifest.version !== task.version) throw new Error(`Plugin profile identity does not match package manifest: ${task.packageId}@${task.version}.`);

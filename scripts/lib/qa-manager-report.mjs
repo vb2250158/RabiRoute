@@ -80,6 +80,8 @@ export async function writeQaReport(output, report) {
     <h1>${report.passed ? "全部通过" : "需要复查"} · ${duration(report.elapsedMs)}</h1>
     <p>${report.profile === "desktop" ? "完整桌面插件" : "按场景加载插件"} · 并发 ${text(report.jobs)} · 每个场景 ${text(report.repeat)} 轮 · 构建 ${text(report.input.slice(0, 12))}</p>
     <p>${report.unchanged ? "构建未变" : "构建已变化，需重新验收"} · ${report.distinct ? "实例身份独立" : "实例身份未确认"}</p>
+    ${report.rerun ? `<p>整组复测${report.windowsCpuPercent ? " · Windows 合计 CPU 上限 " + text(report.windowsCpuPercent) + "%" : ""}</p>
+    <code>${text(report.rerun)}</code>` : ""}
     ${cases.join("")}
     <small>${report.browser ? "页面使用合成角色和模拟故障。点击截图查看大图。" : "本次仅验证接口与实例生命周期。"} 每个场景下方的命令可单独复测。</small>
     </main></html>`;

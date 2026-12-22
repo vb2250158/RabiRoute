@@ -6,6 +6,8 @@ import type { PluginExecutionMode, PluginHost, PluginManifest } from "./types.js
 
 export const PLUGIN_MANIFEST_FILE = "rabi.plugin.json";
 
+type WatchedFile = Readonly<{ relative: string; bytes: number; sha256: string }>;
+
 export type LoadedPluginPackage = Readonly<{
   sourceRoot: string;
   runtimeRoot: string;
@@ -13,6 +15,8 @@ export type LoadedPluginPackage = Readonly<{
   revision: string;
   entryPath: string;
   execution: PluginExecutionMode;
+  /** Bounded hints from verified Gateway bytes. Never used to authorize execution. */
+  watchFiles?: readonly WatchedFile[];
 }>;
 
 type PackageFile = Readonly<{ relative: string; absolute: string; bytes: number }>;
@@ -72,8 +76,13 @@ async function visitPackage(directory: string, destination?: string, root = dire
   return files;
 }
 
-export async function hashPluginPackage(packageRoot: string): Promise<string> {
+export function hashPluginPackage(packageRoot: string): Promise<string> {
+  return digestPackage(packageRoot);
+}
+
+async function digestPackage(packageRoot: string, watchFiles?: WatchedFile[]): Promise<string> {
   const digest = createHash("sha256");
+  let watchBudget = 8 * 1024 * 1024;
   const files = await visitPackage(path.resolve(packageRoot));
   files.sort((left, right) => left.relative.localeCompare(right.relative));
   for (let i = 0; i < files.length;) {
@@ -85,7 +94,17 @@ export async function hashPluginPackage(packageRoot: string): Promise<string> {
     const batch = files.slice(i, end);
     const data = await readBatch(batch, file => fs.readFile(file.absolute));
     for (const [index, file] of batch.entries()) {
-      digest.update(file.relative, "utf8").update("\0").update(data[index]!).update("\0");
+      const content = data[index]!;
+      digest.update(file.relative, "utf8").update("\0").update(content).update("\0");
+      // Reuse the immutable verification read. Unknown and oversized entries
+      // take the normal package loading path when their watcher fires.
+      if (watchFiles && watchFiles.length < 256 && file.relative.length <= 512
+        && content.length <= Math.min(2 * 1024 * 1024, watchBudget)
+        && path.resolve(packageRoot, file.relative) === file.absolute) {
+        watchBudget -= content.length;
+        watchFiles.push(Object.freeze({ relative: file.relative, bytes: content.length,
+          sha256: createHash("sha256").update(content).digest("hex") }));
+      }
     }
     i = end;
   }
@@ -122,15 +141,16 @@ export async function verifyRuntimePackage(
   runtimeRoot: string,
   expected: Readonly<{ revision: string; id: string; version: string }>,
   host: PluginHost
-): Promise<Readonly<{ manifest: PluginManifest; entryPath: string; execution: PluginExecutionMode }>> {
-  const revision = await hashPluginPackage(runtimeRoot);
+): Promise<Pick<LoadedPluginPackage, "manifest" | "entryPath" | "execution" | "watchFiles">> {
+  const watchFiles: WatchedFile[] | undefined = host === "gateway" ? [] : undefined;
+  const revision = await digestPackage(runtimeRoot, watchFiles);
   if (revision !== expected.revision) throw new Error(`Existing plugin runtime revision failed integrity verification: ${expected.id}@${expected.version}.`);
   const manifest = parsePluginManifest(JSON.parse(await fs.readFile(path.join(runtimeRoot, PLUGIN_MANIFEST_FILE), "utf8")) as unknown);
   if (manifest.id !== expected.id || manifest.version !== expected.version) {
     throw new Error(`Existing plugin runtime identity mismatch: ${expected.id}@${expected.version}.`);
   }
   const entry = await resolveEntry(runtimeRoot, manifest, host);
-  return Object.freeze({ manifest, ...entry });
+  return Object.freeze({ manifest, ...entry, ...(watchFiles && { watchFiles: Object.freeze(watchFiles) }) });
 }
 
 async function runtimeDirectory(base: string, manifest: PluginManifest, layout: "revision" | undefined, create: boolean): Promise<string> {
@@ -168,8 +188,7 @@ async function existingRevision(source: string, base: string, layout: "revision"
 
 async function verifiedPackage(source: string, target: string, revision: string, manifest: PluginManifest, host: PluginHost): Promise<LoadedPluginPackage> {
   const verified = await verifyRuntimePackage(target, { revision, id: manifest.id, version: manifest.version }, host);
-  return Object.freeze({ sourceRoot: source, runtimeRoot: target, manifest: verified.manifest, revision,
-    entryPath: verified.entryPath, execution: verified.execution });
+  return Object.freeze({ sourceRoot: source, runtimeRoot: target, revision, ...verified });
 }
 
 export async function loadPluginPackage(sourceRoot: string, runtimeRoot: string, host: PluginHost,

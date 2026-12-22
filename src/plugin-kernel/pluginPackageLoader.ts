@@ -7,12 +7,18 @@ import type { PluginProfile } from "./profile.js";
 import type { PluginHost } from "./types.js";
 
 export type PackageCatalogRoot = Readonly<{ path: string; inProcessTrusted: boolean }>;
+type PackageCheck = Pick<LoadedPluginPackage, "sourceRoot" | "runtimeRoot" | "revision"> & Readonly<{
+  packageId: string; version: string; roots: readonly PackageCatalogRoot[];
+}>;
+type LoadValue = LoadedPluginPackage | PluginProfile | readonly boolean[];
+
 export type PluginPackageLoadTask =
   | Readonly<{ kind: "package"; packageId: string; version: string; runtimeRoot: string; host: PluginHost; roots: readonly PackageCatalogRoot[]; layout?: "revision" }>
   | Readonly<{ kind: "profile"; profilePath: string }>
+  | Readonly<{ kind: "check"; packages: readonly PackageCheck[] }>
   | Readonly<{ kind: "cleanup"; runtimeRoot: string; stagingId: string }>;
 export type PluginPackageLoadRequest = Readonly<{ id: string; task: PluginPackageLoadTask }>;
-export type PluginPackageLoadReply = Readonly<{ id: string; ok: true; value: LoadedPluginPackage | PluginProfile | undefined }>
+export type PluginPackageLoadReply = Readonly<{ id: string; ok: true; value: LoadValue | undefined }>
   | Readonly<{ id: string; ok: false; error: string }>;
 export type PluginPackageLoadingOptions = Readonly<{
   maxConcurrency?: number; maxQueue?: number; timeoutMs?: number; cleanupTimeoutMs?: number;
@@ -22,8 +28,8 @@ export type PluginPackageLoadingOptions = Readonly<{
 type Job = {
   id: string; task: PluginPackageLoadTask; deadlineAt: number; cancelled?: Error; stop?: () => void;
   queueTimer?: NodeJS.Timeout;
-  resolve(value: LoadedPluginPackage | PluginProfile | undefined): void; reject(error: Error): void;
-  promise: Promise<LoadedPluginPackage | PluginProfile | undefined>; closed: Promise<void>;
+  resolve(value: LoadValue | undefined): void; reject(error: Error): void;
+  promise: Promise<LoadValue | undefined>; closed: Promise<void>;
 };
 
 const osEnvironmentKeys = new Set(["systemroot", "windir", "path", "pathext", "temp", "tmp", "tmpdir", "lang", "lc_all", "lc_ctype", "rabiroute_timeout_overrides"]);
@@ -63,15 +69,15 @@ export class PluginPackageLoader {
     this.#cleanupTimeoutMs = limit(options.cleanupTimeoutMs, getTimeoutMs("plugin.packageCleanup", 5000), 1, 2147483647);
   }
 
-  load(task: Exclude<PluginPackageLoadTask, { kind: "cleanup" }>): Promise<LoadedPluginPackage | PluginProfile> {
+  load(task: Exclude<PluginPackageLoadTask, { kind: "cleanup" }>): Promise<LoadValue> {
     if (this.#disposed) return Promise.reject(new Error("Plugin package catalog is disposed."));
     const key = JSON.stringify(task), existing = this.#inflight.get(key);
-    if (existing) return existing.promise as Promise<LoadedPluginPackage | PluginProfile>;
+    if (existing) return existing.promise as Promise<LoadValue>;
     if (this.#active.size >= this.#maxConcurrency && this.#queue.length >= this.#maxQueue) {
       return Promise.reject(new Error("Plugin package loading queue is full."));
     }
     let resolve!: Job["resolve"], reject!: Job["reject"];
-    const promise = new Promise<LoadedPluginPackage | PluginProfile | undefined>((yes, no) => { resolve = yes; reject = no; });
+    const promise = new Promise<LoadValue | undefined>((yes, no) => { resolve = yes; reject = no; });
     const job: Job = { id: randomUUID(), task, deadlineAt: Date.now() + this.#timeoutMs, resolve, reject, promise, closed: Promise.resolve() };
     this.#inflight.set(key, job);
     void promise.then(() => this.#inflight.delete(key), () => this.#inflight.delete(key));
@@ -80,7 +86,7 @@ export class PluginPackageLoader {
       if (index >= 0) { this.#queue.splice(index, 1); job.reject(new Error("Plugin package loading timed out in queue.")); }
     }, this.#timeoutMs);
     this.#queue.push(job); this.#drain();
-    return promise as Promise<LoadedPluginPackage | PluginProfile>;
+    return promise as Promise<LoadValue>;
   }
 
   snapshot() {
@@ -111,7 +117,7 @@ export class PluginPackageLoader {
     }
   }
 
-  async #run(job: Job): Promise<LoadedPluginPackage | PluginProfile | undefined> {
+  async #run(job: Job): Promise<LoadValue | undefined> {
     try {
       if (Date.now() >= job.deadlineAt) throw new Error("Plugin package loading timed out before worker dispatch.");
       const result = await this.#worker(job, { id: job.id, task: job.task }, job.deadlineAt, this.options.workerURL);
@@ -133,7 +139,7 @@ export class PluginPackageLoader {
     }
   }
 
-  #worker(job: Job, request: PluginPackageLoadRequest, deadlineAt: number, override?: URL): Promise<LoadedPluginPackage | PluginProfile | undefined> {
+  #worker(job: Job, request: PluginPackageLoadRequest, deadlineAt: number, override?: URL): Promise<LoadValue | undefined> {
     const source = import.meta.url.endsWith(".ts");
     const worker = override ?? new URL(source ? "./pluginPackageLoadWorker.ts" : "./pluginPackageLoadWorker.js", import.meta.url);
     const child = fork(fileURLToPath(worker), [], { execArgv: source ? ["--import", "tsx"] : [],
