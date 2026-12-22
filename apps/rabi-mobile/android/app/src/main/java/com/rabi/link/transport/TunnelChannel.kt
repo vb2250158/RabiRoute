@@ -45,8 +45,7 @@ internal abstract class TunnelChannel : AutoCloseable {
 
         fun rtc(context: Context, timeout: (String, Long) -> Long = { _, fallback -> fallback },
                 localOnly: Boolean = false, signal: (String) -> String): TunnelChannel {
-            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context.applicationContext).createInitializationOptions())
-            val factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+            val factory = newPeerFactory(context)
             var peer: PeerConnection? = null; var data: DataChannel? = null
             val opened = CountDownLatch(1); val gathered = CountDownLatch(1)
             val channel = object : TunnelChannel() {

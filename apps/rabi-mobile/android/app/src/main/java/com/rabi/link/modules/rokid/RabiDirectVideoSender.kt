@@ -3,6 +3,7 @@ package com.rabi.link.modules.rokid
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.rabi.link.transport.newPeerFactory
 import livekit.org.webrtc.*
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -26,15 +27,13 @@ class RabiDirectVideoSender(context: Context, private val listener: Listener) {
     private var disposed = false
     @Volatile private var ready = false
 
-    init {
-        PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context.applicationContext).createInitializationOptions())
-    }
+    private val app = context.applicationContext
 
     fun start() {
         if (disposed || peer != null) return
         val current = ++generation
         signalling = false
-        factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+        factory = newPeerFactory(app)
         val config = PeerConnection.RTCConfiguration(listOf(
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
         ))

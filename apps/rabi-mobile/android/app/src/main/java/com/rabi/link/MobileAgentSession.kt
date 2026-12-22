@@ -23,6 +23,14 @@ internal class MobileAgentSession(
     private val jobs = CoroutineScope(SupervisorJob() + dispatcher)
     private val slots = Semaphore(3)
     private val streams = Semaphore(4)
+    // An address change or a brief absence from the roster does not install a missing API.
+    // Keep the negative result scoped to this account and stable PC identity, never to a socket.
+    private data class MissingApi(val retryAt: Long, val capabilities: Set<String>)
+    private val missingApis = mutableMapOf<String, MissingApi>()
+    private fun RabiLinkPc.capabilities(): Set<String> {
+        val list = rawJson.optJSONArray("capabilities") ?: return emptySet()
+        return (0 until list.length()).mapNotNull { list.opt(it) as? String }.toSet()
+    }
     private val rosterWake = Channel<Unit>(Channel.CONFLATED)
     private val phoneWake = Channel<Unit>(Channel.CONFLATED)
     private var watching = false
@@ -211,6 +219,7 @@ internal class MobileAgentSession(
                 }
                 val removed = computers.keys - next.keys
                 removed.forEach { computers[it]?.stop() }
+                missingApis.entries.removeAll { (key, api) -> key !in next && api.retryAt <= rosterAt }
                 val oldSize = computers.size
                 computers.clear()
                 computers.putAll(next)
@@ -278,7 +287,7 @@ internal class MobileAgentSession(
         private var invalid = false
         private var requestedPage: Int? = null
         private var failures = 0
-        private var unsupported = false
+        private val unsupported get() = key in missingApis
 
         fun needsForegroundRead(now: Long) = online && !reading && !unsupported && now - checkedAt >= 15_000L
 
@@ -311,9 +320,12 @@ internal class MobileAgentSession(
 
         fun attach(pc: RabiLinkPc) {
             val previous = worker
+            val capabilities = pc.capabilities()
+            val upgraded = missingApis[key]?.let { (capabilities - it.capabilities).isNotEmpty() } == true
+            if (upgraded) missingApis.remove(key)
             val changedPeer = previous != null && (previous.online != pc.online ||
                 previous.rawJson.optJSONArray("peerUrls")?.toString() != pc.rawJson.optJSONArray("peerUrls")?.toString() ||
-                previous.rawJson.optJSONArray("capabilities")?.toString() != pc.rawJson.optJSONArray("capabilities")?.toString())
+                previous.capabilities() != capabilities)
             if (changedPeer) disconnect()
             worker = pc
             if (!pc.online) {
@@ -324,6 +336,10 @@ internal class MobileAgentSession(
             if (loop?.isActive == true) {
                 if (rosterRecovery) wake(invalidate = true)
                 return
+            }
+            if (unsupported) {
+                issue = "请更新电脑上的 Rabi，再读取会话。"
+                runningChecked = true
             }
             invalid = true
             loop = jobs.launch { observe() }
@@ -349,11 +365,11 @@ internal class MobileAgentSession(
             running = null
             runningChecked = false
             failures = 0
-            unsupported = false
         }
 
         fun wake(invalidate: Boolean = false, manual: Boolean = false) {
             if (!online || (unsupported && !manual)) return
+            if (manual) missingApis.remove(key)
             invalid = invalid || invalidate
             wakeups.trySend(Unit)
         }
@@ -374,7 +390,9 @@ internal class MobileAgentSession(
             receivedAt = 0L
             running = null
             runningChecked = true
-            unsupported = error is RabiHttpException && error.statusCode == 404
+            if (error is RabiHttpException && error.statusCode == 404) {
+                missingApis[key] = MissingApi(source.elapsed() + 300_000L, requireNotNull(worker).capabilities())
+            }
             denied = error.denied()
             if (unsupported) {
                 // A hint queued during the failed read must not turn a missing API into a tight retry loop.
@@ -445,6 +463,15 @@ internal class MobileAgentSession(
 
         private suspend fun observe() {
             while (currentCoroutineContext().isActive && current() && online) {
+                val cooldown = missingApis[key]
+                if (cooldown != null) {
+                    val remaining = cooldown.retryAt - source.elapsed()
+                    if (remaining > 0) {
+                        withTimeoutOrNull(remaining) { wakeups.receive() }
+                        continue
+                    }
+                    missingApis.remove(key)
+                }
                 val pc = requireNotNull(worker)
                 val validPage = requestedPage?.takeIf { live && directory?.next == it }
                 requestedPage = null
@@ -470,7 +497,6 @@ internal class MobileAgentSession(
                     if (validPage == null) receivedAt = at
                     issue = ""
                     denied = false
-                    unsupported = false
                     failures = 0
                     startEvents(pc)
                     val needActivity = validPage == null && (snapshot.needsRunning || watching)
@@ -506,10 +532,10 @@ internal class MobileAgentSession(
                 paging = false
                 checkedAt = source.elapsed()
                 publish(save = true)
+                if (unsupported) continue
                 // An event during a request schedules one trailing read. Renew the activity
                 // lease even on old PCs where the event stream is unavailable.
                 val interval = when {
-                    unsupported -> 300_000L
                     failures > 0 -> retry(failures)
                     directory?.ready != true -> 7_500L
                     watching -> 24_000L

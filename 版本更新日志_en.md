@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Android fixes a startup crash when connecting to multiple PCs at once. If a PC lacks the session directory API, network changes and short disconnects no longer trigger repeated requests. Refresh manually or let the phone retry when the PC announces a new capability.
 - Model Services detects WorkBuddy desktop accounts and matches existing grants by account and enterprise. Connect a detected China account directly or switch to pin a saved account. International sign-ins are shown for reference. Rejected grants prompt a new sign-in. (Core 0.1.207, Voice Assistant 1.1.116)
 
 - On Android 0.3.168-dev (171), the call Agent can send your request and its suggestions to the current task. The phone Agent resumes that task with its own permissions. The chat shows which messages the call Agent relayed.

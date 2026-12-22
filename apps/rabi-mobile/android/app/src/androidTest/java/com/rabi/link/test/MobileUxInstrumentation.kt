@@ -15,7 +15,9 @@ import android.view.PixelCopy
 import android.widget.TextView
 import android.webkit.WebView
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import com.rabi.link.transport.newPeerFactory
 import com.rabi.link.MainActivity
 import com.rabi.link.MobileAgentSync
 import com.rabi.link.RabiAppearanceActivity
@@ -39,6 +41,7 @@ class MobileUxInstrumentation : Instrumentation() {
     private var questionsOnly = false
     private var conversationRowOnly = false
     private var agentDirectoryCacheOnly = false
+    private var webRtcStartupOnly = false
     private var emulatorFixture = false
     private var chatTheme: String? = null
     private var webTimeoutSeconds = 3L
@@ -50,6 +53,7 @@ class MobileUxInstrumentation : Instrumentation() {
         questionsOnly = arguments.getString("questionsOnly") == "true"
         conversationRowOnly = arguments.getString("conversationRowOnly") == "true"
         agentDirectoryCacheOnly = arguments.getString("agentDirectoryCacheOnly") == "true"
+        webRtcStartupOnly = arguments.getString("webRtcStartupOnly") == "true"
         emulatorFixture = arguments.getString("emulatorFixture") == "true"
         chatTheme = arguments.getString("chatTheme")
         webTimeoutSeconds = arguments.getString("webTimeoutSeconds")?.toLongOrNull()?.coerceIn(3L, 30L) ?: 3L
@@ -130,6 +134,7 @@ class MobileUxInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
+        if (webRtcStartupOnly) return runWebRtcStartup()
         if (agentDirectoryCacheOnly) return runAgentDirectoryCacheOnly()
         if (questionsOnly) return runQuestionsOnly()
         if (chatStatusOnly) return runChatStatusOnly()
@@ -193,6 +198,29 @@ class MobileUxInstrumentation : Instrumentation() {
             runOnMainSync { activity?.finish() }
         }
         finish(code,result)
+    }
+
+    /** Exercise the actual native library without opening a connection or recording audio. */
+    private fun runWebRtcStartup() {
+        val result = Bundle()
+        val pool = Executors.newFixedThreadPool(4)
+        val run = runCatching {
+            check(targetContext.packageName == "com.rabi.link.assistantacceptance")
+            repeat(3) {
+                val barrier = CountDownLatch(4)
+                val factories = List(4) {
+                    pool.submit {
+                        barrier.countDown()
+                        check(barrier.await(10, TimeUnit.SECONDS))
+                        newPeerFactory(targetContext).dispose()
+                    }
+                }
+                factories.forEach { it.get(30, TimeUnit.SECONDS) }
+            }
+        }
+        pool.shutdownNow()
+        result.putString("webRtcStartup", run.exceptionOrNull()?.javaClass?.simpleName ?: "12 passed")
+        finish(if (run.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
     }
 
     private fun runAgentDirectoryCacheOnly() {

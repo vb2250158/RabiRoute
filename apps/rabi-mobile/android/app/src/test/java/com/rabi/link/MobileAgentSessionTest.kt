@@ -141,6 +141,33 @@ class MobileAgentSessionTest {
         }
     }
 
+    @Test fun unsupportedDirectorySurvivesAddressChangesAndShortDisconnects() {
+        testSession({ response = 404 }) { session ->
+            until { session.computers[key]?.issue?.contains("更新电脑") == true }
+            val moved = pc.copy(rawJson = JSONObject().put("peerUrls", JSONArray().put("https://example.invalid")))
+            roster = { listOf(moved) }
+            session.refreshRoster(invalidated = true)
+            until { session.roster?.get(pc.id) === moved }
+            session.connectivity(false)
+            session.connectivity(true)
+            until { session.roster?.get(pc.id) === moved }
+            roster = { emptyList() }
+            session.refreshRoster(invalidated = true)
+            until { session.computers.isEmpty() }
+            roster = { listOf(pc) }
+            session.refreshRoster(invalidated = true)
+            until { session.computers[key]?.issue?.contains("更新电脑") == true }
+            session.invalidate(pc.id)
+            session.foreground()
+            delay(500)
+            assertEquals(1, count(pc))
+            response = 200
+            session.refresh()
+            until { session.computers.getValue(key).live }
+            assertEquals(2, count(pc))
+        }
+    }
+
     @Test fun aPendingHintCannotUndoBackoffButNewCapabilitiesRestoreTheDirectory() {
         val gate = CountDownLatch(1)
         testSession({
