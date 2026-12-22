@@ -3,7 +3,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { PluginExecutionConfigurationDiagnostic } from "./pluginExecutionSettings.js";
 import type { LoadedPluginPackage } from "./packageLoader.js";
-import { PluginPackageLoader, type PluginPackageLoadingOptions } from "./pluginPackageLoader.js";
+import { PluginPackageLoader, managerPackageBatchSize, type BatchPreparation, type PluginPackageLoadingOptions } from "./pluginPackageLoader.js";
 import { selectRequiredCapabilityProviders, type CapabilityGraphNode } from "./capabilityGraph.js";
 import { isolateCapabilityMetadata } from "./capabilityGraphIsolation.js";
 import { isPluginCapabilityReference } from "./capabilityReference.js";
@@ -294,21 +294,45 @@ export class PluginPackageCatalog {
   loadPackage(packageId: string, packageVersion: string, runtimeRoot: string, host: PluginHost, options: Readonly<{ layout?: "revision" }> = {}): Promise<LoadedPluginPackage> {
     return this.#loader.load({ kind: "package", packageId, version: packageVersion, runtimeRoot: path.resolve(runtimeRoot), host, roots: this.#rootsFor(packageId, packageVersion), ...(options.layout ? { layout: options.layout } : {}) }) as Promise<LoadedPluginPackage>;
   }
+  async prepareManagerPackages(entries: readonly PluginProfileEntry[], runtimeRoot: string): Promise<BatchPreparation["items"]> {
+    const result = await this.#loader.load({ kind: "prepare", runtimeRoot: path.resolve(runtimeRoot),
+      packages: entries.map(row => ({ packageId: row.package, version: row.version, roots: this.#rootsFor(row.package, row.version) })) });
+    if (!("items" in result) || !Array.isArray(result.items) || result.items.length !== entries.length
+      || !result.items.every((item, i) => item && ("error" in item ? typeof item.error === "string" :
+        item.value?.manifest?.id === entries[i]!.package && item.value.manifest.version === entries[i]!.version))) {
+      throw new Error("Invalid Manager package preparation reply.");
+    }
+    return result.items;
+  }
   /** Lost watcher paths require a full comparison. Group the reads in bounded
    * metadata children without granting execution or publishing candidates. */
   async checkPublishedPackages(packages: readonly LoadedPluginPackage[]): Promise<ReadonlySet<LoadedPluginPackage>> {
     const confirmed = new Set<LoadedPluginPackage>();
-    const batchSize = 32;
-    for (let offset = 0; offset < packages.length; offset += batchSize) {
-      const batch = packages.slice(offset, offset + batchSize);
-      const results = await this.#loader.load({ kind: "check", packages: batch.map(pkg => ({
-        packageId: pkg.manifest.id, version: pkg.manifest.version,
-        roots: this.#rootsFor(pkg.manifest.id, pkg.manifest.version),
-        sourceRoot: pkg.sourceRoot, runtimeRoot: pkg.runtimeRoot, revision: pkg.revision
-      })) });
-      if (Array.isArray(results) && results.length === batch.length) {
-        batch.forEach((pkg, index) => { if (results[index] === true) confirmed.add(pkg); });
+    const check = async (batch: readonly LoadedPluginPackage[], canSplit: boolean): Promise<void> => {
+      if (!this.#loader.snapshot().accepting) return;
+      try {
+        const results = await this.#loader.load({ kind: "check", packages: batch.map(pkg => ({
+          packageId: pkg.manifest.id, version: pkg.manifest.version,
+          roots: this.#rootsFor(pkg.manifest.id, pkg.manifest.version),
+          sourceRoot: pkg.sourceRoot, runtimeRoot: pkg.runtimeRoot, revision: pkg.revision
+        })) });
+        if (Array.isArray(results) && results.length === batch.length) {
+          batch.forEach((pkg, index) => { if (results[index] === true) confirmed.add(pkg); });
+        }
+      } catch {
+        // Never discard checks already joined, or skip the rest of the catalog
+        // because one child failed. Retry a large failed batch in two smaller
+        // children once. Unconfirmed owners still go through full preparation.
+        if (canSplit && batch.length > 8) {
+          const middle = Math.ceil(batch.length / 2);
+          await check(batch.slice(0, middle), false);
+          await check(batch.slice(middle), false);
+        }
       }
+    };
+    const batchSize = 16;
+    for (let offset = 0; offset < packages.length; offset += batchSize) {
+      await check(packages.slice(offset, offset + batchSize), true);
     }
     return confirmed;
   }
@@ -479,12 +503,47 @@ export async function loadPluginProfile(input: Readonly<{
     try { return input.preparationFailure?.(packageId, instanceId); }
     catch (error) { return error instanceof Error ? error : new Error(String(error)); }
   };
+  // Share cold reads for large Manager additions (notably startup continuation).
+  // Ready-only selection, source replacements and reused admission stay independent.
+  const batchStartup = input.host === "manager" && !input.readyOnly && input.reuseUnchangedPackages === true
+    && packages.length - reusable.size >= managerPackageBatchSize;
   let next = 0;
   // Backpressure belongs to this batch producer. A large valid Profile must not
   // flood the catalog queue or give duplicate failing packages both producer lanes.
   const lanes = await Promise.allSettled(Array.from({ length: Math.min(packages.length, input.packageCatalog.snapshot().maxConcurrency) }, async () => {
     while (next < packages.length) {
       assertCurrent();
+      if (batchStartup && !reusable.has(packages[next]![0])) {
+        const batch: typeof packages = [];
+        while (next < packages.length && batch.length < managerPackageBatchSize && !reusable.has(packages[next]![0])) {
+          assertCurrent();
+          const row = packages[next++]!, failure = preparationFailure(row[1].package);
+          if (failure) {
+            packagePreparationFailures.set(row[0], failure);
+            packageResults.set(row[0], { status: "rejected", reason: failure });
+          } else batch.push(row);
+        }
+        if (!batch.length) continue;
+        const items = await input.packageCatalog.prepareManagerPackages(batch.map(([, item]) => item), input.runtimeRoot)
+          .catch(() => undefined);
+        assertCurrent();
+        for (const [i, [key, instance]] of batch.entries()) {
+          const item = items?.[i];
+          if (item) {
+            packageResults.set(key, "error" in item ? { status: "rejected", reason: new Error(item.error) }
+              : { status: "fulfilled", value: item.value });
+          } else {
+            // A killed or malformed child cannot publish partial results. Use
+            // the original one-owner job so a hung owner cannot fail siblings.
+            assertCurrent();
+            const result = await input.packageCatalog.loadPackage(instance.package, instance.version, input.runtimeRoot, input.host)
+              .then(value => ({ status: "fulfilled" as const, value }), reason => ({ status: "rejected" as const, reason }));
+            assertCurrent();
+            packageResults.set(key, result);
+          }
+        }
+        continue;
+      }
       const [key, instance] = packages[next++]!;
       let result: PromiseSettledResult<LoadedPluginPackage>;
       const current = reusable.get(key);

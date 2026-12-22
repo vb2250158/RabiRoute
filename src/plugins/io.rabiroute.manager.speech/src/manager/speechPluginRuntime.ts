@@ -47,7 +47,7 @@ function createSpeechResources(ports: SpeechPluginPorts) {
         if (!owner) throw new SpeechControlError("语音服务暂不可用。", 503);
         const assertCurrent = () => { owner.assertCurrent(); guard?.(); };
         return speechRuntimeControl.ensureReady(assertCurrent);
-      }),
+      }, () => speechRuntimeControl.inspectStatus()),
     route: id => subscribed(ports.control.route(id)), routes: () => ports.control.routes().map(route => subscribed(route)!) });
   return { speechControl, speechRuntimeControl, speechModelManager, speechIngressStore, selectionSpeechSettings,
     reconfiguration: undefined as Promise<void> | undefined,

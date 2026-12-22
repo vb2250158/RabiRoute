@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ApiContractError, apiContractFailure, apiDigest, compileApiOperation, prepareApiOperation, compiledApiPathsEquivalent, compiledApiTailPathsOverlap, readApiOperationInput, validateApiOperationResult,
+import { ApiContractError, apiContractFailure, apiDigest, canonicalApiJson, compileApiOperation, prepareApiOperation, compiledApiPathsEquivalent, compiledApiTailPathsOverlap, readApiOperationInput, validateApiOperationResult,
   type ApiOperationContract, type ApiOperationDefinition } from "./apiOperationContract.js";
-import { apiCatalogOpenApi } from "./apiOperationCatalog.js";
+import { apiCatalogOpenApi, createApiCatalogSnapshot } from "./apiOperationCatalog.js";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
 
 import { fixtureApiContract } from "./apiOperationContractFixtures.js";
@@ -346,4 +346,45 @@ test('OpenAPI projects plugin-owned search and parameter navigation beside the u
     assert.equal(operation['x-rabiroute-discovery-quality'].state, 'complete');
     assert.deepEqual(operation['x-rabiroute-request'].body.schema, fixtureApiContract().request.body.kind === 'json' ? (fixtureApiContract().request.body as any).schema : undefined);
   } finally { await registered.dispose(); }
+});
+
+test("catalog reuses immutable contract data and preserves the full canonical digest", () => {
+  const identity = { applicationGenerationId: "app", managerInstanceId: "test", pluginGenerationId: "generation" };
+  const compile = (text: string) => compileApiOperation({
+    contract: fixtureApiContract({ operationId: "test.catalog.bytes", description: text }),
+    handler: () => ({ status: 200, body: { ok: true } })
+  });
+  const first = compile("空格 \\ / \" ≠ 📖");
+  const original = structuredClone(first.contract);
+  const make = (value: typeof first, revision: number) => createApiCatalogSnapshot(identity, revision, [{
+    contract: value.contract, contractDigest: value.digest, owner: { instanceId: "test" }
+  }], []);
+  const before = make(first, 1);
+  const again = make(first, 2);
+  assert.equal(first.digest, apiDigest(original));
+  assert.equal(before.catalogDigest, apiDigest({ gaps: [], listeners: [],
+    operations: [{ contract: original, contractDigest: first.digest }] }));
+  assert.equal(again.catalogDigest, before.catalogDigest);
+  assert.notEqual(again.etag, before.etag);
+  const changed = make(compile("new description"), 3);
+  assert.notEqual(changed.catalogDigest, before.catalogDigest);
+  assert.equal(make(first, 4).catalogDigest, before.catalogDigest);
+
+  // A supplied digest cannot conceal a contract change in a publication.
+  const replacement = { ...original, description: "different" };
+  const external = createApiCatalogSnapshot(identity, 1, [{
+    contract: replacement, contractDigest: first.digest, owner: { instanceId: "test" }
+  }], []);
+  assert.notEqual(external.catalogDigest, before.catalogDigest);
+});
+
+test("canonical JSON still observes changes behind a frozen container or accessor", () => {
+  let n = 1;
+  const owned = { list: [1] };
+  const external = Object.freeze({ owned, get next() { return n; } });
+  assert.equal(canonicalApiJson(external), '{"next":1,"owned":{"list":[1]}}');
+  n++;
+  owned.list.push(2);
+  assert.equal(canonicalApiJson(external), '{"next":2,"owned":{"list":[1,2]}}');
+  assert.throws(() => canonicalApiJson({ external, value: NaN }), /finite JSON/);
 });

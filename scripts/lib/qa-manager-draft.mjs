@@ -31,7 +31,7 @@ export function draftFixture(initial) {
   };
 }
 
-export async function exerciseDraft(page, state, capture) {
+export async function exerciseDraft(page, state, capture, ready) {
   const { draft, endpoint } = state;
   const matches = method => req => req.method() === method && new URL(req.url()).pathname === endpoint;
   const keywords = ["小白", "小蓝", "小绿"];
@@ -50,6 +50,8 @@ export async function exerciseDraft(page, state, capture) {
   const refresh = page.locator('main.shell-main button[aria-label="刷新状态"]:visible').first();
   await input.waitFor();
   await refresh.waitFor();
+  await ready(input);
+  assert.ok(await input.isEditable(), "Speech keywords are read-only");
   await capture("01-initial");
   state.phase = "delayed";
   await Promise.all([page.waitForRequest(matches("GET")), refresh.click()]);

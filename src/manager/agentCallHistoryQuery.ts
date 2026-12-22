@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { CallHistoryQuery } from "./agentCallHistory.js";
-import { deviceControlOperations } from "./deviceControlCall.js";
+import { deviceOperationFilter, deviceSequenceIndex, deviceSearchReady, deviceSearchText, searchTable } from "./agentCallHistorySearch.js";
+export { createDeviceSequenceIndex, deviceOperationList, deviceOperationFilter, deviceSequenceIndex } from "./agentCallHistorySearch.js";
 
 // Device-control summaries start with the recorded action, including in older databases.
 export const actionExpression = (summary: string) => `substr(${summary}, 1, instr(${summary} || ' · ', ' · ') - 1)`;
@@ -12,11 +13,6 @@ export const controllerExpression = (prefix = "") => {
 };
 const actionColumn = actionExpression("summary");
 const controllerColumn = controllerExpression();
-// SQLite can use a partial index only when its predicate is known at query preparation.
-export const deviceOperationList = deviceControlOperations.map(id => "'" + id.replaceAll("'", "''") + "'").join(", ");
-export const deviceOperationFilter = `operation_id IN (${deviceOperationList})`;
-export const deviceSequenceIndex = "calls_device_sequence";
-export const createDeviceSequenceIndex = `CREATE INDEX ${deviceSequenceIndex} ON calls(sequence DESC) WHERE ${deviceOperationFilter}`;
 export const facetTable = "device_call_facets";
 
 /** Validate on the owner, before crossing IPC, so bad cursors still return 400. */
@@ -46,15 +42,17 @@ export function readCallHistoryPage(databasePath: string, request: CallHistoryRe
   const db = new DatabaseSync(databasePath, { readOnly: true });
   try {
     db.exec("BEGIN");
-    const where = ["sequence <= ?"];
+    const where: string[] = [];
     const values: (string | number)[] = [watermark];
-    if (!grouped) { where.push("sequence < ?"); values.push(before); }
+    if (!grouped) values.push(before);
     for (const [field, column] of [["source", "source"], ["status", "status"], ["sessionId", "session_id"]] as const) {
       if (filters[field]) { where.push(column + " = ?"); values.push(filters[field]); }
     }
     if (filters.from) { where.push("started_at >= ?"); values.push(filters.from); }
     if (filters.to) { where.push("started_at <= ?"); values.push(filters.to); }
     const columns = "COALESCE(operation_id,'') || ' ' || COALESCE(pathname,'') || ' ' || COALESCE(tool_name,'') || ' ' || call_id";
+    let useSearch = false;
+    let matchTerms: ((text: string) => string) | undefined;
     if (deviceControl) {
       where.push(deviceOperationFilter);
       if (query.groupKey) {
@@ -77,33 +75,41 @@ export function readCallHistoryPage(databasePath: string, request: CallHistoryRe
       }
       const terms = [...new Set(filters.query.split(/[\s,，、]+/u).filter(Boolean))].slice(0, 20);
       if (terms.length) {
-        const matchTerm = `instr(lower(${columns} || ' ' || COALESCE(summary,'') || ' ' || COALESCE(intent,'') || ' ' || COALESCE(target_key,'') || ' ' || COALESCE(request_id,'') || ' ' || status), lower(?)) > 0`;
-        where.push("(" + terms.map(() => matchTerm).join(query.match === "all" ? " AND " : " OR ") + ")");
+        matchTerms = (text: string) => "(" + terms.map(() => `instr(${text}, lower(?)) > 0`).join(query.match === "all" ? " AND " : " OR ") + ")";
+        useSearch = !query.groupKey && deviceSearchReady(db);
         values.push(...terms);
       }
     } else if (filters.query) {
       where.push(`(instr(lower(${columns}), lower(?)) > 0)`);
       values.push(filters.query);
     }
-    const conditions = where.join(" AND ");
+    const conditions = (order: string, text: string) => [
+      order + " <= ?", ...(grouped ? [] : [order + " < ?"]), ...where, ...(matchTerms ? [matchTerms(text)] : [])
+    ].join(" AND ");
     const actionExists = !deviceControl || !query.action || db.prepare(
       `SELECT 1 FROM ${facetTable} WHERE kind = 'action' AND value = ?`
     ).get(query.action);
     // Compare against newer matching calls across the whole snapshot, including earlier pages.
     const newerGroupMember = (identity: string) => `SELECT 1 FROM calls AS newer
-      WHERE ${identity} AND newer.sequence > calls.sequence AND ${conditions}`;
+      WHERE ${identity} AND newer.sequence > calls.sequence AND ${conditions("sequence", deviceSearchText())}`;
     const groupKey = "COALESCE(calls.execution_key, calls.call_id)";
     // The generic operation index sorts every matching operation into a
     // temporary B-tree. The partial index already has exactly the device rows
     // in page order. Exact group lookups can still use calls_execution.
     const scan = deviceControl && !query.groupKey ? ` INDEXED BY ${deviceSequenceIndex}` : "";
+    // Keep the narrow search table first. Reject text misses before fetching
+    // the source row, then check every other filter against the original call.
+    // Newer members of a group use the original, indexed execution-key lookup.
+    const order = useSearch ? "hits.call_sequence" : "sequence";
+    const source = useSearch ? `${searchTable} AS hits CROSS JOIN calls ON calls.sequence = hits.call_sequence` : `calls${scan}`;
+    const outer = conditions(order, useSearch ? "hits.content" : deviceSearchText());
     const rows = (!actionExists ? [] : grouped
-      ? db.prepare(`SELECT sequence, ${groupKey} AS group_key FROM calls INDEXED BY ${deviceSequenceIndex}
-          WHERE ${conditions} AND sequence < ?
+      ? db.prepare(`SELECT sequence, ${groupKey} AS group_key FROM ${source}
+          WHERE ${outer} AND ${order} < ?
           AND NOT EXISTS (${newerGroupMember(`newer.execution_key = ${groupKey}`)})
           AND NOT EXISTS (${newerGroupMember(`newer.call_id = ${groupKey} AND newer.execution_key IS NULL`)})
-          ORDER BY sequence DESC LIMIT ?`).all(...values, before, ...values, ...values, limit + 1)
-      : db.prepare(`SELECT * FROM calls${scan} WHERE ${conditions} ORDER BY sequence DESC LIMIT ?`).all(...values, limit + 1)) as any[];
+          ORDER BY ${order} DESC LIMIT ?`).all(...values, before, ...values, ...values, limit + 1)
+      : db.prepare(`SELECT calls.* FROM ${source} WHERE ${outer} ORDER BY ${order} DESC LIMIT ?`).all(...values, limit + 1)) as any[];
     const more = rows.length > limit;
     const mapRow = (row: any) => ({ callId: row.call_id, startedAt: row.started_at, updatedAt: row.updated_at,
       source: row.source, agentType: row.agent_type, sessionId: row.session_id, toolName: row.tool_name, operationId: row.operation_id,

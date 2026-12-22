@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import { copyFileSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import fs from "node:fs/promises";
+import { isPackageLoadWorker } from "./pluginPackageLoader.js";
 import path from "node:path";
 import { parsePluginManifest } from "./manifest.js";
 import type { PluginExecutionMode, PluginHost, PluginManifest } from "./types.js";
@@ -30,8 +32,16 @@ function inside(root: string, candidate: string): boolean {
   return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
+// A dedicated metadata process does exactly one job. Keeping the walk and
+// reads there avoids thousands of thread-pool round trips during a watch burst.
+// All hosts retain asynchronous I/O and the same traversal and digest rules.
+const entriesIn = (directory: string) => isPackageLoadWorker
+  ? readdirSync(directory, { withFileTypes: true }) : fs.readdir(directory, { withFileTypes: true });
+const treeStat = (file: string) => isPackageLoadWorker ? lstatSync(file) : fs.lstat(file);
+const readBytes = async (file: string) => isPackageLoadWorker ? readFileSync(file) : fs.readFile(file);
+
 async function assertPlainDirectory(directory: string, field: string): Promise<void> {
-  const stat = await fs.lstat(directory);
+  const stat = await treeStat(directory);
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
     throw new Error(`${field} must be a plain directory without symlink or reparse traversal.`);
   }
@@ -51,20 +61,22 @@ async function readBatch<T, R>(entries: readonly T[], read: (entry: T) => Promis
 async function visitPackage(directory: string, destination?: string, root = directory, files: PackageFile[] = []): Promise<PackageFile[]> {
   await assertPlainDirectory(directory, destination ? "Plugin package source" : "Plugin package directory");
   if (destination) await fs.mkdir(destination, { recursive: true });
-  const entries = (await fs.readdir(directory, { withFileTypes: true })).filter(entry => !ignored(entry.name));
+  const entries = (await entriesIn(directory)).filter(entry => !ignored(entry.name));
   for (let i = 0; i < entries.length; i += fileBatch) {
     const batch = await readBatch(entries.slice(i, i + fileBatch), async entry => {
       const absolute = path.join(directory, entry.name);
       const relative = path.relative(root, absolute).replace(/\\/g, "/");
-      const stat = await fs.lstat(absolute);
+      const stat = await treeStat(absolute);
       if (entry.isSymbolicLink() || stat.isSymbolicLink()) {
         throw new Error(`Plugin package contains a symlink or reparse point: ${relative}.`);
       }
       const output = destination && path.join(destination, entry.name);
       if (stat.isDirectory()) return { kind: "directory" as const, absolute, output };
       if (!stat.isFile()) throw new Error(`Plugin package contains an unsupported filesystem entry: ${relative}.`);
-      if (output) await fs.copyFile(absolute, output);
-      else return { kind: "file" as const, relative, absolute, bytes: stat.size };
+      if (output) {
+        if (isPackageLoadWorker) copyFileSync(absolute, output);
+        else await fs.copyFile(absolute, output);
+      } else return { kind: "file" as const, relative, absolute, bytes: stat.size };
       return undefined;
     });
     // Visit subdirectories in sequence to keep the limit independent of depth.
@@ -92,7 +104,7 @@ async function digestPackage(packageRoot: string, watchFiles?: WatchedFile[]): P
       bytes += files[end++]!.bytes;
     }
     const batch = files.slice(i, end);
-    const data = await readBatch(batch, file => fs.readFile(file.absolute));
+    const data = await readBatch(batch, file => readBytes(file.absolute));
     for (const [index, file] of batch.entries()) {
       const content = data[index]!;
       digest.update(file.relative, "utf8").update("\0").update(content).update("\0");

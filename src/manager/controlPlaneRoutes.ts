@@ -28,6 +28,7 @@ import { preparedApiJson } from "./apiPreparedJson.js";
 import { AgentRequestRouteReconciliation } from "./agentRequestRouteReconciliation.js";
 import { parseAgentChatHistoryQuery, projectAgentChatHistory } from "../shared/agentChatHistory.js";
 import type { ApiOperationDefinition, ApiOperationInput, ApiOperationResult } from "./apiOperationContract.js";
+import { loadBundledApiValidators } from "./apiSchemaCompiler.js";
 import { ResourceCache, type ResourceCacheOptions } from "./resourceCache.js";
 import { createProtectedResourceObjects } from "./protectedResourceObjects.js";
 import { createAsyncLocalSecretProtector } from "../shared/localSecretProtection.js";
@@ -8689,6 +8690,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
 
 
   let startActivePlanFeedbackRecovery = (): void => {};
+  loadBundledApiValidators();
   const managerApplicationRouteKey = {};
   const managerPluginRoutes = new ManagerPluginRouteRegistry(() => new Set(
     managerPluginKernel?.current().records.filter(record => record.status === "active")

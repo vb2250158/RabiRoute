@@ -3,17 +3,17 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { chromium } from "playwright";
 import { draftFixture, exerciseDraft } from "./qa-manager-draft.mjs";
-import { readDraft, scenarios } from "./qa-manager-scenarios.mjs";
+import { readDraft, scenarios, unexpectedApiFailure } from "./qa-manager-scenarios.mjs";
 
 const sample = {
   id: "weather", title: "天气预报", summary: "整理当天的气温和降水情况。", status: "active",
   updatedAt: "2026-01-02T12:00:00.000Z", keywords: ["天气"]
 };
 
-async function nodes(page, state, capture) {
+async function nodes(page, state, capture, ready) {
   await page.locator(".lan-agents-page").first().waitFor();
   const toolbar = page.locator('main.shell-main button[aria-label="刷新状态"]:visible').first();
-  await toolbar.waitFor();
+  await ready(toolbar);
   const success = page.getByText("节点和执行实例已刷新", { exact: true }).first();
   const warning = page.getByText("部分状态未能刷新，请重试。", { exact: true }).first();
   // A deferred HTTP response makes the ordering deterministic even on a slow worker.
@@ -45,12 +45,12 @@ async function nodes(page, state, capture) {
   await capture("04-recovered");
 }
 
-async function skills(page, state, capture) {
+async function skills(page, state, capture, ready) {
   const grid = page.locator(".skill-catalog").first();
   await grid.waitFor();
   const card = grid.locator(".skill-card").filter({ hasText: sample.title });
   const refresh = grid.getByRole("button", { name: "刷新技能" });
-  await card.waitFor();
+  await ready(card);
   await capture("01-loaded");
   state.phase = "failure";
   await refresh.click();
@@ -86,6 +86,7 @@ export async function exercisePage({ manager, roleId, scenario, artifacts, signa
   const cancel = () => { void browser.close().catch(() => {}); };
   const state = { phase: "start", release: Promise.withResolvers(), endpoint: scenario.endpoint(roleId) };
   const captures = [], modules = [], errors = [], requests = [], fixtures = new Set();
+  const forwarded = new WeakSet();
   let page;
   const capture = async label => {
     await page.screenshot({ path: path.join(artifacts, label + ".png"), animations: "disabled", timeout: 12_000 });
@@ -145,12 +146,15 @@ export async function exercisePage({ manager, roleId, scenario, artifacts, signa
       if (scenario === scenarios.skills && pathname === endpoint + "/" + sample.id) {
         return route.fulfill({ json: { code: 0, data: { ...sample, content: "明天出门记得带伞。" } } });
       }
+      forwarded.add(req);
       await route.continue();
     });
     page = await ctx.newPage();
     page.setDefaultTimeout(30_000);
     page.on("pageerror", error => errors.push(error.name));
     page.on("response", response => {
+      const failure = unexpectedApiFailure(forwarded, response);
+      if (failure) errors.push(failure);
       const pathname = new URL(response.url()).pathname;
       if (!pathname.startsWith("/api/plugins/modules/") || !pathname.endsWith(".mjs")) return;
       if (response.status() !== 200) errors.push("HTTP " + response.status() + " " + pathname);
@@ -161,24 +165,31 @@ export async function exercisePage({ manager, roleId, scenario, artifacts, signa
     assert.equal(res.status(), 200);
     await page.locator("main.shell-main").waitFor();
     const shellMs = Math.round(performance.now() - t0);
-    let draft;
+    let draft, actionableMs;
+    const ready = async target => {
+      // Playwright waits for visibility, stability, enabled state and hit testing.
+      await target.click({ trial: true });
+      actionableMs = Math.round(performance.now() - t0);
+    };
     if (state.draft) {
-      await exerciseDraft(page, state, capture);
+      await exerciseDraft(page, state, capture, ready);
       const after = await readDraft(manager, roleId, signal);
       assert.equal(after.revision, initial.revision, "A browser write reached the Manager");
       assert.deepEqual(after.config, initial.config);
       draft = { saves: state.draft.saves.length, serverUnchanged: true };
     } else {
-      await (scenario === scenarios.nodes ? nodes : skills)(page, state, capture);
+      await (scenario === scenarios.nodes ? nodes : skills)(page, state, capture, ready);
     }
     assert.ok(requests.includes("recover"), "Recovery request missing");
     assert.equal(await page.getByText(/角色选择保存失败/).first().isVisible(), false, "Persona selection failed");
-    assert.deepEqual(errors, []);
     const required = scenario === scenarios.nodes ? "/RabiLinkPage-" : "/PersonaTemplatePage-";
     const entry = modules.find(r => new URL(r.url()).pathname.includes(required));
     assert.ok(entry, "No page module loaded for " + required);
-    return { version: browser.version(), draft, shellMs, elapsedMs: Math.round(performance.now() - t0), requests, captures, fixtures: [...fixtures],
-      module: new URL(entry.url()).pathname, sha256: createHash("sha256").update(await entry.body()).digest("hex") };
+    const sha256 = createHash("sha256").update(await entry.body()).digest("hex");
+    assert.deepEqual(errors, []);
+    assert.ok(Number.isFinite(actionableMs) && actionableMs >= shellMs);
+    return { version: browser.version(), draft, shellMs, actionableMs, elapsedMs: Math.round(performance.now() - t0), requests, captures, fixtures: [...fixtures],
+      module: new URL(entry.url()).pathname, sha256 };
   } catch (error) {
     if (page && !page.isClosed()) await capture("failed").catch(() => {});
     throw error;

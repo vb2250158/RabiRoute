@@ -227,13 +227,24 @@ export class SpeechRuntimeControl {
   private configurationEpoch = 0;
   private managedOutput = "";
 
+  private publishedAddress(): string | undefined {
+    if (!this.managedPublished || !this.launchChild || this.launchChild.exitCode !== null || this.launchChild.signalCode) return;
+    return this.launchServiceUrl || undefined;
+  }
+
+  /** Status reads must not launch a managed service or probe a fallback port. */
+  async inspectStatus(): Promise<SpeechRuntimeStatus> {
+    if (!this.options.managedEndpoint?.()) return inspectLocalSpeechService(this.serviceUrl());
+    const address = this.publishedAddress();
+    return address ? inspectLocalSpeechService(address) : this.managedOfflineStatus();
+  }
+
   /** Effective transport address. An unavailable managed runtime never falls back to a fixed port. */
   serviceUrl(): string {
     if (!this.options.managedEndpoint?.()) return normalizeLocalSpeechServiceUrl(this.options.serviceUrl());
-    if (!this.managedPublished || !this.launchServiceUrl || !this.launchChild || this.launchChild.exitCode !== null || this.launchChild.signalCode) {
-      throw new SpeechRuntimeControlError("RabiSpeech 托管服务尚未发布就绪地址。", 409);
-    }
-    return this.launchServiceUrl;
+    const address = this.publishedAddress();
+    if (!address) throw new SpeechRuntimeControlError("RabiSpeech 托管服务尚未发布就绪地址。", 409);
+    return address;
   }
 
   async ensureReady(guard?: SpeechAuthorityGuard): Promise<void> {

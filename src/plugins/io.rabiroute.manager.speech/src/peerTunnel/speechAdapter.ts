@@ -10,7 +10,8 @@ export function speechUsesLocalDevice(pathname: string): boolean {
   return ["/v1/microphone", "/v1/playback", "/v1/audio-streams"].some(prefix => pathname === prefix || pathname.startsWith(prefix + "/") || pathname.startsWith(prefix + "?"));
 }
 export function createPeerSpeechAdapter(runtime: () => Pick<PeerTunnelRuntime, "selected" | "fetch"> | undefined, targetOverride: () => string | undefined = () => undefined, localServiceUrl?: () => string,
-  prepareLocal?: (method: string, pathname: string, guard?: SpeechAuthorityGuard) => Promise<void> | void): ManagerSpeechLocalAdapter {
+  prepareLocal?: (method: string, pathname: string, guard?: SpeechAuthorityGuard) => Promise<void> | void,
+  inspectLocal?: ManagerSpeechLocalAdapter["inspect"]): ManagerSpeechLocalAdapter {
   const requestLocal = async (serviceUrl: string, pathname: string, init: RequestInit, timeoutMs: number, guard?: SpeechAuthorityGuard) => {
     const assertCurrent = () => { init.signal?.throwIfAborted(); guard?.(); };
     await prepareLocal?.(init.method?.toUpperCase() ?? "GET", pathname, assertCurrent);
@@ -42,7 +43,7 @@ export function createPeerSpeechAdapter(runtime: () => Pick<PeerTunnelRuntime, "
   return {
     inspect: async serviceUrl => {
       const tunnel = runtime(); const selected = targetOverride() ?? (tunnel?.selected() || "");
-      if (!selected) return inspectLocalSpeechService(localServiceUrl?.() ?? serviceUrl);
+      if (!selected) return inspectLocal ? inspectLocal(serviceUrl) : inspectLocalSpeechService(localServiceUrl?.() ?? serviceUrl);
       // This URI is only a path-construction base; the injected transport always calls the selected peer.
       const status = await inspectLocalSpeechService("https://rabispeech-peer.invalid", { fetchImpl: (url, init) => tunnel!.fetch(selected, "speech", new URL(String(url)).pathname, init) });
       return { ...status, configuredUrl: "peer:" + selected };

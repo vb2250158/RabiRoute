@@ -149,6 +149,111 @@ test("a lost watcher path compares complete package revisions in one joined meta
   assert.equal(observedChildren.length - before, 2);
 });
 
+test("isolated metadata reads and host reads agree on nested packages, including cached copies", { timeout: 60_000 }, async t => {
+  const app = await fixture(["nested"]);
+  const catalog = new PluginPackageCatalog([app.packages]);
+  t.after(async () => { await catalog.dispose(); await fs.rm(app.root, { recursive: true, force: true }); });
+  const entry = app.entries[0]!;
+  const dir = path.join(app.packages, entry.package, entry.version);
+  const assets = path.join(dir, "assets", "assets 2");
+  await fs.mkdir(assets, { recursive: true });
+  for (let i = 0; i < 13; i++) await fs.writeFile(path.join(assets, "asset-" + i), Buffer.alloc(i * 77, i));
+  await fs.writeFile(path.join(assets, "large"), Buffer.alloc(2 * 1024 * 1024 + 1, 7));
+  await fs.mkdir(path.join(dir, "node_modules"));
+  await fs.writeFile(path.join(dir, "node_modules", "ignored"), "outside package");
+  const host = await loadPluginPackage(dir, path.join(app.root, "separate"), "manager");
+  for (const mode of ["cold", "cached"]) {
+    const before = observedChildren.length;
+    const loaded = await catalog.loadPackage(entry.package, entry.version, app.runtimeRoot, "manager");
+    assert.equal(loaded.revision, host.revision, mode);
+    assert.deepEqual(await fs.readFile(path.join(loaded.runtimeRoot, "assets", "assets 2", "large")), Buffer.alloc(2 * 1024 * 1024 + 1, 7));
+    assert.equal(observedChildren.length - before, 1);
+    assertRetired(observedChildren[before]!);
+  }
+});
+
+test("a failed check is bounded to its owners, preserves earlier confirmations and still checks the tail", { timeout: 60_000 }, async t => {
+  const app = await fixture(["batch"]);
+  const url = path.join(app.root, "partial-check.mjs");
+  await fs.writeFile(url, `
+    process.once("message", ({ id, task }) => {
+      if (task.kind !== "check" || task.packages.some(p => p.packageId === "io.test.item20")) {
+        process.exit(1);
+      }
+      process.send({ id, ok: true, value: task.packages.map(p => p.packageId !== "io.test.item32") },
+        () => process.disconnect());
+    });
+  `);
+  const catalog = new PluginPackageCatalog([app.packages], { loading: { workerURL: pathToFileURL(url) } });
+  t.after(async () => { await catalog.dispose(); await fs.rm(app.root, { recursive: true, force: true }); });
+  const pkg = await loadPluginPackage(path.join(app.packages, "io.test.batch", "1.0.0"), app.runtimeRoot, "manager");
+  const input = Array.from({ length: 35 }, (_, i) => ({ ...pkg, manifest: { ...pkg.manifest, id: "io.test.item" + i } }));
+  const before = observedChildren.length;
+  const confirmed = await catalog.checkPublishedPackages(input);
+  assert.deepEqual(input.flatMap((pkg, i) => confirmed.has(pkg) ? [] : [i]), [16, 17, 18, 19, 20, 21, 22, 23, 32]);
+  const children = observedChildren.slice(before);
+  assert.equal(children.length, 5);
+  children.forEach(assertRetired);
+  assert.deepEqual(catalog.snapshot().workerPids, []);
+  await catalog.dispose();
+  assert.equal((await catalog.checkPublishedPackages(input)).size, 0);
+  assert.equal(observedChildren.length, before + children.length);
+});
+
+test("Manager startup shares eight cold preparations, keeps per-package admission and joins the last child", { timeout: 90_000 }, async t => {
+  const app = await fixture(Array.from({ length: 18 }, (_, i) => "cold" + i));
+  const other = path.join(app.root, "untrusted");
+  const row = app.entries[2]!;
+  await fs.mkdir(other);
+  await fs.rename(path.join(app.packages, row.package), path.join(other, row.package));
+  await fs.writeFile(path.join(app.packages, app.entries[5]!.package, "1.0.0", "rabi.plugin.json"), "{");
+  const catalog = new PluginPackageCatalog([other, app.packages], { trustedInProcessRoots: [app.packages],
+    loading: { maxConcurrency: 2, maxQueue: 0 } });
+  t.after(async () => { await catalog.dispose(); await fs.rm(app.root, { recursive: true, force: true }); });
+  const profile = await catalog.loadProfile(app.profilePath);
+  const input = { profile, profilePath: app.profilePath, packageCatalog: catalog, runtimeRoot: app.runtimeRoot, host: "manager" as const };
+  const previous = await loadPluginProfile({ ...input, profile: { ...profile, instances: [profile.instances[0]!] } });
+  const before = observedChildren.length;
+  const loaded = await loadPluginProfile({ ...input, previous, reuseUnchangedPackages: true });
+  assert.equal(loaded.packages.length, 16);
+  assert.equal(loaded.packages[0]!.package, previous.packages[0]!.package);
+  assert.deepEqual(loaded.loadFailures.map(x => x.instanceId), ["test:cold2", "test:cold5"]);
+  assert.match(loaded.loadFailures[0]!.error.message, /trustedInProcessRoots/);
+  assert.equal(loaded.packages.at(-1)?.instance.id, "test:cold17");
+  assert.equal(observedChildren.length - before, 3);
+  observedChildren.slice(before).forEach(assertRetired);
+  assert.deepEqual(catalog.snapshot().workerPids, []);
+  assert.deepEqual(await fs.readdir(path.join(app.runtimeRoot, ".staging")), []);
+});
+
+test("an interrupted Manager batch cleans its own stage and falls back to individual checks", { timeout: 90_000 }, async t => {
+  const app = await fixture(Array.from({ length: 8 }, (_, i) => "retry" + i));
+  const worker = await testWorker(app.root, app);
+  const file = fileURLToPath(worker);
+  const src = await fs.readFile(file, "utf8");
+  await fs.writeFile(file, src.replace("const task = request.task;", `
+    const task = request.task;
+    if (task.kind === "prepare") {
+      const stage = path.join(task.runtimeRoot, ".staging", request.id);
+      await fs.mkdir(stage, { recursive: true });
+      await fs.writeFile(path.join(stage, "unpublished"), "temporary");
+      process.exit(1);
+    }
+  `));
+  const catalog = new PluginPackageCatalog([app.packages], { loading: { workerURL: worker } });
+  t.after(async () => { await catalog.dispose(); await fs.rm(app.root, { recursive: true, force: true }); });
+  const profile = await catalog.loadProfile(app.profilePath);
+  const before = observedChildren.length;
+  const loaded = await loadPluginProfile({ profilePath: app.profilePath, profile, packageCatalog: catalog,
+    runtimeRoot: app.runtimeRoot, host: "manager", reuseUnchangedPackages: true });
+  assert.equal(loaded.packages.length, 8);
+  assert.deepEqual(loaded.loadFailures, []);
+  const children = observedChildren.slice(before);
+  assert.equal(children.length, 10); // batch, cleanup, eight independent preparations
+  children.forEach(assertRetired);
+  assert.deepEqual(await fs.readdir(path.join(app.runtimeRoot, ".staging")), []);
+});
+
 test("metadata child excludes private parent environment, never imports plugin code and exits naturally", { timeout: 15_000 }, async t => {
   const app = await fixture(["good"]), workerURL = await testWorker(app.root);
   await fs.writeFile(path.join(app.packages, "io.test.good/1.0.0/manager.mjs"), "throw new Error('Plugin code must not execute during metadata loading'); export function activate() {};");

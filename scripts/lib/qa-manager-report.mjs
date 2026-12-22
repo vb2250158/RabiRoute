@@ -55,12 +55,15 @@ async function renderCase(output, row) {
         return `<a href="./${dir}/${name}"><img loading="lazy" alt="${label}" src="./${dir}/${name}">${n + 1} · ${label}</a>`;
       });
     const timing = run.browser ? "页面操作 " + duration(run.browser.elapsedMs) : "业务检查";
+    const interaction = Number.isFinite(run.browser?.actionableMs)
+      ? `<p>从打开页面到外框可见 ${duration(run.browser.shellMs)}，到目标控件可操作 ${duration(run.browser.actionableMs)}。</p>` : "";
     const last = run.readiness?.at(-1);
     const waiting = last?.waiting.map(([id, status]) => id + " (" + status + ")").join("、");
-    const plugins = last ? `<p>本轮接口检查开始后 ${duration(last.elapsedMs)}，插件已就绪 ${text(last.active)} / ${text(last.total)}。${waiting ? "尚未就绪的插件包括 " + text(waiting) + "。" : ""}</p>` : "";
+    const catalog = { idle: "等待启动", running: "正在加载", degraded: "等待恢复", ready: "已就绪" }[last?.catalogState];
+    const plugins = last ? `<p>本轮接口检查开始后 ${duration(last.elapsedMs)}，插件已就绪 ${text(last.active)} / ${text(last.total)}。${catalog ? "角色目录" + text(catalog) + "。" : ""}${waiting ? "尚未就绪的插件包括 " + text(waiting) + "。" : ""}</p>` : "";
     panels.push(`<details${index === rounds.length - 1 ? " open" : ""}><summary>第 ${index + 1} 轮
       <small>${run.checks ? text(run.checks.plugins) + " 个插件 · " : ""}${text(timing)}</small></summary>
-      ${plugins}
+      ${plugins}${interaction}
       ${shots.length ? `<div class="shots">${shots.join("")}</div>` : `<p>${run.checks ? "接口验证已通过" : "本轮尚未完成接口验证"}。</p>`}
       </details>`);
   }

@@ -2,10 +2,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { canonicalApiJson, compileApiContract } from "../dist/manager/apiOperationContract.js";
-import { createApiSchemaCompiler, findBundledApiValidator } from "../dist/manager/apiSchemaCompiler.js";
+import { canonicalApiJson, compileApiContract, compilePluginDataSchema } from "../dist/manager/apiOperationContract.js";
+import { createApiSchemaCompiler, findBundledApiValidator, loadBundledApiValidators, precompiledSchemaBytes } from "../dist/manager/apiSchemaCompiler.js";
 import { createLanAgentComputerContract } from "../dist/plugins/io.rabiroute.manager.core/src/manager/lanAgentComputerRoutes.js";
 import { createRabiControlOperations } from "../dist/plugins/io.rabiroute.manager.route-control/src/manager/rabiApiOperations.js";
+
+import { agentSendOperationContract } from "../dist/plugins/io.rabiroute.manager.agent-communication/src/manager/agentSendOperations.js";
+import { createPersonaIdentityOperations } from "../dist/plugins/io.rabiroute.manager.persona/src/manager/personaIdentityOperations.js";
+import { createPersonaShortcutOperations } from "../dist/plugins/io.rabiroute.manager.persona/src/manager/personaShortcutOperations.js";
+import { readNapcatApiManifest } from "../dist/plugins/io.rabiroute.endpoint.napcat/src/manager/napcatApiManifest.js";
+import { createNapcatApiDescriptors } from "../dist/plugins/io.rabiroute.endpoint.napcat/src/manager/napcatApiCatalog.js";
+import { iterateNapcatApiOperations } from "../dist/plugins/io.rabiroute.endpoint.napcat/src/manager/napcatApiOperations.js";
+import { iterateNapcatWebuiApiOperations } from "../dist/plugins/io.rabiroute.endpoint.napcat/src/manager/napcatWebuiApiOperations.js";
 
 // Assemble the published desktop profile without starting a device or calling a handler.
 const computer = createLanAgentComputerContract();
@@ -57,3 +65,69 @@ for (const [contract, target] of [[computer, {}], [device, { target: computerTar
     assert.equal(compiled.bodyValidator(status), true);
   });
 }
+
+test("agent.send uses the published request validator without running a delivery", () => {
+  loadBundledApiValidators();
+  const schema = agentSendOperationContract.request.body.schema;
+  const key = canonicalApiJson(schema);
+  const { bodyValidator } = compileApiContract({ contract: agentSendOperationContract });
+  assert.equal(bodyValidator, findBundledApiValidator(key));
+  assert.equal(canonicalApiJson(bodyValidator.schema), key);
+  assert.ok(Object.isFrozen(bodyValidator.schema));
+  const runtime = createApiSchemaCompiler(true).compile(JSON.parse(key));
+  const message = { deliveryId: "example", sender: { agentType: "dsh", sessionId: "example-session" },
+    routeId: "example-route", channel: "speech", params: {}, payload: { type: "text", text: "hello" } };
+  const legacy = { ...message, channel: "fennenote", params: { sessionId: "example", mode: "message" } };
+  for (const value of [message, legacy, { ...legacy, params: { mode: "unknown" } },
+    { ...message, channel: [] }, { ...message, payload: null }, null, {}, message]) {
+    const before = structuredClone(value);
+    const valid = runtime(value);
+    assert.equal(bodyValidator(value), valid);
+    assert.deepEqual(bodyValidator.errors, runtime.errors);
+    assert.deepEqual(value, before);
+  }
+  assert.equal(bodyValidator(message), true);
+  assert.equal(bodyValidator(legacy), true);
+  assert.equal(bodyValidator(null), false);
+  const changed = structuredClone(agentSendOperationContract);
+  changed.request.body.schema = { ...schema, not: {} };
+  const candidate = compileApiContract({ contract: changed }).bodyValidator;
+  assert.notEqual(candidate, bodyValidator);
+  assert.equal(candidate(message), false);
+  assert.equal(bodyValidator(message), true);
+});
+
+test("static plugin validators match fresh Ajv and preserve the original schema metadata", () => {
+  loadBundledApiValidators();
+  // Only materialize static contracts. Handlers never run in a build.
+  const persona = [...createPersonaIdentityOperations({}), ...createPersonaShortcutOperations({})];
+  const endpoints = [...iterateNapcatApiOperations({}, createNapcatApiDescriptors(readNapcatApiManifest())),
+    ...iterateNapcatWebuiApiOperations({})];
+  const keys = new Set();
+  const compiler = createApiSchemaCompiler(true);
+  for (const { contract } of [...endpoints, ...persona]) {
+    for (const schema of [contract.request.body.schema, contract.responses["200"]?.schema]) {
+      if (schema === undefined) continue;
+      const key = canonicalApiJson(schema);
+      if (keys.has(key) || (Buffer.byteLength(key) < precompiledSchemaBytes && persona.some(row => row.contract === contract))) continue;
+      keys.add(key);
+      const input = JSON.parse(key);
+      const validator = compilePluginDataSchema(input);
+      assert.equal(validator, findBundledApiValidator(key), contract.operationId);
+      const direct = compiler.compile(JSON.parse(key));
+      for (const value of [null, {}, [], false, { code: 0, data: null }, { routeId: "r", instanceId: "i", params: {} }]) {
+        assert.equal(validator(value), direct(value), contract.operationId);
+        assert.deepEqual(validator.errors, direct.errors, contract.operationId);
+      }
+      assert.ok(Object.isFrozen(validator.schema));
+      if (input && typeof input === "object") input.description = "updated declaration";
+      assert.equal(canonicalApiJson(validator.schema), key);
+    }
+  }
+  assert.ok(keys.size > 100);
+  const first = endpoints[0].contract.request.body.schema;
+  const changed = { ...first, not: {} };
+  assert.equal(findBundledApiValidator(canonicalApiJson(changed)), undefined);
+  assert.notEqual(compilePluginDataSchema(changed), compilePluginDataSchema(first));
+  assert.throws(() => compilePluginDataSchema({ ...first, $id: "test" }), /self-contained/);
+});

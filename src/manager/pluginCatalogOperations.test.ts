@@ -100,6 +100,33 @@ test("reconciliation honors native profile disabled instances and candidate fail
   assert.equal(status.state, "degraded"); assert.deepEqual(status.failed, ["manager:catalog"]); assert.equal(status.diagnostics.length, 1);
 });
 
+test("reconciliation reports current activation errors even while cached diagnostics still say initializing", async t => {
+  const extra = { instanceId: "optional:missing", error: { code: "package_load_failed", message: "absent" } };
+  const app = await pluginCatalogFixture(t, { configure(context) {
+    const cached = { ...context.runtime.current().records[0]!, status: "initializing" };
+    context.reconciliation!.diagnostics = () => [cached, extra];
+  } });
+  const before = (await (await app.fetch("/api/plugins/reconciliation")).json()).data;
+  assert.deepEqual(before.diagnostics, [extra]);
+  // Remove the prior healthy activation. A broken hot replacement would
+  // retain that owner, whereas a cold activation can publish a failed record.
+  await fs.writeFile(app.profilePath, JSON.stringify({ ...app.profile, instances: [] }));
+  const removed = await app.fetch("/api/plugins/reconciliation", { method: "POST" });
+  assert.deepEqual((await removed.json()).data.active, []);
+  await fs.writeFile(app.profilePath, JSON.stringify(app.profile));
+  await fs.writeFile(path.join(app.packageDirectory, "manager.mjs"),
+    "export function activate() { throw new Error('fixture cold failure'); }");
+  const reply = await app.fetch("/api/plugins/reconciliation", { method: "POST" });
+  assert.equal(reply.status, 200);
+  const current = (await reply.json()).data;
+  assert.deepEqual(current.failed, ["manager:catalog"]);
+  assert.equal(current.diagnostics.length, 2);
+  assert.equal(current.diagnostics[0].identity.instanceId, current.failed[0]);
+  assert.equal(current.diagnostics[0].status, "failed");
+  assert.match(current.diagnostics[0].error.message, /fixture cold failure/);
+  assert.deepEqual(current.diagnostics[1], extra);
+});
+
 test("read-only mode refuses the native write without dispatch and leaves every read usable", async t => {
   const app = await pluginCatalogFixture(t, { readOnly: true });
   assert.equal((await app.fetch("/api/plugins/reconciliation", { method: "POST" })).status, 403);

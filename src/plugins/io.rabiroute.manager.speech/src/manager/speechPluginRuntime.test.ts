@@ -41,6 +41,24 @@ async function fixture(t: test.TestContext) {
   return { root, ports, services, service, delivered, upstream };
 }
 
+test("status reports offline while a managed local endpoint is unpublished and keeps transport fenced", async t => {
+  const f = await fixture(t);
+  const local = createSpeechPluginRuntime({ ...f.ports, managedEndpoint: () => true, computeTarget: () => "",
+    requestNeedsEngine: () => { assert.fail("a status query must not start the engine"); } }, undefined, "manager:speech");
+  f.services.set("manager.speech@1", local);
+  local.markReady();
+  assert.throws(() => local.speechRuntimeControl.serviceUrl(), /就绪地址/);
+  const [first, second] = await Promise.all([local.speechControl.status(), local.speechControl.status()]);
+  assert.equal(first.state, "offline");
+  assert.equal(first.configuredUrl, "");
+  assert.deepEqual(first.providers, { tts: [], asr: [] });
+  assert.deepEqual(second, first);
+  assert.deepEqual(f.upstream, []);
+  assert.throws(() => local.speechRuntimeControl.serviceUrl(), /就绪地址/);
+  f.services.set("manager.speech@1", f.service);
+  assert.throws(() => local.speechControl.status(), /unavailable/);
+});
+
 test("the speech endpoint owns transcript routing while shared TTS remains available after endpoint disable", async t => {
   const f = await fixture(t);
   assert.equal((await f.service.speechControl.acceptMessage({ text: "before" })).status, "recorded");

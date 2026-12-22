@@ -6,7 +6,7 @@ import { validateHeaderValue } from "node:http";
 import { MIMEType } from "node:util";
 import type { Duplex } from "node:stream";
 import type { Ajv2020 } from "ajv/dist/2020.js";
-import { createApiSchemaCompiler, findBundledApiValidator, precompiledSchemaBytes } from "./apiSchemaCompiler.js";
+import { createApiSchemaCompiler, findBundledApiValidator } from "./apiSchemaCompiler.js";
 import type { ValidateFunction } from "ajv";
 import type { ApiExternalListenerDefinition, ApiExternalListenerRegistration } from "./apiExternalListenerBinding.js";
 import type { SearchLane } from "./unifiedSearch.js";
@@ -206,11 +206,19 @@ export function apiContractFailure(operation: CompiledApiContract, error: unknow
     ...(failure.mutationOutcome ? { mutationOutcome: failure.mutationOutcome, uncertain } : uncertain ? { uncertain: true } : {}) } };
 }
 
+// Only the compiler's private JSON copy and shared error descriptor qualify.
+// A caller may freeze an object with changing getters or mutable descendants.
+const compiledContractJson = new WeakMap<object, string>();
+
 export function canonicalApiJson(value: unknown): string {
   // Keep recursion in one implementation revision throughout a serialization.
   function serialize(current: unknown): string {
     if (current === null || typeof current === "string" || typeof current === "boolean") return JSON.stringify(current);
     if (typeof current === "number" && Number.isFinite(current)) return JSON.stringify(current);
+    if (current && typeof current === "object") {
+      const compiled = compiledContractJson.get(current);
+      if (compiled !== undefined) return compiled;
+    }
     if (Array.isArray(current)) return `[${current.map(serialize).join(",")}]`;
     if (current && typeof current === "object") {
       const prototype = Object.getPrototypeOf(current);
@@ -281,7 +289,7 @@ function schemaHasExternalContext(value: unknown): boolean {
 /** Plugin declarations keep validators independent across candidates and rollbacks. */
 export function compilePluginDataSchema(schema: ApiSchema): ValidateFunction {
   if (schemaHasExternalContext(schema)) throw new Error("Plugin data schemas need self-contained references and no global schema ID.");
-  return compileApiSchema(schema);
+  return compileApiSchema(schema, true);
 }
 
 function compileApiSchema(schema: ApiSchema, selfContained = false): ValidateFunction {
@@ -290,12 +298,12 @@ function compileApiSchema(schema: ApiSchema, selfContained = false): ValidateFun
   if (!selfContained && schemaHasExternalContext(schema)) return ajv.compile(schema);
   const key = canonicalApiJson(schema);
   const bytes = Buffer.byteLength(key, "utf8");
-  if (selfContained && bytes >= precompiledSchemaBytes) {
-    const prepared = findBundledApiValidator(key);
+  if (selfContained) {
+    const prepared = findBundledApiValidator(key, bytes);
     if (prepared) {
       // Ajv standalone functions omit schema metadata. Error reporting uses
       // the properties of this exact, immutable contract, never submitted data.
-      prepared.schema ??= schema;
+      prepared.schema ??= freezeApiData(JSON.parse(key)) as ApiSchema;
       return prepared;
     }
   }
@@ -378,6 +386,7 @@ export function compiledApiTailPathsOverlap(left: CompiledApiContract, right: Co
 
 const frameworkErrorResponse = freezeApiData({ mediaType: "application/json", schema: frameworkErrorSchema });
 const frameworkErrorSchemaJson = canonicalApiJson(frameworkErrorSchema);
+compiledContractJson.set(frameworkErrorResponse, canonicalApiJson(frameworkErrorResponse));
 
 function captureApiContract(input: ApiOperationContract): ApiOperationContract {
   const contract = JSON.parse(canonicalApiJson(input)) as ApiOperationContract;
@@ -600,6 +609,11 @@ function compileCapturedApiContract(contract: ApiOperationContract, selfContaine
   if (body.kind !== "none" && body.kind !== "passthrough" && body.kind !== "text" && body.allowAnyContentType !== undefined && typeof body.allowAnyContentType !== "boolean") throw new Error("Invalid API media-type policy.");
   if (body.kind === "json") {
     if (Object.hasOwn(body, "emptyValue") && !bodyValidator!(body.emptyValue)) throw new Error("API empty-body value does not satisfy its request schema.");
+  }
+  // Reuse the exact bytes required by subsequent full catalog digests. The weak
+  // key retires with the operation, including after a failed activation.
+  if (isFrozenApiJsonData(contract) && !compiledContractJson.has(contract)) {
+    compiledContractJson.set(contract, canonicalApiJson(contract));
   }
   return Object.freeze({ contract, digest: apiDigest(contract), pathPattern: template.pattern, pathNames: template.names, pathTailNames: template.tails, pathRemainder: template.remainder,
     pathSegments: template.segments, pathEquivalenceSegments: equivalence.segments,

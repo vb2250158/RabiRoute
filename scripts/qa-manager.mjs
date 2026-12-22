@@ -86,6 +86,8 @@ export async function runQueue(cases, jobs, execute, signal, options = {}) {
 export async function buildIdentity(repoRoot = root) {
   const sha = createHash("sha256");
   for (const name of ["dist/manager.js", "dist/manager/controlPlaneRoutes.js", "dist/manager/bundledApiValidators.cjs",
+    "dist/manager/apiOperationContract.js", "dist/manager/apiSchemaCompiler.js", "dist/manager/agentCallHistory.js",
+    "dist/manager/agentCallHistoryQuery.js", "dist/manager/agentCallHistorySearch.js", "dist/manager/agentCallHistoryWriter.js",
     "dist/automatic-code/catalog.json",
     "dist/plugins/profiles/desktop.json", "dist/plugins/build-evidence.json", "dist/web-patches/latest.json"]) {
     sha.update(name).update("\0").update(createHash("sha256").update(await readFile(path.join(repoRoot, name))).digest());

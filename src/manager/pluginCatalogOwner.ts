@@ -69,7 +69,14 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
       const status = () => {
         assertCurrent();
         const generation = runtime.current();
-        const diagnosticRecords = [...(diagnostics?.() ?? [])];
+        // Background initialization may update records between publications.
+        // Use the same snapshot as failed/active below, retaining independent
+        // package and profile diagnostics from the last publication.
+        const diagnosticRecords = [
+          ...generation.records.filter(record => record.status !== "active" || record.error),
+          ...(diagnostics?.() ?? []).filter(item => !(item && typeof item === "object"
+            && "identity" in item && "manifest" in item && "status" in item))
+        ];
         const readiness = readReadiness?.call(reconciliation, generation) ?? generation.readiness;
         assertCurrent();
         return {

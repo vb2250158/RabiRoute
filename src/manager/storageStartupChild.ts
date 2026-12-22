@@ -2,17 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sanitizeRoleId, sanitizeConfigName } from "../shared/routeIdentity.js";
-import { ManagerConfigRepository } from "./configRepository.js";
-import { recoverRouteCatalogTransactions } from "./routeCatalogDurableTransaction.js";
-import { executeRouteCatalogTransaction, readRouteCatalogDefinition, readRouteCatalogPersona } from "./routeCatalogTransaction.js";
-import { runPlanStorageStartupGate } from "./planStorageStartupGate.js";
-import { migrateRolePlanLayoutAtStartup, recoverPlanLayoutTransactions } from "./planStorageStartupMigration.js";
-import { recoverPlanLifecycleTransitions } from "../planStorageRepository.js";
-import { recoverPlanFeedbackStoreTransactions } from "../planFeedback.js";
-import { recoverStoredPlanPackages } from "../planStoragePackageRecovery.js";
 import type { StorageStartupTask } from "./storageStartupProcess.js";
-import { discoverDataUpgradesInChild } from "./dataUpgradeOperations.js";
-import { roleConnectionTransactionId, roleConnectionUpgradeCommitted } from "./roleConnectionUpgrade.js";
 
 async function recordPlanStage(task: Extract<StorageStartupTask, { kind: "plan" }>, action: string, outcome: string, durationMs?: number): Promise<void> {
   try {
@@ -38,13 +28,19 @@ async function planStage<Value>(task: Extract<StorageStartupTask, { kind: "plan"
   return value;
 }
 
+// Each process handles one bounded task. Loading plan recovery and migration
+// code before a directory read would spend the same deadline on unrelated work.
 async function execute(task: StorageStartupTask): Promise<unknown> {
   switch (task.kind) {
-    case "data_upgrade_discovery":
+    case "data_upgrade_discovery": {
+      const { discoverDataUpgradesInChild } = await import("./dataUpgradeOperations.js");
       return discoverDataUpgradesInChild(task.layout, task.rolesRoot, task.routeRoot, task.recoverConnections);
+    }
     case "role_connection_upgrade": {
+      const { roleConnectionTransactionId, roleConnectionUpgradeCommitted } = await import("./roleConnectionUpgrade.js");
       if (roleConnectionUpgradeCommitted(task.roots.routeRoot, task.upgradeId, task.item.id)) return true;
       const operationId = roleConnectionTransactionId(task.upgradeId, task.item.id);
+      const { executeRouteCatalogTransaction } = await import("./routeCatalogTransaction.js");
       executeRouteCatalogTransaction({ ...task.roots, requestId: operationId, attemptToken: "data-upgrade", operationId,
         managerPort: 0, readOnly: false, operation: { kind: "migrate_role_connection",
           roleId: task.item.id.slice("role-connection:".length), inputFingerprint: task.item.inputFingerprint ?? "" }
@@ -62,20 +58,32 @@ async function execute(task: StorageStartupTask): Promise<unknown> {
         throw error;
       }
     }
-    case "catalog_recovery":
+    case "catalog_recovery": {
+      const { recoverRouteCatalogTransactions } = await import("./routeCatalogDurableTransaction.js");
       recoverRouteCatalogTransactions(task.input);
       return true;
-    case "route":
+    }
+    case "route": {
+      const { readRouteCatalogDefinition } = await import("./routeCatalogTransaction.js");
+      const { ManagerConfigRepository } = await import("./configRepository.js");
       return readRouteCatalogDefinition(new ManagerConfigRepository(task.input), task.configName);
+    }
     case "persona": {
+      const { readRouteCatalogPersona } = await import("./routeCatalogTransaction.js");
       const persona = readRouteCatalogPersona(task.rolesRoot, task.roleId, task.roleFiles);
       if (!task.connection) return persona;
+      const { ManagerConfigRepository } = await import("./configRepository.js");
       const connection = new ManagerConfigRepository(task.connection).readRoleConnection(task.roleId);
       return { ...persona, connection };
     }
     case "plan": {
       const roleId = sanitizeRoleId(task.roleId);
       if (!roleId || roleId !== task.roleId) throw new Error("Invalid startup role identity.");
+      const { runPlanStorageStartupGate } = await import("./planStorageStartupGate.js");
+      const { migrateRolePlanLayoutAtStartup, recoverPlanLayoutTransactions } = await import("./planStorageStartupMigration.js");
+      const { recoverPlanLifecycleTransitions } = await import("../planStorageRepository.js");
+      const { recoverPlanFeedbackStoreTransactions } = await import("../planFeedback.js");
+      const { recoverStoredPlanPackages } = await import("../planStoragePackageRecovery.js");
       return runPlanStorageStartupGate({
         rolesRoot: task.rolesRoot,
         roleDirectories: [path.join(task.rolesRoot, roleId)],

@@ -414,7 +414,7 @@ test("device history search never runs page scans on the writer and preserves it
   const original = DatabaseSync.prototype.prepare;
   const inline: string[] = [];
   t.mock.method(DatabaseSync.prototype, "prepare", function(this: DatabaseSync, sql: string) {
-    if (/SELECT \* FROM calls|FROM device_call_facets WHERE kind/i.test(sql)) inline.push(sql);
+    if (/SELECT (?:calls\.)?\* FROM (?:calls|device_call_search)|FROM device_call_facets WHERE kind/i.test(sql)) inline.push(sql);
     return original.call(this, sql);
   });
   const query = { deviceControl: "1", query: "new old", match: "any", limit: 1 } as const;
@@ -440,7 +440,7 @@ test("call-history reads honor cancellation without losing writes or accepting a
   assert.equal((await history.list()).items[0]?.callId, "saved");
 });
 
-test("device searches use the ordered partial index through a read-only connection", async t => {
+test("device searches filter compact text before reading the source row on a read-only connection", async t => {
   const { root, history } = await fixture(t);
   const { prepareCallHistoryQuery, readCallHistoryPage } = await import("./agentCallHistoryQuery.js");
   const query = prepareCallHistoryQuery({ deviceControl: "1", query: "keyword", limit: 2 }, 500);
@@ -452,7 +452,7 @@ test("device searches use the ordered partial index through a read-only connecti
   const original = DatabaseSync.prototype.prepare;
   const plans: string[] = [];
   t.mock.method(DatabaseSync.prototype, "prepare", function(this: DatabaseSync, sql: string) {
-    if (sql.startsWith("SELECT * FROM calls")) {
+    if (sql.startsWith("SELECT calls.* FROM")) {
       const rows = original.call(this, "EXPLAIN QUERY PLAN " + sql).all(500, 500, "keyword", 3);
       plans.push(...rows.map(row => String(row.detail)));
     }
@@ -460,6 +460,6 @@ test("device searches use the ordered partial index through a read-only connecti
   });
   const page = readCallHistoryPage(path.join(history.directory, "calls.sqlite"), query);
   assert.equal(page.items[0]?.callId, "record-keyword");
-  assert.match(plans.join(" "), /calls_device_sequence/);
+  assert.match(plans.join(" "), /SEARCH hits USING INTEGER PRIMARY KEY.*SEARCH calls USING INTEGER PRIMARY KEY/);
   assert.doesNotMatch(plans.join(" "), /TEMP B-TREE/);
 });

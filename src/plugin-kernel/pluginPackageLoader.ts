@@ -1,19 +1,31 @@
 import { getTimeoutMs } from "./runtimeTimeouts.js";
 import { fork, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LoadedPluginPackage } from "./packageLoader.js";
 import type { PluginProfile } from "./profile.js";
 import type { PluginHost } from "./types.js";
 
+const source = import.meta.url.endsWith(".ts");
+const workerURL = new URL(source ? "./pluginPackageLoadWorker.ts" : "./pluginPackageLoadWorker.js", import.meta.url);
+
+/** The one-shot child is the only place where a blocking tree read is safe.
+ * Importing its module in a host or custom worker does not opt in. */
+export const isPackageLoadWorker = typeof process.send === "function" && !!process.argv[1]
+  && path.resolve(process.argv[1]) === fileURLToPath(workerURL);
+
 export type PackageCatalogRoot = Readonly<{ path: string; inProcessTrusted: boolean }>;
 type PackageCheck = Pick<LoadedPluginPackage, "sourceRoot" | "runtimeRoot" | "revision"> & Readonly<{
   packageId: string; version: string; roots: readonly PackageCatalogRoot[];
 }>;
-type LoadValue = LoadedPluginPackage | PluginProfile | readonly boolean[];
+export const managerPackageBatchSize = 8;
+export type BatchPreparation = Readonly<{ items: readonly ({ value: LoadedPluginPackage } | { error: string })[] }>;
+type LoadValue = LoadedPluginPackage | PluginProfile | readonly boolean[] | BatchPreparation;
 
 export type PluginPackageLoadTask =
   | Readonly<{ kind: "package"; packageId: string; version: string; runtimeRoot: string; host: PluginHost; roots: readonly PackageCatalogRoot[]; layout?: "revision" }>
+  | Readonly<{ kind: "prepare"; runtimeRoot: string; packages: readonly Pick<PackageCheck, "packageId" | "version" | "roots">[] }>
   | Readonly<{ kind: "profile"; profilePath: string }>
   | Readonly<{ kind: "check"; packages: readonly PackageCheck[] }>
   | Readonly<{ kind: "cleanup"; runtimeRoot: string; stagingId: string }>;
@@ -125,7 +137,7 @@ export class PluginPackageLoader {
       return freeze(result);
     } catch (error) {
       let failure = error instanceof Error ? error : new Error(String(error));
-      if (job.task.kind === "package") {
+      if (job.task.kind === "package" || job.task.kind === "prepare") {
         // The terminated child can leave only its unique, unpublished staging tree.
         // Cleanup is isolated too: a stuck filesystem must not strand the Manager.
         try {
@@ -140,8 +152,7 @@ export class PluginPackageLoader {
   }
 
   #worker(job: Job, request: PluginPackageLoadRequest, deadlineAt: number, override?: URL): Promise<LoadValue | undefined> {
-    const source = import.meta.url.endsWith(".ts");
-    const worker = override ?? new URL(source ? "./pluginPackageLoadWorker.ts" : "./pluginPackageLoadWorker.js", import.meta.url);
+    const worker = override ?? workerURL;
     const child = fork(fileURLToPath(worker), [], { execArgv: source ? ["--import", "tsx"] : [],
       env: workerEnvironment(), stdio: ["ignore", "ignore", "ignore", "ipc"], serialization: "advanced", ...{ windowsHide: true } });
     this.#children.add(child);

@@ -132,6 +132,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - With Windows Agent 0.4.60, the viewer can use the local pointer without a second cursor in the video. Motion skips outdated positions while preserving presses, drag endpoints and releases in order. Motion and keepalives no longer wait for the first recording frame.
 - When the local service restarts and its address cache stays stale, the desktop viewer checks the active Host and verifies the Manager instance before connecting.
 
+## 0.15.261 - 2026-12-22
+
+- Storage workers load modules per task during Manager startup. Parallel QA shows separate progress for plugins and the role catalog, then checks the personas once the catalog is ready.
+- Host 0.15.261 writes call records and indexes existing device activity in the background. Existing records remain searchable while the index is built. A restart resumes the work. New records keep their order and clients receive confirmation after commit.
+- Host 0.15.261 precompiles more validators for Agent message delivery, built-in personas and the QQ APIs so concurrent Managers repeat less work at startup. Parallel QA measures when the page shell appears and when the target control becomes usable. It also checks for server errors in background requests.
+- Manager shares one metadata process across up to eight new packages during startup. Gateway checks are split into smaller groups when a worker fails. Parallel QA reports the failing startup stage and timeout when the host provides them.
+- Speech Manager plugin `io.rabiroute.manager.speech` 0.1.27 reports a locally managed runtime as offline until it publishes its endpoint. Checking status does not start the engine or try a default port.
+
 ## 0.15.260 - 2026-12-22
 
 - Host 0.15.260 precompiles request and response validators for the bundled computer and device control APIs to reduce startup failures under CPU contention. Parallel QA verifies the generated file and reports the contract compilation timeout when it occurs.

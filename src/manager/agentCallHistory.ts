@@ -1,4 +1,6 @@
 import fs from "node:fs/promises";
+import { CallHistoryWriter, type CallHistoryRow } from "./agentCallHistoryWriter.js";
+import { projection, prepareDeviceSearch } from "./agentCallHistorySearch.js";
 import { ManagerReadWorkerPool } from "./managerReadWorkerPool.js";
 import {
   actionExpression, controllerExpression, createDeviceSequenceIndex, deviceOperationFilter,
@@ -120,14 +122,30 @@ function bodyValue(bytes: Buffer[], contentType: string, truncated: boolean): un
   try { return JSON.parse(text); } catch { return text; }
 }
 
+async function storePayload(file: string, bytes: Buffer, createDirectory = true): Promise<void> {
+  try { await fs.writeFile(file, bytes, { flag: "wx" }); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") return;
+    if (code !== "ENOENT" || !createDirectory) throw error;
+    // Usually only the first observation of the day needs this syscall.
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await storePayload(file, bytes, false);
+  }
+}
+
 /** Original call observations and compressed payloads share this single owner. */
 export class AgentCallHistory {
   private database?: DatabaseSync;
   private readers?: ManagerReadWorkerPool;
   private opening?: Promise<void>;
+  private readonly writer: CallHistoryWriter;
   private writes: Promise<void> = Promise.resolve();
   private pending = 0;
+  private batch?: CallObservation[];
   private closing = false;
+  private indexing?: Promise<void>;
+  private indexError?: string;
   private lastError?: string;
   private revision = 0;
   private droppedObservations = 0;
@@ -139,6 +157,7 @@ export class AgentCallHistory {
 
   constructor(rootDir: string) {
     this.directory = path.join(rootDir, "data", ".runtime", "call-history");
+    this.writer = new CallHistoryWriter(path.join(this.directory, "calls.sqlite"), projection);
   }
 
   private open(): Promise<void> {
@@ -187,7 +206,27 @@ export class AgentCallHistory {
       this.droppedObservations += health?.dropped ?? 0;
       this.observationConflicts += health?.conflicts ?? 0;
       this.database = database;
+      try {
+        if (prepareDeviceSearch(database) && !this.closing) {
+          this.indexing = this.indexDeviceHistory().catch(error => this.noteIndexFailure(error));
+        }
+      } catch (error) { this.noteIndexFailure(error); }
     })();
+  }
+
+  // A commit can wait on the filesystem for hundreds of milliseconds. Keep
+  // both background work and live writes on one worker, one batch at a time.
+  private async indexDeviceHistory() {
+    while (!this.closing) {
+      const next = this.writes.then(() => this.closing ? false : this.writer.write({ type: "advance" }));
+      this.writes = next.then(() => {}, () => {});
+      if (!await next) return;
+    }
+  }
+
+  private noteIndexFailure(error: unknown) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    this.indexError = "Device history search index unavailable" + (code ? " (" + code + ")" : "");
   }
 
   configuration() { return { ...this.config }; }
@@ -215,14 +254,31 @@ export class AgentCallHistory {
     if (this.closing || !this.config.enabled) return;
     if (this.pending >= 256) { this.droppedObservations++; this.lastError = "Call-history write queue is full. Some observations were not captured."; return; }
     this.pending++;
+    // Never wait to form a batch. Group small observations only while a write
+    // is already pending. Keep large payloads on their own memory budget.
+    const headers = (input.request as { headers?: Record<string, unknown> } | undefined)?.headers;
+    const bytes = Number(headers?.["content-length"] ?? 0) + (input.responseBytes ?? 0);
+    const small = !input.truncated && !headers?.["transfer-encoding"] && bytes >= 0 && bytes <= 64 * 1024;
+    if (small && this.batch && this.batch.length < 16) {
+      this.batch.push(input);
+      return;
+    }
+    const batch = [input];
+    this.batch = small ? batch : undefined;
     this.writes = this.writes.then(async () => {
+      if (this.batch === batch) this.batch = undefined;
       await this.open();
       if (!this.config.enabled) return;
-      await this.persist(input);
-      this.lastError = undefined;
+      const prepared = await Promise.allSettled(batch.map(item => this.prepareRow(item)));
+      const rows = prepared.flatMap(item => item.status === "fulfilled" ? [item.value] : []);
+      const omitted = batch.length - rows.length;
+      const results = rows.length ? await this.commitRows(rows, omitted) : [];
+      const dropped = omitted + results.filter(r => !r).length;
+      this.droppedObservations += dropped;
+      this.lastError = dropped ? "A call-history observation could not be persisted." : undefined;
       this.changed();
-    }).catch(() => { this.droppedObservations++; this.lastError = "A call-history observation could not be persisted."; })
-      .finally(() => { this.pending--; });
+    }).catch(() => { this.droppedObservations += batch.length; this.lastError = "A call-history observation could not be persisted."; })
+      .finally(() => { this.pending -= batch.length; });
   }
 
   async ingest(input: unknown) {
@@ -233,14 +289,27 @@ export class AgentCallHistory {
     if (this.closing) throw new Error("Call history is stopping.");
     if (!this.config.enabled) return { stored: true, captured: false, reason: "disabled" };
     // The receipt is acknowledged only after this exact observation is durable.
-    const write = this.writes.then(() => this.persist(value));
+    this.batch = undefined;
+    const write = this.writes.then(async () => {
+      const [receipt] = await this.commitRows([await this.prepareRow(value)]);
+      if (!receipt) throw new Error("A client observation could not be persisted.");
+      return receipt;
+    });
     this.writes = write.then(() => {}, () => { this.lastError = "A client observation could not be persisted."; });
     const result = await write;
     this.changed();
     return result;
   }
 
-  private async persist(input: CallObservation) {
+  private async commitRows(rows: CallHistoryRow[], omitted = 0) {
+    const receipts = await this.writer.write({
+      type: "record", rows, dropped: this.droppedObservations + omitted, conflicts: this.observationConflicts
+    });
+    this.observationConflicts += receipts.filter(receipt => receipt?.conflict).length;
+    return receipts;
+  }
+
+  private async prepareRow(input: CallObservation): Promise<CallHistoryRow> {
     if (!identifier.test(input.callId) || !identifier.test(input.spanId)) throw new Error("Invalid call identity.");
     const headers = (input.request as { headers?: Record<string, unknown> } | undefined)?.headers;
     const secrets = Object.entries(headers ?? {}).flatMap(([key, value]) => {
@@ -283,9 +352,7 @@ export class AgentCallHistory {
     const date = new Date(input.startedAt).toISOString().slice(0, 10);
     const relative = path.join("payloads", date, digest + ".json.gz");
     const file = path.join(this.directory, relative);
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    try { await fs.writeFile(file, await compress(payload), { flag: "wx" }); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    await storePayload(file, await compress(payload));
     const response = record.response as any;
     const body = response?.body ?? response;
     const result = body?.data ?? body?.bodyJson?.data;
@@ -298,50 +365,20 @@ export class AgentCallHistory {
       boundedText(request?.body?.requestId, 160), boundedText(result?.recording?.recordingId, 40),
     ] : [];
     const summary = [query, Array.isArray(items) ? `${items.length} items${result.coverage?.state ? " · " + boundedText(result.coverage.state, 40) : ""}` : "", ...details].filter(Boolean).join(" · ");
-    const db = this.database!;
-    if (record.boundary !== "server") {
-      const previous = db.prepare("SELECT payload_path FROM spans WHERE call_id=? AND span_id=? AND boundary=?").get(record.callId, record.spanId, record.boundary) as { payload_path: string } | undefined;
-      if (previous) {
-        const conflict = previous.payload_path !== relative;
-        if (conflict) this.observationConflicts++;
-        db.prepare("INSERT OR REPLACE INTO recording_state(id, dropped, conflicts) VALUES (1,?,?)").run(this.droppedObservations, this.observationConflicts);
-        return { stored: true, duplicate: true, conflict };
-      }
-    }
     const omitted = [record.request, request?.body, record.response, response?.body].some(value => value?.captured === "omitted");
     const captureState = !this.config.captureBodies ? "disabled" : record.truncated || omitted ? "partial"
       : response?.body?.captured === "metadata" || response?.bodyBytes?.captured === "metadata" ? "metadata"
       : record.status === "running" ? "pending" : "complete";
     const businessCode = body && typeof body === "object" && Object.hasOwn(body, "code") ? JSON.stringify(body.code).slice(0, 120) : null;
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      db.prepare(`INSERT INTO spans(call_id, span_id, boundary, started_at, payload_path) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(call_id, span_id, boundary) DO UPDATE SET payload_path=excluded.payload_path`).run(record.callId, record.spanId, record.boundary, record.startedAt, relative);
-      db.prepare(`INSERT INTO calls(call_id, started_at, updated_at, source, agent_type, session_id, tool_name, operation_id,
-        method, pathname, status, status_code, duration_ms, response_bytes, truncated, boundary, request_id, summary, capture_state, business_code, intent, target_key, controller_device_id, agent_name, execution_key, execution_intent)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(call_id) DO UPDATE SET updated_at=excluded.updated_at,
-        source=CASE WHEN excluded.source='http' THEN calls.source ELSE excluded.source END,
-        agent_type=COALESCE(NULLIF(excluded.agent_type,''), calls.agent_type), session_id=COALESCE(NULLIF(excluded.session_id,''), calls.session_id),
-        tool_name=COALESCE(NULLIF(excluded.tool_name,''),calls.tool_name), operation_id=COALESCE(NULLIF(excluded.operation_id,''),calls.operation_id),
-        method=COALESCE(NULLIF(excluded.method,''),calls.method), pathname=COALESCE(NULLIF(excluded.pathname,''),calls.pathname),
-        status=excluded.status, status_code=COALESCE(excluded.status_code,calls.status_code), duration_ms=excluded.duration_ms,
-        response_bytes=COALESCE(excluded.response_bytes,calls.response_bytes), truncated=MAX(calls.truncated,excluded.truncated),
-        boundary=excluded.boundary, request_id=COALESCE(NULLIF(excluded.request_id,''),calls.request_id),
-        summary=COALESCE(NULLIF(excluded.summary,''),calls.summary), capture_state=excluded.capture_state,
-        business_code=COALESCE(excluded.business_code,calls.business_code),
-        intent=COALESCE(excluded.intent,calls.intent), target_key=COALESCE(excluded.target_key,calls.target_key),
-        controller_device_id=COALESCE(excluded.controller_device_id,calls.controller_device_id), agent_name=COALESCE(excluded.agent_name,calls.agent_name),
-        execution_key=COALESCE(excluded.execution_key,calls.execution_key), execution_intent=COALESCE(excluded.execution_intent,calls.execution_intent)`)
-        .run(record.callId, record.startedAt, record.endedAt ?? record.startedAt, record.source, record.agentType || null,
-          record.sessionId || null, record.toolName || null, record.operationId || null, record.method ?? null, record.pathname || null,
-          record.status, record.statusCode ?? null, record.durationMs ?? null, record.responseBytes ?? null, record.truncated ? 1 : 0,
-          record.boundary, record.requestId ?? null, summary, captureState, businessCode, intent || null, targetKey || null, controllerDeviceId || null, agentName || null,
-          executionKey ?? null, executionIntent || null);
-      db.prepare("INSERT OR REPLACE INTO recording_state(id, dropped, conflicts) VALUES (1,?,?)").run(this.droppedObservations, this.observationConflicts);
-      db.exec("COMMIT");
-    } catch (error) { db.exec("ROLLBACK"); throw error; }
-    return { stored: true };
+    return {
+      callId: record.callId, spanId: record.spanId, boundary: record.boundary,
+      startedAt: record.startedAt, relative,
+      values: [record.callId, record.startedAt, record.endedAt ?? record.startedAt, record.source, record.agentType || null,
+        record.sessionId || null, record.toolName || null, record.operationId || null, record.method ?? null, record.pathname || null,
+        record.status, record.statusCode ?? null, record.durationMs ?? null, record.responseBytes ?? null, record.truncated ? 1 : 0,
+        record.boundary, record.requestId ?? null, summary, captureState, businessCode, intent || null, targetKey || null, controllerDeviceId || null, agentName || null,
+        executionKey ?? null, executionIntent || null]
+    };
   }
 
   async list(query: CallHistoryQuery = {}, signal?: AbortSignal) {
@@ -354,7 +391,7 @@ export class AgentCallHistory {
     const request = prepareCallHistoryQuery(query, Number(latest?.value ?? 0));
     const revision = this.revision;
     const recording = { ...this.configuration(), pending: this.pending, dropped: this.droppedObservations,
-      conflicts: this.observationConflicts, lastError: this.lastError ?? null };
+      conflicts: this.observationConflicts, lastError: this.lastError ?? this.indexError ?? null };
     // Keep expensive text scans off the recorder's event loop. One additional
     // reader lets the diagnostics page open during a full-history search.
     const readers = this.readers ??= new ManagerReadWorkerPool({
@@ -490,14 +527,15 @@ export class AgentCallHistory {
         truncated: limit > 0 && (requestBytes > limit || responseBytes > limit) });
       if (controller?.title && control?.agentType && control.sessionId) {
         const callId = identifier.test(supplied) ? supplied : requestId;
-        const written = this.writes;
-        void Promise.all([written, controller.title]).then(([, title]) => {
+        void controller.title.then(title => {
           if (!title || this.closing || !this.config.enabled) return;
-          const name = boundedText(redactCallValue(title), 240);
-          const updated = this.database?.prepare(
-            "UPDATE calls SET agent_name=? WHERE call_id=? AND agent_type=? AND session_id=? AND agent_name IS NOT ?"
-          ).run(name, callId, control.agentType!, control.sessionId!, name);
-          if (updated?.changes) this.changed();
+          this.batch = undefined;
+          this.writes = this.writes.then(async () => {
+            if (!this.config.enabled || !this.database) return;
+            const updated = await this.writer.write({ type: "title", agentName: boundedText(redactCallValue(title), 240),
+              callId, agentType: control.agentType!, sessionId: control.sessionId! });
+            if (updated) this.changed();
+          }).catch(() => { /* The recorded adapter is still available. */ });
         }).catch(() => { /* Preserve the recorded adapter when its session title is unavailable. */ });
       }
       requestChunks.length = 0; responseChunks.length = 0;
@@ -511,7 +549,8 @@ export class AgentCallHistory {
     for (const cancel of [...this.subscriptions]) cancel();
     await this.writes;
     await this.opening?.catch(() => undefined);
-    try { await this.readers?.stop(); }
+    await this.indexing;
+    try { await Promise.all([this.writer.close(), this.readers?.stop()]); }
     finally {
       this.database?.close();
       this.database = undefined;

@@ -31,7 +31,11 @@ Each case verifies the actual persona catalog and target API before injecting fa
 
 ## Read results and rerun
 
-The command prints a fresh evidence directory under `data/acceptance/qa-*` by default. Open `index.html` for screenshots, timings, failure stages and single-case rerun commands by round. `report.json` contains instance identities, module digests and the raw results for automated checks. Failures include the stage, error, rerun command and a `failed.png` screenshot when the page is available. Independent cases continue after a failure. The command waits for shutdown before reporting its final status. Each round’s `readiness` trace measures plugin activation from the start of the API check. During startup, QA polls identity and activation progress. It reads the full instance catalog to verify running versions once all required plugins are active. On timeout the report lists up to eight plugins still pending in the last sample.
+The command prints a fresh evidence directory under `data/acceptance/qa-*` by default. Open `index.html` for screenshots, timings, failure stages and single-case rerun commands by round. `report.json` contains instance identities, module digests and the raw results for automated checks. Failures include the stage, error, rerun command and a `failed.png` screenshot when the page is available. Independent cases continue after a failure. The command waits for shutdown before reporting its final status. Each round’s `readiness` trace records plugin activation and role catalog status from the start of the API check. All plugins may be active while the role catalog is still incomplete. QA waits for `routeLifecycle.catalog.state` in `/meta` to reach `ready` before checking running versions and the persona list. A 503 response or missing fixture persona then fails the case immediately. On timeout the report lists up to eight plugins still pending in the last sample.
+
+Timing starts when browser navigation begins. The report shows when the shell appears and when the target control passes Playwright's visibility, stability, enabled and hit testing checks. The controls are the refresh button, a skill card and the speech keyword input. The persona case includes switching to the speech tab. The report stores these times in `shellMs` and `actionableMs`. The total interaction time also includes screenshots and failure recovery.
+
+A 5xx response to an API request forwarded to the test Manager fails the browser case. Responses deliberately supplied by the test exercise recovery. Cases with the speech Manager plugin also check that an unstarted managed service reports offline, including in `--api-only` mode.
 
 ```sh
 npm run qa:parallel -- --case nodes
@@ -55,7 +59,9 @@ To add a case, define the required instances, route and read endpoint in `script
 
 ## Check cold startup
 
-The backend build generates the large request and response validators for the bundled computer and device control APIs. Reuse requires an exact match of the complete canonical schema. Run `npm run test:api-validators` after a backend build to compare valid and invalid inputs against ordinary Ajv compilation and check that changed schemas compile independently. Parallel QA includes this artifact in the build fingerprint. If the report shows `api.contractCompile`, check the failing instance and its time limit, then replay the same case with the same profile.
+For host-reported preparation, activation or post-publication startup timeouts, QA includes the stage and time limit. Raw plugin errors stay private.
+
+The backend build generates the large request and response validators for the bundled computer, device control and persona APIs, along with the QQ endpoint validators. Reuse requires an exact match of the complete canonical schema. Run `npm run test:api-validators` after a backend build to compare valid and invalid inputs against ordinary Ajv compilation and check that changed schemas compile independently. Parallel QA includes this artifact in the build fingerprint. If the report shows `api.contractCompile`, check the failing instance and its time limit, then replay the same case with the same profile.
 
 ## Gateway regression tests
 
