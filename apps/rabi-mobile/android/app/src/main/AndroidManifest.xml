@@ -74,6 +74,8 @@
         android:theme="@style/AppTheme"
         tools:replace="android:allowBackup">
         <activity android:name=".assistant.MobileAssistantActivity" android:exported="false" />
+        <activity android:name=".agent.PhoneAgentActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".recording.RabiRecordingHubActivity" android:exported="false" android:launchMode="singleTop" />
         <activity android:name=".location.LocationSettingsActivity" android:exported="false" />
         <activity android:name=".phonecontrol.PhoneScreenShareActivity" android:exported="false" />

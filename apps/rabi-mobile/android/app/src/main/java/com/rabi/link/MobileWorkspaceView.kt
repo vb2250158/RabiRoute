@@ -31,6 +31,7 @@ internal class MobileWorkspaceView(
         WORKSPACE("mobile-home", "mobileWorkspace", "renderMobileHome"),
         THREAD("mobile-thread", "mobileThread", "renderMobileThread"),
         AGENT("mobile-agent-services", "mobileAgents", "renderAgentServices"),
+        PHONE("phone-agent", "phoneAgent", "renderPhoneAgent"),
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -169,7 +170,7 @@ internal class MobileWorkspaceView(
 
         private fun document(app: Context, surface: Surface): String =
             documents.computeIfAbsent(surface) {
-                val markdown = if (surface == Surface.THREAD) app.assets.open("web/chat-markdown.js")
+                val markdown = if (surface == Surface.THREAD || surface == Surface.PHONE) app.assets.open("web/chat-markdown.js")
                     .bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
                 val timeScript = app.assets.open("web/mobile-chat-time.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
                 var html = app.assets.open("web/${surface.resource}.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -178,6 +179,7 @@ internal class MobileWorkspaceView(
                 val parts = when (surface) {
                     Surface.WORKSPACE -> listOf("mobile-dashboard.css", "mobile-illustrations.js", "mobile-dashboard.js")
                     Surface.AGENT -> listOf("mobile-agent-services.css", "mobile-agent-services.js")
+                    Surface.PHONE -> listOf("mobile-agent-services.css", "phone-agent.css", "phone-agent.js")
                     Surface.THREAD -> emptyList()
                 }
                 for (file in parts) {

@@ -11,7 +11,7 @@
 <body>
 <header>
   <button id="back" class="icon-button" aria-label="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
-  <div class="heading"><div class="title-line"><h1><span>语音助手</span><span>语音设置</span></h1><label class="switch"><small>总开关</small><input type="checkbox" id="enabled" role="switch" aria-label="语音总开关，后台转写和实时对话" aria-describedby="voiceState"><span aria-hidden="true"></span></label></div>
+  <div class="heading"><div class="title-line"><h1><span id="voiceHeading">语音助手</span><span>语音设置</span></h1><label class="switch" id="voiceSwitch"><small>总开关</small><input type="checkbox" id="enabled" role="switch" aria-label="语音总开关，后台转写和实时对话" aria-describedby="voiceState"><span aria-hidden="true"></span></label></div>
     <p id="source" hidden></p></div>
   <button id="agentMenu" class="icon-button" aria-label="本机会话与设置" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12m-12 6h12M8 18h12M4 6h.1M4 12h.1M4 18h.1"/></svg></button>
   <button id="historyButton" class="icon-button" title="转写记录" aria-label="转写记录"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v6l3 2"/></svg></button>
@@ -141,7 +141,7 @@
     <button id="speaker" class="icon-button" aria-label="播报静音" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/></svg></button>
     <button id="start" aria-label="开始语音" aria-describedby="wakeTitle wakeHint" disabled>
       <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="11" y="3" rx="5" width="10" height="17"/><path d="M6 14a10 10 0 0 0 20 0M16 24v5m-5 0h10"/></svg>
-      <span>开始对话</span>
+      <span id="startLabel">开始对话</span>
     </button>
     <button id="directOptions" class="icon-button" aria-label="选择音色" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h1m3-4v8m4-13v18m4-14v10m4-7v4"/></svg></button>
     <button id="keyboard" class="icon-button" aria-label="输入文字"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M8 15h8"/></svg></button>
@@ -165,10 +165,8 @@
   <p id="empty" hidden></p>
   <section id="agentStart" aria-label="开始本机对话" hidden>
     <svg class="chat-mark" viewBox="0 0 60 60" aria-hidden="true"><path class="chat-tile" d="M10 18a10 10 0 0 1 10-10h20a10 10 0 0 1 10 10v16a10 10 0 0 1-10 10h-9L18 53v-9a10 10 0 0 1-8-10Z"/><path d="M20 24v4m5-8v12m5-16v20m5-14v8m5-6v4"/></svg>
-    <h2 id="greeting">想让我做什么？</h2>
-    <p>输入消息，或选一句试试</p>
-    <button id="tryFile"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18V6a2 2 0 0 1 2-2h4l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM4 10h17"/></svg>把今天的待办整理成清单，保存到工作区</button>
-    <button id="tryGlasses"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11h8v4a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3Zm12 0h8v4a3 3 0 0 1-3 3h-2a3 3 0 0 1-3-3Zm-4 2h4M2 11l2-5h2m16 5-2-5h-2"/></svg>看看我的眼镜现在有哪些组件</button>
+    <h2 id="greeting">想聊点什么？</h2>
+    <p>这里和本机 Agent 使用同一份聊天记录。通话中不会调用它的工具。</p>
     <button id="addRecognition"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4M9 22h6"/></svg>设置语音识别</button>
   </section>
   <ol id="history"></ol>
@@ -192,7 +190,7 @@
   </div>
   <label for="limitInput">最多带入</label>
   <input id="limitInput" type="number" inputmode="numeric" step="1" min="0" max="32" required> 条
-  <p id="limitHint">可填 0 至 32。设为 0 只关闭自动带入，助手仍可按需查询更早的转写。</p>
+  <p id="limitHint">可填 0 至 32。设为 0 后，不会自动带入转写。</p>
   <div class="actions"><button id="limitCancel">取消</button><button id="limitSave">保存</button></div>
 </dialog>
 <dialog id="clearDialog" aria-labelledby="clearTitle">

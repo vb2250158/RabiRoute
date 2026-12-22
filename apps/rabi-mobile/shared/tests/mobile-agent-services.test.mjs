@@ -165,11 +165,11 @@ test('background activity changes and typing retain the active task, avatar, inp
   assert.deepEqual(events.at(-1),{action:'open',key:'desktop'});
 });
 
-test('phone creation keeps the draft and describes the existing role accurately',()=>{
-  const {ids,render,events}=workspace();
+test('phone creation keeps the draft and makes the persona optional',()=>{
+  const {ids,render,events,window}=workspace();
   ids.compose.click();
   const first=ids.target.children[0];
-  assert.match(ids.createNote.textContent,/沿用当前角色/);
+  assert.match(ids.createNote.textContent,/人格可选.*草稿/);
   assert.doesNotMatch(ids.createLabel.textContent,/选择角色/);
   ids.draft.input('字'.repeat(6001));
   assert.equal(ids.create.disabled,true);
@@ -180,6 +180,10 @@ test('phone creation keeps the draft and describes the existing role accurately'
   ids.draft.input('好了');
   ids.create.click();
   assert.deepEqual(events,[{action:'phoneNew',draft:'好了'}]);
+  assert.equal(ids.draft.value,'好了');
+  window.phoneTaskCreated();
+  assert.equal(ids.draft.value,'');
+  assert.equal(ids.sessions.hidden,false);
 });
 
 test('motion parameters track the shared tokens and never require animation to complete',()=>{

@@ -1,10 +1,8 @@
 const paths = {
   plus:'M12 5v14M5 12h14', next:'m9 5 7 7-7 7', check:'m4 12 5 5L20 6',
   chat:'M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM8 9h8M8 13h5',
-  files:'M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
   role:'M17 8a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM3 21c0-4 4-6 9-6s9 2 9 6',
   phone:'M8 2h8q3 0 3 3v14q0 3-3 3H8q-3 0-3-3V5q0-3 3-3ZM11 18h2',
-  glasses:'M2 11h8v4a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3Zm12 0h8v4a3 3 0 0 1-3 3h-2a3 3 0 0 1-3-3Zm-4 2h4M2 11l2-5h2m16 5-2-5h-2',
   model:'M12 2 2 7l10 5 10-5-10-5ZM2 12l10 5 10-5M2 17l10 5 10-5',
   audio:'M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4',
   voice:'M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12',
@@ -47,7 +45,7 @@ function illustration() {
 export function createPhoneAgent({ ui, native, request, selectedModel, newRequestId, label, enter, canSwitch, setVoiceModel, pause, resume }) {
   const sheet = ui.agentSheet, content = ui.agentContent, footer = ui.agentFooter;
   let snapshot, route, active = '', history = [], draft, working = false, switching = false;
-  let revision = 0, loading = false, fromServices = false, direct = false;
+  let revision = 0, loading = false, direct = false;
   const mode = () => direct ? 'duplex' : active ? 'sessions' : 'delivery';
   function showMode() {
     ui.agentModes.hidden = false;
@@ -82,8 +80,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     route = undefined;
     history = [];
     if (sheet.open) sheet.close();
-    if (!switching && fromServices) native.close();
-    else if (!switching) resume();
+    if (!switching) resume();
   }
   function back() {
     if (!sheet.open) return false;
@@ -167,7 +164,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
       ? choice : {id:session.role,label:session.name,existing:active,localOnly:true};
   }
   const usable = () => snapshot.models.filter(item => item.available);
-  function prepare(force = false, role = activeRole()) {
+  function prepare(force = false, role) {
     const selected = byId(active) || byId(snapshot.last);
     draft = {force, role, model:modelById(selected?.model)?.id || usable()[0]?.id || '', requestId:newRequestId()};
   }
@@ -233,7 +230,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
       page(target ? '切换角色' : '回到电脑会话');
       lead('和' + desired.label + '继续聊',target ? '双工模式会使用配对电脑上的这个角色。'
         : same ? '继续使用这个角色在配对电脑上的会话。手机上的聊天记录会保留。'
-        : '当前角色仅保存在手机上。投递模式会回到配对电脑上的角色会话。');
+        : '手机上的聊天记录会保留。投递模式会回到配对电脑上的角色会话。');
       primary(target ? '使用这个角色' : '回到电脑会话',()=>useComputerRole(desired),'chat');
     } catch (error) {
       if (!sheet.open) return;
@@ -254,7 +251,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     ui.agentError.hidden = true;
     const action = footer.querySelector('button');
     const old = action?.textContent;
-    if (action) { action.disabled = true; action.textContent = operation === 'agent-create' ? '正在载入人格…' : '正在打开…'; }
+    if (action) { action.disabled = true; action.textContent = operation === 'agent-create' ? '正在新建会话…' : '正在打开…'; }
     try {
       const result = await request(operation, args);
       active = result.active;
@@ -262,10 +259,9 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
       if (operation === 'agent-duplex') snapshot.duplex = args;
       if (operation === 'agent-create' && !byId(active)) {
         const role = draft.role;
-        snapshot.sessions.unshift({id:active,role:role.id,name:role.label,worker:snapshot.worker,model:args.model});
-        role.existing = active;
+        snapshot.sessions.unshift({id:active,role:role?.id || '',name:role?.label || '本机 Agent',worker:role?.id ? snapshot.worker : '',model:args.model});
+        if (role?.id) role.existing = active;
       }
-      fromServices = false;
       working = false;
       switching = true;
       close();
@@ -285,21 +281,14 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
   function showSessions() {
     page('本机 Agent');
     if (snapshot.sessions.length) {
+      hint('通话和文字使用同一份聊天记录。通话中不会调用本机 Agent 的工具。');
       heading('本机会话');
       searchable(snapshot.sessions.map(item => row('chat', item.title,
-        item.name + ' · ' + new Date(item.updated).toLocaleDateString('zh-CN'), () => select(item.id), item.id === active)), '搜索本机会话');
+        item.name + ' · ' + new Date(item.updated).toLocaleDateString('zh-CN'), () => select(item.id, !selectedModel('asr')), item.id === active)), '搜索本机会话');
     } else {
-      lead('把任务交给手机', '用本机配置的模型对话、整理文件，也能联动智能眼镜。');
-      hint('选好文本模型后，当前角色就能在手机上工作。');
+      lead('在手机上对话', '先选一个文本模型。也可以稍后设置语音识别和播报。');
     }
     if (active) content.append(row('model','对话模型',byId(active)?.provider,() => navigate('replace')));
-    heading('本机工具');
-    content.append(row('files','工作区','查看本机 Agent 保存的文件',() => navigate('files')));
-    content.append(row('phone','控制手机',snapshot.control ? '已授权，操作前会向你确认' : '设置屏幕共享和无障碍服务',() => navigate('control')));
-    const glasses = snapshot.glasses || {};
-    const status = glasses.wearing === true ? '正在佩戴' : glasses.wearing === false ? '已摘下' :
-      glasses.connected ? '已连接，佩戴状态未知' : '未连接';
-    content.append(row('glasses','眼镜组件',status + ' · ' + (glasses.link || '设置布局'), () => native.openAgentSetup('glasses')));
     showSpeech();
     primary('新建会话', () => { prepare(true); navigate('setup'); }, 'plus');
   }
@@ -310,7 +299,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
       const local = snapshot.speech?.find(item => item.id === choice?.model && item.capability === kind);
       const detail = choice?.machine === '@phone' ? local ? '本机 · ' + local.name : '本机模型有变，请重新选择'
         : choice ? '电脑 · ' + choice.model : '跟随配对电脑';
-      content.append(row(glyph,name,detail,()=> { fromServices = false; close(); setVoiceModel(kind); }));
+      content.append(row(glyph,name,detail,()=> { close(); setVoiceModel(kind); }));
     }
     hint('插话时会暂停播报。新的常驻转写也使用这里的识别模型。');
   }
@@ -364,7 +353,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
       option.append(el('span'));
       content.append(option);
     }
-    hint('语音、角色信息和唤醒前文会发给所选服务。实时对话和字幕可能收费。戴耳机可减少回声。');
+    hint('语音、所选角色信息和唤醒前文会发给所选服务。实时对话和字幕可能收费。戴耳机可减少回声。');
     const submit = primary(direct ? '保存设置' : '使用双工模式',()=>switchTo('agent-duplex',{...draft},false),'check');
     submit.disabled = !stream || !current;
   }
@@ -381,19 +370,15 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
   function setup() {
     page(draft.force ? '新建会话' : '启用本机 Agent');
     const role = draft.role;
-    if (!role) {
-      lead('先选一个角色','三个模式会沿用同一个角色。配对电脑暂时离线时，也可以用手机助手。');
-      primary('选择角色',()=>navigate('roles'),'role');
-      return;
-    }
-    const existing = !draft.force && byId(role.existing);
+    const existing = !draft.force && byId(role?.existing);
     const model = modelById(draft.model);
     const available = usable().length;
     const start = !!existing || !!model;
-    lead('和 ' + role.label + (existing ? ' 继续聊' : ' 在手机上聊'),
-      existing ? '继续「' + existing.title + '」，保留已有聊天记录和工作区。' :
+    lead(role?.id ? '和 ' + role.label + (existing ? ' 继续聊' : ' 在手机上聊') : '在手机上对话',
+      existing ? '继续「' + existing.title + '」，保留已有聊天记录。' :
       !available ? '添加一个文本模型后，就可以先打字聊天。语音可以稍后设置。' :
-      '会话和工作区保存在手机上，电脑离线也能继续聊。');
+      '聊天记录保存在手机上，电脑离线也能继续聊。');
+    content.append(row('role','人格（可选）',role?.id ? role.label : '不使用人格',()=>navigate('roles')));
     if (snapshot.modelReadFailed) hint('暂时无法读取已保存的模型，请检查模型服务。');
     if (!existing) {
       content.append(row('model','文本模型', model ? model.service + ' · ' + model.name :
@@ -408,14 +393,15 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
       if (!existing) {
         heading('开始前请确认');
         const notes = el('ul','agent-disclosure');
-        notes.append(el('li','','模型服务会收到对话、人格和任务资料，可能收费。'),
-          el('li','','Agent 可查询更早的常驻转写。操作手机或修改眼镜布局前会单独征求同意。'));
+        notes.append(el('li','',role?.id ? '模型服务会收到对话和所选人格，可能收费。' : '模型服务会收到对话，可能收费。'),
+          el('li','','通话和文字使用同一份聊天记录。通话中不会调用本机 Agent 的工具。'));
         content.append(notes);
         if (draft.force && snapshot.sessions.length) hint('新会话不会清空之前的对话。');
       }
       const action = primary(existing ? '继续会话' : '开始对话', () => {
         if (existing) return select(existing.id);
-        return switchTo('agent-create',{requestId:draft.requestId,role:role.id,model:draft.model,newSession:draft.force,sourceSession:role.localOnly ? active : undefined},true);
+        return switchTo('agent-create',{requestId:draft.requestId,role:role?.id || '',model:draft.model,
+          newSession:draft.force,sourceSession:role?.id && role.localOnly ? active : undefined},!selectedModel('asr'));
       },'chat');
       action.disabled = !start;
     }
@@ -429,13 +415,14 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     if (key === 'tones' || key === 'directModels') directPicker(key === 'tones');
     if (key === 'setup') setup();
     if (key === 'roles') {
-      page('选择角色');
-      searchable(snapshot.roles.map(role => row('role',role.label,role.id === '@phone.default' ? '内置人格' :
+      page('选择人格');
+      const choices = [{id:'',label:'不使用人格'}, ...snapshot.roles];
+      searchable(choices.map(role => row('role',role.label,!role.id ? '' : role.id === '@phone.default' ? '内置人格' :
         role.existing && !draft.force ? '已有本机会话' : '从配对电脑载入人格', () => {
           draft.role = role;
           draft.requestId = newRequestId();
           back();
-        }, role.id === draft.role?.id)), '搜索角色', true);
+        }, role.id === (draft.role?.id || ''))), '搜索人格', true);
       if (snapshot.computer) content.append(button('重新读取电脑角色',async () => {
         try {
           await request('state',{force:true, readDelivery:true});
@@ -446,7 +433,7 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     if (key === 'models' || key === 'replace') {
       const before = key === 'replace' ? byId(active)?.model : draft.model;
       page('选择文本模型');
-      if (key === 'replace') hint('切换后，接下来的消息会带上当前人格和近期对话，发给新选的模型服务。');
+      if (key === 'replace') hint('切换后，新的模型服务会收到近期对话和所选人格。');
       const rows = snapshot.models.map(item => {
         const action = row('model',item.name,item.service + (item.available ? '' : ' · 登录已过期'), () => {
           if (key === 'replace') {
@@ -466,39 +453,8 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     if (key === 'confirm') {
       page('切换模型');
       lead(next.model.name, next.model.service);
-      hint('切换后，当前人格、近期对话和任务所需资料会发给这个模型服务。已保存的对话记录会保留。');
+      hint('切换后，新的模型服务会收到近期对话和所选人格。已保存的聊天记录会保留。');
       primary('使用此模型',()=>switchTo('agent-model',{sessionId:active,model:next.model.id},true));
-    }
-    if (key === 'files' || key === 'file') {
-      page(key === 'files' ? '工作区' : next.name);
-      content.append(el('p','agent-loading','正在读取…'));
-      try {
-        const data = await request(key === 'files' ? 'agent-files' : 'agent-file', key === 'files' ? {} : {name:next.name});
-        if (route !== next || !sheet.open) return;
-        content.replaceChildren();
-        if (key === 'file') content.append(el('pre','',data.text));
-        else {
-          if (data.files.length) {
-            const summary = el('div','agent-files-heading');
-            summary.append(icon('files'),el('span','', data.files.length + ' 个文件'));
-            content.append(summary);
-          }
-          if (!data.files.length) lead('这里还没有文件', '对本机 Agent 说「把今天的待办整理成一份清单，保存到工作区」。');
-          else searchable(data.files.map(item => row('files', item.name, new Date(item.updated).toLocaleDateString('zh-CN') + ' · ' +
-            (item.bytes < 1024 ? item.bytes + ' B' : Math.ceil(item.bytes/1024) + ' KB'),()=>navigate('file',{name:item.name}))), '搜索文件');
-          hint('当前账号的本机会话共用这里的文件。文件保存在应用私有空间。');
-          primary('打开本机会话', () => navigate('sessions'), 'chat');
-        }
-      } catch (error) { content.replaceChildren(); failure(error); }
-    }
-    if (key === 'control') {
-      page('控制手机');
-      lead(snapshot.control ? '手机控制已就绪' : '开启手机控制', '需要时再授权。普通对话和语音转写都不需要这些权限。');
-      heading('屏幕共享');
-      hint('用于定位当前画面和手势。屏幕截图不会自动发送给模型。');
-      heading('无障碍服务');
-      hint('允许打开应用、返回、点击和滑动。每次操作前，你都可以查看要求并取消。');
-      primary('查看系统授权', () => native.openAgentSetup('control'), 'phone');
     }
     if (route === next) content.scrollTop = next.scroll || 0;
   }
@@ -511,17 +467,9 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
       if (!await load()) return;
       if (key === 'quick') {
         if (active && direct) return await select(active,false);
-        if (active) key = 'sessions';
-        else {
-          const existing = roleById(snapshot.role)?.existing;
-          if (existing) return await select(existing,false);
-          key = 'setup';
-        }
+        key = snapshot.sessions.length ? 'sessions' : 'setup';
       }
-      if (key === 'new' || key === 'setup') {
-        prepare(key === 'new');
-        key = 'setup';
-      }
+      if (key === 'setup') prepare();
       await display({key});
     } catch (error) {
       page('本机 Agent');
@@ -554,21 +502,12 @@ export function createPhoneAgent({ ui, native, request, selectedModel, newReques
     },
     get open() { return sheet.open; },
     back,
-    async restore(entry) {
+    async restore() {
       try {
         if (!await load()) return;
         active = snapshot.active;
         direct = snapshot.direct === true;
         showMode();
-        const key = {phoneSessions:'sessions',phoneFiles:'files',phoneNew:'new',phoneSession:'chat'}[entry];
-        fromServices = Boolean(key);
-        if (key === 'chat') {
-          const id = native.phoneSession?.();
-          if (!id || !byId(id)) throw new Error('ASSISTANT_CONTEXT_CHANGED');
-          await select(id,true);
-          return true;
-        }
-        if (key) await open(key);
       } catch (error) {
         showMode();
         page('本机 Agent');

@@ -180,6 +180,7 @@ class MainActivity : Activity() {
     private var mobileAgents: MobileAgentServices? = null
     private var agentWebLaunchPending = false
     private val requestAgentServices = 1042
+    private val requestPhoneTask = 1043
     private val refreshComputerCatalog = Runnable {
         when (screen) {
             Screen.CHAT, Screen.CONVERSATIONS -> loadRouteTargets(force = true)
@@ -708,10 +709,10 @@ class MainActivity : Activity() {
                 showing = { resumed && screen == Screen.AGENT_SERVICES },
                 openSettings = { showSettings() },
                 openPhone = { entry, id, draft ->
-                    startActivity(Intent(this, com.rabi.link.assistant.MobileAssistantActivity::class.java)
-                        .putExtra("voice_entry", entry)
+                    startActivityForResult(Intent(this, com.rabi.link.agent.PhoneAgentActivity::class.java)
+                        .putExtra("agent_entry", entry)
                         .putExtra("phone_session_id", id)
-                        .putExtra("phone_draft", draft))
+                        .putExtra("phone_draft", draft), requestPhoneTask)
                 },
                 openPc = { pc, destination ->
                     val origin = RabiPersonaWebTarget.relayOrigin(relay.baseUrl)
@@ -2645,6 +2646,11 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == requestPhoneTask) {
+            if (resultCode == RESULT_OK) mobileAgents?.takeIf { it.current() }?.view
+                ?.evaluateJavascript("window.phoneTaskCreated?.()", null)
+            return
+        }
         if (requestCode == requestAgentServices) {
             agentWebLaunchPending = false
             return

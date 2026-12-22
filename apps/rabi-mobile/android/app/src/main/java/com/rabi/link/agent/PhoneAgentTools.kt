@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class PhoneAgentTools(
     private val activity: Activity,
     private val store: PhoneAgentStore,
+    private val workspace: PhoneAgentWorkspace,
+    private val mcp: PhoneAgentMcp,
     private val current: () -> Boolean,
     private val foreground: () -> Boolean
 ) {
@@ -139,16 +141,35 @@ internal class PhoneAgentTools(
     fun call(name: String, args: JSONObject, request: String): JSONObject {
         if (!current()) return stop("已切换账号，本次任务结束。")
         return try {
+            val task = store.profile(store.active())
+            val directory = task.getString("workspace")
             when (name) {
-                "workspace.list" -> JSONObject().put("files", store.documents())
-                "workspace.read" -> JSONObject().put("text", store.readDocument(args.getString("name")).take(24_000))
+                "workspace.list" -> JSONObject().put("files", workspace.documents(directory))
+                "workspace.read" -> JSONObject().put("text", workspace.readDocument(directory, args.getString("name")).take(24_000))
                 "workspace.write" -> {
                     val file = args.getString("name")
                     val text = args.getString("text")
-                    val replace = runCatching { store.readDocument(file) }.isSuccess
+                    val replace = runCatching { workspace.readDocument(directory, file) }.isSuccess
                     if (replace && !approve("覆盖工作区里的文件？", file + "\n\n" + text.take(240))) return stop("已保留原文件。")
-                    store.writeDocument(file, text, replace)
+                    workspace.writeDocument(directory, file, text, replace)
                     JSONObject().put("saved", file)
+                }
+                "mcp.list", "mcp.call" -> {
+                    val service = task.getString("mcp")
+                    if (service.isBlank()) return stop("请先在会话设置中选择 MCP 服务。")
+                    if (name == "mcp.list") JSONObject().put("tools", mcp.probe(service))
+                    else {
+                        val tool = args.getString("name")
+                        val parameters = args.getJSONObject("arguments")
+                        val services = mcp.services()
+                        val target = (0 until services.length()).map(services::getJSONObject)
+                            .singleOrNull { it.getString("id") == service } ?: return stop("请重新选择 MCP 服务。")
+                        if (!approve("调用 MCP 工具？", target.getString("name") + " · " + tool +
+                                "\n" + target.getString("url") + "\n\n" + parameters.toString(2)))
+                            return stop("已取消本次 MCP 调用。")
+                        guard.run()
+                        mcp.call(service, tool, parameters)
+                    }
                 }
                 "transcripts.search" -> {
                     val before = args.optLong("before", System.currentTimeMillis() + 1)
@@ -167,6 +188,7 @@ internal class PhoneAgentTools(
                 else -> stop("本机没有这个工具。")
             }
         } catch (error: Exception) {
+            if (error is PhoneAgentMcpProblem) return stop(error.message.orEmpty())
             when (error.message) {
                 "GLASS_LAYOUT_CHANGED" -> stop("眼镜布局刚刚变了，请核对后重试。")
                 "GLASS_PERMISSION_REQUIRED" -> stop("请先在「眼镜小组件」里授权连接。")

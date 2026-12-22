@@ -48,21 +48,24 @@ While the app is open or the message service is running, the phone subscribes to
 
 Tap **New chat** and select a device and Agent. On this phone, the first message stays in the composer until you tap Send. On a PC, **Create and send** starts the session and sends the message. RabiLink checks the PC ID and GUID before opening a PC session. If the instance changed, refresh and select it again.
 
-### Set up Phone Agent
+### First steps with the phone Agent
 
-1. Tap **Voice**, choose a persona at the bottom and select **Agent mode**. All three modes use this selection. If the persona already has a chat on this phone, it opens automatically. Choose **New chat** in the session list to start another.
-2. Choose a text model. If none is available, tap **Add text model**, add a service or import one from a computer, then return and tap **Start chat**. The new chat loads the current persona’s instructions. If you have no PC persona selected yet, you can start with the built-in phone assistant.
-3. For voice, open **Voice → Settings → Voice models**. Choose recognition and playback separately. Select **This phone**, pick a configured model and tap **Use selected model**. You can set up either service independently. Recognition applies to live voice and new background recordings. The assistant switch and wake context limit remain shared.
+1. In **Agent**, tap **New chat** and choose **This phone → Phone Agent**. The first message stays in the task composer until you tap **Create and send**.
+2. Select a text model. Add a service or import one from a computer if needed. New tasks have no persona by default. You can select the built-in assistant or import a persona from an online PC. Reopening a task restores its persona and chat.
+3. Choose the app workspace or a folder using the Android folder picker. The Agent can read and write txt, md, json and csv files directly inside that folder. It asks before replacing files. Select skills again when switching folders.
+4. Select skills from the working directory, import a UTF-8 `SKILL.md` file or write one. The Agent reads the selected instructions. Bundled scripts do not run automatically.
+5. Add an HTTPS MCP service that supports Streamable HTTP, enter a token if needed and test the connection. Select the service for this task and enable MCP calls in **Task permissions**. Review the service, tool and arguments before each call.
+6. Open chat settings to change the model, working directory, skills, MCP service or permissions for writing files, searching background transcripts, controlling the phone, editing glasses widgets and calling MCP tools. System permissions and action confirmations still apply.
 
-**This phone** means the phone contacts the chosen service directly. Remote providers still need a network connection and may charge for usage. The text service receives the relevant persona instructions, messages and tool results. Recognition receives audio and playback receives the text to read. Background transcripts are independent of chats. Phone Agent can search earlier assistant transcripts for the current account when needed.
+Tap the phone icon in a task to talk while the task continues. Choose recognition and playback services in voice settings. Calls and text share one chat history. Both agents can use recent messages as context. The call Agent uses Rabi to look up capabilities or send a message to this thread. It cannot use task tools, MCP or task skills. Each agent keeps its tool calls and results private.
 
-Try asking the assistant to save a to-do list, then open **Agent → Phone Agent → Workspace**. Phone chats for the current account share a private app folder. Replacing a file requires confirmation. To open an app, tap, swipe or go back, follow the **Phone control** setup and approve each action.
+For example, ask the call Agent to have the phone Agent finish organizing this week's notes. The chat labels the relayed message, which can include both your request and the call Agent's suggestions. The phone Agent resumes the original task with its own working directory, skills and permissions. New requests queue behind any work in progress. After hanging up, check the same task for results and any required approvals.
 
-When the glasses report that you are wearing them, the phone includes display and widget status with your voice message. Bluetooth alone does not establish wear status. Ask the assistant to check the layout, move a widget or toggle it. Review the changes before applying them. Text and voice also work without glasses.
+Chats are stored on this phone. The selected model provider receives messages, any selected persona and the context needed for the current turn. Charges may apply. Recognition services receive audio and playback services receive the text to speak.
 
 ## Voice assistant
 
-Choose the persona at the bottom of the voice screen. Tap the active mode or **Mode settings** to adjust its options. Switching modes preserves your chats.
+For delivery to a computer, select a persona at the bottom of the voice screen. Tap the active mode or **Mode settings** to adjust its options. Switching modes preserves your chats.
 
 - **Delivery mode** sends transcribed messages to the persona chat on the paired PC. When the current phone and PC personas differ, you can check which persona will receive messages before returning to the computer.
 - **Agent mode** uses a text model configured on this phone. Select recognition and speech playback services independently on the phone or a computer. Both modes can pause playback when they detect you speaking.

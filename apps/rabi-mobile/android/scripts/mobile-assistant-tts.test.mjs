@@ -30,6 +30,7 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     cloneNode: deep => ({ deep, remove() { if (nodes.status.icon === this) delete nodes.status.icon; } }),
   } : null;
   nodes.status.prepend = icon => { nodes.status.icon = icon; };
+  nodes.start.click = () => handlers.get('start:click')();
   let player;
   let uuid = 0;
   const window = { addEventListener() {} };
@@ -74,7 +75,9 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     matchWakeWord() {},
     createPhoneAgent: () => bridge.agent,
     RabiMobile: {
-      openAgentSetup: bridge.agent ? () => {} : undefined,
+      voiceEntry: bridge.voiceEntry || (bridge.agent ? () => '' : undefined),
+      phoneSession: () => bridge.sessionId,
+      close: bridge.close,
       openAsrSettings: bridge.openAsrSettings,
       assistantSegmentOpen: bridge.assistantSegmentOpen,
       openPhoneModels: bridge.openPhoneModels,
@@ -103,7 +106,11 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
             error => window.mobileReply(id, false, error.message));
           return;
         }
-        const payload = operation === 'model-asr' ? JSON.stringify({text:'模拟转写'})
+        const payload = operation === 'agent-select' ? JSON.stringify({active:bridge.selectedId ?? bridge.sessionId,direct:false})
+          : operation === 'agent-state' ? JSON.stringify(state)
+          : operation === 'agent-messages' ? JSON.stringify({sessionId:state.sessionId,messages:[]})
+          : operation === 'agent-submit' ? JSON.stringify({ ...JSON.parse(body),accepted:true })
+          : operation === 'model-asr' ? JSON.stringify({text:'模拟转写'})
           : operation === 'wake-transcripts' ? JSON.stringify(bridge.receipts ?? [])
           : operation === 'submit' ? JSON.stringify({ ...JSON.parse(body), accepted:true })
           : operation === 'state' ? JSON.stringify(state)
@@ -123,6 +130,63 @@ async function open(state, selectedModels = {}, initiallyEnabled = true, bridge 
     callActive: active => window.mobileTranscriptionChanged(true, '', '', !active),
     wake: (recent = [], before = Date.now()) => capture.onWake('测试角色', recent, before), get player() { return player; } };
 }
+
+const phoneCall = {
+  sessionId:'phone-aaaabbbb-0000-4000-8000-111122223333', modelAvailable:true,
+  capabilities:{mobileVoiceSubmit:true,mobileTextSubmit:true,messageHistory:true},
+  hostSettings:{phoneAgent:true,personaId:'',personaLabel:'本机 Agent',mobileAudio:{}},
+};
+const callBridge = { voiceEntry: () => 'agentCall', sessionId:phoneCall.sessionId, selectModel() {}, openPhoneModels() {} };
+
+test('an unbound Agent call starts on the exact selected session and closes on hangup', async () => {
+  let closed = 0;
+  const {nodes, requests, click, capturePolicies, sendSpeech} = await open(phoneCall, {
+    asr:{machine:'@phone',model:'speech'},
+  }, true, {...callBridge,close:()=>closed++});
+  assert.deepEqual(capturePolicies, ['utterance']);
+  for (const control of ['personaPicker','agentMenu','agentModes','modeSettings','directOptions','voiceSwitch'])
+    assert.equal(nodes[control].hidden, true, control);
+  for (const control of ['tryFile','tryGlasses']) assert.equal(nodes[control],undefined);
+  await sendSpeech('继续刚才的话题');
+  const actions = requests.filter(r=>r.operation.startsWith('agent-'));
+  assert.equal(actions[0].operation,'agent-select');
+  assert.ok(actions.some(r=>r.operation==='agent-messages'));
+  assert.ok(actions.some(r=>r.operation==='agent-submit' && r.body.action==='mobile-voice-submit'));
+  assert.ok(actions.every(r=>r.body.sessionId===phoneCall.sessionId));
+  assert.ok(!requests.some(r=>['state','submit','messages','agent-info','agent-create','agent-duplex'].includes(r.operation)));
+  click('endVoice');
+  assert.equal(closed,1);
+  assert.equal(capturePolicies.at(-1),'stopped');
+});
+
+test('an Agent call without recognition links to setup and starts upon saving an ASR model', async () => {
+  const saved = {};
+  const {nodes,click,trigger,capturePolicies} = await open(phoneCall, saved, true, {
+    ...callBridge,
+    'phone-models':()=>[{id:'asr-a',name:'本机识别',capability:'asr',available:true}],
+    selectModel(kind,machine,model){saved[kind]={machine,model};return true;},
+  });
+  assert.equal(nodes.startLabel.textContent,'设置语音识别');
+  assert.deepEqual(capturePolicies,[]);
+  click('start');
+  assert.equal(nodes.liveModels.open,true);
+  assert.equal(nodes.modelSettings.open,true);
+  trigger('modelSettings','toggle');
+  await new Promise(resolve=>setImmediate(resolve));
+  const phone = nodes.modelMachines.children.find(item=>item.textContent==='本机');
+  phone.click();
+  await new Promise(resolve=>setImmediate(resolve));
+  nodes.modelChoices.children[0].click();
+  click('applyModel');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(capturePolicies,['utterance']);
+});
+
+test('a different session receipt never falls through to the default voice assistant', async () => {
+  const {requests,capturePolicies}=await open(phoneCall,{},true,{...callBridge,selectedId:'another-session'});
+  assert.deepEqual(requests.map(item=>item.operation),['agent-select']);
+  assert.deepEqual(capturePolicies,[]);
+});
 
 test('voice settings hide both mode controls and restore the session menu when typing', async () => {
   const state = { ...custom, capabilities: { ...custom.capabilities, mobileTextSubmit: true } };

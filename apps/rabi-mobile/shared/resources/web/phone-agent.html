@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>本机 Agent</title>
+  <link rel="stylesheet" href="mobile-agent-services.css">
+  <link rel="stylesheet" href="phone-agent.css">
+</head>
+<body>
+<main>
+  <section>
+    <header>
+      <button class="icon back" id="back" data-icon="back" aria-label="返回"></button>
+      <div class="grow"><h1 class="cut" id="title">本机 Agent</h1><p class="hint cut" id="subtitle" hidden></p></div>
+      <button class="icon" id="call" data-icon="call" aria-label="给会话打电话" hidden></button>
+      <button class="icon" id="files" data-icon="folder" aria-label="工作区文件" hidden></button>
+      <button class="icon" id="settings" data-icon="settings" aria-label="任务设置" hidden></button>
+      <button class="icon" id="compose" data-icon="plus" aria-label="新建会话" hidden></button>
+    </header>
+    <div id="content" class="scroll">
+      <div id="intro" hidden>
+        <div id="mark" data-icon="agent"></div>
+        <h2>新建任务</h2>
+        <p class="hint">会话保存在这台手机上</p>
+      </div>
+      <div id="choices"></div>
+      <button id="older" class="link" hidden>加载更早的消息</button>
+      <div id="messages"></div>
+      <p id="thinking" class="hint" role="status" hidden>正在处理…</p>
+    </div>
+    <div id="issue" role="status"></div>
+    <div id="composer" hidden>
+      <div class="draft-box">
+        <textarea id="text" placeholder="交给 Agent 一项任务…" aria-label="消息" rows="3" maxlength="12000"></textarea>
+        <div class="split">
+          <button class="link" id="model" data-icon="model"><span class="cut"></span></button>
+          <button id="submit" class="primary" disabled><span></span><i data-icon="arrow"></i></button>
+        </div>
+      </div>
+      <p class="hint" id="notice">消息和任务所需资料会发给所选模型服务，可能收费。</p>
+    </div>
+  </section>
+</main>
+<dialog id="sheet" aria-labelledby="sheetTitle">
+  <header>
+    <button class="icon back" id="previous" data-icon="back" aria-label="上一级"></button>
+    <h1 id="sheetTitle" class="cut"></h1>
+    <button class="icon" id="dismiss" data-icon="close" aria-label="关闭"></button>
+  </header>
+  <label class="search" id="find" hidden><i data-icon="search"></i><input type="search" id="query" autocomplete="off" aria-label="搜索选项"></label>
+  <div id="options" class="scroll"></div>
+  <p id="problem" role="status"></p>
+  <div id="actions"></div>
+</dialog>
+<script src="chat-markdown.js"></script>
+<script src="phone-agent.js"></script>
+</body>
+</html>

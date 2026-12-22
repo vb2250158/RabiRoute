@@ -43,6 +43,15 @@ internal class RabiPcHistory(
             if (id.isBlank()) null else Persona(id, it.optString("name").ifBlank { id })
         }
 
+    /** Calls may inspect the Rabi capability directory, never task tools or their receipts. */
+    fun agentCapabilities(computer: RabiLinkPc, query: String): JSONObject {
+        val result = json(computer, "/api/search?scope=operations&limit=8&q=" + encode(query))
+        val rows = result.optJSONArray("items").objects().map {
+            JSONObject().put("label", it.optString("label").take(100)).put("excerpt", it.optString("excerpt").take(400))
+        }
+        return JSONObject().put("items", JSONArray(rows))
+    }
+
     fun channels(computer: RabiLinkPc, roleId: String): List<Channel> {
         val result = json(computer, rolePath(roleId, "message-history-channels"))
         return result.optJSONArray("adapters").strings().map { Channel(Source.ENDPOINT, it, adapterName(it)) } +

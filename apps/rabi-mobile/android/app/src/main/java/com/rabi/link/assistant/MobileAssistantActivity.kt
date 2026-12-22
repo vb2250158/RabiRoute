@@ -63,7 +63,7 @@ class MobileAssistantActivity : Activity() {
                     it.key.equals("content-type", true) && it.value.startsWith("text/markdown", true)
                 } && currentComputer())
                 String(response.body, Charsets.UTF_8)
-            })
+            }, callSession)
     }
     @Volatile private var offeredPhoneModels = emptySet<String>()
     private val recognitionExecutor = Executors.newSingleThreadExecutor()
@@ -88,6 +88,16 @@ class MobileAssistantActivity : Activity() {
         }
     )
     private val localSwitch by lazy { getSharedPreferences("mobile_assistant", MODE_PRIVATE) }
+    private val callSession by lazy {
+        if (intent.getStringExtra("voice_entry") == "agentCall")
+            intent.getStringExtra("phone_session_id")?.takeIf {
+                it.matches(Regex("phone-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
+            }.orEmpty()
+        else null
+    }
+    // Only an explicit selection in the voice assistant can set its default conversation.
+    private val voiceSessionKey by lazy { modelPreferenceKey("voiceSession") }
+    private fun selectedVoiceSession() = localSwitch.getString(voiceSessionKey, "").orEmpty()
     private val runtime by lazy { getSharedPreferences("rabi_conversation_runtime", MODE_PRIVATE) }
     private val global by lazy { getSharedPreferences(MobileVoiceSettings.FILE, MODE_PRIVATE) }
     private val voiceChanged = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -390,13 +400,37 @@ class MobileAssistantActivity : Activity() {
     private fun sameSelectionScope() = directory.current() && ResidentAssistant.selectedComputer(this) == computerId
 
     private fun request(id: String, operation: String, body: JSONObject) {
+        val targetSession = callSession
+        if (targetSession != null) {
+            check(targetSession.isNotEmpty()) { "ASSISTANT_CONTEXT_CHANGED" }
+            when (operation) {
+                "agent-select", "agent-state", "agent-messages", "agent-history", "agent-submit" ->
+                    check(body.optString("sessionId") == targetSession && !body.optBoolean("keepDirect")) {
+                        "ASSISTANT_CONTEXT_CHANGED"
+                    }
+                "phone-models", "model-machines-cached", "model-machines", "models", "model-asr", "model-tts" -> Unit
+                else -> error("MOBILE_REQUEST_INVALID")
+            }
+        }
         if (operation.startsWith("agent-")) {
             check(sameSelectionScope()) { "MOBILE_COMPUTER_CHANGED" }
             if (direct.active && operation in setOf("agent-submit","agent-create","agent-select","agent-duplex","agent-model"))
                 error("PHONE_AGENT_BUSY")
             if (operation == "agent-submit" && body.optString("action") == "mobile-voice-submit")
                 check(inForeground && transcriptionEnabled()) { "ASSISTANT_VOICE_DISABLED" }
-            resolve(id, true, agent.request(operation, body).toString())
+            if (operation == "agent-duplex" && agent.active() != selectedVoiceSession()) {
+                // A phone text session opened elsewhere must not become this call's context.
+                agent.request("agent-select", JSONObject().put("sessionId", ""))
+            }
+            val result = agent.request(operation, body)
+            if (targetSession == null) when (operation) {
+                "agent-info" -> if (result.optString("active") != selectedVoiceSession()) {
+                    result.put("active", "").put("direct", false)
+                }
+                "agent-create", "agent-select", "agent-duplex" ->
+                    localSwitch.edit().putString(voiceSessionKey, result.getString("active")).apply()
+            }
+            resolve(id, true, result.toString())
             return
         }
         if (operation == "phone-models") {
@@ -492,7 +526,9 @@ class MobileAssistantActivity : Activity() {
                 Request("/api/voice-assistant/command", command.toString().toByteArray(Charsets.UTF_8), "application/json")
             }
             "submit" -> {
-                check(agent.active().isEmpty() && !agent.direct()) { "ASSISTANT_CONTEXT_CHANGED" }
+                val active = agent.active()
+                check((active.isNotEmpty() && active != selectedVoiceSession()) ||
+                    (active.isEmpty() && !agent.direct())) { "ASSISTANT_CONTEXT_CHANGED" }
                 check(body.optString("action") in listOf("mobile-voice-submit", "mobile-text-submit") &&
                     body.optString("requestId").isNotBlank())
                 Request("/api/voice-assistant/command", body.toString().toByteArray(Charsets.UTF_8), "application/json")
@@ -623,6 +659,7 @@ class MobileAssistantActivity : Activity() {
             queue.execute {
                 try {
                     if (isDirect) {
+                        check(callSession == null) { "MOBILE_REQUEST_INVALID" }
                         val result = direct.command(operation, JSONObject(payload), revision) {
                             stopPcm()
                             stopLocalWake()
@@ -674,13 +711,7 @@ class MobileAssistantActivity : Activity() {
 
         @JavascriptInterface fun voiceEnabled(): Boolean = transcriptionEnabled()
         @JavascriptInterface fun voiceEntry(): String = intent.getStringExtra("voice_entry").orEmpty()
-        @JavascriptInterface fun phoneSession(): String = intent.getStringExtra("phone_session_id").orEmpty()
-            .takeIf { it.matches(Regex("phone-[0-9a-f-]{36}")) }.orEmpty()
-        @JavascriptInterface fun takePhoneDraft(): String = synchronized(intent) {
-            val text = intent.getStringExtra("phone_draft").orEmpty().take(6000)
-            intent.removeExtra("phone_draft")
-            text
-        }
+        @JavascriptInterface fun phoneSession(): String = callSession.orEmpty()
         @JavascriptInterface fun stopDirect() = direct.close()
         @JavascriptInterface fun voiceSettings(): String = MobileVoiceSettings.snapshot(applicationContext).toString()
         @JavascriptInterface fun setWakeContextLimit(limit: Int) {
@@ -714,7 +745,7 @@ class MobileAssistantActivity : Activity() {
 
         @JavascriptInterface fun releasePcm(id: String) = stopPcm(id)
         @JavascriptInterface fun cachedAssistantState(): String {
-            if (!currentComputer()) return ""
+            if (callSession != null || !currentComputer()) return ""
             val session = ResidentAssistant.current(account, computerId) ?: return ""
             return session.state?.let { JSONObject().put("state", JSONObject(it)).put("error", session.error).toString() }.orEmpty()
         }
@@ -748,16 +779,6 @@ class MobileAssistantActivity : Activity() {
             AsrSettingsDialog.show(this@MobileAssistantActivity, voiceModel("asr") != null) {
                 if (!closed && inForeground) browser.evaluateJavascript("window.mobileOpenAsrModel?.()", null)
             }
-        }
-
-        @JavascriptInterface fun openAgentSetup(page: String) = runOnUiThread {
-            if (!inForeground || closed || !sameSelectionScope()) return@runOnUiThread
-            val screen = when (page) {
-                "control" -> com.rabi.link.phonecontrol.PhoneScreenShareActivity::class.java
-                "glasses" -> com.rabi.link.modules.rokid.RokidGlassesActivity::class.java
-                else -> return@runOnUiThread
-            }
-            startActivity(Intent(this@MobileAssistantActivity, screen))
         }
 
         @JavascriptInterface fun addSpeechModel(kind: String) = runOnUiThread {

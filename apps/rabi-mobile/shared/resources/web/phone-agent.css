@@ -1,0 +1,95 @@
+/* Shares the Agent list's theme, controls and motion tokens. */
+header .grow { flex:1; overflow:hidden }
+section header h1 { flex:initial; line-height:1.45 }
+header .hint { display:block; margin-top:1px }
+#content { overflow-anchor:none; padding-bottom:12px }
+#intro { text-align:center; padding:clamp(10px,calc(100vh - 790px),64px) 0 clamp(20px,4vh,36px) }
+#mark { width:60px; height:60px; margin:auto; border-radius:20px; display:grid; place-items:center; background:var(--soft); color:var(--accent) }
+#mark svg { width:36px; height:36px; stroke-width:1.5 }
+#intro h2 { font-size:1.45rem; line-height:1.4; margin:12px 0 4px }
+#intro .hint { font-size:.9rem }
+#choices:empty,#issue:empty,#actions:empty,#problem:empty { display:none }
+.config { border-radius:var(--card); background:var(--quiet); padding:2px 12px }
+.config button { display:flex; gap:10px; padding:10px 0; width:100%; min-height:54px; font-weight:500; border-radius:0 }
+.config button+button { border-top:1px solid var(--line) }
+.config button>svg:first-child { color:var(--accent) }
+.config button>svg:last-child { color:var(--muted); width:16px; height:16px }
+.config .value { flex:1; text-align:right; font-size:.88rem; font-weight:400; color:var(--muted); unicode-bidi:plaintext }
+.config .unavailable, .danger, #problem, #issue { color:var(--error) }
+#choices .config + .config, #options .config + .config { margin-top:12px }
+#options .item { gap:10px; min-height:58px }
+#options .item .hint { overflow-wrap:anywhere }
+#options .item .grow { flex:1; text-align:left }
+#options>.item+.item::after { left:0 }
+#options p.hint { padding:8px 0 12px; text-wrap:pretty; overflow-wrap:anywhere }
+#options>.link { font-size:.92rem }
+#options label:not(.search) { display:block; font-size:.9rem; font-weight:500; margin:8px 0 16px }
+#options input:not([type=search]), #options textarea {
+  display:block; margin-top:7px; padding:10px 12px; width:100%; border:1px solid var(--border);
+  border-radius:var(--radius); color:var(--text); font-weight:400; font-size:1rem
+}
+#options textarea { min-height:90px; height:26vh }
+#options input:focus,#options textarea:focus { border-color:var(--accent) }
+.switch { display:inline-flex; width:42px; height:25px; border-radius:99px; background:var(--border); flex:none; padding:3px }
+.switch::after { content:""; width:19px; height:19px; border-radius:50%; background:var(--surface); box-shadow:0 1px 3px var(--border) }
+[aria-checked=true] .switch { background:var(--accent); justify-content:flex-end }
+[aria-checked=true] .switch::after { background:var(--on-accent); box-shadow:none }
+#actions { display:flex; flex-wrap:wrap; gap:8px; padding-top:10px }
+#actions button { flex:1 1 auto; font-size:.9rem }
+#issue,#problem { text-align:center; font-size:.875rem; padding-block:8px; overflow-wrap:anywhere }
+#issue .link { padding-inline:12px }
+#composer { padding:0 0 max(env(safe-area-inset-bottom),12px); flex:none }
+#composer .draft-box { min-height:0; margin-top:5px; border-radius:var(--card); box-shadow:0 4px 20px -13px var(--border) }
+#text { min-height:48px; max-height:22vh; padding:12px 13px 2px; flex:none }
+#composer .split { padding:4px 8px; gap:8px }
+#model { padding-inline:5px; justify-content:flex-start; color:var(--muted); gap:6px }
+#model span { max-width:100% }
+#model svg { color:var(--accent) }
+#submit { min-height:44px; padding:8px 13px; font-size:.88rem; flex:none }
+#submit svg { width:17px; height:17px }
+#composer #notice { font-size:.76rem; text-wrap:balance; text-align:center; padding:10px 0 0; min-height:0; border:0; display:block }
+i[data-icon] { display:inline-flex; align-items:center }
+#older { display:flex; margin:auto }
+#thinking { padding:8px 0; color:var(--accent) }
+#messages { font-size:var(--chat-size,1rem); line-height:1.65 }
+#messages article { overflow-wrap:anywhere; margin:12px 0 }
+.message-body { white-space:pre-wrap }
+.mine { width:fit-content; max-width:88%; padding:9px 14px; border-radius:18px 18px 5px; margin-left:auto !important; background:var(--outgoing,var(--soft)); white-space:pre-wrap }
+.response { padding-block:4px }
+.response .hint { margin-bottom:6px; display:flex; align-items:center; gap:6px }
+.response .hint svg { color:var(--accent); width:17px; height:17px }
+.response h1,.response h2,.response h3 { font-size:1.05em; margin:.65em 0 .35em }
+.response p+p,.response p+pre { margin-top:.65em }
+.response :is(ol,ul) { padding-left:1.5em }
+.response :is(table,pre) { max-width:100%; display:block; overflow:auto; padding:10px; background:var(--quiet); border-radius:var(--radius) }
+.response td,.response th { border:1px solid var(--border); padding:4px 8px }
+.response blockquote { padding-left:12px; border-left:3px solid var(--border); margin:8px 0; color:var(--muted) }
+.response code { font-size:.9em; background:var(--quiet); border-radius:4px }
+.response a { color:var(--accent) }
+#options pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.9rem }
+#sheet .search { flex:none }
+@media(max-height:790px) {
+  #intro { padding-block:8px 18px }
+  #intro h2 { margin-top:6px; font-size:1.2rem }
+  #mark { width:46px; height:46px; border-radius:15px }
+  #mark svg { width:28px; height:28px }
+  .config button { min-height:48px; padding-block:8px }
+}
+@media(max-height:610px) {
+  #intro { display:none }
+  #composer { padding-bottom:6px }
+  #text { height:54px }
+}
+@media(max-height:610px) and (min-width:580px) {
+  #choices:has(.config) { display:grid; grid-template-columns:1fr 1fr; gap:12px }
+  #choices .config+.config { margin:0 }
+  #choices .config button { min-height:44px; padding:7px 0 }
+}
+@media(max-width:360px) {
+  .config { padding-inline:10px }
+  .config button { gap:7px }
+  #submit { padding-inline:10px }
+}
+@media(prefers-reduced-motion:no-preference) {
+  #thinking { animation:agent-sheet-enter var(--motion-duration-enter) var(--motion-ease-enter) }
+}

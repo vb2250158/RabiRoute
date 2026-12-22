@@ -25,6 +25,8 @@ const supportsPhoneModels = typeof native.openPhoneModels === 'function';
 let enabled = native.voiceEnabled();
 let typing = false;
 let initialEntry = native.voiceEntry?.();
+const agentCall = initialEntry === 'agentCall';
+if (agentCall) ui.voiceHeading.textContent = '本机会话通话';
 let voiceSettings = JSON.parse(native.voiceSettings?.() || '{"limit":6}');
 let limit = voiceSettings.limit;
 let waitingForGlobalEnable = false;
@@ -450,7 +452,7 @@ const streaming = host => !host?.asrOverride && host?.mobileAudio?.recognition =
 function mobileVoiceProfile(state) {
   if (agent?.direct) {
     const host = state?.hostSettings;
-    if (!state?.sessionId || !host?.personaId || !agent.stream) return null;
+    if (!state?.sessionId || (!host?.personaId && !host?.phoneAgent) || !agent.stream) return null;
     return {...host, asrOverride:selectedModel('asr'), ttsOperation:'direct'};
   }
   if (!state?.hostSettings || !state.sessionId || (state.settings?.voiceEnabled === false && !state.capabilities?.mobileIndependentVoice) ||
@@ -508,6 +510,9 @@ function renderVoiceHint() {
 }
 
 // Presentation only. A background outage can leave manual input or on-device wake available.
+function needsCallAsr() {
+  return agentCall && connected && capabilities.mobileVoiceSubmit === true && !profile;
+}
 function standbyPrompt() {
   if (!enabled) return voiceSettings.shared && voiceSettings.global
     ? ['本机还未收音', '常驻转写已开启，请检查手机的麦克风权限']
@@ -527,8 +532,10 @@ function standbyPrompt() {
   if (!connected) return [agent?.active ? '正在打开本机会话' : '正在连接助手电脑',
     !ui.status.hidden && ui.status.textContent !== '首次连接助手电脑' ? ui.status.textContent : '连接后即可开始对话'];
   if (selectingPersona) return ['正在切换角色', '选好后就能继续对话'];
-  if (personaState?.roles.length && !personaState.id) return ['先选择对话角色', '点下方的角色图标，选择聊天对象'];
+  if (!agent?.active && personaState?.roles.length && !personaState.id) return ['先选择对话角色', '点下方的角色图标，选择聊天对象'];
+  if (needsCallAsr()) return ['先设置语音识别', '选好识别模型后，会自动开始通话。'];
   if (!profile) return agent?.active ? ['先设置语音识别', '也可以点键盘，先打字聊天'] : ['等待语音服务', '在语音设置里检查电脑和模型'];
+  if (agentCall) return ['和本机 Agent 通话', '通话和文字使用同一份聊天记录。'];
   if (unavailable) {
     if (!ui.keyboard.disabled) return ['可以先打字聊天', '点右侧键盘，继续当前对话'];
     return ['等待语音识别', phase === 'network' ? '联网后会自动恢复转写' : '在语音设置里检查识别模型'];
@@ -545,12 +552,13 @@ function renderStandby() {
 }
 
 function renderAgentNavigation() {
-  const hidden = !agent || running || ui.liveModels.open;
+  const hidden = agentCall || !agent || running || ui.liveModels.open;
   ui.agentModes.hidden = hidden;
   ui.agentMenu.hidden = hidden || !typing;
 }
 
 function renderControls() {
+  ui.voiceSwitch.hidden = agentCall && enabled;
   ui.enabled.checked = pendingSwitch ?? enabled;
   ui.enabled.disabled = pendingSwitch !== undefined;
   ui.voiceLobby.hidden = running || typing;
@@ -560,26 +568,29 @@ function renderControls() {
   ui.voiceActions.hidden = !running;
   ui.source.hidden = !(running || typing) || !ui.source.textContent;
   const waiting = enabled && canReceive && ui.backgroundDock.dataset.phase === 'paused';
-  ui.start.disabled = !enabled || !visible || !profile || !canReceive || waiting || selectingPersona
-    || Boolean(personaState?.roles.length && !personaState.id);
+  const setupAsr = needsCallAsr();
+  ui.startLabel.textContent = setupAsr ? '设置语音识别' : '开始对话';
+  ui.start.setAttribute('aria-label',setupAsr ? '设置语音识别' : '开始语音');
+  ui.start.disabled = !visible || !setupAsr && (!enabled || !profile || !canReceive || waiting) || selectingPersona
+    || Boolean(!agent?.active && personaState?.roles.length && !personaState.id);
   ui.mute.disabled = !visible || !profile || profile.ttsOperation === 'silent';
   ui.speaker.disabled = ui.mute.disabled;
   renderAgentNavigation();
-  ui.historyButton.hidden = typing && Boolean(agent?.active);
+  ui.historyButton.hidden = agentCall || typing && Boolean(agent?.active);
   ui.settingsButton.disabled = Boolean(directCall);
-  ui.modeSettings.hidden = !agent;
+  ui.modeSettings.hidden = agentCall || !agent;
   ui.mute.setAttribute('aria-pressed', String(muted));
   ui.mute.title = muted ? '恢复播报' : '播报静音';
   renderPlaybackControl();
   renderVoiceHint();
-  ui.aliases.hidden = !enabled || !profile || running;
+  ui.aliases.hidden = agentCall || !enabled || !profile || running;
   const aliases = Array.isArray(profile?.mobileAudio?.wakeAliases) ? profile.mobileAudio.wakeAliases : [];
   const local = edgeWakeConfig(profile);
   ui.aliases.textContent = profile?.mobileAudio?.passiveAsrStatus === 'checking' && !local && profile?.asrOverride?.machine !== phoneMachine
     ? '正在检查电脑的本机语音识别…' : aliases.length === 0 ? '请在电脑上的人格设置中添加唤醒词。' : wakeAvailable(profile)
     ? `唤醒词：${aliases.join('、')}`
     : '关键词识别暂不可用，可以手动开始实时语音。';
-  ui.backgroundPanel.hidden = running || typing;
+  ui.backgroundPanel.hidden = agentCall || running || typing;
   ui.backgroundDock.hidden = false;
   ui.keyboard.hidden = Boolean(agent?.direct);
   ui.keyboard.disabled = !connected || capabilities.mobileTextSubmit !== true;
@@ -721,9 +732,9 @@ function renderConversationControls() {
 }
 
 function renderPersonaOptions() {
-  ui.personaPicker.hidden = !personaState;
+  ui.personaPicker.hidden = agentCall || !personaState;
   ui.personaPicker.setAttribute('aria-busy',String(selectingPersona));
-  if (!personaState) return;
+  if (agentCall || !personaState) return;
   const {id, label, roles} = personaState;
   ui.personaChoice.textContent = label || '选择角色';
   ui.personaSelected.setAttribute('aria-label','对话角色，' + (label || '选择角色'));
@@ -747,7 +758,7 @@ function renderPersonaOptions() {
 }
 
 async function selectPersona(personaId) {
-  if (!connected || running || selectingPersona || conversationBusy || pendingText || sendingText ||
+  if (agentCall || !connected || running || selectingPersona || conversationBusy || pendingText || sendingText ||
       submitted.size || ui.messageText.value.trim() || !agent?.active && capabilities.mobilePersonaSelection !== true) return;
   if (personaState?.id === personaId) {
     ui.personaPicker.open = false;
@@ -806,6 +817,11 @@ function enterRealtime() {
 }
 
 function returnToWake() {
+  if (agentCall) {
+    stopVoice();
+    native.close();
+    return;
+  }
   if (directCall) { stopDirect(); return; }
   if (!wakeAvailable(profile) || !enabled || !visible || !canReceive || !native.microphoneAvailable()) {
     stopVoice();
@@ -866,7 +882,7 @@ function stopDirect(error) {
 async function startDirect(wake) {
   if (directCall || !visible || !enabled || !agent?.direct || !native.microphoneAvailable()) return;
   if (!agent.stream) return agent.openSettings();
-  if (!profile?.personaId || !connection) return report(new Error('PHONE_AGENT_ROLE_UNAVAILABLE'));
+  if ((!profile?.personaId && !profile?.phoneAgent) || !connection) return report(new Error('PHONE_AGENT_ROLE_UNAVAILABLE'));
   if (capturing) stopVoice();
   const session = directCall = {id:newRequestId(),ready:false,playing:false,log:new Map()};
   ++generation;
@@ -1004,12 +1020,13 @@ function renderMessages(payload, bulk = false) {
     if (!item) {
       item = document.createElement('li');
       // A bulk page settles at once; a live reply grows in.
-      item.className = [message.role === 'user' ? 'user' : 'assistant', bulk || ui.messages.hidden || reducedMotion?.matches ? '' : 'is-new'].filter(Boolean).join(' ');
+      item.className = [message.role === 'user' && message.source !== 'callAgent' ? 'user' : 'assistant', bulk || ui.messages.hidden || reducedMotion?.matches ? '' : 'is-new'].filter(Boolean).join(' ');
       item.append(document.createElement('strong'), document.createElement('p'));
       rows.set(message.id, item);
       ui.history.append(item);
     }
-    item.firstChild.textContent = message.role === 'user' ? '我' : profile?.personaLabel || personaState?.label || ui.source.textContent || '语音助手';
+    item.firstChild.textContent = message.source === 'callAgent' ? (message.role === 'user' ? '通话 Agent 转达' : '通话 Agent') :
+      message.role === 'user' ? '我' : profile?.personaLabel || personaState?.label || ui.source.textContent || '语音助手';
     drawReply(message.id);
     item.children[1].hidden = !message.text;
     const pinnedHere = !ui.activeCanvas.hidden && activeCanvas?.responseId === message.id;
@@ -1117,7 +1134,7 @@ async function refresh(force = true) {
     syncLocalAsrRefresh();
     renderControls();
     if (agent?.direct) {
-      if (agent.stream && !state.hostSettings?.personaId) report(new Error('PHONE_AGENT_ROLE_UNAVAILABLE'));
+      if (agent.stream && !state.hostSettings?.phoneAgent && !state.hostSettings?.personaId) report(new Error('PHONE_AGENT_ROLE_UNAVAILABLE'));
     } else if (agent?.active && !state.modelAvailable) {
       report(new Error('PHONE_AGENT_MODEL_MISSING'));
     } else if (agent?.active && enabled && !typing && !profile) {
@@ -1132,11 +1149,11 @@ async function refresh(force = true) {
       ui.issue.hidden = false;
     }
     phase(agent?.active ? '可以开始实时语音' : enabled ? profile ? '可以开始实时语音' : '等待电脑配置' : '语音已关闭');
-    if (initialEntry === 'voiceTask' && enabled && !ui.start.disabled) {
+    if ((initialEntry === 'voiceTask' || initialEntry === 'agentCall') && profile && enabled && !ui.start.disabled) {
       initialEntry = undefined;
       ui.start.click();
     } else {
-      initialEntry = undefined;
+      if (!agentCall) initialEntry = undefined;
       ensureWake();
     }
     if (agent?.direct) return;
@@ -1436,6 +1453,10 @@ window.mobileTranscriptionChanged = (next, status, error, microphoneAvailable = 
     ui.issue.hidden = false;
   }
   renderControls();
+  if (initialEntry === 'agentCall' && changed && enabled && profile && !ui.start.disabled) {
+    initialEntry = undefined;
+    ui.start.click();
+  }
   if (changed || !backgroundTimer) syncBackground();
 };
 function canCapture() {
@@ -1453,7 +1474,7 @@ function startCapture() {
 }
 
 function ensureWake() {
-  if (agent?.open || directCall || running || typing || capturing || selectingPersona || !enabled || !visible || !canReceive || !wakeAvailable(profile) || !native.microphoneAvailable()) return;
+  if (agentCall || agent?.open || directCall || running || typing || capturing || selectingPersona || !enabled || !visible || !canReceive || !wakeAvailable(profile) || !native.microphoneAvailable()) return;
   wakeArmed = true;
   ui.issue.hidden = true;
   startCapture();
@@ -1483,7 +1504,7 @@ function limitPreview() {
   for (const button of ui.limitChoices.querySelectorAll('button'))
     button.setAttribute('aria-pressed', String(Number(button.dataset.limit) === value));
   ui.limitHint.textContent = ui.limitSave.disabled ? '请填 0 至 32 之间的整数。'
-    : '可填 0 至 32。设为 0 只关闭自动带入，助手仍可按需查询更早的转写。';
+    : '可填 0 至 32。设为 0 后，不会自动带入转写。';
 }
 function openLimit() {
   ui.backgroundDock.open = false;
@@ -1529,12 +1550,6 @@ ui.voiceReturn.addEventListener('click', () => {
   ui.messageText.blur();
   renderControls();
   ensureWake();
-});
-for (const prompt of [ui.tryFile, ui.tryGlasses]) prompt.addEventListener('click', () => {
-  if (!agent?.active || ui.messageText.value) return;
-  ui.messageText.value = prompt.textContent;
-  renderConversationControls();
-  ui.messageText.focus();
 });
 ui.addRecognition.addEventListener('click', () => {
   ui.liveModels.open = true;
@@ -1830,6 +1845,10 @@ ui.applyModel.addEventListener('click', () => {
     return;
   }
   if (capturing) stopVoice();
+  if (needsCallAsr() && modelKind === 'asr') {
+    ui.liveModels.open = false;
+    initialEntry = 'agentCall';
+  }
   ui.modelStatus.textContent = '';
   ui.applyModel.disabled = true;
   ui.applyModel.classList.add('saved');
@@ -1846,6 +1865,7 @@ ui.personaPicker.addEventListener('toggle', () => { if (ui.personaPicker.open) r
 ui.endVoice.addEventListener('click', returnToWake);
 ui.start.addEventListener('click', () => {
   if (running || selectingPersona) return;
+  if (needsCallAsr()) return window.mobileOpenAsrModel();
   if (!canCapture()) return;
   if (agent?.direct) { void startDirect(); return; }
   ui.liveModels.open = false;
@@ -1916,7 +1936,17 @@ window.mobileVisible = () => {
   void Promise.resolve(agent?.resume()).then(() => refresh(false)).then(readOutstandingTurns);
 };
 window.addEventListener('pagehide', () => { clearTimeout(directoryTimer); clearTimeout(reconnectTimer); clearInterval(backgroundTimer); localAsrRefresh.stop(); voice.dispose(); runtime.dispose(); });
-const agent = typeof native.openAgentSetup === 'function' ? createPhoneAgent({
+// A call is pinned to the originating thread. Do not load the usual mode picker or its previous target.
+const agent = agentCall ? {
+  active: native.phoneSession(), direct: false, roles: [],
+  async restore() {
+    if (!this.active) throw new Error('ASSISTANT_CONTEXT_CHANGED');
+    const result = await request('agent-select', {sessionId:this.active});
+    if (result.active !== this.active || result.direct) throw new Error('ASSISTANT_CONTEXT_CHANGED');
+  },
+  back: () => false,
+  resume() {},
+} : typeof native.voiceEntry === 'function' ? createPhoneAgent({
   ui, native, request, selectedModel, newRequestId, label,
   canSwitch() {
     return !running && !sendingText && !pendingText && !submitted.size && !ui.messageText.value.trim();
@@ -1950,25 +1980,17 @@ const agent = typeof native.openAgentSetup === 'function' ? createPhoneAgent({
     if (!active) restoreAssistant();
     renderControls();
     await refresh(false);
-    const draft = active && text ? native.takePhoneDraft?.() : '';
-    if (draft && !ui.messageText.value) {
-      ui.messageText.value = draft;
-      renderConversationControls();
-    }
   },
 }) : null;
 
 function boot() {
   if (initialEntry === 'voiceSettings') ui.liveModels.open = true;
   if (!agent?.active) restoreAssistant();
-  else if (!selectedModel('asr') && !agent.direct) typing = true;
+  else if (!agentCall && !selectedModel('asr') && !agent.direct) typing = true;
   renderControls();
   syncBackground();
   void listModelMachines();
   void refresh(false);
 }
-if (agent) void agent.restore(initialEntry).then(entered => {
-  if (!entered) boot();
-  else { syncBackground(); void listModelMachines(); }
-},report);
+if (agent) void agent.restore().then(boot,report);
 else boot();

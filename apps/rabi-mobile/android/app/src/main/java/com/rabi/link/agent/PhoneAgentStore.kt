@@ -14,7 +14,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** The Android app owns these sessions. No desktop worker ID can serve as a phone session ID. */
 internal class PhoneAgentStore(private val root: File, private val key: () -> SecretKey) {
-    private val workspace = File(root, "workspace")
+    internal val workspace = File(root, "workspace")
     private val index = File(root, "sessions.bin")
     private var cachedIndex: JSONObject? = null
     internal var indexChanged: (() -> Unit)? = null
@@ -35,6 +35,13 @@ internal class PhoneAgentStore(private val root: File, private val key: () -> Se
         cipher.updateAAD((root.name + "/" + file.name).toByteArray())
         atomicWrite(file, cipher.iv + cipher.doFinal(value.toString().toByteArray()))
     }
+
+    @Synchronized fun mcpRecords(): JSONArray = File(root, "mcp.bin").let {
+        if (Files.notExists(it.toPath())) JSONArray() else read(it).getJSONArray("services")
+    }
+
+    @Synchronized fun saveMcpRecords(rows: JSONArray) =
+        put(File(root, "mcp.bin"), JSONObject().put("services", rows))
 
     private fun atomicWrite(file: File, bytes: ByteArray) {
         val dir = checkNotNull(file.parentFile)
@@ -67,10 +74,11 @@ internal class PhoneAgentStore(private val root: File, private val key: () -> Se
         val record = read(sessionFile(id))
         check(record.getString("id") == id)
         // A killed process cannot safely repeat a provider request or a phone gesture.
-        val pending = record.optString("pending")
-        if (pending.isNotBlank() && pending !in openRequests) {
-            finishRows(record, pending, "interrupted", "应用已重新启动。请先确认上次任务的结果。")
-            put(sessionFile(id), record)
+        if (record.has("pending")) {
+            val lost = pendingIds(record).filterNot(openRequests::contains)
+            for (request in lost)
+                finishRows(record, request, "interrupted", "应用已重新启动。请先确认上次任务的结果。")
+            if (lost.isNotEmpty()) put(sessionFile(id), record)
         }
         cachedSession = record
         return record
@@ -82,14 +90,19 @@ internal class PhoneAgentStore(private val root: File, private val key: () -> Se
     }
 
     private fun summary(record: JSONObject) = JSONObject().apply {
+        put("workspace", record.optString("workspace"))
+        put("skills", record.optJSONArray("skills") ?: JSONArray())
+        put("mcp", record.optString("mcp"))
         for (key in listOf("id","role","worker","name","title","model","provider","created","updated"))
             put(key, record.get(key))
+        put("permissions", PhoneAgentPermissions.read(record))
         val rows = record.getJSONArray("messages")
         val last = rows.optJSONObject(rows.length() - 1)
         val busy = record.has("pending")
         put("busy", busy)
-        put("status", last?.optString("status", "idle") ?: "idle")
-        val latest = if (busy) rows.optJSONObject(rows.length() - 2) else last
+        put("status", if (busy) "generating" else last?.optString("status", "idle") ?: "idle")
+        val latest = if (busy) (rows.length() - 2 downTo 0 step 2).asSequence()
+            .map(rows::getJSONObject).firstOrNull { it.optString("status") == "pending" } else last
         put("preview", latest?.optString("text").orEmpty().trim().take(160))
     }
 
@@ -105,7 +118,13 @@ internal class PhoneAgentStore(private val root: File, private val key: () -> Se
             .put("last", if (activate) id else current.getString("last")).put("sessions", list))
     }
 
-    @Synchronized fun directory(): JSONObject = JSONObject(catalog().toString())
+    @Synchronized fun directory(): JSONObject = JSONObject(catalog().toString()).also { result ->
+        val rows = result.getJSONArray("sessions")
+        for (i in 0 until rows.length()) {
+            val item = rows.getJSONObject(i)
+            if (!item.has("permissions")) item.put("permissions", PhoneAgentPermissions.resolve(null))
+        }
+    }
     @Synchronized fun activityDirectory(): JSONObject {
         val rows = directory().getJSONArray("sessions")
         var recovered = false
@@ -145,6 +164,8 @@ internal class PhoneAgentStore(private val root: File, private val key: () -> Se
     @Synchronized fun active(): String = catalog().getString("active")
     @Synchronized fun busy() = openRequests.isNotEmpty()
     @Synchronized fun existing(worker: String, role: String): String? {
+        // Unbound conversations are identified only by their session ID.
+        if (role.isEmpty()) return null
         val rows = catalog().getJSONArray("sessions")
         for (i in 0 until rows.length()) {
             val item = rows.getJSONObject(i)
@@ -162,19 +183,32 @@ internal class PhoneAgentStore(private val root: File, private val key: () -> Se
     }
 
     @Synchronized fun create(worker: String, role: String, name: String, instructions: String,
-                             audio: JSONObject, model: JSONObject, force: Boolean, request: String): String {
+                             audio: JSONObject, model: JSONObject, force: Boolean, request: String,
+                             permissions: JSONObject? = null, workspace: String = "",
+                             skills: JSONArray = JSONArray(), mcp: String = ""): String {
         check(!busy()) { "PHONE_AGENT_BUSY" }
         if (!force) existing(worker, role)?.let { return select(it) }
-        require(instructions.isNotBlank() && instructions.length <= 256 * 1024 && model.getBoolean("available"))
+        if (role.isEmpty()) require(worker.isEmpty() && instructions.isEmpty() && audio.length() == 0)
+        else require(role.isNotBlank() && instructions.isNotBlank() && instructions.length <= 256 * 1024)
+        require(model.getBoolean("available"))
+        val access = PhoneAgentPermissions.resolve(permissions)
         val id = "phone-" + UUID.fromString(request)
         if (sessionFile(id).exists()) {
             val old = session(id)
             check(old.getString("worker") == worker && old.getString("role") == role &&
+                old.optString("workspace") == workspace && old.optString("mcp") == mcp &&
+                (old.optJSONArray("skills") ?: JSONArray()).toString() == skills.toString() &&
                 old.getString("model") == model.getString("id")) { "PHONE_AGENT_CONFLICT" }
+            if (permissions != null) {
+                val saved = PhoneAgentPermissions.read(old)
+                check(access.keys().asSequence().all { access.get(it) == saved.get(it) }) { "PHONE_AGENT_CONFLICT" }
+            }
             return select(id)
         }
         val now = System.currentTimeMillis()
         val record = JSONObject().put("id", id).put("role", role).put("worker", worker)
+            .put("workspace", workspace).put("skills", JSONArray(skills.toString())).put("mcp", mcp)
+            .put("permissions", access)
             .put("name", name).put("instructions", instructions).put("title", "新会话")
             .put("audio", audio).put("model", model.getString("id")).put("provider", modelLabel(model))
             .put("created", now).put("updated", now).put("messages", JSONArray())
@@ -184,6 +218,30 @@ internal class PhoneAgentStore(private val root: File, private val key: () -> Se
     }
 
     private fun modelLabel(model: JSONObject) = model.getString("service") + " · " + model.getString("name")
+
+    /** Commit all task options together so a rejected change cannot leave partial access. */
+    @Synchronized fun configure(id: String, model: JSONObject, workspace: String, skills: JSONArray,
+                                mcp: String, permissions: JSONObject) {
+        check(!busy()) { "PHONE_AGENT_BUSY" }
+        require(model.getBoolean("available"))
+        val record = JSONObject(selected(id).toString())
+        record.put("model", model.getString("id")).put("provider", modelLabel(model))
+            .put("workspace", workspace).put("skills", JSONArray(skills.toString())).put("mcp", mcp)
+            .put("permissions", PhoneAgentPermissions.resolve(permissions, PhoneAgentPermissions.read(record)))
+        save(record)
+        promote(record, true)
+    }
+
+    @Synchronized fun changePermissions(id: String, permissions: JSONObject) {
+        check(!busy()) { "PHONE_AGENT_BUSY" }
+        val record = JSONObject(selected(id).toString())
+        record.put("permissions", PhoneAgentPermissions.resolve(permissions, PhoneAgentPermissions.read(record)))
+        save(record)
+        promote(record, false)
+    }
+
+    @Synchronized fun toolDenial(id: String, name: String): String? =
+        PhoneAgentPermissions.denial(PhoneAgentPermissions.read(session(id)), name)
 
     @Synchronized fun changeModel(id: String, model: JSONObject) {
         check(!busy()) { "PHONE_AGENT_BUSY" }
@@ -216,53 +274,91 @@ internal class PhoneAgentStore(private val root: File, private val key: () -> Se
         return JSONObject().put("sessionId", id).put("hasMore", start > 0).put("messages", page).put("activity", activity)
     }
 
-    class Turn(val id: String, val request: String, val model: String, val instructions: String, val previous: JSONArray)
+    class Turn(val id: String, val request: String, val model: String, val instructions: String, val text: String, val source: String)
 
-    @Synchronized fun start(id: String, request: String, text: String): Turn? {
+    @Synchronized fun start(id: String, request: String, text: String, call: Boolean = false): Turn? {
         require(request.matches(Regex("[a-zA-Z0-9_-]{1,96}")) && text.isNotBlank() && text.length <= 16_000)
         val original = selected(id)
         val rows = original.getJSONArray("messages")
         for (i in rows.length()-1 downTo 0) {
             val row = rows.getJSONObject(i)
             if (row.getString("id") == request) {
-                check(row.getString("role") == "user" && row.getString("text") == text) { "PHONE_AGENT_CONFLICT" }
+                check(row.getString("role") == "user" && row.getString("text") == text &&
+                    row.optString("source") == (if (call) "call" else "")) { "PHONE_AGENT_CONFLICT" }
                 return null
             }
         }
-        check(!busy() && !original.has("pending")) { "PHONE_AGENT_BUSY" }
+        check(call || (!busy() && !original.has("pending"))) { "PHONE_AGENT_BUSY" }
+        return append(JSONObject(original.toString()), request, text, if (call) "call" else "")
+    }
+
+    // A queued message can use the preceding task's answer once that task finishes.
+    @Synchronized fun history(turn: Turn): JSONArray {
+        val rows = selected(turn.id).getJSONArray("messages")
+        val end = (rows.length() - 2 downTo 0 step 2).first { rows.getJSONObject(it).getString("id") == turn.request }
         val history = JSONArray()
         var characters = 0
-        var first = rows.length()
-        while (first >= 2 && rows.length() - first < 32) {
+        var first = end
+        while (first >= 2 && end - first < 32) {
             val pair = rows.getJSONObject(first-1).getString("text").length + rows.getJSONObject(first-2).getString("text").length
             if (characters + pair > 24_000) break
             characters += pair
             first -= 2
         }
-        for (i in first until rows.length()) {
+        for (i in first until end) {
             val row = rows.getJSONObject(i)
-            if (row.optString("status") == "completed") history.put(JSONObject().put("role", row.getString("role")).put("text", row.getString("text")))
+            if (row.optString("status") == "completed") history.put(JSONObject()
+                .put("role", row.getString("role")).put("text", row.getString("text")).put("source", row.opt("source")))
         }
-        val record = JSONObject(original.toString())
-        if (rows.length() == 0) record.put("title", text.replace(Regex("\\s+"), " ").take(36))
+        return history
+    }
+
+    /** Save the voice reply and the new task input together, always in the originating thread. */
+    @Synchronized fun sendToTask(call: Turn, text: String): Turn {
+        require(call.source == "call" && text.isNotBlank() && text.length <= 12_000)
+        val record = JSONObject(selected(call.id).toString())
+        val request = "call-" + UUID.nameUUIDFromBytes(call.request.toByteArray())
+        val rows = record.getJSONArray("messages")
+        check((0 until rows.length()).none { rows.getJSONObject(it).getString("id") == request }) { "PHONE_AGENT_CONFLICT" }
+        finishRows(record, call.request, "completed", "已发给当前会话，手机 Agent 会接着处理。")
+        val task = append(record, request, text, "callAgent")
+        openRequests.remove(call.request)
+        return task
+    }
+
+    private fun append(record: JSONObject, request: String, text: String, source: String): Turn {
+        val id = record.getString("id")
+        if (record.getJSONArray("messages").length() == 0) record.put("title", text.replace(Regex("\\s+"), " ").take(36))
         val now = System.currentTimeMillis()
         val messages = record.getJSONArray("messages")
-        messages.put(JSONObject().put("id", request).put("role", "user").put("text", text).put("status", "pending").put("time", now))
-        messages.put(JSONObject().put("id", "reply-$request").put("role", "assistant").put("text", "").put("status", "generating"))
+        messages.put(JSONObject().put("id", request).put("role", "user").put("text", text)
+            .put("source", source.ifEmpty { null }).put("status", "pending").put("time", now))
+        messages.put(JSONObject().put("id", "reply-$request").put("role", "assistant").put("text", "")
+            .put("source", if (source == "call") "callAgent" else "phoneAgent").put("status", "generating"))
         record.put("pending", request).put("updated", now)
         save(record)
         try { promote(record, false) } catch (_: Exception) { /* The session file is authoritative. */ }
         openRequests.add(request)
-        return Turn(id, request, record.getString("model"), record.getString("instructions"), history)
+        return Turn(id, request, record.getString("model"), record.getString("instructions"), text, source)
+    }
+
+    private fun pendingIds(record: JSONObject): List<String> {
+        val rows = record.getJSONArray("messages")
+        return (0 until rows.length() step 2).mapNotNull {
+            rows.getJSONObject(it).takeIf { row -> row.optString("status") == "pending" }?.getString("id")
+        }
     }
 
     private fun finishRows(record: JSONObject, request: String, state: String, text: String) {
-        check(record.optString("pending") == request)
         val rows = record.getJSONArray("messages")
-        rows.getJSONObject(rows.length() - 2).put("status", state)
-        rows.getJSONObject(rows.length() - 1).put("text", text).put("status", state).put("time", System.currentTimeMillis())
+        val i = (rows.length() - 2 downTo 0 step 2).first {
+            val row = rows.getJSONObject(it)
+            row.getString("id") == request && row.getString("status") == "pending"
+        }
+        rows.getJSONObject(i).put("status", state)
+        rows.getJSONObject(i + 1).put("text", text).put("status", state).put("time", System.currentTimeMillis())
         record.put("updated", System.currentTimeMillis())
-        record.remove("pending")
+        record.put("pending", pendingIds(record).lastOrNull())
     }
 
     @Synchronized fun finish(turn: Turn, state: String, text: String) {

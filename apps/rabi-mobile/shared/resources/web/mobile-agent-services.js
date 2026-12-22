@@ -577,7 +577,7 @@
       !a.available || !a.pc.online ? '当前 Agent 暂不可用，请重新选择。' :
       changed ? '原工作区已变更，请重新选择。' :
       tooLong ? '本机首条消息最多 6000 字。草稿已保留，请缩短内容。' :
-      phone ? '可沿用当前角色，确认后再发送。' :
+      phone ? '下一步选择模型，人格可选。首条消息会保留为草稿。' :
       '首条消息会直接发送到所选电脑。');
   }
   function renderCompose() {
@@ -653,6 +653,12 @@
     getUsage();
     enter(ui.trend);
   });
+  window.phoneTaskCreated = () => {
+    if (page !== 'new' || !target()?.pc.phone) return;
+    ui.draft.value = '';
+    ui.receipt.replaceChildren();
+    pageTo('sessions');
+  };
   window.agentServiceReceipt = (message,done,review) => {
     creating = false;
     pending = review ? signature() : '';
