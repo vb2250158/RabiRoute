@@ -76,14 +76,16 @@ test("expired explicit-target messages remain until delivered while broadcasts s
       body: JSON.stringify({ name: "Outbox retention" })
     });
     const token = (await appResponse.json()).app.token;
-    await fetch(`${baseUrl}/worker/tasks?deviceId=pc-retention&deviceGuid=guid-retention&deviceName=Retention%20PC&waitMs=0`, {
+    const worker = await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-retention&deviceGuid=guid-retention&deviceName=Retention%20PC&waitMs=0`, {
       headers: { "x-rabilink-token": token }
     });
-    await fetch(`${baseUrl}/api/rabilink/mobile/target`, {
-      method: "POST",
+    assert.equal(worker.status, 200);
+    const target = await fetch(`${baseUrl}/api/rabilink/mobile/target`, {
+      method: "PATCH",
       headers: { "content-type": "application/json", "x-rabilink-token": token },
       body: JSON.stringify({ targetDeviceId: "pc-retention" })
     });
+    assert.equal(target.status, 200);
 
     const push = async (body) => {
       const response = await fetch(`${baseUrl}/worker/messages`, {
@@ -182,14 +184,16 @@ test("portable cursor replays retained messages after Relay state rollback inste
     });
     const token = (await appResponse.json()).app.token;
     const headers = { "content-type": "application/json", "x-rabilink-token": token };
-    await fetch(`${baseUrl}/worker/tasks?deviceId=pc-cursor&deviceGuid=guid-cursor&deviceName=Cursor%20PC&waitMs=0`, {
+    const worker = await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-cursor&deviceGuid=guid-cursor&deviceName=Cursor%20PC&waitMs=0`, {
       headers: { "x-rabilink-token": token }
     });
-    await fetch(`${baseUrl}/api/rabilink/mobile/target`, {
-      method: "POST",
+    assert.equal(worker.status, 200);
+    const target = await fetch(`${baseUrl}/api/rabilink/mobile/target`, {
+      method: "PATCH",
       headers,
       body: JSON.stringify({ targetDeviceId: "pc-cursor" })
     });
+    assert.equal(target.status, 200);
     const push = async (deliveryId, text) => {
       const response = await fetch(`${baseUrl}/worker/messages`, {
         method: "POST",
