@@ -3,6 +3,22 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { readAgentSessionPins, writeAgentSessionPins } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache";
 import { WEBGUI_TOKEN_SESSION_KEY } from "../src/webguiAccessToken";
+import { sortAgentSessions } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionList";
+import { sessionState } from "../src/historySessionState";
+
+test("only current running sessions precede pins and recency across devices", () => {
+  const row = (key: string, day: number, state: string, live = true, online = true) => ({
+    key, title: key, preview: "", time: "2026-12-" + day, state: sessionState({state}, live, online)
+  });
+  const rows = [row("pin", 11, "idle"), row("waiting", 21, "waiting"), row("old", 12, "running"),
+    row("offline", 23, "running", true, false), row("cached", 22, "running", false),
+    row("new", 14, "running"), row("activePin", 10, "running")];
+  const order = () => sortAgentSessions(rows, new Set(["pin", "activePin"])).map(item => item.key);
+  assert.deepEqual(order(), ["activePin", "new", "old", "pin", "offline", "cached", "waiting"]);
+  rows[0].state = "done";
+  rows[6].state = "running";
+  assert.deepEqual(order(), ["waiting", "new", "old", "pin", "activePin", "offline", "cached"]);
+});
 
 function storage() {
   const values = new Map<string, string>();

@@ -112,19 +112,22 @@ test("home separates waiting Agent entries from unread messages and running acti
   render("home",snapshot);
   const rows = () => content().filter(item=>item.className==="dash-row");
   const titles = () => rows().map(item=>item.children[1].children[0].label);
-  assert.deepEqual(titles(),["后台任务","未读聊天","最近聊天","本机任务"]);
+  assert.deepEqual(titles(),["后台任务","未读聊天","本机任务","最近聊天"]);
   assert.equal(content().find(item=>item.className==="dash-count").label,"2");
   assert.match(rows()[0].children[1].children[1].label,/上次同步.*待回复/);
   assert.match(rows()[1].children[1].children[1].label,/3 条未读消息/);
   rows().forEach(item=>item.click());
   assert.deepEqual(events,[
     {action:"navigate",page:"agent-services"}, {action:"open",id:"unread"},
-    {action:"open",id:"recent"}, {action:"navigate",page:"agent-services"},
+    {action:"navigate",page:"agent-services"}, {action:"open",id:"recent"},
   ]);
+  render("home",{...snapshot,conversations:[...snapshot.conversations,
+    ...[11,12,13,14,15].map(time=>({id:String(time),title:"聊天"+time,time}))]});
+  assert.deepEqual(titles().slice(-4),["本机任务","聊天14","聊天13","聊天12"]);
   render("home",{...snapshot,agentActivity:[]});
   assert.deepEqual(titles(),["未读聊天","最近聊天"]);
   render("home",{...snapshot,homeOptions:{hidePending:true}});
-  assert.deepEqual(titles(),["未读聊天","最近聊天","本机任务"]);
+  assert.deepEqual(titles(),["本机任务","未读聊天","最近聊天"]);
 });
 
 test("launch capability gates and placement of accounts, presence and devices preserve their actual actions", () => {

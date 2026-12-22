@@ -176,18 +176,19 @@ class MobileAgentDirectoryTest {
         assertEquals("阅读计划", row.getString("title"))
     }
 
-    @Test fun homeIncludesAtMostFourPendingOrRunningRowsAndOnlyPhoneIsLive() {
+    @Test fun homeKeepsRunningSessionsWhenThePendingSectionIsFull() {
         val source = owner("codex",task("older"),task("running").put("state","running"),task("more"),task("last"))
         val pc = MobileAgentPreview.capture(device, "工作电脑", MobileAgentDirectory.overview(device, directory(source)), 1L)
         val phone = MobileAgentDirectory.phone(JSONObject().put("sessions", JSONArray()
             .put(JSONObject().put("id","done").put("status","completed"))
             .put(JSONObject().put("id","phone").put("status","waiting").put("preview","未公开的消息").put("updated",1897303600000L))))
         val rows = MobileAgentPreview.home(listOf(pc), phone)
-        assertEquals(4, rows.length())
-        assertTrue(rows.getJSONObject(0).getBoolean("live"))
-        assertFalse(rows.getJSONObject(1).getBoolean("live"))
-        assertEquals("工作电脑", rows.getJSONObject(1).getString("device"))
-        for (index in 0 until rows.length()) assertEquals("waiting", rows.getJSONObject(index).getString("state"))
+        assertEquals(5, rows.length())
+        assertEquals("running", rows.getJSONObject(0).getString("state"))
+        assertFalse(rows.getJSONObject(0).getBoolean("live"))
+        assertEquals("工作电脑", rows.getJSONObject(0).getString("device"))
+        assertTrue(rows.getJSONObject(1).getBoolean("live"))
+        for (index in 1 until rows.length()) assertEquals("waiting", rows.getJSONObject(index).getString("state"))
         assertFalse(rows.toString().contains("未公开的消息"))
     }
 

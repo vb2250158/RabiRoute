@@ -101,8 +101,8 @@ internal data class MobileAgentPreview(
         }.getOrDefault(emptyList())
 
         private fun priority(state: String) = when (state) {
-            "waiting" -> 0
-            "running" -> 1
+            "running" -> 0
+            "waiting" -> 1
             else -> 2
         }
 
@@ -119,8 +119,11 @@ internal data class MobileAgentPreview(
             }
             if (phone != null) collect(MobileAgentDirectory.viewRows(listOf(phone), true, emptySet()), "这台手机", true)
             for (entry in entries) collect(entry.rows, entry.name, false)
-            val order = compareBy<JSONObject>({ priority(it.optString("state")) }, { -it.optLong("updated") })
-            return JSONArray(items.sortedWith(order).take(4))
+            val order = compareByDescending<JSONObject> { it.optLong("updated") }
+            // Recent and pending are separate sections, each with its own preview limit.
+            val (running, waiting) = items.partition { it.optString("state") == "running" }
+            val recent = running.sortedWith(compareByDescending<JSONObject> { it.optBoolean("live") }.then(order))
+            return JSONArray(recent.take(4) + waiting.sortedWith(order).take(4))
         }
 
         fun encode(scope: String, entries: Collection<MobileAgentPreview>) = JSONObject()

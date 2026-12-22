@@ -10,7 +10,7 @@ English | <a href="./agents-and-sessions.md">简体中文</a> | <a href="./agent
 
 Messages run from oldest to newest, with new messages at the bottom. A thin scrollbar stays inside the message pane. Loading earlier messages preserves the reading position, while the conversation list and details remain independently accessible.
 
-Open **Agent services → Agent sessions**. Select a conversation from the chronological list, search by title or filter by status. Each row shows the computer, project and Agent. On a wide screen, the right pane lists subagents. On a narrow screen, use the back arrow to return to the list.
+Open **Agent services → Agent sessions**. Running sessions appear first. Within each group, pinned sessions come first, then sessions are ordered by most recent activity. Search by title or filter by status. Each row shows the computer, project and Agent. On a wide screen, the right pane lists subagents. On a narrow screen, use the back arrow to return to the list.
 
 Open **Agent capabilities** to search by Agent name, type or integration. On a narrow screen, use the checklist button beside the tabs to see six capabilities under each Agent. This list shows what each plugin declares. The **Agent directory** shows which Agents are installed on each computer.
 

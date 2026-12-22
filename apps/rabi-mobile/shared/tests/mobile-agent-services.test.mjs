@@ -50,7 +50,7 @@ function workspace() {
 
 test('same activity list contains phone and PC, preserves filters, and addresses the offered row', () => {
   const {ids,events,render} = workspace();
-  assert.deepEqual(ids.rows.children.map(node => node.dataset.key), ['desktop','mobile']);
+  assert.deepEqual(ids.rows.children.map(node => node.dataset.key), ['mobile','desktop']);
   ids.states.children[2].click();
   render();
   assert.equal(ids.rows.children.length,1);
@@ -64,13 +64,35 @@ test('same activity list contains phone and PC, preserves filters, and addresses
   assert.deepEqual(ids.rows.children.map(node=>node.dataset.key),['desktop']);
 });
 
+test('live running sessions lead pins and recent history across devices on every refresh', () => {
+  const {ids,phone,pc,render,events}=workspace();
+  const desktop=pc.rows[0];
+  desktop.pinned=true;
+  pc.rows.push({...desktop,key:'cached',live:false,state:'running',updated:10},
+    {...desktop,key:'running',state:'running',updated:1},
+    {...desktop,key:'newer',state:'running',updated:9,pinned:false});
+  const keys=()=>ids.rows.children.map(node=>node.dataset.key);
+  render();
+  assert.deepEqual(keys(),['running','newer','mobile','cached','desktop']);
+  const selected=ids.rows.children[2];
+  phone.rows[0].state='done';
+  desktop.state='running';
+  render();
+  assert.deepEqual(keys(),['desktop','running','newer','cached','mobile']);
+  assert.equal(ids.rows.children[4],selected);
+  selected.click();
+  assert.deepEqual(events.at(-1),{action:'open',key:'mobile'});
+  ids.query.input('Codex');
+  assert.deepEqual(keys(),['desktop','running','newer','cached']);
+});
+
 test('a disconnected worker cannot trigger a live session action, and back closes only one level', () => {
   const {ids,events,pc,render,window} = workspace();
   pc.offline=true;
   pc.online=false;
   pc.rows[0].live=false;
   render();
-  ids.rows.children[0].click();
+  ids.rows.children.find(node=>node.dataset.key==='desktop').click();
   assert.equal(ids.sheet.open,true);
   assert.deepEqual(events,[]);
   assert.equal(window.agentServicesBack(),true);
@@ -123,7 +145,7 @@ test('only requests usage from the selected computer and ignores results for oth
 
 test('background activity changes and typing retain the active task, avatar, input and picker',()=>{
   const {ids,render,pc,events,window}=workspace();
-  const row=ids.rows.children[0],avatar=row.children[0];
+  const row=ids.rows.children.find(node=>node.dataset.key==='desktop'),avatar=row.children[0];
   ids.query.input('Codex');
   assert.equal(ids.rows.children[0],row);
   pc.rows[0].state='running';
@@ -194,7 +216,7 @@ test('filter totals reflect current search and live states, never stale activity
   waiting.click();
   assert.equal(ids.rows.children[0].className,'blank');
   all.click();
-  assert.deepEqual(ids.rows.children.map(node=>node.dataset.key),['desktop','mobile']);
+  assert.deepEqual(ids.rows.children.map(node=>node.dataset.key),['mobile','desktop']);
   running.click();
   ids.rows.children[0].click();
   assert.deepEqual(events,[{action:'open',key:phone.rows[0].key}]);
@@ -355,7 +377,7 @@ test('one pinned notice identifies a single stale source and restores row labels
   render({devices:[pc,phone]});
   assert.equal(ids.notice.dataset.history,'false');
   assert.equal(tags().some(t=>t.hidden),false);
-  assert.equal(ids.rows.children[0],first);
+  assert.equal(ids.rows.children.find(node=>node.dataset.key==='desktop'),first);
   render({devices:[pc],notice:'部分设备需要重新登录'});
   assert.equal(tags().some(t=>t.hidden),false);
   assert.equal(summary.textContent,'部分设备需要重新登录');

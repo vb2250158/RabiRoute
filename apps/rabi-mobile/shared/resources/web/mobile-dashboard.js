@@ -279,8 +279,9 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
     if(!options.hideRecent) {
       const active=activities.filter(item=>item.state==="running");
       const recent=rows.filter(item=>item!==current && item.time>0 && (options.hidePending || !item.unread));
-      const entries=[...active.map(item=>({time:item.updated,show:()=>agentActivity(item,false)})),
-        ...recent.map(item=>({time:item.time,show:()=>conversation(item)}))].sort((a,b)=>b.time-a.time);
+      const entries=[...active.map(item=>({running:item.live===true,time:item.updated,show:()=>agentActivity(item,false)})),
+        ...recent.map(item=>({running:false,time:item.time,show:()=>conversation(item)}))]
+        .sort((a,b)=>Number(b.running)-Number(a.running)||b.time-a.time);
       if(entries.length) {
         panel.append(section("最近会话","查看全部",active.length?"agent-services":"messages"));
         const group=element("div","recents");

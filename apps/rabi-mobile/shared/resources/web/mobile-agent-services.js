@@ -354,7 +354,7 @@
         if (q && !matches(q,pc.name,row.title,row.agent,row.provider,row.project,row.preview)) continue;
         if (row.live && counts.has(row.state)) totals[row.state]++;
         if (filter !== 'all' && (!row.live || row.state !== filter)) continue;
-        list.push({pc,row});
+        list.push({pc,row,running:row.live === true && row.state === 'running'});
       }
     }
     for (const button of ui.states.children) {
@@ -365,7 +365,9 @@
       badge.hidden = !n;
       write(badge,n > 99 ? '99+' : String(n));
     }
-    list.sort((a,b)=>Number(!!b.row.pinned)-Number(!!a.row.pinned)||b.row.updated-a.row.updated);
+    list.sort((a,b)=>Number(b.running)-Number(a.running)
+      || Number(!!b.row.pinned)-Number(!!a.row.pinned)
+      || b.row.updated-a.row.updated);
     const query = !!q || filter !== 'all' || !!device;
     const alert = feedIssue(pcs,chosen);
     const syncing = pcs.some(pc=>pc.sync === 'syncing');
@@ -387,7 +389,7 @@
     const focus = document.activeElement?.dataset.key;
     const contents = list.map(({row,pc})=>task(row,pc,!!history));
     if (!list.length) {
-      if (state.loading && !query) contents.push(blank('history','正在读取会话','会话会按最近活动时间排列。'));
+      if (state.loading && !query) contents.push(blank('history','正在读取会话','进行中的会话排在前面。'));
       else if (state.signIn) contents.push(blank('monitor','连接 RabiLink','先登录并连接你的设备。',link('monitor','打开设置',()=>send('settings'))));
       else if (alert) contents.push(blank('cloud',alert === '电脑已离线'?'电脑已离线':'会话暂时不可用',
         alert === '电脑已离线'?'电脑上线后，可以继续查看会话。':alert,

@@ -3,7 +3,7 @@ import { useRoute } from 'vue-router';
 import ChatRow from '../../../../../ribiwebgui/src/components/ChatRow.vue';
 import ChatContent from '../../../../../ribiwebgui/src/components/ChatContent.vue';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch, type VNodeRef } from 'vue';
-import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning, publishedSessionManifests, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
+import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, publishedSessionManifests, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
 import { readAgentSessionOverview, readAgentSessionPins, readAgentSessionSelection, writeAgentSessionOverview, writeAgentSessionPins, writeAgentSessionSelection, type SessionSelection } from '../persona/agentSessionCache';
 import { usePersonaService } from '../persona/personaServiceClient';
 import { readSessionDirectory, directoryAgent, displayTask, moreDirectoryTasks, type SessionDirectory } from '../persona/agentSessionClient';
@@ -19,7 +19,7 @@ import { renderMarkdownPreview } from '../../../../../ribiwebgui/src/markdownPre
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
 import { managerEventSource } from '../../../../../ribiwebgui/src/managerApi';
 import { agentAvatarPresentation } from '../../../../../ribiwebgui/src/agentAdapters/agentAvatarPresentation';
-import { historyTimeValue } from '../../../../../ribiwebgui/src/historyConversationPresentation';
+import { sortAgentSessions } from '../persona/agentSessionList';
 import { sessionState, sessionLabels, type SessionStatus } from '../../../../../ribiwebgui/src/historySessionState';
 import { deviceSystemIcon } from '../../../../../ribiwebgui/src/deviceSystem';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
@@ -126,20 +126,19 @@ const items = computed<HistoryConversationItem[]>(() => {
       const key = entryKey(entry.node.id, entry.agent.key) + SEPARATOR + task.id;
       const isPinned = sessionPins.value.size > 0 && sessionPins.value.has(pinIdentity(entry, task.id));
       if (isPinned) pinned.add(key);
+      const state = sessionState(task, entry.live, device.online !== false);
       rows.push({
         key,
         // An untitled session falls back to its id so every row stays selectable and searchable.
         title: task.title || task.id, preview: '', time: task.lastMessageTime || task.updatedAt || '',
         agentProvider: entry.agent.provider, device,
         subtitle: [isPinned && t('已置顶'), device.title, task.cwd ? project.title : '', provider].filter(Boolean).join(' · '),
-        state: sessionState(task, entry.live, device.online !== false),
-        get running() { return agentSessionRunning(task); },
+        state, running: state === 'running',
         group: { ...project, title: project.title || t('未指定项目') }
       });
     }
   }
-  const times = new Map(rows.map(item => [item.key, historyTimeValue(item.time)]));
-  return rows.sort((a,b) => Number(pinned.has(b.key)) - Number(pinned.has(a.key)) || times.get(b.key)! - times.get(a.key)!);
+  return sortAgentSessions(rows, pinned);
 });
 const searchNeedle = computed(() => query.value.trim().toLowerCase());
 const deviceItems = computed(() => devices.value.map(({ key, title, online }) => ({

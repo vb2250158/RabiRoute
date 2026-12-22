@@ -10,12 +10,12 @@ import type { PersonaChatReply } from '../../src/shared/personaChatHistory';
 import type { MessageContextRecord } from '../../src/messageContextStore';
 import { qqConfiguredRoute, qqConversationIdentity } from '../src/qqMessagePresentation';
 import { conversationListWidth, conversationPaneWidths, HISTORY_DEFAULT_WIDTH, HISTORY_DETAILS_WIDTH_KEY } from '../src/historyConversationLayout';
+import { sortAgentSessions } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionList';
 import { readSessionDirectory, directoryAgent, displayTask, agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, publishedSessionManifests } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
 import { sessionState } from '../src/historySessionState';
 import { createWebChatOutbox } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatOutbox';
 import { agentSessionDraftKey } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatDrafts';
 import { dshWebChatEvents, mergeBySequence, webChatHistory, webChatTimeline } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatHistory';
-import { historyTimeValue } from '../src/historyConversationPresentation';
 import { agentAvatarPresentation } from '../src/agentAdapters/agentAvatarPresentation';
 import { peerManagerPath } from '../src/peerManagerTarget';
 
@@ -117,7 +117,7 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
     fetch:(url:string)=>{ calls.push(url); return new Promise<Response>(d=>pending.push(d)); },
     useI18n:()=>({t:(s:string)=>s,locale:ref('zh')}), usePersonaService:()=>({deviceId:''}),
     managerEventSource:()=>Object.assign(events,{close(){}}), pluginCatalogStore:{currentCatalog:()=>null,agentAdapters:ref([])},
-    agentAvatarPresentation, sessionState, historyTimeValue,
+    agentAvatarPresentation, sessionState, sortAgentSessions,
     readSessionDirectory, directoryAgent, displayTask, publishedSessionManifests, agentSessionMembersAvailable,
     agentSessionRunning, agentNodeLabel, agentSessionProject, deviceSystemIcon:()=>'',
     readAgentSessionSelection:()=>undefined, writeAgentSessionSelection(){},
@@ -129,9 +129,9 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
   const flush = () => new Promise<void>(d=>setImmediate(d));
   const data = {ready:true, peerReady:true, sources:[
     {sourceId:'a', host:true, instanceId:'host', agentId:'local:codex', provider:'codex', state:'ready',
-      items:[{id:'new',title:'updated',state:'running'}]},
+      items:[{id:'new',title:'updated',state:'running',updatedAt:'2026-12-21T09:00:00Z'}]},
     {sourceId:'b', host:false, instanceId:'node', agentId:'default', provider:'codex', state:'ready',
-      items:[{id:'remote',title:'remote'}]},
+      items:[{id:'remote',title:'remote',updatedAt:'2026-12-22T09:00:00Z'}]},
   ]};
   try {
     props.active = true;
