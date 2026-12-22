@@ -130,7 +130,9 @@ Use the grid icon to compare widget sizes. Use Display conditions above the canv
 - **Task completion**. Add this widget on its own. A checkmark and session title appear for five seconds by default. Larger sizes include the computer and agent. Simultaneous completions appear in sequence. Agent activity is optional.
 - **Voice assistant**. The microphone and its level bars appear only while a recording segment is open, including short pauses. They disappear between segments even when the phone is listening. A segment may still be discarded if too short or too quiet. The pen moves when a new recording is sent for transcription. The result replaces the icon with text alone. Longer results page within the chosen duration. Mini and icon-only layouts hide transcripts.
 
-RabiLink slim `0.3.155-dev (158)` bundles Rabi Glass `0.3.11 (22)`. Tap the download icon at the top right, review the versions and confirm the update in the dialog. Open Rokid (打开乐奇) launches the app. Go to Home → Toolbox → Glasses app management to check the installed version. See [updates and troubleshooting](../../../docs/rokid-glass-widgets_en.md).
+RabiLink slim `0.3.165-dev (168)` bundles Rabi Glass `0.3.13 (24)`. Tap the download icon at the top right, review the versions and confirm the update in the dialog. Open Rokid (打开乐奇) launches the app. Go to Home → Toolbox → Glasses app management to check the installed version.
+
+In Custom, copy the developer instructions into a computer Agent conversation and add your request. Preview the returned widget, install it on the phone, then place it on the glasses layout and save. Compatible packages update independently. See [widget examples and troubleshooting](../../../docs/rokid-glass-widgets_en.md).
 
 - **Add widgets**. Search the library or Added tab. Each uses a scrolling four-column grid. Tap a tile or long-press and drag it into the preview. A layout holds up to 16 widgets.
 - **Arrange**. The 480 × 640 outline marks the visible area. Move widgets past the edge or into the center. Toggle the magnet on the left to disable snapping. Select a hidden widget in Added and use Move into view to recover it.

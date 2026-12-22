@@ -8,6 +8,7 @@ import android.text.*;
 import com.rokid.cxr.CXRServiceBridge;
 import com.rokid.cxr.Caps;
 import com.rabi.link.protocol.GlassWidgets;
+import com.rabi.link.protocol.GlassCard;
 import com.rabi.link.protocol.GlassDisplay;
 import com.rabi.link.protocol.GlassTicker;
 import com.rabi.link.protocol.GlassVoice;
@@ -34,6 +35,7 @@ final class WidgetView extends View {
             if(GlassWidgets.visible(item))visible.add(GlassWidgets.id(item));
         }
         policy.setVisibleItems(visible);
+        cards.retain(visible);
         if(!visible.contains("clock"))minute=-1;
     }
     private boolean shouldDraw(JSONObject item) {
@@ -59,6 +61,7 @@ final class WidgetView extends View {
         window.setAttributes(params);
     }
     private final Map<String,PetPlayer> pets=new HashMap<>();
+    private final GlassCard.Session cards = new GlassCard.Session();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Map<String,String> lines = new HashMap<>();
@@ -146,7 +149,7 @@ final class WidgetView extends View {
     private void symbol(String key,String path) {
         symbols.put(key,androidx.core.graphics.PathParser.createPathFromPathData(path));
     }
-    void dispose() { closed = true; clearPets(); handler.removeCallbacksAndMessages(null); }
+    void dispose() { closed = true; clearPets(); cards.clear(); handler.removeCallbacksAndMessages(null); }
     private void clearPets() {
         for (PetPlayer player:pets.values()) player.close();
         pets.clear();
@@ -189,6 +192,7 @@ final class WidgetView extends View {
             if (profile.isEmpty() && "mono".equals(command.optString("profile"))) profile = "mono";
             policy=new GlassDisplay();minute=-1;clockDue=0;
             awaitDisplay=command.optBoolean("awaitDisplay");
+            cards.clear();
             bindDisplayItems();
             clearPets();reconcilePets(items);
             draft=null;previewSeq=0;handler.removeCallbacks(restore);
@@ -256,6 +260,8 @@ final class WidgetView extends View {
                 GlassAgentState received=agentState.at(changedAt);
                 result.put("rxAgent",received.status).put("rxCount",received.count)
                     .put("rxPartial",received.partial).put("drawAgent",renderedAgent);
+                result.put("cardCount",cards.count()).put("rxCardSeq",cards.latest());
+                if (cards.count()>0) result.put("cardAcks",cards.acknowledgements());
                 result.put("level",phoneLevel).put("phoneCharging",phoneCharging)
                         .put("glassLevel",glassLevel).put("glassCharging",glassCharging)
                         .put("fps",fps).put("brightness",brightness).put("lit",drawn).put("pets",pets.size()).put("drawCount",renderedCount).put("drawIndex",renderedIndex);
@@ -283,6 +289,12 @@ final class WidgetView extends View {
                 JSONObject item = items.optJSONObject(i);
                 if (!kind.equals(item.optString("k")) || !GlassWidgets.visible(item)) continue;
                 long eventAt=SystemClock.elapsedRealtime();
+                if ("card".equals(kind)) {
+                    String slot = GlassWidgets.id(item);
+                    if (!slot.equals(command.opt("id"))) continue;
+                    if (cards.receive(slot,command)) policy.trigger(slot,eventAt);
+                    break;
+                }
                 if("question".equals(kind)){
                     long duration=1000L*policy.contentSeconds(kind,item.optInt("seconds",5));
                     GlassQuestion next=question.receive(command,eventAt,duration,GlassWidgets.isBrief(item));
@@ -439,6 +451,10 @@ final class WidgetView extends View {
                     int dx=ax>0?width-side-4:desktop&&ax==0?(width-side)/2:4;
                     int dy=desktop&&GlassWidgets.anchor(item.optInt("y"),GlassWidgets.height(item),640)>=0?72:0;
                     glyph(canvas,key,item.optInt("x")+dx,item.optInt("y")+dy,side,tint(key));
+                    continue;
+                } else if ("card".equals(key)) {
+                    GlassCard frame = cards.get(GlassWidgets.id(item));
+                    if (frame != null || draft != null) drawCard(canvas,item,frame);
                     continue;
                 } else if ("question".equals(key)) {
                     if(question.end>now)drawQuestion(canvas,item);
@@ -712,6 +728,25 @@ final class WidgetView extends View {
         String visible=fit(text,w-12);
         c.drawText(visible,x+(w-paint.measureText(visible))/2,h-13,paint);
         return x+w+8;
+    }
+    private void drawCard(Canvas c,JSONObject item,GlassCard frame) {
+        int w=GlassWidgets.baseWidth(item), h=GlassWidgets.baseHeight(item), size=item.optInt("size",24);
+        int accent=tint("agent");
+        boolean brief=GlassWidgets.isBrief(item);
+        c.translate(item.optInt("x"),item.optInt("y"));
+        c.clipRect(0,0,w,h);
+        card(c,w,1,h-2,12,accent);
+        label(c,frame==null?"组件预览":frame.title,6,brief?26:28,size,w-12,false);
+        if (brief || frame==null) return;
+        label(c,frame.text,6,57,size-4,w-12,true);
+        if (frame.progress<0) return;
+        stroke(accent,3);
+        paint.setAlpha(82);
+        c.drawLine(6,68,w-6,68,paint);
+        if (frame.progress>0) {
+            paint.setAlpha(255);
+            c.drawLine(6,68,6+(w-12)*frame.progress/100f,68,paint);
+        }
     }
     private void drawQuestion(Canvas c,JSONObject item) {
         int w=GlassWidgets.baseWidth(item),h=GlassWidgets.baseHeight(item);

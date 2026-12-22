@@ -114,6 +114,22 @@ class RokidGlassesActivity : Activity() {
         }
 
     private inner class EditorBridge {
+        @JavascriptInterface fun cards(): String = runCatching {
+            GlassCardInstaller.cards(applicationContext)
+        }.getOrDefault("[]")
+        @JavascriptInterface fun installCard(raw: String) = runOnUiThread {
+            if (!dead && ready && !isFinishing && hasWindowFocus()) GlassCardInstaller.show(this@RokidGlassesActivity, raw) {
+                result("window.reloadCards()")
+            }
+        }
+        @JavascriptInterface fun removeCard(id: String) = runOnUiThread {
+            if (!dead && ready && !isFinishing && hasWindowFocus()) GlassCardInstaller.remove(this@RokidGlassesActivity, id) {
+                result("window.reloadCards()")
+            }
+        }
+        @JavascriptInterface fun copyCardPrompt() = runOnUiThread {
+            if (!dead && ready && !isFinishing && hasWindowFocus()) GlassCardInstaller.copyPrompt(this@RokidGlassesActivity)
+        }
         @JavascriptInterface fun pets(requested:String,reload:Boolean) {
             petRequests.submit(requested,reload) { active ->
                 var message="电脑列表读取失败，请刷新"

@@ -68,7 +68,7 @@ public final class GlassDisplay {
         Iterator<String> keys = rows.keys();
         while (keys.hasNext() && values.size() < GlassWidgets.MAX_ITEMS) {
             String id = keys.next();
-            if (Arrays.asList(GlassWidgets.KEYS).contains(id) || PET_ID.matcher(id).matches())
+            if (Arrays.asList(GlassWidgets.KEYS).contains(id) || PET_ID.matcher(id).matches() || GlassCard.isId(id))
                 values.put(id, readRule(rows.opt(id)));
         }
         return values;

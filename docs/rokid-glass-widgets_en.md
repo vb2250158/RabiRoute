@@ -4,7 +4,7 @@ English | [简体中文](rokid-glass-widgets.md) · [Rokid development guide](ro
 
 ## Update the glasses app from the phone
 
-RabiLink slim `0.3.157-dev (160)` bundles Rabi Glass `0.3.12 (23)`, which reports `widgetApi=23`.
+RabiLink slim `0.3.165-dev (168)` bundles Rabi Glass `0.3.13 (24)`. Custom widgets require `widgetApi ≥ 24`. After this upgrade you can install and update compatible widgets on your phone.
 
 1. Open Settings → Glasses widgets and save the layout with the checkmark. Turn on phone Wi-Fi, grant access and connect the glasses.
 2. Tap the download icon at the top right of the editor. Check the versions in the dialog, confirm installation or update, and follow any prompts on the glasses. Widgets pause during the update.
@@ -14,6 +14,29 @@ RabiLink slim `0.3.157-dev (160)` bundles Rabi Glass `0.3.12 (23)`, which report
 The CXR-L package query only reports whether the app is installed. For older glasses that report just the protocol, the phone displays `0.3.5` for API 16 and `0.3.6` for API 17. Other missing versions remain unknown.
 
 A failure callback can arrive before installation finishes. If this connection already received `ready` and the link is still available, the phone rechecks once after about 1.8 seconds without repeating the upload. For an unconfirmed first install, check the version in Rokid first.
+
+## Ask a computer Agent to make a widget
+
+1. Go to Settings → Glasses widgets → Custom on the phone and tap Copy developer instructions (复制开发说明). To try a local example, tap Fill example and Preview installation.
+2. Open a computer conversation under Agent, paste the instructions and add a request such as “Count down to 18:00 each day and remind me to wrap up in the last ten minutes.”
+3. Tap Preview glasses widget (预览眼镜小组件) in the assistant reply. Check the content, package ID and version, then install it in the library. If the button is missing, paste the package into Custom and tap Preview installation.
+4. Choose the widget in the library, drag it into position and tap the checkmark. Installing a package, saving a layout and confirming delivery to the glasses are separate steps. Older glasses continue showing supported widgets. Update the glasses app and reconnect to receive custom widgets.
+5. For revisions ask the Agent to retain the `id` and increase `version`. Updating a widget preserves its placement. To uninstall it, remove it from the layout, save, then tap Uninstall under Custom.
+
+The computer only creates the package. The phone evaluates rules against its local clock and battery readings and checks for changes on each heartbeat. The glasses receive two lines and an optional progress bar. Values stop updating when disconnected. Keep important information on the first line since compact mode shows only that line. The editor uses a snapshot.
+
+### Widget package format
+
+Return a single Markdown code block marked `rabi-glass` containing up to 8 KiB of JSON. The package cannot run JavaScript, access the network or invoke device permissions. Try this example.
+
+```rabi-glass
+{"format":"rabi-glass-v1","id":"workday","version":1,"name":"End of day","until":"18:00","title":"{time} · Work","text":"{minutesLeft} min left","rules":[{"when":"minutesLeft == 0","text":"Time to go"},{"when":"minutesLeft <= 10","text":"Wrap up in {minutesLeft} min"}]}
+```
+
+- `id` starts with a lowercase letter and contains up to 48 lowercase letters, digits, dots or hyphens. Use a positive integer `version` and a `name` of up to 32 characters. The library holds 64 packages. Place each once within the 16-widget layout limit.
+- Set `title` and optionally `text`. Each template holds up to 96 characters. The phone sends at most 48 code points per line and the glasses truncate to fit. Enclose variables in braces. Use `date`, `time`, `weekday`, `hour`, `minute`, `weekdayNumber` (Monday is 1) or `dayPercent`. Set a daily `until` (24-hour HH:mm) to use `minutesLeft`, which stays at zero after the deadline.
+- Battery variables are `phoneBattery`, `glassBattery` and `charging` (1 while the phone charges). Unknown levels display as “—” and never match numeric conditions. Set `progress` to `dayPercent`, `phoneBattery` or `glassBattery`, or an empty string to hide it.
+- Supply up to 12 optional `rules`. The first match overrides the specified `title`, `text` or `progress`. A `when` expression compares a numeric variable with an integer from 0 to 9999 using `<`, `<=`, `==`, `>=` or `>`.
 
 ## Configure widgets
 

@@ -142,8 +142,15 @@ object GlassWidgetLink {
     }
     private fun update(text:String) { state=text; observer?.invoke() }
 
-    fun save(c: Context, text: String, displayText: String? = null): Boolean {
-        val checked = GlassWidgets.layout(text).toString()
+    fun cardsChanged() {
+        main.post { current?.takeIf { it.live }?.refreshCards() }
+    }
+
+    fun save(c: Context, text: String, displayText: String? = null): Boolean = synchronized(GlassCardStore) {
+        val items = GlassWidgets.layout(text)
+        if ((0 until items.length()).any { items.getJSONObject(it).optString("k") == "card" })
+            GlassCardStore.read(c).requireInstalled(items)
+        val checked = items.toString()
         val policy = displayText?.let { GlassDisplay.normalize(JSONObject(it)).toString() }
         val layoutChanged = checked != layout(c)
         val edit = prefs(c).edit().putString("widgetLayout",checked)
@@ -337,6 +344,14 @@ object GlassWidgetLink {
         private val status=JSONObject()
         private val agentFields=listOf("count","index","text","source","status","titles","srcs","refs","partial")
         private var applied=JSONArray()
+        private val cards = GlassCardFeed()
+        fun refreshCards() {
+            if (!live || !appUpdate.supportsCards || cards.empty) return
+            val library = runCatching { GlassCardStore.read(context) }.getOrNull() ?: return
+            val inputs = GlassCardProgram.Inputs(java.time.LocalDateTime.now(), status.optInt("level",-1),
+                status.optInt("glassLevel",-1), status.optBoolean("phoneCharging",false))
+            cards.publish(library, inputs) { send("card", it) }
+        }
         private var revision=0L
         private var inFlight:JSONArray?=null
         private var pendingPacket:JSONObject?=null
@@ -381,6 +396,8 @@ object GlassWidgetLink {
             saveChanges()
         }
         private fun bindWidgets(before:JSONArray?) {
+            cards.bind(applied)
+            refreshCards()
             var period=0
             var rows=1
             var rotate=true
@@ -456,6 +473,7 @@ object GlassWidgetLink {
             }
         }
         private fun stopWidgets(){
+            cards.clear()
             if(watchingDisplay){
                 context.unregisterReceiver(screenReceiver)
                 watchingDisplay=false
@@ -687,6 +705,7 @@ object GlassWidgetLink {
                 if(previewStart || ((showBattery || previewing) && (power.level!=confirmedBattery || power.charging!=confirmedCharging)))
                     ping.put("level",power.level).put("phoneCharging",power.charging)
             }
+            refreshCards()
             send("ping",withDisplay(ping))
         }
         init { link.disableDiagnosticAudioBuffer() }
@@ -919,6 +938,11 @@ object GlassWidgetLink {
                 "applied" -> appliedChanges(msg.optLong("revision",-1))
                 "previewing" -> if(live && previewing) android.util.Log.d("RabiWidgets","Live layout acknowledged")
                 "alive" -> if(live) {
+                    if (appUpdate.supportsCards && !cards.empty) {
+                        cards.acknowledge(msg.optJSONObject("cardAcks"))
+                        if (com.rabi.link.BuildConfig.DEBUG) android.util.Log.d("RabiWidgets",
+                            "Card frames received=" + msg.optInt("cardCount") + " latest=" + msg.optLong("rxCardSeq"))
+                    }
                     agents?.acknowledge(msg.optString("rxAgent"),msg.optInt("rxCount",-1))
                     if(com.rabi.link.BuildConfig.DEBUG && msg.has("drawCount")) {
                         android.util.Log.d("RabiWidgets","Rendered agents="+msg.optInt("drawCount")+
@@ -934,8 +958,10 @@ object GlassWidgetLink {
                     }
                     val level=msg.optInt("glassLevel",-1)
                     if(msg.has("glassLevel")) {
+                        val changed = level != status.optInt("glassLevel",-1)
                         status.put("glassLevel",level).put("glassCharging",msg.optBoolean("glassCharging"))
                         statusJson=status.toString()
+                        if (changed) refreshCards()
                     }
                 }
                 "petAck","petMiss" -> if(live)pets[msg.optString("petId","pet")]?.receipt(msg)

@@ -40,7 +40,7 @@ class GlassWidgetInstrumentation : Instrumentation() {
                 check(android.os.SystemClock.elapsedRealtime()<limit) { "Editor not ready" }
                 Thread.sleep(200)
             }
-            check(eval("document.querySelectorAll('.tile').length")=="10")
+            check(eval("""document.querySelectorAll('#library .tile:not([data-id^="card-"])').length""") == GlassWidgets.KEYS.size.toString())
             check(eval("items.every(i=>i.size===24 && i.seconds===5) && !document.querySelector('#canvas').innerHTML.includes('NaN')")=="true")
             check(eval("""
                 (() => {

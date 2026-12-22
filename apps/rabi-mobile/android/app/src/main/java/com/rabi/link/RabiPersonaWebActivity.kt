@@ -22,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import com.rabi.link.modules.rokid.GlassCardInstaller
 import com.rabiroute.sdk.RabiHttpException
 import com.rabiroute.sdk.RabiRouteSdk
 import org.json.JSONArray
@@ -165,6 +166,10 @@ class RabiPersonaWebActivity : Activity() {
 
     private fun client() = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (request.url.toString() == AgentGlassCardPreview.ACTION) {
+                if (request.isForMainFrame && request.hasGesture()) previewGlassCard(view)
+                return true
+            }
             if (target?.includes(request.url) == true) return false
             if (request.isForMainFrame && request.hasGesture() && request.url.scheme in listOf("http", "https")) {
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
@@ -186,8 +191,11 @@ class RabiPersonaWebActivity : Activity() {
 
         override fun onPageFinished(view: WebView, url: String) {
             val current = target ?: return
-            if (!current.includes(Uri.parse(url))) return
+            val location = Uri.parse(url)
+            if (!current.includes(location)) return
             progress.visibility = View.INVISIBLE
+            if (current.page == RabiPersonaPage.AGENT_SERVICES && location.encodedPath == current.path)
+                view.evaluateJavascript(AgentGlassCardPreview.script, null)
             applyRequestedSection(current)
         }
 
@@ -203,6 +211,20 @@ class RabiPersonaWebActivity : Activity() {
                 closeSession()
                 showLoadError("本次会话已结束，可用手机当前连接重新打开。")
             } else if (request.isForMainFrame && response.statusCode >= 400) showLoadError()
+        }
+    }
+
+    private fun previewGlassCard(view: WebView) {
+        val current = target ?: return
+        val location = Uri.parse(view.url ?: return)
+        if (current.page != RabiPersonaPage.AGENT_SERVICES || !current.includes(location) ||
+            location.encodedPath != current.path || !AgentGlassCardPreview.isSession(location.encodedFragment)) return
+        view.evaluateJavascript("window.rabiTakeGlassCard?.()") { result ->
+            if (isDestroyed || isFinishing || target !== current || view.url != location.toString() || !currentConnection())
+                return@evaluateJavascript
+            val raw = AgentGlassCardPreview.decode(result)
+            if (raw != null) GlassCardInstaller.show(this, raw)
+            else Toast.makeText(this, "组件内容已变化，请重新点预览。", Toast.LENGTH_SHORT).show()
         }
     }
 

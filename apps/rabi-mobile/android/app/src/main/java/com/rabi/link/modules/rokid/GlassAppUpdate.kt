@@ -8,8 +8,8 @@ import com.rabi.link.protocol.GlassWidgets
 /** Facts learned from this glasses connection only. CXR-L's package query has no version. */
 internal class GlassAppUpdate {
     companion object {
-        const val BUNDLED = "0.3.12"
-        const val REQUIRED_API = 23
+        const val BUNDLED = "0.3.13"
+        const val REQUIRED_API = 24
     }
 
     var version = ""
@@ -17,6 +17,8 @@ internal class GlassAppUpdate {
     var supportsScale = false
         private set
     private var supportsCompletion = false
+    var supportsCards = false
+        private set
     private var supportsDisplayRules = false
     private var present = false
     private var acknowledged = false
@@ -29,6 +31,7 @@ internal class GlassAppUpdate {
             version = ""
             supportsScale = false
             supportsCompletion = false
+            supportsCards = false
             supportsDisplayRules = false
             acknowledged = false
         }
@@ -46,6 +49,7 @@ internal class GlassAppUpdate {
         val outdated = api < REQUIRED_API
         supportsScale = api >= 18
         supportsCompletion = api >= 22
+        supportsCards = api >= 24
         supportsDisplayRules = api >= 20
         failed = verifying && outdated
         verifying = false
@@ -54,7 +58,13 @@ internal class GlassAppUpdate {
 
     /** Input is the normalized phone preference. A pending APK update is not a capability check. */
     fun compatibleDisplay(settings: JSONObject): JSONObject {
-        if (supportsDisplayRules || !settings.has("mode")) return GlassDisplay.wire(settings)
+        if (supportsDisplayRules || !settings.has("mode")) {
+            val result = GlassDisplay.wire(settings)
+            if (!supportsCards) result.optJSONObject("rules")?.let { rules ->
+                rules.keys().asSequence().filter { it.startsWith("card-") }.toList().forEach { rules.remove(it) }
+            }
+            return result
+        }
         // API 18–19 can gate the entire layout, but cannot hide individual timed items.
         // Never turn a restricted layout into an unrestricted one on older firmware.
         val rules = settings.optJSONObject("rules")
@@ -70,11 +80,11 @@ internal class GlassAppUpdate {
 
     /** A legacy renderer rejects extra fields. Don't pretend an unsupported size is live. */
     fun previewRows(rows: JSONArray): JSONArray? {
-        if (supportsCompletion) return rows
+        if (supportsCards) return rows
         val legacy = JSONArray()
         for (i in 0 until rows.length()) {
             val row = rows.optJSONArray(i) ?: return null
-            if (row.optString(0)=="completed") continue
+            if (row.optString(0)=="card" || (!supportsCompletion && row.optString(0)=="completed")) continue
             if (supportsScale) { legacy.put(row); continue }
             if (row.length() !in 5..8 || row.optInt(5,100) != 100 || row.optInt(6,0) > 1 ||
                 row.optString(7,row.optString(0)) != row.optString(0)) return null
@@ -86,11 +96,11 @@ internal class GlassAppUpdate {
     /** A duplicate key would prevent the first ready reply on old glasses. Once negotiated,
      * the normal layout delta adds every remaining pet without restarting the first one. */
     fun compatibleLayout(items: JSONArray): JSONArray {
-        if (supportsCompletion) return items
+        if (supportsCards) return items
         val legacy = JSONArray()
         for (i in 0 until items.length()) {
             val item = items.getJSONObject(i)
-            if (item.optString("k")=="completed") continue
+            if (item.optString("k")=="card" || (!supportsCompletion && item.optString("k")=="completed")) continue
             if (supportsScale || GlassWidgets.id(item)==item.getString("k")) legacy.put(item)
         }
         return if (legacy.length()==items.length()) items else legacy

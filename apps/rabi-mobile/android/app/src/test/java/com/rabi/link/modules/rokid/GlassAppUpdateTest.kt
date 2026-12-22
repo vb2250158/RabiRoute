@@ -108,7 +108,8 @@ class GlassAppUpdateTest {
         assertTrue(app.recheckAfterFailure())
         app.queried(true)
         assertTrue(app.ready(21,"0.3.10"))
-        assertFalse(app.ready(23,"0.3.12"))
+        assertTrue(app.ready(23,"0.3.12"))
+        assertFalse(app.ready(24,"0.3.13"))
         assertEquals("current", app.mode("ready",false))
     }
 

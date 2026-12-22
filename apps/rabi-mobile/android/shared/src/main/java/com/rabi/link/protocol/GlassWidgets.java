@@ -14,6 +14,7 @@ public final class GlassWidgets {
     public static final int MAX_ITEMS = 16;
     private static final int[] PET_SIZES = {36,48,64,80};
     public static final int[] ROWS = {80,132,184,408,460,512};
+    // Built-ins have a default instance named after the key. Installed cards always need an explicit ID.
     public static final String[] KEYS = {"agent","question","reply","delivery","voice","record","clock","battery","pet","phoneBattery","completed"};
     public static final String[] NAMES = {"Agent 动态","Agent 待答","收到回复","发送状态","语音助手","记录状态","时间","眼镜电量","桌宠","手机电量","任务完成通知"};
     public static final String DEFAULT = "[{\"k\":\"agent\",\"row\":0},{\"k\":\"question\",\"x\":12,\"y\":448},{\"k\":\"reply\",\"x\":12,\"y\":520}]";
@@ -41,7 +42,7 @@ public final class GlassWidgets {
 
     public static String id(JSONObject item) {
         String key=item.optString("k");
-        return "pet".equals(key)?item.optString("id",key):key;
+        return "pet".equals(key) || "card".equals(key) ? item.optString("id",key) : key;
     }
 
     // Match desktop widget_position nearest origin, including ties and intentional overscan.
@@ -98,6 +99,7 @@ public final class GlassWidgets {
         String key=item.optString("k");
         int scale=item.optInt("scale",100);
         switch (key) {
+            case "card": return isBrief(item)?36:76;
             case "pet": return item.optInt("petSize",48)+(desktopBubble(item)?72:0);
             case "agent": return isBrief(item)?40:36+agentPitch(item)*agentRows(item);
             case "clock": return scale>=115?66:40;
@@ -115,6 +117,7 @@ public final class GlassWidgets {
     public static int baseWidth(JSONObject item) {
         int size=item.optInt("size",24);
         String key=item.optString("k");
+        if ("card".equals(key)) return 240;
         int scale=item.optInt("scale",100);
         if ("pet".equals(key)) {
             int petSize=item.optInt("petSize",48);
@@ -162,7 +165,10 @@ public final class GlassWidgets {
         for (int i=0; i<list.length(); i++) {
             JSONObject item = list.getJSONObject(i);
             String key = item.getString("k");
-            if (item.has("id")) {
+            boolean card = "card".equals(key);
+            if (card) {
+                if (!GlassCard.isId(item.optString("id"))) throw new org.json.JSONException("Invalid card id");
+            } else if (item.has("id")) {
                 Object id=item.get("id");
                 if (key.equals(id)) item.remove("id"); // Keep the original single-instance wire format.
                 else if (!"pet".equals(key) || !(id instanceof String) || !((String)id).matches("pet-[0-9]{1,9}"))
@@ -173,9 +179,9 @@ public final class GlassWidgets {
             int scale = item.has("scale")?boundedInt(item,"scale",75,130):100;
             if (scale!=75 && scale!=90 && scale!=100 && scale!=115 && scale!=130)
                 throw new org.json.JSONException("Invalid widget scale");
-            boolean fixed = key.equals("clock") || key.equals("battery") || key.equals("phoneBattery") || key.equals("pet");
+            boolean fixed = card || key.equals("clock") || key.equals("battery") || key.equals("phoneBattery") || key.equals("pet");
             int time = fixed ? 0 : item.optInt("seconds",5);
-            if (!Arrays.asList(KEYS).contains(key) || !ids.add(id(item)) ||
+            if ((!card && !Arrays.asList(KEYS).contains(key)) || !ids.add(id(item)) ||
                     (size != 20 && size != 24 && size != 28) ||
                     (time != 3 && time != 5 && time != 10 && !(fixed && time == 0)))
                 throw new org.json.JSONException("Invalid widget layout");

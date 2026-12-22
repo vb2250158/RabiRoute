@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Android 0.3.165-dev (168) and Rabi Glass 0.3.13 (24) support custom glasses widgets. Preview and install a package from a computer Agent reply or paste it into Custom. The phone updates content from time and battery rules. Widget upgrades preserve placement.
+
 - Model Services supports direct sign-in for multiple Codex accounts, detects WorkBuddy desktop sign-ins and supports browser authorization and switching accounts for WorkBuddy China. No DSH installation is required. (Core 0.1.206, Voice Assistant 1.1.115)
 
 - Model Services shows available services while subscriptions load, restores slow results automatically, and groups account quotas by status. Codex reads use Windows proxy settings and both Codex and WorkBuddy can renew a rejected login. (Core 0.1.205, Voice Assistant 1.1.114)
