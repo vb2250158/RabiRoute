@@ -2,7 +2,7 @@
 
 # io.rabiroute.manager.core
 
-**Model services → Services → Add account** supports Codex device codes and WorkBuddy China authorization. The service row and quota details also open account management.
+**Model services → Services → Add account** supports Codex device codes and WorkBuddy China authorization. The service row and quota details also open account management. WorkBuddy matches local desktop accounts automatically and scans again when you return.
 
 Built-in Manager plugin. Instance `manager:core` provides `manager.core@1`. Its implementation accesses host resources only through `@rabiroute/plugin-sdk` and versioned capabilities declared by the manifest.
 

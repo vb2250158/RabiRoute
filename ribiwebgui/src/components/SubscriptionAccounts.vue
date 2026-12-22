@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
 import { requestApiModel, type DesktopProfile, type LoginProvider } from "./apiModelCatalog";
 
@@ -7,7 +7,7 @@ type Account = { id: string; username: string | null; authorizationRequired: boo
 type Roster = {
   accounts: Account[];
   available: Account[];
-  desktop?: DesktopProfile[];
+  desktop?: (DesktopProfile & { id?: string; username?: string | null })[];
   writable: boolean;
   identity: { applicationGenerationId: string; managerInstanceId: string };
 };
@@ -32,7 +32,36 @@ const controller = new AbortController();
 const loginPath = "/api/model-services/subscription-login";
 const path = () => "/api/model-services/" + (provider.value === "codex" ? "codex-subscription-accounts" : "workbuddy-accounts");
 const accountName = (account: Account) => account.username || label("账号 ", "Account ") + account.id.slice(0, 6);
+const desktopOnly = computed(() => roster.value?.desktop?.filter(profile =>
+  !roster.value?.accounts.some(account => account.id === profile.id)) ?? []);
+const desktopFor = (account: Account) => roster.value?.desktop?.find(profile => profile.id === account.id);
+const desktopState = (state?: DesktopProfile['state']) => state === 'signed-in'
+  ? label('桌面已登录', 'Signed in on desktop') : state === 'expired'
+  ? label('桌面登录已过期', 'Desktop login expired') : label('检测到桌面账号', 'Desktop account detected');
 let timer: ReturnType<typeof setTimeout> | undefined;
+let scanTimer: ReturnType<typeof setInterval> | undefined;
+let scanning = false;
+
+// A background read must never replace the result of an action or close a confirmation.
+async function refreshDesktop() {
+  const before = roster.value;
+  const busy = () => loading.value || pending.value || challenge.value || removing.value || needsReadback.value;
+  if (provider.value !== "workbuddy" || document.hidden || !before || busy() || scanning) return;
+  scanning = true;
+  try {
+    const result = await requestApiModel<Roster>(path(), {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]), cache: "no-store",
+    });
+    if (controller.signal.aborted || before !== roster.value || busy()) return;
+    const active = (data: Roster) => data.accounts.find(a => a.active)?.id;
+    if (active(before) !== active(result) || JSON.stringify(before.desktop) !== JSON.stringify(result.desktop)) {
+      status.value = "";
+      emit("changed", "workbuddy", false);
+    }
+    roster.value = result;
+  } catch { /* Retain the last good list and retry on the next scan. */ }
+  finally { scanning = false; }
+}
 
 function message(cause: unknown) {
   const copy: Record<string, string> = {
@@ -156,8 +185,19 @@ async function start(accountId?: string) {
   } catch (cause) { error.value = message(cause); }
   finally { pending.value = ""; }
 }
-onMounted(() => load());
-onBeforeUnmount(() => { stopLogin(); controller.abort(); });
+onMounted(() => {
+  void load();
+  window.addEventListener("focus", refreshDesktop);
+  document.addEventListener("visibilitychange", refreshDesktop);
+  scanTimer = setInterval(refreshDesktop, 10000);
+});
+onBeforeUnmount(() => {
+  clearInterval(scanTimer);
+  window.removeEventListener("focus", refreshDesktop);
+  document.removeEventListener("visibilitychange", refreshDesktop);
+  stopLogin();
+  controller.abort();
+});
 </script>
 
 <template>
@@ -179,14 +219,19 @@ onBeforeUnmount(() => { stopLogin(); controller.abort(); });
         </v-alert>
         <v-alert v-if="status" type="success" density="compact" variant="tonal" role="status">{{ status }}</v-alert>
         <template v-if="roster">
-          <div v-if="provider === 'workbuddy' && roster.desktop?.length" class="desktop-status">
-            <div v-for="(profile, i) in roster.desktop" :key="i">
-              <v-icon size="16">mdi-monitor</v-icon>
-              {{ profile.region === 'cn' ? label('国内版', 'China') : label('国际版', 'International') }}
-              · {{ profile.state === 'signed-in' ? label('桌面已登录', 'Signed in on desktop')
-                : profile.state === 'expired' ? label('桌面登录已过期', 'Desktop login expired') : label('检测到桌面账号', 'Desktop account detected') }}
+          <section v-if="provider === 'workbuddy' && desktopOnly.length && !challenge" class="desktop-status">
+            <div class="desktop-title"><v-icon size="17">mdi-monitor</v-icon> {{ label('本机发现的账号', 'Detected on this computer') }}</div>
+            <div v-for="profile in desktopOnly" :key="profile.id || profile.region" class="row">
+              <div>
+                <strong>{{ profile.username || 'WorkBuddy' }}</strong>
+                <div>{{ profile.region === 'cn' ? label('国内版', 'China') : label('国际版', 'International') }} · {{ desktopState(profile.state) }}</div>
+              </div>
+              <span v-if="profile.region === 'global'">{{ label('仅检测', 'Detection only') }}</span>
+              <v-btn v-else-if="roster.writable && profile.id" color="primary" variant="flat" size="small"
+                :disabled="Boolean(pending) || loading || needsReadback" :loading="pending === 'start' && target === profile.id"
+                @click="start(profile.id)">{{ label('连接此账号', 'Connect account') }}</v-btn>
             </div>
-          </div>
+          </section>
           <p v-if="!roster.writable" class="note">{{ label('当前服务只支持查看账号。', 'Accounts are read-only on this service.') }}</p>
           <section v-else-if="challenge" class="signin" role="status">
             <strong>{{ label('等待浏览器授权', 'Waiting for browser approval') }}</strong>
@@ -201,13 +246,15 @@ onBeforeUnmount(() => { stopLogin(); controller.abort(); });
               <v-btn variant="text" @click="stopLogin">{{ label('取消登录', 'Cancel sign-in') }}</v-btn>
             </div>
           </section>
-          <section v-else class="signin">
+          <section v-else class="signin" :class="{ 'add-other': provider === 'workbuddy' && roster.desktop?.length && !target }">
             <p class="note" v-if="target">{{ label('请登录原账号，完成后将更新它的授权。', 'Sign in to the original account to renew access.') }}</p>
             <p v-else-if="provider === 'codex'" class="note">{{ label('使用 ChatGPT 账号授权，当前 Codex 客户端的登录保持不变。', 'Sign in with ChatGPT. Your current Codex session stays signed in.') }}</p>
-            <p v-else class="note">{{ label('自动检测本机桌面登录。模型服务需要单独授权时，可在这里连接国内版账号。新账号将设为当前账号。', 'Desktop sign-ins are detected automatically. Authorize a China account here if needed. It becomes the active account.') }}</p>
-            <v-btn color="primary" variant="flat" prepend-icon="mdi-login" :loading="pending === 'start'"
+            <p v-else-if="!roster.desktop?.length" class="note">{{ label('未检测到 WorkBuddy 桌面登录。可直接登录国内版，或在桌面客户端登录后返回。', 'No desktop sign-in detected. Sign in to WorkBuddy China here or return after signing in on the desktop.') }}</p>
+            <v-btn color="primary" :variant="provider === 'workbuddy' && roster.desktop?.length && !target ? 'tonal' : 'flat'"
+              prepend-icon="mdi-login" :loading="pending === 'start' && !desktopOnly.some(p => p.id === target)"
               :disabled="Boolean(pending) || loading || needsReadback" @click="start(target)">
-              {{ provider === 'codex' ? label('使用 ChatGPT 登录', 'Sign in with ChatGPT') : label('授权 WorkBuddy 国内版', 'Connect WorkBuddy China') }}
+              {{ provider === 'codex' ? label('使用 ChatGPT 登录', 'Sign in with ChatGPT') : target ? label('重新授权', 'Renew access')
+                : roster.desktop?.length ? label('添加其他国内版账号', 'Add another China account') : label('授权 WorkBuddy 国内版', 'Connect WorkBuddy China') }}
             </v-btn>
             <v-btn v-if="target" variant="text" size="small" @click="target = undefined">{{ label('改为添加新账号', 'Add a different account') }}</v-btn>
           </section>
@@ -231,11 +278,12 @@ onBeforeUnmount(() => { stopLogin(); controller.abort(); });
                 <div class="row">
                   <div>
                     <strong>{{ accountName(account) }}</strong>
-                    <small v-if="account.active">{{ label('当前使用', 'Active') }}</small>
-                    <small v-if="account.authorizationRequired">{{ label('需登录', 'Sign in required') }}</small>
+                    <small v-if="account.active">{{ account.authorizationRequired ? label('已选择', 'Selected') : label('当前使用', 'Active') }}</small>
+                    <div v-if="desktopFor(account)" class="note">{{ label('国内版', 'China') }} · {{ desktopState(desktopFor(account)?.state) }}</div>
+                    <div v-if="account.authorizationRequired" class="note text-warning">{{ label('需重新授权', 'Sign in required') }}</div>
                   </div>
                   <div v-if="roster.writable && !removing" class="actions">
-                    <v-btn v-if="account.active === false" size="small" variant="text" color="primary"
+                    <v-btn v-if="account.active === false && !account.authorizationRequired" size="small" variant="text" color="primary"
                       :disabled="Boolean(pending) || loading || needsReadback" @click="update(account, 'activate')">{{ label('切换', 'Use') }}</v-btn>
                     <v-btn size="small" variant="text" color="primary" :disabled="Boolean(pending) || loading || needsReadback"
                       @click="start(account.id)">{{ label('重新登录', 'Sign in again') }}</v-btn>
@@ -269,7 +317,11 @@ onBeforeUnmount(() => { stopLogin(); controller.abort(); });
 .accounts { padding-block-start: 4px !important; grid-template-columns: minmax(0, 1fr); }
 .providers { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--rr-border); padding-bottom: 8px; }
 .desktop-status, .note, small { color: var(--rr-muted); font-size: var(--rr-text-sm); }
-.desktop-status { gap: 4px; }
+.desktop-status { padding: 12px 16px; border-radius: var(--rr-radius-m); background: var(--rr-subtle); }
+.desktop-status strong { color: var(--rr-text); font-size: var(--rr-text-md); }
+.desktop-title { display: flex; gap: 6px; align-items: center; }
+.desktop-status .row + .row { padding-block-start: 10px; border-top: 1px solid var(--rr-border); }
+.signin.add-other { background: none; padding: 0; }
 .signin { padding: 16px; background: var(--rr-subtle); border-radius: var(--rr-radius-m); justify-items: start; }
 .device-code { user-select: all; letter-spacing: .1em; color: var(--rr-accent-text); font-size: 1.5rem; font-weight: 700; }
 .row, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

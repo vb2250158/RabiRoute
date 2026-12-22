@@ -21,9 +21,9 @@
 在模型服务电脑上打开「模型服务 → 服务列表 → 添加账号」。Windows x64 版可独立登录，无需安装 DSH。授权成功后，账号由本机加密保存，服务和额度自动更新。
 
 - **Codex** 选择「使用 ChatGPT 登录」，打开授权页并输入本次设备码。模型电脑需要支持设备码登录的 Codex CLI。每次授权使用独立的临时目录，保留 Codex 客户端原有登录。可重复操作添加不同账号，也能在额度明细里重新登录指定账号。已有的本机 DSH 授权仍可按需导入。
-- **WorkBuddy** 自动扫描本机国内版和国际版当前桌面登录记录，忽略历史备份。桌面状态只反映本机记录，模型服务能否使用还取决于上游授权。若本机没有可用的模型授权，可连接国内版账号，在官网确认后返回。新连接的账号成为当前账号，也可切换到另一个已保存账号。移除当前账号后需手动选择其他账号。
+- **WorkBuddy** 自动扫描本机国内版和国际版当前桌面登录记录，忽略历史备份。返回页面时自动重新扫描。国内版与已保存的账号和企业匹配时只显示一行，已有有效授权可直接使用。未授权时点「连接此账号」，按提示在官网确认。桌面账号变更时，自动跟随已连接的国内版账号。手动切换或单独添加其他账号后，保留你的选择。移除当前账号后需手动选择其他账号。国际版仅显示桌面登录状态。
 
-登录接口为 `POST /api/model-services/subscription-login`。使用 `provider` 指定 `codex` 或 `workbuddy`，`action` 为 `start`、`poll` 或 `cancel`。重新登录时用 `accountId` 指定原账号，轮询与取消使用本次的 `loginId`。授权地址和设备码只在启动时返回，请勿转发。WorkBuddy 账号用 `GET /api/model-services/workbuddy-accounts` 查询，用 `POST` 提交 `action`（`activate` 或 `remove`）和账号 `id`。写入均使用对应账号列表返回的 Manager 身份头。
+登录接口为 `POST /api/model-services/subscription-login`。使用 `provider` 指定 `codex` 或 `workbuddy`，`action` 为 `start`、`poll` 或 `cancel`。连接扫描到的国内版账号或重新登录时用 `accountId` 指定 `desktop` 或 `accounts` 中的 `id`，确认授权时再次校验目标和身份，轮询与取消使用本次的 `loginId`。授权地址和设备码只在启动时返回，请勿转发。WorkBuddy 账号用 `GET /api/model-services/workbuddy-accounts` 查询，用 `POST` 提交 `action`（`activate` 或 `remove`）和账号 `id`。写入均使用对应账号列表返回的 Manager 身份头。
 
 已获模型设置权限的客户端可以读取 `GET /api/model-services/codex-subscription-accounts`。响应的 `accounts` 和 `available` 分别是已连接和可添加的账号。往同一路径 `POST` 提交 `{ "id": "…" }` 添加，向 `DELETE /api/model-services/codex-subscription-accounts/{id}` 请求移除。写入须从列表响应的 `identity` 取值，附上 `X-RabiRoute-Expected-Application-Generation-Id` 和 `X-RabiRoute-Expected-Manager-Instance-Id` 请求头。操作结果未确认时重新读取列表。接口返回账号标识、用户名和需要重新登录的状态，凭据留在模型电脑。
 

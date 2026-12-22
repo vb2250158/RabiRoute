@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -47,24 +48,53 @@ function isDomestic(domain) {
   }
 }
 
-// Only the live profiles represent a desktop sign-in. Historical backups may
-// belong to a signed-out user. Never expose desktop tokens, UIDs or file paths.
-export async function scanWorkBuddyDesktop(localAppData = process.env.LOCALAPPDATA, now = Date.now()) {
+// Desktop metadata identifies a candidate. Only a provider grant owned by
+// the model service can authorize API calls. Historical backups are ignored.
+export function workBuddyAccountKey(account, region = 'cn') {
+  const parts = [String(account.id), String(account.enterpriseId || '')];
+  if (region !== 'cn') parts.unshift(region);
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+const liveNames = ['workbuddy-desktop.info', 'workbuddy-desktop-ai.info'];
+const timeMs = value => Number.isFinite(value) && value > 0 ? (value < 1e12 ? value * 1000 : value) : 0;
+const label = account => [account.displayName, account.enterpriseUserName, account.nickname]
+  .find(value => typeof value === 'string' && value.trim())?.trim().slice(0, 100) || null;
+
+export async function scanWorkBuddyProfiles(localAppData = process.env.LOCALAPPDATA, now = Date.now()) {
   if (!localAppData || !isAbsolute(localAppData)) return [];
   const directory = join(localAppData, 'CodeBuddyExtension', 'Data', 'Public', 'auth');
-  const profiles = await Promise.all(['workbuddy-desktop.info', 'workbuddy-desktop-ai.info'].map(async file => {
+  const profiles = await Promise.all(liveNames.map(async file => {
     const record = await readAccountDocument(join(directory, file)).catch(() => undefined);
+    const account = record?.account;
     const auth = record?.auth;
-    if (!record?.account?.uid || !auth?.accessToken || typeof auth.domain !== 'string') return;
+    if (!account?.uid || !(typeof account.uid === 'string' || Number.isSafeInteger(account.uid)) ||
+        !auth?.accessToken || typeof auth.domain !== 'string') return;
     const region = isDomestic(auth.domain) ? 'cn' :
       /^(?:https:\/\/)?(?:www\.)?(?:workbuddy|codebuddy)\.ai\/?$/i.test(auth.domain) ? 'global' : undefined;
     if (!region) return;
-    const expiry = Number(auth.expiresAt);
-    const expiresAt = expiry < 1e12 ? expiry * 1000 : expiry;
-    return { region, state: !Number.isFinite(expiresAt) || expiresAt <= 0 ? 'detected' :
-      (expiresAt > now ? 'signed-in' : 'expired') };
+    const expires = timeMs(Number(auth.expiresAt));
+    return {
+      id: workBuddyAccountKey({ id: account.uid, enterpriseId: account.enterpriseId }, region),
+      username: label(account), region,
+      state: !expires ? 'detected' : expires > now ? 'signed-in' : 'expired',
+      lastSeen: timeMs(Number(account.lastLogin)) || timeMs(Number(auth.lastRefreshTime)),
+    };
   }));
-  return profiles.filter(Boolean);
+  const rank = { 'signed-in': 0, detected: 1, expired: 2 };
+  const unique = new Map();
+  for (const { lastSeen, ...profile } of profiles.filter(Boolean)
+    .sort((a, b) => rank[a.state] - rank[b.state] || b.lastSeen - a.lastSeen)) {
+    const earlier = unique.get(profile.id);
+    if (!earlier) unique.set(profile.id, profile);
+    else earlier.username ??= profile.username;
+  }
+  return [...unique.values()];
+}
+
+export async function scanWorkBuddyDesktop(localAppData, now) {
+  const profiles = await scanWorkBuddyProfiles(localAppData, now);
+  return profiles.map(({ region, state }) => ({ region, state }));
 }
 
 /** Resolve an optional, already authorized compatibility import for the active account. */
@@ -89,7 +119,7 @@ export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles
       throw Error('WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID');
     }
     try {
-      const current = (await Promise.all(['workbuddy-desktop.info', 'workbuddy-desktop-ai.info'].map(file =>
+      const current = (await Promise.all(liveNames.map(file =>
         readAccountDocument(join(directory, file)).catch(() => undefined)))).find(doc => doc?.account?.uid && isDomestic(doc.auth?.domain));
       const uid = current?.account?.uid;
       if (typeof uid !== 'string' || !uid || !isDomestic(current.auth?.domain)) return;

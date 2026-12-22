@@ -21,6 +21,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?: (kind: string) => Promise<unknown>) {
   const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), { hidden: false });
   const module = { exports: {} };
   const scope = vue.effectScope();
   const previews = new Map<string, unknown>();
@@ -43,7 +44,7 @@ async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?:
     }
   };
   runInNewContext(outputText, {
-    window, module, exports: module.exports, AbortController, AbortSignal, setTimeout: queueMicrotask,
+    window, document, module, exports: module.exports, AbortController, AbortSignal, setTimeout: queueMicrotask,
     require: (name: string) => name.endsWith(".vue") ? {} : mocks[name] ?? required(name)
   });
   const compiled = module.exports as { default: vue.ComponentOptions };
@@ -55,8 +56,23 @@ async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?:
   start!();
   t.after(() => { stop(); scope.stop(); });
   await settle();
-  return { state, refresh: () => requestPageRefresh(window), previews, names: () => Array.from(state.rows.value, r => r.name).sort() };
+  return { state, window, document, refresh: () => requestPageRefresh(window), previews, names: () => Array.from(state.rows.value, r => r.name).sort() };
 }
+
+test("returning from WorkBuddy scans subscriptions once and skips hidden tabs", async t => {
+  let reads = 0;
+  const { window, document } = await mount(t, async () => { reads++; return subscriptions; });
+  const initial = reads;
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  await settle();
+  assert.equal(reads, initial);
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  window.dispatchEvent(new Event("focus"));
+  await settle();
+  assert.equal(reads, initial + 1);
+});
 
 test("configured rows remain usable and loading stays visible until subscriptions arrive", async t => {
   const pending = Promise.withResolvers<unknown>();

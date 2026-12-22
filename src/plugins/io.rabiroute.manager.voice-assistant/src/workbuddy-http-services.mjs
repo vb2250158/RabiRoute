@@ -123,13 +123,23 @@ export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolv
 
   let catalogIssue;
   async function readWithLogin(account, read, signal) {
-    try { return await read(account); }
+    async function attempt(active) {
+      try {
+        const value = await read(active);
+        resolveDesktopAuthorization.reportAccess?.(active, true);
+        return value;
+      } catch (error) {
+        if (error?.status === 401 || error?.status === 403) resolveDesktopAuthorization.reportAccess?.(active, false);
+        throw error;
+      }
+    }
+    try { return await attempt(account); }
     catch (error) {
       if (error?.status !== 401 || signal?.aborted || lifecycleSignal?.aborted) throw error;
       const renewed = await resolveDesktopAuthorization(account);
       if (!renewed || renewed.accessToken === account.accessToken) throw error;
       signal?.throwIfAborted();
-      return read(renewed);
+      return attempt(renewed);
     }
   }
 
@@ -205,6 +215,7 @@ export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolv
           'x-conversation-request-id': randomUUID(),
           'x-conversation-message-id': randomUUID(),
         } });
+        if (response.status === 401 || response.status === 403) resolveDesktopAuthorization.reportAccess?.(account, false);
         if (!response.ok) await response.body?.cancel().catch(() => {});
         return checkStatus(response);
       },

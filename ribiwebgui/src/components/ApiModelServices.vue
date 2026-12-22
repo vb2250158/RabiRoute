@@ -431,11 +431,21 @@ watch(() => [props.kind, props.deviceId] as const, ([kind, deviceId], [previousK
 function refreshServices(event: Event) {
   trackPageRefresh(event, load(true, true));
 }
+let lastScan = 0;
+function checkDesktopOnReturn() {
+  if (document.hidden || props.deviceId || accountsOpen.value || !allServices.value || Date.now() - lastScan < 3000) return;
+  lastScan = Date.now();
+  void loadSubscriptions();
+}
 onMounted(() => {
+  window.addEventListener("focus", checkDesktopOnReturn);
+  document.addEventListener("visibilitychange", checkDesktopOnReturn);
   window.addEventListener(pageRefreshEvent, refreshServices);
   void load();
 });
 onBeforeUnmount(() => {
+  window.removeEventListener("focus", checkDesktopOnReturn);
+  document.removeEventListener("visibilitychange", checkDesktopOnReturn);
   window.removeEventListener(pageRefreshEvent, refreshServices);
   controller.abort();
 });

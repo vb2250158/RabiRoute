@@ -1,17 +1,25 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { refreshWorkBuddyAuthorization } from './workbuddy-oauth.mjs';
+import { workBuddyAccountKey as key } from './workbuddy-desktop-auth.mjs';
+
+const mismatch = 'MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH';
+const currentProfile = profiles => profiles.find(p => p.region === 'cn' && p.state !== 'expired');
+function selection(state, profiles) {
+  const current = state.followDesktop && currentProfile(profiles);
+  return current ? current.id : state.selected;
+}
 
 const valid = account => Boolean(account?.accessToken && (!account.expiresAt || account.expiresAt > Date.now()));
-const key = account => createHash('sha256').update(JSON.stringify([account.id, account.enterpriseId || ''])).digest('hex');
 const same = (a, b) => a.id === b.id && a.enterpriseId === b.enterpriseId && a.domain === b.domain;
 const unavailable = 'MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE';
 
-// A version 1 snapshot follows the original desktop import. The first explicit
-// edit pins the local roster, including an intentionally empty selection.
+// Legacy imports and accounts connected from the desktop list follow the current
+// domestic profile. A manual selection (including no account) takes precedence.
 export function createOwnedWorkBuddyAuthorization({ source, snapshotFile, protect, unprotect, assertWritable,
-  lifecycleSignal, refresh = refreshWorkBuddyAuthorization }) {
+  lifecycleSignal, scan = async () => [], refresh = refreshWorkBuddyAuthorization }) {
+  const rejectedGrants = new WeakSet();
   let store, tail = Promise.resolve(), retryAt = 0;
   const writable = () => Boolean(snapshotFile && !lifecycleSignal?.aborted && assertWritable());
   function exclusive(operation) {
@@ -20,7 +28,7 @@ export function createOwnedWorkBuddyAuthorization({ source, snapshotFile, protec
     return result;
   }
   function legacy(account) {
-    return { accounts: account ? [account] : [], selected: account ? key(account) : null, managed: false };
+    return { accounts: account ? [account] : [], selected: account ? key(account) : null, managed: false, followDesktop: true };
   }
   async function load() {
     if (store) return store;
@@ -65,6 +73,10 @@ export function createOwnedWorkBuddyAuthorization({ source, snapshotFile, protec
         active = desktop;
       }
     }
+    if (state.followDesktop) {
+      const id = selection(state, await scan());
+      active = state.accounts.find(a => key(a) === id);
+    }
     if (!active || (rejected && !same(rejected, active))) return;
     const denied = rejected && rejected.accessToken === active.accessToken;
     if ((denied || (active.expiresAt && active.expiresAt <= Date.now() + 60_000)) && active.refreshToken &&
@@ -82,22 +94,47 @@ export function createOwnedWorkBuddyAuthorization({ source, snapshotFile, protec
     const { id, accessToken, domain, enterpriseId } = active;
     return { id, accessToken, domain, enterpriseId };
   }
-  function roster(state) {
-    return { writable: writable(), available: [], accounts: state.accounts.map(a => ({
-      id: key(a), username: a.username || null, active: key(a) === state.selected, authorizationRequired: !valid(a),
-    })) };
+  async function roster(state) {
+    const desktop = await scan();
+    const selected = selection(state, desktop);
+    return { writable: writable(), desktop, available: [], accounts: state.accounts.map(a => {
+      const id = key(a);
+      const profile = desktop.find(p => p.id === id);
+      return { id, username: profile?.username || a.username || null, active: id === selected,
+        authorizationRequired: !valid(a) || rejectedGrants.has(a) };
+    }) };
   }
   const read = rejected => exclusive(() => resolve(rejected));
+  read.reportAccess = (account, accepted) => {
+    const saved = store?.accounts.find(a => same(a, account) && a.accessToken === account.accessToken);
+    if (!saved) return;
+    if (accepted) rejectedGrants.delete(saved);
+    else rejectedGrants.add(saved);
+  };
   read.roster = () => exclusive(async () => roster(await load()));
-  read.saveLogin = (grant, authorize, expectedId) => exclusive(async () => {
+  read.prepareLogin = id => exclusive(async () => {
+    const state = await load();
+    if (state.accounts.some(a => key(a) === id)) return 'saved';
+    if ((await scan()).some(p => p.region === 'cn' && p.id === id)) return 'desktop';
+    throw Error(mismatch);
+  });
+  read.saveLogin = (grant, authorize, expectedId, binding) => exclusive(async () => {
     authorize();
     if (!grant?.id || !valid(grant)) throw Error('MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED');
     const state = await load();
     const id = key(grant);
-    if (expectedId && (expectedId !== id || !state.accounts.some(a => key(a) === id)))
-      throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH');
+    const fromDesktop = binding === 'desktop';
+    const profiles = binding && await scan();
+    if (expectedId) {
+      if (expectedId !== id) throw Error(mismatch);
+      const present = fromDesktop ? profiles.some(p => p.region === 'cn' && p.id === id)
+        : state.accounts.some(a => key(a) === id);
+      if (!present) throw Error(mismatch);
+    }
     const accounts = [...state.accounts.filter(a => key(a) !== id), grant];
-    await persist({ accounts, managed: true, selected: id }, authorize);
+    const followDesktop = (fromDesktop && currentProfile(profiles)?.id === id) ||
+      (binding === 'saved' && state.followDesktop && selection(state, profiles) === id);
+    await persist({ accounts, managed: true, selected: id, followDesktop: Boolean(followDesktop) }, authorize);
     retryAt = 0;
     return { id, username: grant.username || null };
   });
@@ -105,9 +142,12 @@ export function createOwnedWorkBuddyAuthorization({ source, snapshotFile, protec
     authorize();
     const state = await load();
     if (!state.accounts.some(a => key(a) === id)) throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND');
+    const current = selection(state, await scan());
     const next = action === 'remove'
-      ? { accounts: state.accounts.filter(a => key(a) !== id), selected: state.selected === id ? null : state.selected }
-      : { ...state, selected: id };
+      ? { accounts: state.accounts.filter(a => key(a) !== id),
+          selected: current !== id && state.accounts.some(a => key(a) === current) ? current : null,
+          followDesktop: current !== id && state.followDesktop }
+      : { ...state, selected: id, followDesktop: false };
     await persist({ ...next, managed: true }, authorize);
     retryAt = 0;
     return roster(store);

@@ -35,6 +35,11 @@ export function createSubscriptionLogin({ drivers, signal, lifetime = 600_000 })
     const cancel = () => dispose(id);
     requestSignal?.addEventListener('abort', cancel, { once: true });
     try {
+      if (accountId && drivers[provider].prepare) {
+        entry.binding = await drivers[provider].prepare(accountId);
+        guard();
+        if (controller.signal.aborted) throw Error(expired);
+      }
       const { verificationUrl, userCode, completion } = await drivers[provider].start({ signal: controller.signal });
       completion.then(grant => {
         if (!controller.signal.aborted) entry.grant = grant;
@@ -75,7 +80,7 @@ export function createSubscriptionLogin({ drivers, signal, lifetime = 600_000 })
     };
     entry.saving = (async () => {
       try {
-        const { id: accountId, username } = await drivers[entry.provider].save(entry.grant, authorize, entry.accountId);
+        const { id: accountId, username } = await drivers[entry.provider].save(entry.grant, authorize, entry.accountId, entry.binding);
         entry.saved = { state: 'connected', accountId, username: username || null };
         clearTimeout(entry.timer);
         entry.timer = setTimeout(() => dispose(id), 60_000);

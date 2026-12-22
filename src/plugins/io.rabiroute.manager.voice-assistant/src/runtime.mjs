@@ -26,7 +26,7 @@ import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-ass
 import {createChatModel} from '../../../../packages/desktop-voice-service/src/chat-model.mjs';
 import {createCodexCliModel} from './codex-cli-model.mjs';
 import {discoverLocalCli} from '../../io.rabiroute.manager.video/workbenchCli.mjs';
-import {createWorkBuddyDesktopAuthDiscovery, scanWorkBuddyDesktop} from './workbuddy-desktop-auth.mjs';
+import {createWorkBuddyDesktopAuthDiscovery, scanWorkBuddyProfiles} from './workbuddy-desktop-auth.mjs';
 import { createSubscriptionLogin } from './subscription-login.mjs';
 import { startCodexLogin } from './codex-account-login.mjs';
 import { startWorkBuddyLogin } from './workbuddy-account-login.mjs';
@@ -214,6 +214,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   const planServices=chatGPTPlanServices();
   const workBuddyDesktop=await createWorkBuddyDesktopAuthDiscovery({dshHome:hostOptions.workbuddyDshHome||process.env.DSH_HOME?.trim()||join(homedir(),'.dsh')})();
   const workBuddyAuthorization=createOwnedWorkBuddyAuthorization({
+    scan:scanWorkBuddyProfiles,
     source:async()=>workBuddyDesktop?.desktopCredential(await workBuddyDesktop.resolveLauncher()),
     snapshotFile:process.platform==='win32'&&process.arch==='x64'?join(connectionDirectory,'workbuddy-authorization.json'):undefined,
     protect:value=>transformWindowsSecret(value),unprotect:value=>transformWindowsSecret(value,true),lifecycleSignal:signal,
@@ -295,13 +296,19 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       codexServices.invalidate();
       return account;
     } },
-    workbuddy: { start: startWorkBuddyLogin, async save(...args) {
+    workbuddy: { start: startWorkBuddyLogin, prepare: workBuddyAuthorization.prepareLogin, async save(...args) {
       const account = await workBuddyAuthorization.saveLogin(...args);
       cachedSubscriptionModels.invalidate();
       return account;
     } },
   } });
+  let lastDesktop;
   async function subscriptionCatalog(includeAccountNames = false, progress) {
+    const desktop = await scanWorkBuddyProfiles();
+    const signature = JSON.stringify(desktop.map(({ id, state }) => [id, state]));
+    if (lastDesktop !== undefined && signature !== lastDesktop) cachedSubscriptionModels.invalidate();
+    lastDesktop = signature;
+    if (progress && desktop.length) progress.workBuddyDesktop = desktop.map(({ region, state }) => ({ region, state }));
     const [other, codex] = await Promise.all([
       cachedSubscriptionModels({includeAccountNames}),
       readCatalogWithin(() => codexServices.displayList(), () => {
@@ -1226,10 +1233,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     },
     async workBuddyAccounts(change, authorize) {
       assertCurrent();
-      if (!change) {
-        const [roster, desktop] = await Promise.all([workBuddyAuthorization.roster(), scanWorkBuddyDesktop()]);
-        return { ...roster, desktop };
-      }
+      if (!change) return workBuddyAuthorization.roster();
       const roster = await workBuddyAuthorization.update(change.action, change.id, () => { assertWritable(); authorize(); });
       cachedSubscriptionModels.invalidate();
       return roster;
@@ -1302,10 +1306,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const {modelServices}=await connectionSettings();
       if (view === 'subscriptions') {
         const progress = {};
-        const [subscriptions,discovered,desktop]=await Promise.all([
-          subscriptionCatalog(false, progress),discoveredModelRows(modelServices),scanWorkBuddyDesktop(),
+        const [subscriptions,discovered]=await Promise.all([
+          subscriptionCatalog(false, progress),discoveredModelRows(modelServices),
         ]);
-        if (desktop.length) progress.workBuddyDesktop = desktop;
         if (cachedSubscriptionModels.pending() || codexServices.pending()) progress.pending = true;
         const issue = workBuddyServices.catalogIssue();
         if (issue && !subscriptions.some(row => row.provider === 'workbuddy-http')) {
