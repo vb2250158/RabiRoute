@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Android 0.3.170-dev (173) reads fewer files repeatedly at startup so audio capture can resume sooner. It still repairs unfinished recordings, isolates damaged entries and checks the remaining files after repairs.
 - Android fixes a startup crash when connecting to multiple PCs at once. If a PC lacks the session directory API, network changes and short disconnects no longer trigger repeated requests. Refresh manually or let the phone retry when the PC announces a new capability.
 - Model Services detects WorkBuddy desktop accounts and matches existing grants by account and enterprise. Connect a detected China account directly or switch to pin a saved account. International sign-ins are shown for reference. Rejected grants prompt a new sign-in. (Core 0.1.207, Voice Assistant 1.1.116)
 

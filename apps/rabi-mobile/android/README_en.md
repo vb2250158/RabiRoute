@@ -34,6 +34,8 @@ To use a voice service from your phone, open **Model services**. If a service is
 
 When new messages arrive while you are reading earlier ones, the conversation keeps your place. Tap the new message count or **Jump to latest** above the composer to catch up. Your unsent draft stays in place.
 
+If you see **Restoring the recording queue, waiting for audio** after an update or restart, the phone is checking saved recordings. Large histories take longer. You can open chats and check Agent status while this runs. Wait for **Receiving audio** before relying on the microphone to record new audio.
+
 **Receiving audio** means microphone input is reaching the phone. **Waiting for a transcript** means a recognition request has started. If the connection times out, the phone keeps the recording and shows the timeout during retries. Home and Voice only show **Transcribing in the background** once the phone has received and saved a result.
 
 If no recognition service is online, you can type or select a configured local recognition model under **Voice models**. Only a computer you selected explicitly can be marked offline here.

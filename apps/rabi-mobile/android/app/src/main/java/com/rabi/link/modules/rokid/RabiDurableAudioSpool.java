@@ -121,6 +121,7 @@ final class RabiDurableAudioSpool {
         }
     }
 
+    private static final java.util.regex.Pattern EVENT_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{1,120}");
     private static final String STATE_FILE = "state.json";
     private static final String AUDIT_FILE = "audit.jsonl";
     private static final String AUDIT_INDEX_FILE = "audit-index.json";
@@ -181,6 +182,8 @@ final class RabiDurableAudioSpool {
     private long quarantineBytes;
     private long quarantineItems;
     private boolean recoveringSpool;
+    // Only the constructor owns the queue during recovery. Never share a scratch block with live readers.
+    private byte[] recoveryBlock;
     private String lastFailure = "";
     private long totalStoredBytes;
     private long lastCleanupAt;
@@ -257,8 +260,9 @@ final class RabiDurableAudioSpool {
         ensureDirectory(ackJournalDirectory);
         ensureDirectory(cleanupTombstoneDirectory);
         recoveringSpool = true;
+        recoveryBlock = new byte[4096];
         try { recover(); }
-        finally { recoveringSpool = false; }
+        finally { recoveryBlock = null; recoveringSpool = false; }
     }
 
     synchronized AppendResult append(byte[] pcm, String source, String routeProfileId) {
@@ -414,8 +418,11 @@ final class RabiDurableAudioSpool {
 
     synchronized void completeEvent(String eventId) throws Exception {
         if (eventId == null || eventId.isEmpty()) return;
-        if (!eventId.matches("[A-Za-z0-9_-]{1,120}")) throw new IllegalArgumentException("invalid event id");
-        if (!eventCommitted(eventId)) return;
+        if (!EVENT_ID.matcher(eventId).matches()) throw new IllegalArgumentException("invalid event id");
+        // During this one recovery pass the archive index only contains canonical, committed intents.
+        // Live writes and historical events without that proof always check their own intent.
+        boolean verifiedAtStartup = recoveringSpool && archiveCandidates.containsKey(eventId);
+        if (!verifiedAtStartup && !eventCommitted(eventId)) return;
         File marker = new File(root, "event-" + eventId + ".json");
         if (marker.isFile()) {
             try { if (readJson(marker).optBoolean("complete", false)) return; }
@@ -1031,11 +1038,11 @@ final class RabiDurableAudioSpool {
         }
         return result;
     }
-    private void recoverArchiveCandidates(boolean mayHaveReceipts) throws Exception {
+    private void recoverArchiveCandidates(boolean mayHaveReceipts, File[] intents) throws Exception {
         archiveCandidates.clear(); archiveSummaries.clear();
-        File[] intents=root.listFiles((dir,name)->name.startsWith("event-intent-")&&name.endsWith(".json"));
         if(intents==null)return;
         for(File file:intents)try { JSONObject row=readJson(file); String id=row.getString("eventId");
+            if (!file.getName().equals("event-intent-" + id + ".json")) continue;
             if("committed".equals(row.optString("state")) && "transcribe".equals(row.optString("processingPolicy"))) {
                 // Only a successful empty listing proves that every committed event lacks a receipt.
                 if (mayHaveReceipts) {
@@ -1061,9 +1068,8 @@ final class RabiDurableAudioSpool {
         JSONObject saved=validatedArchive(id);requireArchiveTarget(saved.getJSONObject("manifest").getString("captureId"),target);
         return new JSONObject().put("manifest",saved.getJSONObject("manifest")).put("receipt",saved.getJSONObject("receipt"));
     }
-    private boolean recoverPendingArchiveEvictions() {
+    private boolean recoverPendingArchiveEvictions(File[] receipts) {
         pendingArchiveEvictions.clear();
-        File[] receipts=root.listFiles((dir,name)->name.startsWith("archive-receipt-")&&name.endsWith(".json"));
         if(receipts==null)return true; // A failed listing cannot establish absence.
         for(File file:receipts)try {
             String id=file.getName().substring("archive-receipt-".length(),file.getName().length()-5);
@@ -1322,8 +1328,7 @@ final class RabiDurableAudioSpool {
         pendingArchiveEvictions.remove(id);
         if(!recoveringArchiveEvictions)persistState(); return true;
     }
-    private void recoverArchiveEvictions() {
-        File[] intents=root.listFiles((dir,name)->name.startsWith("archive-eviction-")&&name.endsWith(".json"));
+    private void recoverArchiveEvictions(File[] intents) {
         if(intents==null)return;
         for(File file:intents)try { JSONObject intent=readJson(file); if(!"complete".equals(intent.optString("state")))finishArchiveEviction(intent.getString("recordId")); }
         catch(Exception failure){lastFailure="archive_recovery_blocked";}
@@ -1417,6 +1422,35 @@ final class RabiDurableAudioSpool {
         boundary("process_stop");
     }
 
+    private File[] archiveFiles(String[] names, String prefix) {
+        // A failed directory read cannot establish absence. Retry the individual listing as before.
+        if (names == null) return root.listFiles((dir, name) -> name.startsWith(prefix) && name.endsWith(".json"));
+        List<File> result = new ArrayList<>();
+        for (String name : names) {
+            if (name.startsWith(prefix) && name.endsWith(".json")) result.add(new File(root, name));
+        }
+        return result.toArray(new File[0]);
+    }
+
+    private void recoverArchiveIndex() throws Exception {
+        // Eviction may update existing intents and segment files, but never adds a receipt or an event.
+        // Keep only names here. Each transaction still reads and validates the current contents in order.
+        String[] names = root.list();
+        recoveringArchiveEvictions = true;
+        try { recoverArchiveEvictions(archiveFiles(names, "archive-eviction-")); }
+        finally { recoveringArchiveEvictions = false; }
+        boolean mayHaveReceipts = recoverPendingArchiveEvictions(archiveFiles(names, "archive-receipt-"));
+        archivedBytes = archivedUnacknowledgedBytes = 0;
+        archivedLedgerSequences.clear();
+        recoverArchiveCandidates(mayHaveReceipts, archiveFiles(names, "event-intent-"));
+    }
+
+    private String[] segmentNames() {
+        String[] names = segmentsDirectory.list();
+        if (names == null) throw new IllegalStateException("cannot enumerate recording segments");
+        return names;
+    }
+
     private void recover() throws Exception {
         recoverAuditIndex();
         long persistedNext = loadState();
@@ -1424,17 +1458,13 @@ final class RabiDurableAudioSpool {
         recoverAckJournal();
         recoverAckReceipts();
         recoverAcknowledgedCleanupTransactions();
-        recoveringArchiveEvictions=true;
-        try { recoverArchiveEvictions(); } finally { recoveringArchiveEvictions=false; }
-        boolean mayHaveArchiveReceipts = recoverPendingArchiveEvictions();
-        archivedBytes=archivedUnacknowledgedBytes=0;archivedLedgerSequences.clear();
-        recoverArchiveCandidates(mayHaveArchiveReceipts);
+        recoverArchiveIndex();
         totalStoredBytes = 0;
         long maximumSequence = 0L;
         // Every filename reserves its sequence. Only partials have ordered recovery side effects.
-        String[] names = segmentsDirectory.list();
+        String[] names = segmentNames();
         List<String> partials = new ArrayList<>();
-        if (names != null) for (String name : names) {
+        for (String name : names) {
             maximumSequence = Math.max(maximumSequence, sequenceFromName(name));
             if (name.endsWith(".pcm.partial")) partials.add(name);
         }
@@ -1473,12 +1503,21 @@ final class RabiDurableAudioSpool {
             appendAudit("partial_recovered", new JSONObject().put("sequence", sequence).put("bytes", sealed.length())
                     .put("source", source).put("routeProfileId", route));
         }
-        for (File pcm : pcmFiles()) {
-            long sequence = sequenceFromName(pcm.getName());
+        // Reuse the ordered names only while the sole owner has made no repairs. Never infer bytes
+        // from metadata: measure each actual file, then recount after any quarantine or repair.
+        if (!partials.isEmpty()) names = segmentNames();
+        Arrays.sort(names);
+        boolean segmentsChanged = false;
+        for (String name : names) {
+            if (!name.endsWith(".pcm")) continue;
+            File pcm = new File(segmentsDirectory, name);
+            long sequence = sequenceFromName(name);
             maximumSequence = Math.max(maximumSequence, sequence);
             totalStoredBytes += pcm.length();
-            File metadata = metadataForSequence(sequence);
-            if (!metadata.exists()) {
+            String metadataName = idFor(sequence) + ".json";
+            if (!segmentsChanged && Arrays.binarySearch(names, metadataName) >= 0) continue;
+            if (!new File(segmentsDirectory, metadataName).exists()) {
+                segmentsChanged = true;
                 File ownershipFile = partialMetadataForSealed(pcm);
                 JSONObject ownership = readPartialOwnershipOrNull(ownershipFile);
                 if (ownership == null) {
@@ -1513,11 +1552,18 @@ final class RabiDurableAudioSpool {
         } catch (RuntimeException | OutOfMemoryError ignored) {
             history = null;
         }
-        byte[] metadataBuffer = new byte[4096];
-        for (File metadata : metadataFiles()) {
+        if (segmentsChanged) {
+            names = segmentNames();
+            Arrays.sort(names);
+        }
+        for (int i = 0; i < names.length; i++) {
+            String name = names[i];
+            names[i] = null; // Release the inventory as the in-memory history grows.
+            if (!name.endsWith(".json")) continue;
+            File metadata = new File(segmentsDirectory, name);
             JSONObject value;
             try {
-                value = readRecoveryMetadata(metadata, metadataBuffer);
+                value = readJson(metadata);
                 indexArchiveSummary(value);
                 long sequence = value.optLong("sequence", sequenceFromName(metadata.getName()));
                 if (value.has("remoteRef")) {
@@ -1544,6 +1590,7 @@ final class RabiDurableAudioSpool {
                         recoveredEvents.add(value.optString("eventId"));
                 }
             } catch (Exception error) {
+                segmentsChanged = true;
                 poisonSequence(sequenceFromName(metadata.getName()), metadata,
                         "metadata_" + error.getClass().getSimpleName(), "unknown", "", metadata.length());
                 continue;
@@ -1563,10 +1610,13 @@ final class RabiDurableAudioSpool {
         nextSequence = Math.max(persistedNext, maximumSequence + 1L);
         measureQuarantine();
         reconcileQuarantineAccounting();
-        totalStoredBytes = quarantineBytes;
-        // Repairs may have moved files. Count the surviving PCM without sorting a fresh snapshot.
-        File[] retainedPcm = segmentsDirectory.listFiles((dir, name) -> name.endsWith(".pcm"));
-        if (retainedPcm != null) for (File pcm : retainedPcm) totalStoredBytes += pcm.length();
+        if (segmentsChanged) {
+            totalStoredBytes = 0L;
+            for (String name : segmentNames()) {
+                if (name.endsWith(".pcm")) totalStoredBytes += new File(segmentsDirectory, name).length();
+            }
+        }
+        totalStoredBytes += quarantineBytes;
         reconcileCapturedAccounting();
         persistState();
         completeRecoveredCleanupTransactions();
@@ -2027,6 +2077,7 @@ final class RabiDurableAudioSpool {
     }
 
     private JSONObject readJson(File file) throws Exception {
+        if (recoveryBlock != null) return readRecoveryMetadata(file, recoveryBlock);
         return new JSONObject(new String(RabiReliableQueueFiles.read(file), StandardCharsets.UTF_8));
     }
 
@@ -2496,7 +2547,6 @@ final class RabiDurableAudioSpool {
         catch (Throwable ignored) { }
     }
 
-    private File[] metadataFiles() { return RabiReliableQueueFiles.list(segmentsDirectory, ".json"); }
     private File[] pcmFiles() { return RabiReliableQueueFiles.list(segmentsDirectory, ".pcm"); }
     private JSONObject readPartialOwnershipOrNull(File file) {
         if (file == null || !file.exists()) return null;
@@ -2523,7 +2573,11 @@ final class RabiDurableAudioSpool {
         return matches == null || matches.length == 0 ? new File(segmentsDirectory, idFor(sequence) + ".missing.pcm") : matches[0];
     }
 
-    private static String idFor(long sequence) { return String.format(Locale.US, "audio-%020d", sequence); }
+    private static String idFor(long sequence) {
+        if (sequence < 0) return String.format(Locale.US, "audio-%020d", sequence);
+        String digits = Long.toString(sequence);
+        return "audio-" + "00000000000000000000".substring(digits.length()) + digits;
+    }
     private static long sequenceFromName(String name) {
         String value = name == null ? "" : name;
         if (value.startsWith("audio-")) value = value.substring(6);

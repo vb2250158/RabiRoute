@@ -109,6 +109,84 @@ public final class RabiDurableAudioSpoolRecoveryTest {
         spool.close();
     }
 
+    @Test public void archiveDiscoverySharesOneRootListingAfterTransactionRecovery() throws Exception {
+        final int[] listings = {0};
+        File observed = new File(root.toString()) {
+            @Override public String[] list() {
+                listings[0]++;
+                return super.list();
+            }
+            @Override public File[] listFiles(FilenameFilter filter) {
+                listings[0]++;
+                return super.listFiles(filter);
+            }
+        };
+        recover(observed, 32_000).close();
+        // Audit and quarantine may scan separately. Archive discovery needs just one more listing.
+        assertTrue("root scans: " + listings[0], listings[0] > 0 && listings[0] <= 3);
+    }
+
+    @Test public void onlyAnIdenticalCommittedIntentCanRestoreItsBoundary() throws Exception {
+        RecordingArchiveCoordinator.Target target = archiveTarget();
+        RabiDurableAudioSpool spool = recover(root.toFile(), 32_000);
+        appendTranscription(spool, target);
+        spool.close();
+        Path marker = root.resolve("event-record.json");
+        Path intent = root.resolve("event-intent-record.json");
+        JSONObject committed = read(intent);
+        write(root.resolve("event-intent-other.json"), committed);
+        write(intent, new JSONObject(committed.toString()).put("state", "prepared"));
+        Files.delete(marker);
+        recover(root.toFile(), 32_000).close();
+        assertFalse(Files.exists(marker));
+
+        write(intent, committed);
+        Files.write(marker, new byte[]{'{'});
+        spool = recover(root.toFile(), 32_000);
+        assertTrue(read(marker).getBoolean("complete"));
+        assertEquals(64_000, spool.health().getLong("storedBytes"));
+        assertTrue(spool.health().getBoolean("accountingBalanced"));
+        spool.close();
+    }
+
+    @Test public void metadataRepairAndQuarantineRefreshTheSameStartupInventory() throws Exception {
+        partial(1, 4, true);
+        partial(2, 6, true);
+        recover().close();
+        Path repaired = segments.resolve("audio-" + id(1) + ".json");
+        Path damaged = segments.resolve("audio-" + id(2) + ".json");
+        Files.delete(repaired);
+        write(segments.resolve(id(1) + "-0000000002200.pcm.partial.meta"),
+                new JSONObject().put("sequence", 1).put("startedAt", 2200).put("source", "phone"));
+        Files.write(damaged, new byte[]{'{'});
+        for (int attempt = 0; attempt < 2; attempt++) {
+            RabiDurableAudioSpool spool = recover();
+            assertEquals(1, spool.nextUpload().sequence);
+            JSONObject health = spool.health();
+            assertEquals(4, health.getLong("pendingBytes"));
+            assertEquals(6, health.getLong("quarantinedAudioBytes"));
+            assertEquals(health.getLong("quarantineBytes") + 4, health.getLong("storedBytes"));
+            assertTrue(health.getBoolean("accountingBalanced"));
+            assertTrue(Files.isRegularFile(repaired));
+            assertFalse(Files.exists(damaged));
+            spool.close();
+        }
+    }
+
+    @Test public void startupCommitProofDoesNotAuthorizeLaterWrites() throws Exception {
+        RabiDurableAudioSpool spool = recover(root.toFile(), 32_000);
+        appendTranscription(spool, archiveTarget());
+        spool.close();
+        spool = recover(root.toFile(), 32_000);
+        Path marker = root.resolve("event-record.json");
+        Path intent = root.resolve("event-intent-record.json");
+        Files.delete(marker);
+        write(intent, read(intent).put("state", "prepared"));
+        spool.completeEvent("record");
+        assertFalse(Files.exists(marker));
+        spool.close();
+    }
+
     @Test public void firstPruneCountsOnlyReceiptsAtOrAfterCutoff() throws Exception {
         Path expired = receipt(99, CUTOFF - 1);
         Path first = receipt(4, CUTOFF);
@@ -252,6 +330,7 @@ public final class RabiDurableAudioSpoolRecoveryTest {
         }
 
         File unavailable = new File(root.toString()) {
+            @Override public String[] list() { return null; }
             @Override public File[] listFiles(FilenameFilter filter) {
                 if (filter != null && filter.accept(this, "archive-receipt-record.json")) return null;
                 return super.listFiles(filter);
