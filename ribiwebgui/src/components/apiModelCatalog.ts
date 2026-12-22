@@ -7,7 +7,8 @@ type ApiModelGrouping = { catalogReference?: boolean; catalogProvider?: string; 
 export type ApiModelInvocation = "generate-text" | "synthesize" | "autodl-speech" | "transcribe" | "search" | "video-workflow";
 export type ApiModelService = ApiModelGrouping & { id?: string; models?: AdditionalApiModel[]; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string; invocation?: ApiModelInvocation | null; workflow?: AutoDlWorkflow };
 type ApiModelCatalogView = 'configured' | 'subscriptions';
-export type ApiModelCatalog = { services: ApiModelService[]; providers: Record<string, Provider[]>; view?: ApiModelCatalogView };
+export type ApiModelCatalog = { services: ApiModelService[]; providers: Record<string, Provider[]>; view?: ApiModelCatalogView; pending?: boolean;
+  workBuddyIssue?: "signin" | "unavailable" };
 export type SharedApiModelService = ApiModelGrouping & Pick<ApiModelService, "kind" | "provider" | "name" | "model" | "configured" | "invocation" | "workflow"> & { id: string; callable: boolean };
 
 export function isApiModelProvider(id: string, credentialMode?: string) {
@@ -17,13 +18,16 @@ export function isApiModelProvider(id: string, credentialMode?: string) {
 export async function requestApiModel<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   if (!response.ok && response.status === 404) throw Object.assign(Error("HTTP_404"), { status: response.status });
-  const body = await response.json();
+  const body = await response.json().catch(cause => {
+    if (!response.ok) throw Object.assign(Error(`HTTP_${response.status}`), { status: response.status });
+    throw cause;
+  });
   if (!response.ok || body.code !== 0) throw Object.assign(Error(body.message || `HTTP_${response.status}`), { status: response.status });
   return body.data as T;
 }
 
-export function readApiModelCatalog(view?: ApiModelCatalogView) {
-  return requestApiModel<ApiModelCatalog>(`/api/model-services/api-models${view ? `?view=${view}` : ''}`);
+export function readApiModelCatalog(view?: ApiModelCatalogView, signal?: AbortSignal) {
+  return requestApiModel<ApiModelCatalog>(`/api/model-services/api-models${view ? `?view=${view}` : ''}`, signal && { signal, cache: "no-store" });
 }
 
 export function apiModelServicePreviews(services: ApiModelService[]): ApiModelService[] {

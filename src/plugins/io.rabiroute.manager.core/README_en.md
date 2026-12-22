@@ -5,6 +5,11 @@
 Built-in Manager plugin. Instance `manager:core` provides `manager.core@1`. Its implementation accesses host resources only through `@rabiroute/plugin-sdk` and versioned capabilities declared by the manifest.
 
 Advanced connection settings select Rabi-managed Speech or an explicit service URL. Saving unrelated connection settings preserves that mode. Managed mode uses the running Speech owner’s dynamic endpoint.
+
+## Model services
+
+Open **Model services → Services** to search the selected computer by service, model or capability. Available services appear while subscriptions load. The model count opens the full list. For services with multiple accounts, select **View accounts** to filter by quota status and check individual windows and reset times. Last known readings are counted separately. Retry a failed read from the service row.
+
 ## Visual computer operation
 
 Device cards group the name, status, version, and controls on the left, with the full desktop thumbnail or device cover on the right. When remote control ends, the current tab uses the last displayed frame as the thumbnail for an online computer with screen viewing enabled. Visible cards request one thumbnail on a cache miss. Refresh Status updates previews on demand. There is no periodic capture. Supported computers retain an activity record without showing a live viewing notice for list thumbnails. Older computers show the cached image or device icon. Phones, Android displays, and offline devices show covers.

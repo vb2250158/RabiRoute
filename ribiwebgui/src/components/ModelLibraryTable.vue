@@ -9,6 +9,7 @@ import type { ApiModelLibraryRow, CliModelLibraryRow, ModelLibraryRow, ModelLibr
 const ModelQuota = defineAsyncComponent(() => import("./ModelQuota.vue"));
 const props = defineProps<{
   services?: boolean;
+  visibleServices?: readonly ApiModelLibraryRow[];
   codexQuotaRevision?: number;
   rows: readonly T[];
   labels: ModelLibraryLabels;
@@ -20,6 +21,7 @@ const props = defineProps<{
 }>();
 type RowEntry = { type: "local"; row: T } | { type: "api"; row: ApiModelLibraryRow } | { type: "cli"; row: CliModelLibraryRow };
 const showSize = computed(() => props.services || props.rows.length > 0);
+const visibleIds = computed(() => props.visibleServices && new Set(props.visibleServices.map(row => row.id)));
 const entries = computed<RowEntry[]>(() => [
   ...props.rows.map(row => ({ type: "local" as const, row })),
   ...(props.cliRows ?? []).map(row => ({ type: "cli" as const, row })),
@@ -59,34 +61,57 @@ function restoreFocus() {
 </script>
 
 <template>
-  <div v-if="entries.length" class="model-table-shell" tabindex="0" role="region" :aria-label="labels.modelLibrary">
+  <div v-if="entries.length" v-show="visibleIds?.size !== 0" class="model-table-shell" :class="{ 'service-list': services }" tabindex="0" role="region" :aria-label="labels.modelLibrary">
     <table class="model-table">
       <thead>
         <tr>
           <th scope="col" class="model-column">{{ services ? (isEnglish ? "Service name" : "服务名称") : labels.model }}</th>
-          <th scope="col" class="type-column" :class="{ 'model-provider': !services && apiRows?.length }">{{ services ? (isEnglish ? "Source" : "来源") : (isEnglish ? "Model type" : "模型类型") }}</th>
-          <th scope="col" class="capability-column">{{ services ? (isEnglish ? "Models and capabilities" : "模型和能力") : labels.capability }}</th>
+          <th v-if="!services" scope="col" class="type-column" :class="{ 'model-provider': apiRows?.length }">{{ isEnglish ? "Model type" : "模型类型" }}</th>
+          <th scope="col" class="capability-column">{{ services ? (isEnglish ? "Capabilities and models" : "能力与模型") : labels.capability }}</th>
           <th v-if="showSize" scope="col" class="size-column" :class="{ 'model-size': !services }">{{ services ? (isEnglish ? "Quota" : "额度") : labels.size }}</th>
           <th scope="col" class="action-column">{{ labels.action }}</th>
         </tr>
       </thead>
       <tbody>
         <template v-for="{ type, row } in entries" :key="type + ':' + row.id">
-          <tr class="model-row">
+          <tr v-show="!visibleIds || visibleIds.has(row.id)" class="model-row">
             <td><div class="model-table-name">
-              <button v-if="type === 'api'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelId)">{{ row.name }}</button>
+              <button v-if="type === 'api'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelId)">
+                {{ row.name }}
+                <span v-if="services" class="service-subtitle">
+                  {{ row.catalog?.count ?? row.modelId ?? "API" }}
+                  <v-icon v-if="row.catalog" size="14" icon="mdi-chevron-right" />
+                </span>
+              </button>
               <button v-else-if="type === 'cli'" type="button" class="model-name-button" aria-haspopup="dialog" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ row.name }}</button>
               <button v-else-if="usageKind || row.workflows" type="button" class="model-name-button" aria-haspopup="dialog" @click="showUsage(row, $event)">{{ row.name }}</button>
               <strong v-else>{{ row.name }}</strong>
-              <code v-if="!row.workflows && (type === 'local' ? row.id : row.modelId)">{{ type === 'local' ? row.id : row.modelId }}</code>
+              <code v-if="!services && !row.workflows && (type === 'local' ? row.id : row.modelId)">{{ type === 'local' ? row.id : row.modelId }}</code>
             </div></td>
-            <td>
+            <td v-if="!services">
               {{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}
               <span v-if="type === 'api' && row.serviceName" class="model-service-name">{{ row.serviceName }}</span>
               <span v-if="type === 'api' && row.catalogReference" class="model-service-name">{{ isEnglish ? "Official catalog · access unverified" : "官方目录 · 权限待确认" }}</span>
             </td>
             <td>
-              <ModelLibraryTags :name="row.name" :abilities="row.abilities"
+              <template v-if="services && type === 'api'">
+                <div class="service-abilities">
+                  <button v-for="ability in row.abilities" :key="ability.id" type="button" aria-haspopup="dialog"
+                    @click="showAbility(row, ability, $event)">
+                    <v-icon v-if="ability.icon" size="16" :icon="ability.icon" />{{ ability.label }}
+                  </button>
+                </div>
+                <div v-if="row.catalog?.models.length" class="service-models">
+                  <button v-for="model in row.catalog.models.slice(0, 2)" :key="model.serviceId" type="button"
+                    :title="model.label" aria-haspopup="dialog" @click="emit('apiDetails', row.id, model.id)">{{ model.label }}</button>
+                  <button v-if="row.catalog.models.length > 2" type="button" class="service-more" aria-haspopup="dialog"
+                    :aria-label="(isEnglish ? 'All models · ' : '全部模型 · ') + row.name" @click="emit('apiDetails', row.id)">
+                    +{{ row.catalog.models.length - 2 }}
+                  </button>
+                </div>
+                <span v-if="row.catalogReference">{{ isEnglish ? "Official catalog · access unverified" : "官方目录 · 权限待确认" }}</span>
+              </template>
+              <ModelLibraryTags v-else :name="row.name" :abilities="row.abilities"
                 :cli="type === 'api' ? row.catalog : type === 'cli' && !row.modelId ? { count: row.modelCount, models: row.matchingModels }
                   : row.workflows ? { count: row.workflows.count, models: row.workflows.matches } : undefined"
                 @ability="(ability, event) => showAbility(row, ability, event)"
@@ -97,27 +122,28 @@ function restoreFocus() {
               <template v-if="services && type === 'api'">
                 <ModelQuota v-if="row.quotaSource"
                   :key="row.quotaSource === 'codex-subscription' ? codexQuotaRevision : `${deviceId ?? ''}:${row.connectionId ?? ''}`"
-                  :source="row.quotaSource" :connection-id="row.connectionId" :device-id="deviceId" :fallback-url="row.quotaUrl" />
+                  :service-name="row.name" :source="row.quotaSource" :connection-id="row.connectionId" :device-id="deviceId" :fallback-url="row.quotaUrl" />
                 <a v-else-if="row.quotaUrl" :href="row.quotaUrl" target="_blank" rel="noreferrer" class="model-quota-link">
                   {{ isEnglish ? "Check usage" : "查看用量" }} <v-icon size="12">mdi-open-in-new</v-icon>
                 </a>
-                <span v-else>{{ isEnglish ? "Unavailable" : "未提供" }}</span>
+                <span v-else>{{ isEnglish ? "Quota not provided" : "未提供额度" }}</span>
               </template>
               <template v-else>{{ row.size }}</template>
             </td>
             <td>
-              <v-btn v-if="type === 'api'" variant="text" size="small" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelId)">{{ services ? (isEnglish ? "Details" : "详情") : (isEnglish ? "View" : "查看") }}</v-btn>
+              <v-btn v-if="type === 'api'" :variant="services ? 'tonal' : 'text'" :color="services ? 'primary' : undefined" size="small"
+                :aria-label="row.name + ' · ' + labels.action" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelId)">{{ services ? (isEnglish ? "Details" : "详情") : (isEnglish ? "View" : "查看") }}</v-btn>
               <v-btn v-else-if="type === 'cli'" variant="text" size="small" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
               <v-btn v-else-if="row.workflows" variant="text" size="small" @click="showUsage(row, $event)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
               <slot v-else name="action" :row="row" />
             </td>
           </tr>
-          <tr v-if="row.error"><td :colspan="showSize ? 5 : 4"><v-alert type="error" density="compact" variant="tonal">{{ row.error }}</v-alert></td></tr>
+          <tr v-if="row.error && (!visibleIds || visibleIds.has(row.id))"><td :colspan="showSize && !services ? 5 : 4"><v-alert type="error" density="compact" variant="tonal">{{ row.error }}</v-alert></td></tr>
         </template>
       </tbody>
     </table>
   </div>
-  <v-empty-state v-else-if="!loading" icon="mdi-cube-off-outline" :title="labels.empty" />
+  <v-empty-state v-else-if="!loading && !services" icon="mdi-cube-off-outline" :title="labels.empty" />
 
   <v-dialog v-model="usageOpen" max-width="600" scrollable :aria-label="selectedModel?.name" @after-leave="restoreFocus">
     <v-card v-if="selectedModel" :title="selectedModel.name" :subtitle="selectedModel.workflows?.count ?? selectedModel.id">
@@ -188,6 +214,20 @@ function restoreFocus() {
 .model-quota-link { color: var(--rr-accent); text-decoration: none; }
 .model-quota-link:hover, .model-quota-link:focus-visible { text-decoration: underline; }
 .model-table td:last-child, .model-table th:last-child { text-align: right; }
+.service-list .model-table th { font-size: var(--rr-text-xs); font-weight: var(--rr-weight-strong); background: var(--rr-subtle); }
+.service-list .model-column { width: 19%; }
+.service-list .capability-column { width: 36%; }
+.service-list .size-column { width: auto; }
+.service-list .action-column { width: 94px; }
+.service-subtitle { display: flex; align-items: center; gap: 2px; margin-top: 5px; color: var(--rr-muted); font-size: var(--rr-text-sm); font-weight: var(--rr-weight-regular); }
+.service-abilities, .service-models { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.service-abilities button { display: inline-flex; align-items: center; gap: 4px; color: var(--rr-text); font-weight: var(--rr-weight-medium); }
+.service-abilities .v-icon { color: var(--rr-accent-text); }
+.service-models { flex-wrap: nowrap; margin-top: 6px; gap: 6px; }
+.service-models button { min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; padding: 3px 7px; border-radius: var(--rr-radius-s); font-size: var(--rr-text-xs); background: var(--rr-subtle); }
+.service-models .service-more { flex: none; color: var(--rr-accent-text); background: var(--rr-accent-surface); }
+.service-abilities button:hover, .service-models button:hover { color: var(--rr-accent-text); text-decoration: underline; }
+.service-list button:focus-visible { outline: 2px solid var(--rr-accent-text); outline-offset: 2px; }
 .model-ability-detail { margin-top: 10px; overflow-wrap: anywhere; }
 .model-ability-description, .model-ability-detail { white-space: pre-line; line-height: 1.6; }
 @container model-table (max-width: 720px) {
@@ -199,5 +239,7 @@ function restoreFocus() {
   .model-row td:first-child { grid-column: 1; }
   .model-row td:last-child { grid-area: 1 / 2; align-self: center; }
   .model-row .model-service-name { display: inline; margin-inline-start: 8px; }
+  .service-list .model-row { gap: 12px; padding: 16px; }
+  .service-list .model-table-size { border-top: 1px dashed var(--rr-border); padding-top: 10px; }
 }
 </style>

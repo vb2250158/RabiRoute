@@ -32,7 +32,7 @@ export function createOwnedWorkBuddyAuthorization({source,snapshotFile,protect,u
       committed=digest;
     } finally {await rm(pending,{force:true});}
   }
-  async function load() {
+  async function load(rejected) {
     const saved=await readOwned();
     const desktop=await source().catch(()=>undefined);
     if(desktop && (!saved||desktop.id!==saved.id||desktop.updatedAt>saved.updatedAt||
@@ -40,21 +40,27 @@ export function createOwnedWorkBuddyAuthorization({source,snapshotFile,protect,u
       await persist(desktop);
       current=desktop;
     }
-    if(current?.expiresAt && current.expiresAt<=Date.now()+60000 && current.refreshToken &&
+    const denied = rejected && rejected.id === current?.id && rejected.accessToken === current?.accessToken &&
+      rejected.domain === current?.domain && rejected.enterpriseId === current?.enterpriseId;
+    if((denied || (current?.expiresAt && current.expiresAt<=Date.now()+60000)) && current.refreshToken &&
       (!current.refreshExpiresAt||current.refreshExpiresAt>Date.now()) && snapshotFile && assertWritable() && retryAt<=Date.now()){
       const signal=AbortSignal.any([AbortSignal.timeout(15000),lifecycleSignal].filter(Boolean));
       if(!signal.aborted){
         let renewed;
         try{renewed=await refresh(current,signal);}catch{retryAt=Date.now()+60000;}
-        if(renewed){await persist(renewed);current=renewed;retryAt=0;}
+        if(renewed){await persist(renewed);current=renewed;retryAt=denied?Date.now()+60000:0;}
       }
     }
     return valid(current)?current:undefined;
   }
-  return async () => {
-    flight??=load().finally(()=>{flight=undefined;});
+  return async rejected => {
+    // A read may already be resolving the desktop login when a 401 arrives.
+    if (rejected && flight) await flight;
+    flight??=load(rejected).finally(()=>{flight=undefined;});
     const account=await flight;
     if(!account)return;
+    if(rejected && (account.id!==rejected.id || account.enterpriseId!==rejected.enterpriseId ||
+      account.domain!==rejected.domain || account.accessToken===rejected.accessToken))return;
     const {id, accessToken, domain, enterpriseId} = account;
     return {id, accessToken, domain, enterpriseId};
   };

@@ -4,15 +4,26 @@ const catalogPreviewKey = ["api-model-library", "configured"];
 const subscriptionsPreviewKey = ["api-model-library", "subscriptions"];
 const sharedPreviewKey = (deviceId: string, kind: string) => ["api-model-library", "shared", deviceId, kind];
 let cachedCatalog: Catalog | undefined;
-let catalogRead: Promise<Catalog> | undefined;
-let subscriptionRead: Promise<Catalog> | undefined;
+type CatalogView = NonNullable<Catalog["view"]>;
+const pendingReads: Partial<Record<CatalogView, Promise<Catalog>>> = {};
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-function readConfiguredCatalog(force: boolean): Promise<Catalog> {
-  if (!force && catalogRead) return catalogRead;
-  const read = readApiModelCatalog("configured").finally(() => {
-    if (catalogRead === read) catalogRead = undefined;
+// Share a bounded GET across category switches. Writes never pass through this retry path.
+function readCatalog(view: CatalogView, force: boolean): Promise<Catalog> {
+  const current = pendingReads[view];
+  if (!force && current) return current;
+  const request = () => readApiModelCatalog(view, AbortSignal.timeout(15_000));
+  const read: Promise<Catalog> = request().catch(async cause => {
+    const transient = cause?.name === "TimeoutError" || cause?.name === "TypeError" ||
+      [408, 502, 503, 504].includes(cause?.status);
+    if (!transient || pendingReads[view] !== read) throw cause;
+    await pause(750);
+    if (pendingReads[view] !== read) throw cause;
+    return request();
+  }).finally(() => {
+    if (pendingReads[view] === read) delete pendingReads[view];
   });
-  catalogRead = read;
+  pendingReads[view] = read;
   return read;
 }
 </script>
@@ -28,13 +39,15 @@ import CodexSubscriptionAccounts from "./CodexSubscriptionAccounts.vue";
 import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
 import { apiModelIndividualRows, apiModelLibraryRows, videoWorkflowApiUsage, type ApiModelLibraryRow } from "./modelLibraryPresentation";
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
+import { pageRefreshEvent, trackPageRefresh, type PageRefreshResult } from "../pageRefreshEvent";
 
 const props = defineProps<{ kind: string; search: string; deviceId: string; library?: boolean; focusedService?: string }>();
 const emit = defineEmits<{ saved: [] }>();
 defineSlots<{
   navigation?(): unknown;
   toolbar?(props: { canAddApi: boolean; addApi: () => void; importApi: () => void; openCodexAccounts: () => void }): unknown;
-  default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string, modelId?: string) => void;
+  default(props: { apiRows: ApiModelLibraryRow[]; serviceRows: ApiModelLibraryRow[]; apiLoading: boolean; subscriptionsLoading: boolean; apiFailed: boolean;
+    editApiModel: (id: string, modelId?: string) => void;
     canAddApi: boolean; addApi: () => void; codexQuotaRevision: number }): unknown;
   "add-model"(props: { canAddApi: boolean; addApi: () => void }): unknown;
 }>();
@@ -59,6 +72,7 @@ const subscriptionLoading = ref(false);
 const saving = ref(false);
 const error = ref("");
 const subscriptionError = ref("");
+const workBuddyIssue = ref<Catalog["workBuddyIssue"]>();
 const formError = ref("");
 const controller = new AbortController();
 let loadRevision = 0;
@@ -92,10 +106,9 @@ const localServices = computed(() => {
   for (const row of available) models.set(row.id, row);
   return [...models.values()];
 });
-const rows = computed<ApiModelLibraryRow[]>(() => {
-  const query = props.search.trim().toLocaleLowerCase();
+const entries = computed(() => {
   const source = props.deviceId ? shared.value ?? [] : localServices.value;
-  const entries = source.flatMap(row => {
+  return source.flatMap(row => {
     if (!row.id || (allServices.value ? row.kind === "search" : row.kind !== props.kind) || !isApiProvider(row.provider, "credentialMode" in row ? row.credentialMode : undefined)) return [];
     const definition = providersFor(row.kind).find(item => item.id === row.provider);
     const provider = definition?.label || row.provider;
@@ -104,22 +117,35 @@ const rows = computed<ApiModelLibraryRow[]>(() => {
       ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "",
         workflow: row.provider === "autodl-comfyui" && !props.deviceId ? definition?.workflows?.find(item => item.id === row.model) : row.workflow }, isEnglish.value) }];
   });
-  if (props.library) return apiModelIndividualRows(entries, query, isEnglish.value);
-  const groups = apiModelLibraryRows(entries, query, isEnglish.value);
+});
+const rows = computed<ApiModelLibraryRow[]>(() => {
+  const query = props.search.trim().toLocaleLowerCase();
+  if (props.library) return apiModelIndividualRows(entries.value, query, isEnglish.value);
+  const groups = apiModelLibraryRows(entries.value, query, isEnglish.value);
   return props.focusedService ? groups.filter(row => row.id === props.focusedService) : groups;
+});
+// Keep each quota reader mounted while filtering; clearing a search should not
+// re-query every upstream account or replace live results with old previews.
+const serviceRows = computed(() => {
+  if (!allServices.value || !props.search.trim() || props.focusedService) return rows.value;
+  const matching = new Map(rows.value.map(row => [row.id, row]));
+  return apiModelLibraryRows(entries.value, "", isEnglish.value).map(row => matching.get(row.id) ?? row);
 });
 const hasKey = computed(() => Boolean(original.value?.configured && original.value.provider === draft.value?.provider && original.value.endpoint === draft.value?.endpoint));
 const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
 const usesKey = computed(() => Boolean(provider.value && (!provider.value.credentialMode || isAutoDl.value)));
 const generic = computed(() => draft.value?.provider === "http-api");
 const canAddApi = computed(() => !props.deviceId && catalogConfirmed.value && protocols.value.length > 0 && !saving.value);
-const initialLoad = computed(() => loading.value && (props.deviceId ? !shared.value : !catalog.value));
+const subscriptionsLoading = computed(() => showSubscriptions.value && subscriptionLoading.value);
+const apiLoading = computed(() => loading.value || subscriptionsLoading.value);
+const apiFailed = computed(() => Boolean(error.value || (showSubscriptions.value && subscriptionError.value)));
 
 function addApi() {
   if (canAddApi.value) edit();
 }
 
 function serviceError(cause: unknown) {
+  if ((cause as { name?: string })?.name === "TimeoutError") return label("读取模型服务超时，请重试。", "Model services timed out. Try again.");
   const code = cause instanceof Error ? cause.message : "";
   const messages: Record<string, string> = {
     MODEL_SERVICE_ACCESS_DENIED: label("当前连接不能管理 API 模型服务。", "This connection cannot manage API model services."),
@@ -134,7 +160,7 @@ function serviceError(cause: unknown) {
   return messages[code] || userFacingError(cause);
 }
 
-async function load(refresh = false) {
+async function load(refresh = false, report = false): Promise<PageRefreshResult | undefined> {
   if (loading.value && !refresh) return;
   const revision = ++loadRevision;
   const deviceId = props.deviceId;
@@ -145,21 +171,35 @@ async function load(refresh = false) {
   try {
     if (deviceId) {
       const kinds = allServices.value ? modelLibraryTabs.map(item => item.value) : [kind];
-      const results = await Promise.allSettled(kinds.map(category => readSharedApiModels(deviceId, category, controller.signal)));
-      const completed = results.filter(result => result.status === "fulfilled");
-      if (!completed.length && results[0]?.status === "rejected") throw results[0].reason;
-      const value = { services: completed.flatMap(result => result.value.services) };
-      if (current()) {
-        shared.value = value.services;
-        writePersistentPreview(sharedPreviewKey(deviceId, kind), value.services);
-      }
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
+      const results = await Promise.allSettled(kinds.map(category => readSharedApiModels(deviceId, category, signal)));
+      if (!current()) return;
+      const failures = results.filter(result => result.status === "rejected");
+      const previous = shared.value ?? [];
+      shared.value = results.flatMap((result, index) => {
+        if (result.status === "fulfilled") return result.value.services;
+        if (previewAccessDenied(result.reason?.status)) return [];
+        return previous.filter(service => service.kind === kinds[index]);
+      });
+      if (failures.length) error.value = failures.length === results.length ? serviceError(failures[0].reason)
+        : label("部分模型类别未能刷新，请重试。", "Some model categories could not be refreshed. Try again.");
+      writePersistentPreview(sharedPreviewKey(deviceId, kind), shared.value);
     } else {
-      const value = await readConfiguredCatalog(refresh);
+      const configured = readCatalog("configured", refresh);
+      // Start both independent reads now. Only publish subscriptions once access to this catalog is confirmed.
+      const initial = kind === "search" ? undefined : readCatalog("subscriptions", refresh);
+      void initial?.catch(() => {}); // Also observed when the configured view fails or the component closes.
+      const value = await configured;
       if (!current()) return;
       catalog.value = cachedCatalog = value;
       catalogConfirmed.value = true;
       writePersistentPreview(catalogPreviewKey, apiModelCatalogPreview(value));
-      void loadSubscriptions(refresh);
+      const subscriptions = loadSubscriptions(refresh, initial);
+      if (report) {
+        const pending = subscriptionRevision;
+        await subscriptions;
+        if (pending !== subscriptionRevision) return;
+      }
     }
   }
   catch (cause) {
@@ -183,25 +223,39 @@ async function load(refresh = false) {
     error.value = serviceError(cause);
   }
   finally { if (current()) loading.value = false; }
+  if (report && current()) return {
+    updated: !apiFailed.value && !workBuddyIssue.value,
+    message: apiFailed.value || workBuddyIssue.value ? label("部分模型服务未能刷新，请重试。", "Some model services could not be refreshed. Try again.")
+      : label("模型服务已刷新。", "Model services refreshed.")
+  };
 }
 
-async function loadSubscriptions(force = false) {
+async function loadSubscriptions(force = false, initial?: Promise<Catalog>) {
   if (!showSubscriptions.value || !catalogConfirmed.value || (subscriptionLoading.value && !force) || controller.signal.aborted) return;
   const revision = ++subscriptionRevision;
   const current = () => !controller.signal.aborted && revision === subscriptionRevision;
   subscriptionLoading.value = true;
   subscriptionError.value = '';
   try {
-    if (force || !subscriptionRead) {
-      const request = readApiModelCatalog('subscriptions').finally(() => {
-        if (subscriptionRead === request) subscriptionRead = undefined;
-      });
-      subscriptionRead = request;
-    }
-    const value = await subscriptionRead;
-    if (current() && value.view === 'subscriptions') {
+    const started = Date.now();
+    for (let attempt = 0; current(); attempt++) {
+      const value = await (attempt === 0 && initial ? initial : readCatalog("subscriptions", force && attempt === 0));
+      if (!current()) return;
+      if (value.view !== "subscriptions") {
+        subscriptionError.value = label("无法确认订阅服务列表，请重试。", "Could not confirm the subscription list. Try again.");
+        return;
+      }
       subscriptionRows.value = value.services;
+      workBuddyIssue.value = value.workBuddyIssue;
       writePersistentPreview(subscriptionsPreviewKey, apiModelServicePreviews(value.services));
+      if (!value.pending) return;
+      // A successful response may only contain the providers ready at the display deadline.
+      const delay = [750, 1500, 3000, 5000, 10000][attempt];
+      if (!delay || Date.now() - started + delay > 30_000) {
+        subscriptionError.value = label("部分订阅服务仍在更新，请稍后重试。", "Some subscriptions are still updating. Try again shortly.");
+        return;
+      }
+      await pause(delay);
     }
   } catch (cause) {
     if (!current()) return;
@@ -365,8 +419,17 @@ watch(() => [props.kind, props.deviceId] as const, ([kind, deviceId], [previousK
     void loadSubscriptions();
   }
 });
-onMounted(() => { void load(); });
-onBeforeUnmount(() => controller.abort());
+function refreshServices(event: Event) {
+  trackPageRefresh(event, load(true, true));
+}
+onMounted(() => {
+  window.addEventListener(pageRefreshEvent, refreshServices);
+  void load();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener(pageRefreshEvent, refreshServices);
+  controller.abort();
+});
 </script>
 
 <template>
@@ -378,11 +441,18 @@ onBeforeUnmount(() => controller.abort());
       <slot name="toolbar" v-bind="{ canAddApi, addApi, importApi, openCodexAccounts }" />
       <slot name="add-model" :can-add-api="canAddApi" :add-api="addApi" />
     </div>
-    <v-progress-linear v-if="initialLoad || (showSubscriptions && subscriptionLoading && !rows.length)" indeterminate />
-    <v-alert v-if="error || (showSubscriptions && subscriptionError)" type="error" variant="tonal" density="compact">
+    <v-progress-linear v-if="apiLoading && !rows.length" indeterminate />
+    <v-alert v-if="showSubscriptions && allServices && workBuddyIssue && (!search.trim() || 'workbuddy'.includes(search.trim().toLowerCase()))"
+      type="warning" variant="tonal" density="compact">
+      {{ workBuddyIssue === "signin"
+        ? label("WorkBuddy 未接受当前授权。请在模型服务电脑上重新登录同一账号，更新 DSH 中的 WorkBuddy 授权后重试。", "WorkBuddy rejected the saved login. Sign in with the same account on the model host, update the WorkBuddy login in DSH and retry.")
+        : label("未能读取 WorkBuddy 模型，请重试。", "Could not load WorkBuddy models. Try again.") }}
+      <v-btn variant="text" size="small" :loading="subscriptionsLoading" @click="loadSubscriptions(true)">{{ label("重试", "Retry") }}</v-btn>
+    </v-alert>
+    <v-alert v-if="apiFailed" type="error" variant="tonal" density="compact">
       {{ error || subscriptionError }} <v-btn variant="text" size="small" @click="error ? load(true) : loadSubscriptions()">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
-    <slot :api-rows="rows" :api-loading="initialLoad || (showSubscriptions && subscriptionLoading && !rows.length)" :edit-api-model="editApiModel"
+    <slot :api-rows="rows" :service-rows="serviceRows" :api-loading="apiLoading" :subscriptions-loading="subscriptionsLoading" :api-failed="apiFailed" :edit-api-model="editApiModel"
       :can-add-api="canAddApi" :add-api="addApi" :codex-quota-revision="codexQuotaRevision" />
     <CodexSubscriptionAccounts v-if="codexAccountsOpen" @close="codexAccountsOpen = false" @changed="codexAccountsChanged" />
     <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable

@@ -41,7 +41,7 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
   const query = search.trim().toLocaleLowerCase();
   const matches = (value: string) => value.toLocaleLowerCase().includes(query);
   const matchesEntry = (entry: ApiModelLibraryEntry) => [entry.name, entry.modelId, entry.runtime, entry.modelLabel ?? "", entry.connectionName ?? ""].some(matches)
-    || (entry.provider === "autodl-comfyui" && entry.abilities.some(ability => matches(ability.label)));
+    || entry.abilities.some(ability => matches(ability.label));
   const groups = new Map<string, ApiModelLibraryEntry[]>();
   const rows: ApiModelLibraryRow[] = [];
 

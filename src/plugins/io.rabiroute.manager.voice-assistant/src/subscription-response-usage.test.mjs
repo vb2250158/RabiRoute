@@ -128,7 +128,48 @@ test("the default lookup uses bounded asynchronous Windows registry IO", async t
   }]);
 });
 
-test("Codex quota and responses honor machine proxy, explicit proxy and bypass without changing catalog or OAuth routing", async t => {
+test("Windows manual proxy is read once for concurrent imported accounts and respects bypass per destination", {
+  skip: process.platform !== "win32",
+}, async t => {
+  const calls = [];
+  let enabled = 1;
+  let server = '127.0.0.1:3128';
+  let now = 0;
+  const query = t.mock.method(childProcess, "execFile", (_, args, options, callback) => {
+    calls.push(args);
+    assert.equal(options.windowsHide, true);
+    assert.ok(options.timeout > 0);
+    if (args.includes("HTTPS_PROXY")) return setImmediate(() => callback(Error("not set")));
+    setImmediate(() => callback(null, [
+      "    ProxyEnable    REG_DWORD    0x" + enabled,
+      "    ProxyServer    REG_SZ    " + server,
+      "    ProxyOverride    REG_SZ    <local>;*.example.test;chatgpt.com:80",
+    ].join("\r\n")));
+  });
+  syncBuiltinESMExports();
+  t.after(() => { query.mock.restore(); syncBuiltinESMExports(); });
+  const lookup = createMachineQuotaProxy({ now: () => now });
+  const read = (url = quotaUrl) => lookup(url, { env: {} });
+  const results = await Promise.all(Array.from({ length: 11 }, () => read()));
+  assert.deepEqual(results, Array(11).fill("http://127.0.0.1:3128"));
+  assert.equal(await read("https://quota.example.test/"), undefined);
+  assert.equal(await read("https://intranet/"), undefined);
+  assert.equal(await lookup(quotaUrl, { env: { NO_PROXY: "chatgpt.com" } }), undefined);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1][1], /Internet Settings$/);
+  now += 30_001;
+  server = 'http=127.0.0.1:8123;https=127.0.0.1:8443';
+  assert.equal(await read(), "http://127.0.0.1:8443");
+  now += 30_001;
+  enabled = 0;
+  assert.equal(await read(), undefined);
+  now += 5_001;
+  enabled = 1;
+  server = 'http=127.0.0.1:8123';
+  assert.equal(await read(), undefined);
+});
+
+test("Codex catalog, quota and responses honor machine proxy, explicit proxy and bypass without changing OAuth routing", async t => {
   const environment = { HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY };
   process.env.HTTPS_PROXY = fixtureProxy;
   process.env.NO_PROXY = "unrelated.invalid";
@@ -165,22 +206,26 @@ test("Codex quota and responses honor machine proxy, explicit proxy and bypass w
   await discoverDshCodexModels({});
   await refreshSubscriptionAccount("codex", { refreshToken: "fixture" });
   await readDshCodexQuota({ proxyUrl: "http://account.invalid:3128" });
+  await discoverDshCodexModels({ proxyUrl: "http://account.invalid:3128" });
   const search = account => searchWithDshCodex(account, 'model', 'query');
   assert.equal((await search({})).summary, 'completed answer');
   assert.equal(await generateWithDshCodex({}, 'model', 'request', []), 'completed answer');
   await search({proxyUrl: 'http://account.invalid:3128'});
   process.env.NO_PROXY = 'chatgpt.com:443';
+  await discoverDshCodexModels({});
   await search({});
   await generateWithDshCodex({}, 'model', 'request', []);
   await search({proxyUrl: 'http://account.invalid:3128'});
   assert.deepEqual(calls, [
     { path: "/backend-api/wham/usage", proxy: "fixture.invalid" },
-    { path: "/backend-api/codex/models", proxy: undefined },
+    { path: "/backend-api/codex/models", proxy: "fixture.invalid" },
     { path: "/oauth/token", proxy: undefined },
     { path: "/backend-api/wham/usage", proxy: "account.invalid" },
+    { path: "/backend-api/codex/models", proxy: "account.invalid" },
     { path: "/backend-api/codex/responses", proxy: "fixture.invalid" },
     { path: "/backend-api/codex/responses", proxy: "fixture.invalid" },
     { path: "/backend-api/codex/responses", proxy: "account.invalid" },
+    { path: "/backend-api/codex/models", proxy: undefined },
     { path: "/backend-api/codex/responses", proxy: undefined },
     { path: "/backend-api/codex/responses", proxy: undefined },
     { path: "/backend-api/codex/responses", proxy: "account.invalid" },

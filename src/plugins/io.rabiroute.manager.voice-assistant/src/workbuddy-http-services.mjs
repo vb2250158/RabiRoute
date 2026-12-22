@@ -64,7 +64,9 @@ function accountHeaders(account) {
 }
 
 function checkStatus(response) {
-  if (response.status === 401 || response.status === 403) throw Error('MODEL_SERVICE_WORKBUDDY_SIGNIN_REQUIRED');
+  if (response.status === 401 || response.status === 403) {
+    throw Object.assign(Error('MODEL_SERVICE_WORKBUDDY_SIGNIN_REQUIRED'), { status: response.status });
+  }
   if (response.status === 429) throw Error('MODEL_SERVICE_WORKBUDDY_RATE_LIMITED');
   if (!response.ok) throw Error('MODEL_SERVICE_WORKBUDDY_HTTP_' + response.status);
   return response;
@@ -119,11 +121,26 @@ export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolv
     }
   }
 
+  let catalogIssue;
+  async function readWithLogin(account, read, signal) {
+    try { return await read(account); }
+    catch (error) {
+      if (error?.status !== 401 || signal?.aborted || lifecycleSignal?.aborted) throw error;
+      const renewed = await resolveDesktopAuthorization(account);
+      if (!renewed || renewed.accessToken === account.accessToken) throw error;
+      signal?.throwIfAborted();
+      return read(renewed);
+    }
+  }
+
   async function list() {
     try {
       const account = await resolveDesktopAuthorization?.();
-      return account ? await listForAccount(account) : [];
-    } catch {
+      const rows = account ? await readWithLogin(account, listForAccount) : [];
+      catalogIssue = undefined;
+      return rows;
+    } catch (error) {
+      catalogIssue = error?.message === 'MODEL_SERVICE_WORKBUDDY_SIGNIN_REQUIRED' ? 'signin' : 'unavailable';
       return [];
     }
   }
@@ -159,7 +176,7 @@ export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolv
       await snapshots?.clear(['workbuddy']);
       return { accounts: [] };
     }
-    const read = () => readQuota(account, signal);
+    const read = () => readWithLogin(account, active => readQuota(active, signal), signal);
     const value = snapshots ? await snapshots.resolve(['workbuddy'], [account.id, account.domain, account.enterpriseId],
       read, { preview, signal }) : await read();
     return { accounts: [{ number: 1, ...value }] };
@@ -211,5 +228,5 @@ export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolv
     }
   }
 
-  return { list, generate, quota };
+  return { list, generate, quota, catalogIssue: () => catalogIssue };
 }

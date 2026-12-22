@@ -12,10 +12,10 @@ test("model management renders the catalog as a table instead of cards", () => {
   assert.match(table, /<table class="model-table">/);
   assert.match(table, /<th scope="col" class="model-column">\{\{ services \? .* : labels\.model \}\}<\/th>/);
   assert.match(table, /<template v-for="\{ type, row \} in entries"/);
-  assert.match(table, /<td :colspan="showSize \? 5 : 4">/);
+  assert.match(table, /<td :colspan="showSize && !services \? 5 : 4">/);
   assert.doesNotMatch(table, /class="(?:runtime|source)-column"/);
   assert.ok(table.indexOf("props.apiRows ?? []") > table.indexOf("props.rows.map"));
-  assert.match(table, /<ModelLibraryTags :name="row.name" :abilities="row.abilities"/);
+  assert.match(table, /<ModelLibraryTags v-else :name="row.name" :abilities="row.abilities"/);
   assert.match(table, /row.workflows \? \{ count: row.workflows.count, models: row.workflows.matches \}/);
   assert.match(table, /<template v-for="workflow in selectedModel.workflows.models" :key="workflow.id"/);
   assert.match(table, /模型类型/);
@@ -85,11 +85,11 @@ test("directory editing is collapsed, local-only and saved through the Manager",
 test("compact controls retain accessible names, selection and theme tokens", () => {
   const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
 
-  assert.match(source, /:aria-label="copy\.search"/);
+  assert.match(source, /:aria-label="searchHint"/);
   assert.match(source, /:aria-label="copy\.refresh"/);
   assert.match(source, /<section v-if="!settings && !apiManagement && !callsOpen" \:id="servicesOpen \? 'model-services-panel' : 'model-library-panel'"[^>]*>[\s\S]*?:aria-pressed="capability === item\.value"/);
   const table = fs.readFileSync(new URL("../src/components/ModelLibraryTable.vue", import.meta.url), "utf8");
-  assert.match(table, /class="model-table-shell" tabindex="0" role="region"/);
+  assert.match(table, /class="model-table-shell"[^>]*tabindex="0" role="region"/);
   assert.match(source, /summary:focus-visible/);
   assert.match(source, /prefers-reduced-motion: reduce/);
   assert.match(source, /\.capability-filter\s*\{[^}]*flex-wrap:\s*wrap;/);

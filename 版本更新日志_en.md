@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Model Services shows available services while subscriptions load, restores slow results automatically, and groups account quotas by status. Codex reads use Windows proxy settings and both Codex and WorkBuddy can renew a rejected login. (Core 0.1.205, Voice Assistant 1.1.114)
+
 - Agent chats show “Not delivered” when the destination confirms that the message was never sent. Once the connection is restored, choose “Retry original message” to reuse the message and its ID. If the outcome is unknown, check the receipt. The page never resends automatically. (`io.rabiroute.manager.persona` 0.1.194)
 
 - Agent sessions now show running tasks first, keeping pins and recent activity in order within each group. Recent conversations on the phone home screen also show running tasks first. (`io.rabiroute.manager.persona` 0.1.193, RabiLink Android 0.3.164-dev / 167)

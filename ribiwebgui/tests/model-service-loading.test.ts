@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { compileScript, parse } from "@vue/compiler-sfc";
+import ts from "typescript";
+import * as vue from "vue";
+import * as catalog from "../src/components/apiModelCatalog";
+import { requestPageRefresh } from "../src/pageRefreshEvent";
+
+const component = new URL("../src/components/ApiModelServices.vue", import.meta.url);
+const descriptor = parse(readFileSync(component, "utf8")).descriptor;
+const { outputText } = ts.transpileModule(compileScript(descriptor, { id: "services" }).content,
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
+const required = createRequire(component);
+const row = (name: string, provider: string) => ({ name, provider, kind: "llm", id: name, model: name, endpoint: "" });
+const configured = { view: "configured", services: [row("Studio", "compatible")], providers: {} };
+const subscriptions = { view: "subscriptions", services: [row("Codex · A", "codex-subscription"), row("WorkBuddy · B", "workbuddy-http")], providers: {} };
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?: (kind: string) => Promise<unknown>) {
+  const window = new EventTarget();
+  const module = { exports: {} };
+  const scope = vue.effectScope();
+  const previews = new Map<string, unknown>();
+  let start: () => void, stop: () => void;
+  const mocks: Record<string, unknown> = {
+    vue: { ...vue, onMounted: (fn: typeof start) => { start = fn; }, onBeforeUnmount: (fn: typeof stop) => { stop = fn; } },
+    "../i18n/index": { useI18n: () => ({ isEnglish: vue.ref(false) }) },
+    "../userFacingError": { userFacingError: String },
+    "../readPreviewCache": {
+      readPersistentPreview: () => undefined,
+      writePersistentPreview: (key: string[], value: unknown) => previews.set(key[1], value),
+      previewAccessDenied: (status: number) => status === 403
+    },
+    "./apiModelCatalog": {
+      ...catalog, readSharedApiModels: (_device: string, kind: string) => shared!(kind),
+      readApiModelCatalog: async (view: string, signal: AbortSignal) => {
+        assert.ok(signal instanceof AbortSignal);
+        return view === "configured" ? configured : read();
+      }
+    }
+  };
+  runInNewContext(outputText, {
+    window, module, exports: module.exports, AbortController, AbortSignal, setTimeout: queueMicrotask,
+    require: (name: string) => name.endsWith(".vue") ? {} : mocks[name] ?? required(name)
+  });
+  const compiled = module.exports as { default: vue.ComponentOptions };
+  const props = vue.reactive({ kind: "all", search: "", deviceId: shared ? "peer" : "" });
+  const state = scope.run(() => compiled.default.setup!(props, { expose() {}, emit() {} } as vue.SetupContext)) as {
+    rows: vue.ComputedRef<{ name: string }[]>;
+    apiLoading: vue.ComputedRef<boolean>; apiFailed: vue.ComputedRef<boolean>; subscriptionsLoading: vue.ComputedRef<boolean>;
+  };
+  start!();
+  t.after(() => { stop(); scope.stop(); });
+  await settle();
+  return { state, refresh: () => requestPageRefresh(window), previews, names: () => Array.from(state.rows.value, r => r.name).sort() };
+}
+
+test("configured rows remain usable and loading stays visible until subscriptions arrive", async t => {
+  const pending = Promise.withResolvers<unknown>();
+  const { state, names } = await mount(t, () => pending.promise);
+  assert.deepEqual(names(), ["Studio"]);
+  assert.equal(state.apiLoading.value, true);
+  assert.equal(state.subscriptionsLoading.value, true);
+  pending.resolve(subscriptions);
+  await settle();
+  assert.deepEqual(names(), ["Codex API", "Studio", "WorkBuddy API"]);
+  assert.equal(state.apiLoading.value, false);
+  assert.equal(state.apiFailed.value, false);
+});
+
+test("a failed shared category does not remove other categories or report a complete refresh", async t => {
+  let failure = 0;
+  const { refresh, names, state } = await mount(t, async () => assert.fail("unexpected subscription read"), async kind => {
+    if (kind === "llm" && failure) throw Object.assign(Error("shared category failed"), { status: failure });
+    const services = kind === "llm" ? configured.services : kind === "image"
+      ? [{ ...row(failure ? "New" : "Previous", "compatible"), kind }] : [];
+    return { services };
+  });
+  assert.deepEqual(names(), ["Previous", "Studio"]);
+  failure = 503;
+  assert.equal((await refresh())[0].updated, false);
+  assert.deepEqual(names(), ["New", "Studio"]);
+  assert.equal(state.apiFailed.value, true);
+  failure = 403;
+  assert.equal((await refresh())[0].updated, false);
+  assert.deepEqual(names(), ["New"]);
+});
+
+test("a partial HTTP success is displayed then completed without a page refresh", async t => {
+  const current = Promise.withResolvers<unknown>();
+  let reads = 0;
+  const { state, names } = await mount(t, async () => ++reads === 1
+    ? { ...subscriptions, pending: true, services: subscriptions.services.slice(1) }
+    : current.promise);
+  assert.equal(reads, 2);
+  assert.deepEqual(names(), ["Studio", "WorkBuddy API"]);
+  assert.equal(state.subscriptionsLoading.value, true);
+  current.resolve(subscriptions);
+  await settle();
+  assert.deepEqual(names(), ["Codex API", "Studio", "WorkBuddy API"]);
+  assert.equal(state.apiLoading.value, false);
+  assert.equal(state.apiFailed.value, false);
+});
+
+test("permanently pending discovery ends with a retry and leaves ready services available", async t => {
+  let reads = 0;
+  const { state, names, refresh } = await mount(t, async () => ({ ...subscriptions, pending: ++reads <= 6 }));
+  assert.equal(reads, 6);
+  assert.equal(state.apiFailed.value, true);
+  assert.equal(state.apiLoading.value, false);
+  assert.deepEqual(names(), ["Codex API", "Studio", "WorkBuddy API"]);
+  assert.equal((await refresh())[0].updated, true);
+  assert.equal(state.apiFailed.value, false);
+});
+
+test("the toolbar refresh waits for new subscriptions and ignores late responses", async t => {
+  const stale = Promise.withResolvers<unknown>(), current = Promise.withResolvers<unknown>();
+  let reads = 0;
+  const { refresh, names, state } = await mount(t, () => ++reads === 1 ? stale.promise : current.promise);
+  const receipt = refresh();
+  await settle();
+  assert.equal(reads, 2);
+  assert.equal(state.apiLoading.value, true);
+  current.resolve(subscriptions);
+  assert.equal((await receipt)[0].updated, true);
+  stale.resolve({ ...subscriptions, services: [] });
+  await settle();
+  assert.deepEqual(names(), ["Codex API", "Studio", "WorkBuddy API"]);
+});
+
+test("retry one transient failure, preserve data on continued failure and clear denied subscriptions", async t => {
+  let reads = 0;
+  const { refresh, names, state, previews } = await mount(t, async () => {
+    if (++reads === 2) return subscriptions;
+    throw Object.assign(Error("read failed"), { status: reads < 5 ? 503 : 403 });
+  });
+  assert.equal(reads, 2);
+  assert.equal(state.apiFailed.value, false);
+  assert.equal((await refresh())[0].updated, false);
+  assert.equal(reads, 4);
+  assert.equal(state.apiFailed.value, true);
+  assert.equal(state.apiLoading.value, false);
+  assert.deepEqual(names(), ["Codex API", "Studio", "WorkBuddy API"]);
+  assert.equal((await refresh())[0].updated, false);
+  assert.equal(reads, 5);
+  assert.deepEqual(names(), ["Studio"]);
+  assert.equal(previews.get("subscriptions"), undefined);
+});

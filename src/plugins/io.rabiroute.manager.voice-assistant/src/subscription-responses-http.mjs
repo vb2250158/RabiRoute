@@ -18,6 +18,7 @@ function bypassedHost(url, env) {
   const entries = (env.NO_PROXY || env.no_proxy || '').trim().toLowerCase().split(/[,\s]+/);
   return entries.some(entry => {
     if (entry === '*') return true;
+    if (entry === '<local>') return !hostname.includes('.') && !hostname.includes(':');
     const rule = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(entry);
     if (!rule || (rule[2] && rule[2] !== resolvedPort)) return false;
     const host = rule[1].replace(/^\*(?=\.)/, '');
@@ -25,14 +26,28 @@ function bypassedHost(url, env) {
   });
 }
 
-/** A Windows service can miss user environment variables. Keep the fallback bounded and read-only. */
-function registryProxy() {
-  if (process.platform !== 'win32') return undefined;
+function readRegistry(...args) {
   return new Promise(resolve => {
-    execFile('reg', ['query', 'HKCU\\Environment', '/v', 'HTTPS_PROXY'],
+    execFile('reg', ['query', ...args],
       { encoding: 'utf8', timeout: 3000, windowsHide: true, maxBuffer: 16 * 1024 },
-      (error, stdout) => resolve(error ? undefined : /HTTPS_PROXY\s+REG_SZ\s+(\S+)/i.exec(stdout)?.[1]));
+      (error, stdout) => resolve(error ? '' : stdout));
   });
+}
+
+/** Manager may inherit neither the shell's proxy nor the user's manual HTTPS settings. */
+async function registryProxy() {
+  if (process.platform !== 'win32') return;
+  const environment = await readRegistry('HKCU\\Environment', '/v', 'HTTPS_PROXY');
+  const explicit = normalizeProxy(/HTTPS_PROXY\s+REG_SZ\s+(\S+)/i.exec(environment)?.[1]);
+  if (explicit) return explicit;
+  const settings = await readRegistry('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings', '/f', 'Proxy*');
+  if (!/^\s*ProxyEnable\s+REG_DWORD\s+(?:0x)?0*1\s*$/im.test(settings)) return;
+  const server = /^\s*ProxyServer\s+REG_SZ\s+(.+)$/im.exec(settings)?.[1].trim();
+  const address = server?.includes('=') ? /(?:^|;)\s*https\s*=\s*([^;]+)/i.exec(server)?.[1].trim() : server;
+  if (!address) return;
+  const proxy = normalizeProxy(address.includes('://') ? address : 'http://' + address);
+  const noProxy = /^\s*ProxyOverride\s+REG_SZ\s+(.+)$/im.exec(settings)?.[1].replaceAll(';', ',');
+  return { proxy, noProxy };
 }
 
 function awaitProxy(pending, signal) {
@@ -57,12 +72,15 @@ export function createMachineQuotaProxy({ readUserProxy = registryProxy, now = D
       const proxy = normalizeProxy(value);
       if (proxy) return proxy;
     }
-    if (current && now() < current.expiresAt) return current.proxy;
-    pending ??= Promise.resolve().then(readUserProxy).then(normalizeProxy, () => undefined).then(proxy => {
-      current = { proxy, expiresAt: now() + (proxy ? 30_000 : 5_000) };
-      return proxy;
-    }).finally(() => { pending = undefined; });
-    return awaitProxy(pending, signal);
+    if (!current || now() >= current.expiresAt) {
+      pending ??= Promise.resolve().then(readUserProxy).catch(() => undefined).then(settings => {
+        const proxy = normalizeProxy(settings?.proxy ?? settings);
+        current = { proxy, NO_PROXY: settings?.noProxy, expiresAt: now() + (proxy ? 30_000 : 5_000) };
+        return current;
+      }).finally(() => { pending = undefined; });
+      await awaitProxy(pending, signal);
+    }
+    return current.NO_PROXY && bypassedHost(url, current) ? undefined : current.proxy;
   };
 }
 
@@ -92,7 +110,9 @@ export async function withSubscriptionResponse(provider, url, account, signal, c
       req.end(body);
     });
     const code = 'MODEL_SERVICE_' + provider + '_';
-    if (response.statusCode === 401 || response.statusCode === 403) throw Error(code + 'SIGNIN_REQUIRED');
+    if (response.statusCode === 401 || response.statusCode === 403) {
+      throw Object.assign(Error(code + 'SIGNIN_REQUIRED'), { status: response.statusCode });
+    }
     if (response.statusCode === 429) {
       const error = Error(code + 'RATE_LIMITED');
       const retryAfter = response.headers['retry-after'];

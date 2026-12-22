@@ -92,6 +92,7 @@ export function createSubscriptionModelCatalogCache({ file, discover, canWrite, 
     }
     return displayRows(includeAccountNames);
   }
+  list.pending = () => Boolean(refreshing || incomplete);
   list.invalidate = () => {
     const pending = Promise.allSettled([loading, refreshing]);
     loading = pending.then(() => { snapshot = undefined; retryAfter = 0; });

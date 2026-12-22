@@ -92,10 +92,20 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     return list();
   }
 
+  async function readAccountQuota(account, signal) {
+    try { return await readQuota(account, signal); }
+    catch (error) {
+      if (error?.status !== 401 || !importedAccounts.renewRejected || signal.aborted) throw error;
+      const renewed = await importedAccounts.renewRejected(account, signal).catch(() => undefined);
+      if (!renewed || signal.aborted) throw error;
+      return readQuota(renewed, signal);
+    }
+  }
+
   async function quota(signal, preview) {
     const current = revision;
     const accounts = await importedAccounts();
-    const result = await readSubscriptionQuotas(accounts, readQuota, signal, lifecycleSignal, {
+    const result = await readSubscriptionQuotas(accounts, readAccountQuota, signal, lifecycleSignal, {
       snapshots, provider: 'codex', preview,
       accountIdentity: account => ({ id: account.id, username: account.username || subscriptionTokenUsername(account.accessToken) || null }),
     });
@@ -182,6 +192,7 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     throw failure ?? Error(signInRequired);
   }
 
-  return { belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, generate, search, listSearch, searchPool, invalidate, displayList, displaySnapshot: () =>
+  return { belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, generate, search, listSearch, searchPool, invalidate, displayList,
+    pending: () => Boolean(flight || restoring), displaySnapshot: () =>
     cache.expires > Date.now() ? cache.rows : restored?.expires > Date.now() ? restored.rows : [] };
 }

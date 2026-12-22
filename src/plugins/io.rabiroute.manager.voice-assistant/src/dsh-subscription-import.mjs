@@ -229,6 +229,21 @@ export function createDshSubscriptionAccountSource({
     return imported;
   });
   if (manage) {
+    // A rejected access grant can still have a future local expiry. Serialize
+    // renewal with roster edits, and never rotate a grant after removal.
+    read.renewRejected = (rejected, signal) => enqueue(async () => {
+      if (!snapshotFile || !assertWritable() || signal.aborted) return;
+      const { accounts } = await readAccounts(true);
+      const account = accounts.get(rejected.id);
+      if (!account || account.accountId !== rejected.accountId) return;
+      if (account.accessToken !== rejected.accessToken) return live(account) ? account : undefined;
+      if (!account.refreshToken || refreshBackoff.get(account.id) > Date.now()) return;
+      if (!await persist([...accounts.values()]) || signal.aborted) return;
+      refreshBackoff.set(account.id, Date.now() + 60000);
+      const updated = await refresh(provider, account, signal);
+      accounts.set(account.id, updated);
+      if (await persist([...accounts.values()])) return updated;
+    });
     function summarize(account) {
       return {
         id: account.id,

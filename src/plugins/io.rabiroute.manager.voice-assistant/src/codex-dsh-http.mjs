@@ -15,7 +15,7 @@ export function discoverDshCodexModels(account, signal) {
       if (typeof model.slug !== 'string' || !model.slug || ['hide', 'none'].includes(model.visibility)) return [];
       return [{ id: model.slug, name: model.display_name || model.slug }];
     });
-  }, undefined, accountHeaders(account));
+  }, undefined, accountHeaders(account), { useMachineProxy: true });
 }
 
 export function normalizeDshCodexQuota(usage) {

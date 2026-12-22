@@ -286,10 +286,13 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     },
     canWrite: () => !closed && !readOnly() && !signal?.aborted,
   });
-  async function subscriptionCatalog(includeAccountNames = false) {
+  async function subscriptionCatalog(includeAccountNames = false, progress) {
     const [other, codex] = await Promise.all([
       cachedSubscriptionModels({includeAccountNames}),
-      readCatalogWithin(() => codexServices.displayList(), codexServices.displaySnapshot, { onTimeout: catalogTimeout('codex-subscription') }),
+      readCatalogWithin(() => codexServices.displayList(), () => {
+        if (progress) progress.pending = true;
+        return codexServices.displaySnapshot();
+      }, { onTimeout: catalogTimeout('codex-subscription') }),
     ]);
     return [...other, ...codex.map(({accountUsername, ...row}) => includeAccountNames ? {...row, accountUsername} : row)];
   }
@@ -1269,8 +1272,15 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       assertCurrent();
       const {modelServices}=await connectionSettings();
       if (view === 'subscriptions') {
-        const [subscriptions,discovered]=await Promise.all([subscriptionCatalog(),discoveredModelRows(modelServices)]);
-        return {view,services:[...subscriptions,...discovered].map(withModelServiceInvocation),providers:{}};
+        const progress = {};
+        const [subscriptions,discovered]=await Promise.all([subscriptionCatalog(false, progress),discoveredModelRows(modelServices)]);
+        if (cachedSubscriptionModels.pending() || codexServices.pending()) progress.pending = true;
+        const issue = workBuddyServices.catalogIssue();
+        if (issue && !subscriptions.some(row => row.provider === 'workbuddy-http')) {
+          progress.workBuddyIssue = issue;
+          if (!cachedSubscriptionModels.pending()) cachedSubscriptionModels.invalidate();
+        }
+        return {view,services:[...subscriptions,...discovered].map(withModelServiceInvocation),providers:{},...progress};
       }
       const providers=modelServices.definitions();
       providers.llm=providers.llm.filter(row=>row.id!=='workbuddy-cli');

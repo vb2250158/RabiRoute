@@ -86,6 +86,9 @@ const speechPreview = ref(readPersistentPreview<SpeechManagedModel[]>(speechPrev
 const loading = ref(false);
 const actionError = ref("");
 const search = ref("");
+const searchHint = computed(() => servicesOpen.value
+  ? (isEnglish.value ? "Search services, models or capabilities" : "搜索服务、模型或能力")
+  : copy.value.search);
 const addOpen = ref(false);
 const startingModel = ref(false);
 const directorySettings = ref<SpeechModelDirectorySettings>();
@@ -696,8 +699,8 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
             hide-details
             clearable
             prepend-inner-icon="mdi-magnify"
-            :placeholder="copy.search"
-            :aria-label="copy.search"
+            :placeholder="searchHint"
+            :aria-label="searchHint"
           />
           <PeerServerSelect class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
           <div v-if="servicesOpen && !deviceId" class="service-actions">
@@ -711,22 +714,38 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
               <v-list density="compact">
                 <v-list-item prepend-icon="mdi-api" :disabled="!canAddApi" @click="addApi()"
                   :title="isEnglish ? 'Add API model' : '添加 API 模型'" />
-                <v-list-item prepend-icon="mdi-import" @click="importApi()" :title="t('从其他电脑导入')" />
                 <v-list-item prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts()"
                   :title="isEnglish ? 'Manage Codex accounts' : '管理 Codex 账号'" />
               </v-list>
             </v-menu>
           </div>
         </template>
-        <template #default="{ apiRows, apiLoading, editApiModel, codexQuotaRevision }">
+        <template #default="{ apiRows, serviceRows, apiLoading, subscriptionsLoading, apiFailed, editApiModel, codexQuotaRevision }">
           <v-alert v-for="(error, index) in remoteCatalogErrors" :key="index" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
           <template v-if="servicesOpen">
             <v-btn v-if="focusedService" style="justify-self: start" variant="text" size="small" prepend-icon="mdi-arrow-left"
               @click="selectView('services')">{{ isEnglish ? "All services" : "全部服务" }}</v-btn>
             <section class="model-connections">
-              <h2>{{ t('已连接的服务') }} <span v-if="!apiLoading">{{ apiRows.length }}</span></h2>
-              <ModelLibraryTable services :rows="[]" :api-rows="apiRows" :labels="{ ...copy, modelLibrary: serviceLabel }"
+              <div class="connections-heading">
+                <h2>{{ search?.trim() ? (isEnglish ? "Matching services" : "匹配的服务") : t('已连接的服务') }}
+                  <span v-if="apiRows.length || (!apiLoading && !apiFailed)">{{ apiRows.length }}</span>
+                </h2>
+                <span v-if="apiLoading" class="service-progress" role="status">
+                  <v-progress-circular v-if="apiRows.length" indeterminate size="14" width="2" color="primary" />
+                  {{ subscriptionsLoading ? (isEnglish ? "Checking subscriptions…" : "正在读取订阅服务…") : (isEnglish ? "Loading services…" : "正在读取服务…") }}
+                </span>
+              </div>
+              <ModelLibraryTable services :rows="[]" :api-rows="serviceRows" :visible-services="apiRows" :labels="{ ...copy, modelLibrary: serviceLabel }"
                 :loading="apiLoading" :device-id="deviceId" :codex-quota-revision="codexQuotaRevision" @api-details="editApiModel" />
+              <div v-if="!apiRows.length && !apiLoading && !apiFailed" class="service-empty" role="status">
+                <template v-if="search?.trim()">
+                  {{ isEnglish ? "No matching services" : "没有匹配的服务" }}
+                  <v-btn size="small" variant="text" color="primary" @click="search = ''">{{ isEnglish ? "Clear search" : "清空搜索" }}</v-btn>
+                </template>
+                <template v-else-if="focusedService">{{ isEnglish ? "Service no longer listed" : "此服务已不在列表中" }}</template>
+                <template v-else>{{ deviceId ? (isEnglish ? "No shared services on this computer" : "这台电脑暂无共享服务")
+                  : (isEnglish ? "Add a service or import one from another computer." : "可添加服务，或从其他电脑导入。") }}</template>
+              </div>
             </section>
             <div class="model-shortcuts">
               <button type="button" @click="selectView('library')">
@@ -827,8 +846,15 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
   border:1px solid var(--rr-border);
   border-radius:var(--rr-radius-l);
 }
-.model-connections h2 { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; font-size:var(--rr-text-lg); color:var(--rr-heading); }
-.model-connections h2 span { font-size:var(--rr-text-xs); background:var(--rr-subtle); color:var(--rr-muted); border-radius:var(--rr-radius-m); padding:2px 8px; }
+.model-management-page :deep(.model-library-toolbar .library-device) { flex: 1 1 220px; max-width: 320px; min-width: 0; }
+.model-management-page :deep(.model-library-toolbar .model-search) { flex: 2 1 260px; max-width: none; }
+.model-connections { padding: 0; overflow: hidden; }
+.connections-heading, .connections-heading h2, .service-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.connections-heading { padding: 14px 16px; justify-content: space-between; }
+.connections-heading h2 { font-size: var(--rr-text-lg); color: var(--rr-heading); }
+.model-connections h2 span { font-size: var(--rr-text-xs); background: var(--rr-accent-surface); color: var(--rr-accent-text); border-radius: var(--rr-radius-m); padding: 2px 8px; }
+.service-progress, .service-empty { color: var(--rr-muted); font-size: var(--rr-text-sm); }
+.service-empty { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; padding: 24px 16px 36px; }
 .model-connections :deep(.model-table-shell) { border:0; }
 .model-shortcuts { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
 .model-shortcuts button {
@@ -847,7 +873,10 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
 .model-shortcuts button .v-icon:first-child { color:var(--rr-accent-text); background:var(--rr-accent-surface); width:36px; height:36px; border-radius:var(--rr-radius-m); }
 .library-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: 100%; margin-inline-start: auto; }
 @media (max-width: 640px) {
-  .model-search { flex-basis: 100%; max-width: none; }
+  .model-management-page :deep(.model-library-toolbar .library-device),
+  .model-management-page :deep(.model-library-toolbar .model-search) { flex-basis: 100%; max-width: none; }
+  .service-actions { width: 100%; justify-content: space-between; }
+  .service-actions :deep(.v-btn) { padding-inline: 12px; }
   .model-management-page { padding: 16px; }
   .environment-actions { margin-left: 0; }
 }
