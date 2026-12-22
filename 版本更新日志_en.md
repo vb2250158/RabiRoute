@@ -144,6 +144,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - With Windows Agent 0.4.60, the viewer can use the local pointer without a second cursor in the video. Motion skips outdated positions while preserving presses, drag endpoints and releases in order. Motion and keepalives no longer wait for the first recording frame.
 - When the local service restarts and its address cache stays stale, the desktop viewer checks the active Host and verifies the Manager instance before connecting.
 
+## 0.15.262 - 2026-12-22
+
+- Search Agent capabilities by feature. Continue existing Claude Code, CodeBuddy Code and OpenCode sessions directly. For Windsurf, Warp and Zed, copy a draft from the session and send it in the original app. WorkBuddy reports delivery status. Check the original app for the result. (`io.rabiroute.manager.persona` 0.1.197, `io.rabiroute.agent.opencode` 0.1.7, `io.rabiroute.agent.claude-code` 0.1.4, `io.rabiroute.agent.codebuddy` 0.1.4, `io.rabiroute.agent.windsurf` 0.1.4, `io.rabiroute.agent.workbuddy` 0.1.36)
+- Usage now includes Gemini CLI, Qwen Code and OpenClaw when the original app has saved usage records. (`io.rabiroute.manager.agent-usage` 0.1.10, `io.rabiroute.agent.gemini-cli` 0.1.4, `io.rabiroute.agent.qwen-code` 0.1.3, `io.rabiroute.agent.openclaw` 0.1.3)
+- The WorkBuddy accounts dialog refreshes desktop accounts when you return. It no longer checks every 10 seconds. (`io.rabiroute.manager.core` 0.1.208)
+
 ## 0.15.261 - 2026-12-22
 
 - Storage workers load modules per task during Manager startup. Parallel QA shows separate progress for plugins and the role catalog, then checks the personas once the catalog is ready.

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   codebuddySessionIdFor,
-  countTranscriptRecords,
+  markCodebuddyTranscript,
   findCodebuddySession,
   findCodebuddySessionByName,
   isCodebuddySessionId,
@@ -167,12 +167,12 @@ test("workspace comparison normalizes separators, case and trailing slashes", ()
   assert.equal(sameWorkspace(undefined, "C:\\work\\demo"), false);
 });
 
-test("delivery observation matches the delivered text and reports the native error", () => {
+test("delivery observation matches the delivered text and reports the native error", async () => {
   const home = tempHome();
   const sessionId = "01a1db9b-0000-7000-8000-00000000000d";
   const file = writeTranscript(home, sessionId, [userRecord(sessionId, "first")]);
-  const before = countTranscriptRecords(file);
-  assert.equal(before, 1);
+  const before = markCodebuddyTranscript(file);
+  assert.equal(before.size, fs.statSync(file).size);
   fs.appendFileSync(file, [
     JSON.stringify(userRecord(sessionId, "RabiRoute 注入测试", 1_796_000_010_000)),
     JSON.stringify(assistantRecord(sessionId, "401 Unauthorized", {
@@ -181,7 +181,7 @@ test("delivery observation matches the delivered text and reports the native err
       errorMessage: "401 Authentication required. Please use /login command to sign in to your account"
     }))
   ].join("\n") + "\n", "utf8");
-  const observation = observeCodebuddyDelivery(file, "RabiRoute 注入测试", before);
+  const observation = await observeCodebuddyDelivery(file, "RabiRoute 注入测试", before);
   assert.equal(observation.observed, true);
   assert.equal(observation.recordCount, 3);
   assert.equal(observation.errorCode, 401);
@@ -189,18 +189,19 @@ test("delivery observation matches the delivered text and reports the native err
   assert.equal(observation.status, "incomplete");
 });
 
-test("delivery observation reports a completed reply and an unobserved message", () => {
+test("delivery observation reports a completed reply and an unobserved message", async () => {
   const home = tempHome();
   const sessionId = "01a1db9b-0000-7000-8000-00000000000e";
   const file = writeTranscript(home, sessionId, [userRecord(sessionId, "first")]);
+  const before = markCodebuddyTranscript(file);
   fs.appendFileSync(file, [
     JSON.stringify(userRecord(sessionId, "第二条消息", 1_796_000_020_000)),
     JSON.stringify(assistantRecord(sessionId, "RabiRoute 重复注入成功", { timestamp: 1_796_000_020_500 }))
   ].join("\n") + "\n", "utf8");
-  const observed = observeCodebuddyDelivery(file, "第二条消息", 1);
+  const observed = await observeCodebuddyDelivery(file, "第二条消息", before);
   assert.equal(observed.observed, true);
   assert.equal(observed.replyText, "RabiRoute 重复注入成功");
   assert.equal(observed.errorText, undefined);
-  const missing = observeCodebuddyDelivery(file, "从未发送过的消息", 3);
+  const missing = await observeCodebuddyDelivery(file, "从未发送过的消息", markCodebuddyTranscript(file));
   assert.equal(missing.observed, false);
 });

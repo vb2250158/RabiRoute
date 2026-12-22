@@ -2,6 +2,8 @@
 
 # OpenClaw
 
+「Agent 服务 → 用量统计」读取 `OPENCLAW_STATE_DIR` 或 `~/.openclaw` 下 `agents/<agent>/sessions/*.jsonl` 的助手用量。输入总量包含单列的缓存读写。
+
 把聊天消息交给本机 QClaw 内置的 OpenClaw 运行时，并投递到指定的 OpenClaw 会话。本包拥有该 Agent 的配置卡片、扫描、会话发现和投递实现；Manager 与 Gateway 使用同一原生插件 profile。
 
 **能力等级：`experimental`（实验）。** 已验证扫描、运行时定位、网关健康探测、设备配对状态读取、会话列表解析和失败分类；**尚未验证**「绑定 → 同一会话连续两条消息 → 观察结果」这一段，原因是本机 OpenClaw 未完成设备配对，且该 agent 没有模型凭据。详细证据见下文「已验证范围」。

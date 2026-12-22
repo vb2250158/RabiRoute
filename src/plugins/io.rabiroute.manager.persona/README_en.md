@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.persona
 
+Search Agent capabilities by feature to find supported agents. For sessions with manual copying, Enter adds a new line. Copy the draft and paste it into the original app to send it. Each session keeps its own draft as you switch. If the browser blocks clipboard access, the text is selected for you to copy.
+
 Agent chats show “Not delivered” when the destination confirms that the message was never sent. Once the connection is restored, choose “Retry original message” to reuse the message and its ID. If the outcome is unknown, check the receipt. The page never resends automatically.
 
 0.1.176 uses the [Email plugin sign-in card](../io.rabiroute.endpoint.email/README_en.md) for account login and provider sign-in.

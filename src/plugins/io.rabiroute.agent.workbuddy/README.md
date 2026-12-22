@@ -2,6 +2,8 @@
 
 # WorkBuddy
 
+路由网关向原任务投递时会上报连接检查、投递和受理结果，并附上本机任务状态及更新时间。受理表示消息已进入 WorkBuddy，执行结果请在原任务中查看。状态上报不含正文、网关地址或凭据。
+
 通过公共 `POST /api/agent/threads` 指定 `agentAdapter: "workbuddy"` 与 `agentTargetId: "local:workbuddy"`，可直接列出任务、读取任务详情，并按完整 `threadId` 查询原生聊天记录。查询使用 `action: "read"` 和 `history: { limit: 200 }`，续页原样传回 `history.cursor`。记录按文件顺序返回，保留原始事件，坏行及未写完的尾行在 `coverage` 和 `warnings` 中报告。查询与指定 ID 投递可独立使用，角色绑定用于默认路由。
 
 投递使用 `action: "send"`，携带目标 `threadId`、任务实际 `cwd`、`prompt` 和稳定 `deliveryId`。Windows 在首次扫描或投递时自动发现原 owner 的回环监听地址，并以该进程的临时凭据完成鉴权。探测核对 WorkBuddy 进程、PID 和创建时间，凭据通过私有子进程管道进入内存缓存。系统需允许 Manager 读取目标进程信息，例如目标 WorkBuddy 已提升权限时，Manager 也需具备相应的系统访问权限。此流程保持实验性。旧版可继续使用已配置的本地凭据。新版 CodeBuddy HTTP 请求携带官方要求的 `X-CodeBuddy-Request: 1`。接口依据见[官方 HTTP API](https://cloud.tencent.com/document/product/1831/137064)。

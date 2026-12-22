@@ -1,10 +1,9 @@
 import { codebuddyHomeDir } from "../codebuddyHome.js";
-import { readCodebuddyDirectory } from "../codebuddySessions.js";
+import { createCodebuddyThreads } from "../codebuddyThreads.js";
 import { probeCodebuddyAuth } from "../codebuddyCli.js";
 import { createCodebuddyControlOperations } from "./codebuddyControlOperations.js";
 import { getCodebuddyStatus } from "./codebuddyManagerApi.js";
 import {
-  filterNativeAgentThreads,
   commonManagerOperations,
   createAgentScanOperations,
   type AgentOwnedManager
@@ -31,13 +30,7 @@ export function createManager(
         codebuddyCliBin: "codebuddyCliBin",
         codebuddyPermissionMode: "codebuddyPermissionMode"
       }),
-      "directory.list": async (input, invocation) => {
-        const page = await readCodebuddyDirectory(codebuddyHomeDir(), input.limit, invocation?.signal);
-        invocation?.assertCurrent?.();
-        const rows = page.sessions.map(({ id, name, updatedAt, fileUpdatedAt, projectPath }) =>
-          ({ id, title: name, updatedAt: updatedAt ?? fileUpdatedAt, cwd: projectPath, readOnly: true }));
-        return { threads: filterNativeAgentThreads(rows, input), complete: page.complete };
-      },
+      ...createCodebuddyThreads(codebuddyHomeDir(), signal, () => options.host.readOnly()),
       status: () => getCodebuddyStatus(),
       "auth.check": () => probeCodebuddyAuth()
     },

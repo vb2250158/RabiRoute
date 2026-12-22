@@ -2,6 +2,8 @@
 
 # Qwen Code
 
+**Agent services → Usage statistics** uses assistant message counters and separately identified subagent requests. It skips repeats of parent calls in telemetry. The log root follows `QWEN_RUNTIME_DIR`, then `QWEN_HOME`, then `~/.qwen`.
+
 This package owns the settings card, discovery and delivery implementation for this Agent. Manager and Gateway share one native plugin profile; disabling it refuses new work, finishes accepted work under the original lease, and keeps the external session and execution owner. Capabilities and maturity come from the package's `agent-adapter.json`.
 
 The manifest declares `entries.web.module: "./web/client.mjs"` directly. A full Web build produces that file and exports `activate` into a package-private `/assets/…` module, so the publisher pins the card to the same Web version. No extra `web.mjs` forwarder is needed.

@@ -6,9 +6,11 @@ English | <a href="./README.md">简体中文</a>
 
 # opencode Agent Adapter
 
+In **Agent services → Agent sessions**, select an unarchived OpenCode parent session to read its history, send text or attach local images. Rabi calls the CLI with the original workspace and session ID. Child sessions and entries without a workspace are read-only. If the completion event is missing, check the original conversation before retrying.
+
 Delivers chat messages into a **specific session of the local [opencode](https://opencode.ai/docs/) CLI**, and reports install, sign-in, project, session and diagnostic state to the RibiWebGUI Agent routing page.
 
-- Package: `io.rabiroute.agent.opencode` (version `0.1.0`)
+- Package: `io.rabiroute.agent.opencode` (version `0.1.7`)
 - Capability: `agent.adapter.opencode@1`, Route endpoint type `agent:opencode`
 - Maturity: **verified** (scope below)
 - Probed version: opencode CLI `1.18.30` (Windows, npm global install)

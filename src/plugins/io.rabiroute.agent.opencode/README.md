@@ -6,9 +6,11 @@
 
 # opencode Agent 端
 
+在「Agent 服务 → Agent 会话」选择未归档的 OpenCode 主会话，可查看历史、发送文字和添加本机图片。Rabi 用原目录和会话 ID 调用 CLI。子会话和缺少工作目录的记录只读。如果未收到目标会话的完成事件，请先核对原记录。
+
 把聊天消息投递到本机 [opencode](https://opencode.ai/docs/) 的**指定会话**，并让 RibiWebGUI 的「Agent 路由」看到安装、登录、项目、会话和诊断状态。
 
-- 插件包：`io.rabiroute.agent.opencode`（版本 `0.1.0`）
+- 插件包：`io.rabiroute.agent.opencode`（版本 `0.1.7`）
 - 能力：`agent.adapter.opencode@1`，Route 端点类型 `agent:opencode`
 - 成熟度：**已验证（verified）**，验证范围见下文「验收记录」
 - 实测版本：opencode CLI `1.18.30`（Windows，npm 全局安装）

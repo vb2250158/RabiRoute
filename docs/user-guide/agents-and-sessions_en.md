@@ -12,11 +12,15 @@ Messages run from oldest to newest, with new messages at the bottom. A thin scro
 
 Open **Agent services → Agent sessions**. Running sessions appear first. Within each group, pinned sessions come first, then sessions are ordered by most recent activity. Search by title or filter by status. Each row shows the computer, project and Agent. On a wide screen, the right pane lists subagents. On a narrow screen, use the back arrow to return to the list.
 
-Open **Agent capabilities** to search by Agent name, type or integration. On a narrow screen, use the checklist button beside the tabs to see six capabilities under each Agent. This list shows what each plugin declares. The **Agent directory** shows which Agents are installed on each computer.
+Open **Agent capabilities** to search by Agent name, type, feature or integration. For example, search for **Usage statistics** to find Agents that report session usage. On a narrow screen, use the checklist button beside the tabs. The **Agent directory** shows which Agents are installed on each computer.
+
+**Resume** sends to an existing session without offering insert or queue controls. Claude Code and CodeBuddy Code accept text. OpenCode parent sessions also accept local images. If the ID or workspace differs, check the original session. If a delivery is unconfirmed, look for it there before sending again.
+
+Windsurf, Warp and Zed show **Copy draft**. Write a draft, choose **Copy message**, then paste and send it in the original app. Enter adds a line break. If your browser blocks copying, copy the selected text manually. **Handoff** shows transfer progress only. Check the result in the original app.
 
 Switching to **Usage statistics** or **Agent directory** keeps unsent text, attachments and pending receipts with the original conversation. Drafts stay in memory on the current page. Reloading clears them.
 
-Use the composer at the bottom to send a WebChat message directly to the selected session. For local Agents, choose files with the paperclip or paste files into the composer. Select **Send** or press Ctrl+Enter (Command+Enter on macOS). If delivery is unconfirmed, check the original receipt from the composer.
+Sessions that accept direct messages show a send button at the bottom. For local Agents that accept attachments, choose files with the paperclip or paste them into the composer. Select **Send** or press Ctrl+Enter (Command+Enter on macOS). If delivery is unconfirmed, check the original receipt from the composer.
 
 Codex's automatically loaded `AGENTS.md` appears in the conversation as a centered **Injected prompt** notice. Select it to expand or collapse the full text.
 

@@ -34,6 +34,60 @@ const tokenLine = (input, timestamp = "2026-03-08T08:00:00Z") => JSON.stringify(
     info: { total_token_usage: { input_tokens: input, output_tokens: 1 } } }
 }) + "\n";
 
+test("Gemini, Qwen and OpenClaw use native counters without re-counting replayed messages or parent telemetry", async t => {
+  const { home } = await sandbox(t);
+  const index = createUsageIndex({ home, env: {
+    QWEN_RUNTIME_DIR: "~/custom-qwen", OPENCLAW_STATE_DIR: join(home, "custom-claw"), CODEBUDDY_CONFIG_DIR: join(home, "custom-buddy")
+  } });
+  t.after(() => index.close());
+  const timestamp = new Date().toISOString();
+  const day = timestamp.slice(0, 10);
+  const range = parseUsageRange({ from: day, to: day, timeZone: "UTC" });
+  const line = row => JSON.stringify(row) + "\n";
+  const put = async (name, ...records) => {
+    const file = join(home, name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, records.map(line).join(""));
+    return file;
+  };
+  const response = { id: "answer", timestamp, type: "gemini", model: "g",
+    tokens: { input: 60, output: 8, thoughts: 3, tool: 2, cached: 10 } };
+  const header = { sessionId: "gemini-session" };
+  const gemini = await put(".gemini/tmp/demo/chats/session-1.jsonl", header, response, { $set: { messages: [response] } });
+  await put(".gemini/tmp/demo/chats/session-legacy.json", { ...header, messages: [response, { ...response, type: "user", id: "skip" }] });
+  await put(".gemini/tmp/demo/unrelated/session.json", { sessionId: "other", messages: [response] });
+  const qwen = { type: "assistant", model: "q", timestamp, sessionId: "q1", uuid: "q-response",
+    usageMetadata: { promptTokenCount: 72, candidatesTokenCount: 11, cachedContentTokenCount: 16 } };
+  await put("custom-qwen/projects/demo/chats/q1.jsonl", qwen);
+  await put("custom-qwen/tmp/demo/chats/archive/q1.jsonl", qwen);
+  const telemetry = subagent_id => ({ type: "system", subtype: "ui_telemetry", timestamp, sessionId: "q1",
+    systemPayload: { uiEvent: { "event.name": "qwen-code.api_response", model: "q", subagent_id, execution_id: "child",
+      input_token_count: 72, output_token_count: 11, cached_content_token_count: 16 } } });
+  const sidecar = await put("custom-qwen/projects/demo/chats/q1.telemetry.json", telemetry(), telemetry("worker"));
+  const message = { role: "assistant", model: "o", usage: { input: 30, cacheRead: 40, cacheWrite: 5, output: 9 } };
+  const claw = { type: "message", timestamp, id: "first", message };
+  const native = await put("custom-claw/agents/main/sessions/session.jsonl", claw, claw,
+    { ...claw, id: "skip", message: { ...message, role: "user" } });
+  await put("custom-claw/agents/main/debug/session.jsonl", { ...claw, id: "not-a-session" });
+  await put("custom-buddy/projects/demo/b.jsonl", { id: "buddy", timestamp,
+    providerData: { model: "b", rawUsage: { prompt_tokens: 10, completion_tokens: 4 } } });
+  const first = await index.query(range);
+  assert.deepEqual(first.rows.map(({ agent, input, cached, output, cacheWrite, requests }) =>
+    [agent, input, cached, output, cacheWrite, requests]).sort(), [
+    ["CodeBuddy", 10, 0, 4, 0, 1], ["Gemini CLI", 62, 10, 11, 0, 1],
+    ["OpenClaw", 75, 40, 9, 5, 1], ["Qwen Code", 144, 32, 22, 0, 2]
+  ]);
+  await appendFile(gemini, line({ ...response, id: "another" }));
+  await appendFile(sidecar, line(telemetry("worker")));
+  await appendFile(native, '{"usage":bad}\n' + line({ ...claw, id: "another" }));
+  const next = await index.query(range, Date.now(), undefined, true);
+  assert.deepEqual(next.rows.map(row => [row.agent, row.requests]).sort(), [
+    ["CodeBuddy", 1], ["Gemini CLI", 2], ["OpenClaw", 2], ["Qwen Code", 2]
+  ]);
+  assert.equal(next.sources.find(source => source.agent === "OpenClaw").state, "partial");
+  assert.equal(next.sources.filter(source => source.agent === "Gemini CLI").length, 1);
+});
+
 test("a verified append reads only the suffix, a partial or rewritten boundary restarts safely", async t => {
   const { path } = await sandbox(t);
   const prefix = '{"type":"turn_context","payload":{"model":"测试"}}\r\n' + tokenLine(20);

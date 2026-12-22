@@ -6,6 +6,7 @@ import { pluginCatalogClient, type WebPluginCatalog } from "../../../../../ribiw
 import { declaredAdapters, type ModuleDeclaration } from "../declaredAdapters";
 import { enhancementDetail } from "../agentEnhancements";
 import { publishedDisplay } from "../agentDisplay";
+import { hasManualChat, stateReportingScope } from "../agentSessionSupport";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 
 const { t } = useI18n();
@@ -81,10 +82,15 @@ const filterText = computed(() => search.value?.trim().toLowerCase() ?? "");
 const filteredAdapters = computed(() => {
   const query = filterText.value;
   if (!query) return adapters.value;
-  return adapters.value.filter(({ manifest, enhancements }) =>
-    [manifest.label, manifest.type, ...enhancements.map(tag => t(tag.label))]
-      .some(label => label.toLowerCase().includes(query))
-  );
+  return adapters.value.filter(adapter => {
+    const { manifest, enhancements } = adapter;
+    const matches = (label: string) => label.toLowerCase().includes(query);
+    return [manifest.label, manifest.type, ...enhancements.map(tag => t(tag.label))].some(matches)
+      || columns.some(column => {
+        const status = statusOf(adapter, column.feature);
+        return status.kind !== "none" && [t(column.label), status.text].some(matches);
+      });
+  });
 });
 
 /**
@@ -104,12 +110,25 @@ function statusOf(adapter: AdapterRow, feature: Feature): CellStatus {
     return { kind: "partial", icon: "○", text: mode === "async" ? t("异步提问") : t("本地服务"), label: title, title };
   }
   if (feature === "viewRunningState") {
-    if (adapter.manifest.agentStateReporting !== true) {
+    const scope = stateReportingScope(adapter.manifest);
+    if (scope === "none") {
       return { kind: "none", icon: "—", text: "", label: t("未声明"), title: t("未声明") };
+    }
+    if (scope === "handoff") {
+      const title = t("仅显示交接状态，无法确认原端是否开始执行。");
+      return { kind: "partial", icon: "○", text: t("交接状态"), label: title, title };
+    }
+    if (scope === "delivery") {
+      const title = t("显示消息投递和受理情况。请到原会话查看执行结果。");
+      return { kind: "partial", icon: "○", text: t("投递状态"), label: title, title };
     }
     return { kind: "full", icon: "✓", text: t("实时"), label: t("可查看运行状态"), title: t("可查看运行状态") };
   }
 
+  if (feature === "sendMessages" && hasManualChat(adapter.manifest)) {
+    const title = t("可在这里复制草稿，请在原会话粘贴并发送。");
+    return { kind: "partial", icon: "○", text: t("手动复制"), label: title, title };
+  }
   const services = adapter.manifest.capabilities.agentServices;
   const supported = services?.[feature] === true;
   if (!supported) return { kind: "none", icon: "—", text: "", label: t("未声明"), title: t("未声明") };
@@ -124,6 +143,10 @@ function statusOf(adapter: AdapterRow, feature: Feature): CellStatus {
       : queue ? t("排队消息") : "";
 
   if (!insert && !queue) {
+    if (adapter.manifest.transport?.protocol === "process" && !delivery?.followsAgentSetting) {
+      const title = t("可发送到原会话，无法指定插入或排队。");
+      return { kind: "partial", icon: "○", text: t("续接会话"), label: title, title: note || title };
+    }
     // 端方不提供发送方式选择：不是「不支持发消息」，所以不打钩也不画破折号。
     const reason = t("跟随 Agent 编辑器设置");
     return { kind: "partial", icon: "○", text: t("跟随设置"), label: reason,
@@ -224,7 +247,7 @@ watch([open, reload], async ([visible], _, onCleanup) => {
         v-model="search"
         class="agent-capabilities-search"
         :label="t('搜索')"
-        :placeholder="t('Agent 插件')"
+        :placeholder="t('搜索 Agent、功能或增强标签')"
         prepend-inner-icon="mdi-magnify"
         variant="outlined"
         density="compact"

@@ -1,22 +1,29 @@
 import { readdir, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { dayFormatter, dayKey, DAY_MS, usageRefreshInterval } from "./usage-range.mjs";
-import { readBuddy, readClaude, readCodex, readDsh, readOpenCode } from "./usage-readers.mjs";
+import { readBuddy, readClaude, readCodex, readDsh, readGemini, readOpenClaw, readOpenCode, readQwen } from "./usage-readers.mjs";
 import { readLogUpdate } from "./usage-cursor.mjs";
 import { createUsageDays } from "./usage-days.mjs";
 
 const ignored = new Set(["artifacts", "attachments", "blobs", "node_modules", ".git", "tool-results"]);
 
 function sources(home, env) {
+  const localPath = value => value === "~" ? home : /^~[\\/]/.test(value) ? join(home, value.slice(2)) : resolve(value);
+  const qwen = localPath(env.QWEN_RUNTIME_DIR?.trim() || env.QWEN_HOME?.trim() || join(home, ".qwen"));
+  const claw = localPath(env.OPENCLAW_STATE_DIR?.trim() || join(home, ".openclaw"));
+  const buddy = env.RABI_CODEBUDDY_HOME?.trim() || env.CODEBUDDY_CONFIG_DIR?.trim();
   const codex = new Set([join(home, ".codex"), env.CODEX_HOME, join(home, ".codex-paperclip-rabi")].filter(Boolean));
   const dsh = new Set([join(home, ".dsh"), env.DSH_HOME,
     ...["desktop", "web", "headless", "acp"].map(profile => join(home, ".dsh", "profiles", profile))].filter(Boolean));
   return [
     { agent: "WorkBuddy", roots: [join(home, ".workbuddy", "projects"), join(home, ".workbuddy-ai", "projects")], match: /\.jsonl$/, read: readBuddy },
-    { agent: "CodeBuddy", roots: [join(home, ".codebuddy", "projects")], match: /\.jsonl$/, read: readBuddy },
+    { agent: "CodeBuddy", roots: [join(buddy ? resolve(buddy) : join(home, ".codebuddy"), "projects")], match: /\.jsonl$/, read: readBuddy },
+    { agent: "OpenClaw", roots: [join(claw, "agents")], folder: "sessions", match: /\.jsonl$/, read: readOpenClaw },
+    { agent: "Qwen Code", roots: [join(qwen, "projects"), join(qwen, "tmp")], folder: "chats", archive: true, match: /\.(?:jsonl|telemetry\.json)$/, read: readQwen },
+    { agent: "Gemini CLI", roots: [join(home, ".gemini", "tmp")], folder: "chats", match: /\.jsonl?$/, read: readGemini },
     { agent: "Claude Code", roots: [join(env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "projects")], match: /\.jsonl$/, read: readClaude },
     { agent: "OpenCode", roots: [join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode", "opencode.db")], database: true, read: readOpenCode },
     { agent: "DSH", roots: [...dsh].map(root => join(root, "sessions")), match: /^session.*\.v4\.jsonl(?:\.zstd)?$/, read: readDsh },
@@ -24,21 +31,25 @@ function sources(home, env) {
   ];
 }
 
-async function* logFiles(root, match, coverage) {
-  const pending = [root];
+async function* logFiles(root, { match, folder, archive }, coverage) {
+  const pending = [{ path: root, depth: 0 }];
   while (pending.length) {
     const dirs = pending.splice(0, 32);
-    const batches = await Promise.allSettled(dirs.map(dir => readdir(dir, { withFileTypes: true })));
+    const batches = await Promise.allSettled(dirs.map(dir => readdir(dir.path, { withFileTypes: true })));
     for (const [i, batch] of batches.entries()) {
       if (batch.status === "rejected") {
         if (batch.reason.code !== "ENOENT") coverage.failed++;
         continue;
       }
       coverage.present = true;
+      const { path: directory, depth } = dirs[i];
       for (const entry of batch.value) {
-        const path = join(dirs[i], entry.name);
-        if (entry.isDirectory() && !ignored.has(entry.name)) pending.push(path);
-        else if (entry.isFile() && match.test(entry.name)) yield path;
+        const path = join(directory, entry.name);
+        // Only visit <project or agent>/<chats or sessions> and the native archive.
+        if (entry.isDirectory() && !ignored.has(entry.name)) {
+          if (!folder || depth === 0 || (depth === 1 && entry.name === folder)
+            || (depth === 2 && archive && entry.name === "archive")) pending.push({ path, depth: depth + 1 });
+        } else if ((!folder || depth >= 2) && entry.isFile() && match.test(entry.name)) yield path;
       }
     }
   }
@@ -74,8 +85,7 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
   const unsupported = [
     ["Antigravity", join(home, ".gemini", "antigravity", "conversations")],
     ["Grok", join(home, ".grok", "sessions")],
-    ["GitHub Copilot", join(home, ".copilot", "session-state")],
-    ["Gemini CLI", join(home, ".gemini", "tmp")]
+    ["GitHub Copilot", join(home, ".copilot", "session-state")]
   ];
   const scope = createHash("sha256").update(JSON.stringify(catalog.map(({ agent, roots }) => [agent, roots]))).digest("hex");
   const savedScan = database.prepare("SELECT start, scanned_at, statuses, in_progress FROM usage_scan WHERE id = 1 AND scope = ?").get(scope);
@@ -145,7 +155,7 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
         // A full log parse already covers its entire history. Keep it when a
         // later query expands the range. Older indexes still honor their cutoff.
         const reusable = saved?.cutoff <= cutoff ? saved : undefined;
-        const canResume = path.endsWith(".jsonl") && source.read !== readDsh;
+        const canResume = (path.endsWith(".jsonl") || (source.read === readQwen && path.endsWith(".telemetry.json"))) && source.read !== readDsh;
         const health = { invalid: 0 };
         const result = canResume
           ? await readLogUpdate(path, info, source.read, reusable)
@@ -174,7 +184,7 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
         }
         batch = [];
       };
-      for await (const path of logFiles(root, source.match, coverage)) {
+      for await (const path of logFiles(root, source, coverage)) {
         batch.push(path);
         if (batch.length === 64) await flush();
       }

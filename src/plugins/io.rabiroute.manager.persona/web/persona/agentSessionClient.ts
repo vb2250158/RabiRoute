@@ -7,6 +7,7 @@ import { postRouteAgentThreadAction } from '../../../../../ribiwebgui/src/routeA
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
 import { parseWebPluginCatalogResponse, type WebPluginCatalog } from '../../../../../ribiwebgui/src/pluginCatalogClient';
 import type { AgentAdapterCapabilities, AgentAdapterManifest } from '@shared/agentAdapterCapabilities';
+import { hasManualChat } from '../agentSessionSupport';
 
 export type AgentNodeKind = 'local' | 'peer' | 'instance';
 /** One selectable session source, taken from the shared computer directory. */
@@ -18,7 +19,10 @@ export type AgentNode = {
   deviceId?: string; instanceId?: string; detail?: string; latencyMs?: number | null;
   agents?: ReadonlyArray<{ agentId: string; name: string; provider: string; enabled?: boolean; routeId?: string; workspace?: string }>;
 };
-export type PersonaSessionAgent = RouteAgentTarget & { key: string; dshBaseUrl?: string; routes: string[]; label?: string; nodeId?: string; nodeName?: string; nodeKind?: AgentNodeKind; services?: AgentAdapterCapabilities['agentServices']; usesOwnerDirectory?: boolean };
+export type PersonaSessionAgent = RouteAgentTarget & {
+  key: string; dshBaseUrl?: string; routes: string[]; label?: string; nodeId?: string; nodeName?: string; nodeKind?: AgentNodeKind;
+  services?: AgentAdapterCapabilities['agentServices']; usesOwnerDirectory?: boolean; manualHandoff?: boolean; acceptsImages?: boolean;
+};
 export type PersonaAgentTask = { id: string; title: string; cwd?: string; updatedAt?: string; archived?: boolean; readOnly?: boolean; parentThreadId?:string; agentNickname?:string; agentRole?:string; preview?:string; previewUnavailable?:boolean; lastMessageTime?:string; active?:boolean; state?:string; status?:{type?:string} };
 
 /** Only the session owner can confirm a running turn. */
@@ -196,6 +200,8 @@ export function publishedSessionManifests(catalog: WebPluginCatalog | null): Age
 
 function sessionProviderDetails(manifest?: AgentAdapterManifest) {
   return manifest ? { label: manifest.label, services: manifest.capabilities?.agentServices,
+    ...(hasManualChat(manifest) && { manualHandoff: true }),
+    ...(manifest.capabilities?.agentServices?.sendMessages && { acceptsImages: manifest.capabilities.managedTasks?.imageAttachments === true }),
     usesOwnerDirectory: manifest.capabilities?.sessionOperations?.workspace !== 'none' } : {};
 }
 

@@ -2,6 +2,8 @@
 
 # Gemini CLI
 
+「Agent 服务 → 用量统计」读取本机 `~/.gemini/tmp/<project>/chats` 中 JSON 和 JSONL 消息的实际用量。相同消息 ID 在同一会话内计算一次。工具提示计入输入，思考计入输出。
+
 本包拥有此 Agent 的配置卡片、扫描和投递实现。Manager 与 Gateway 使用同一原生插件 profile；停用后拒绝新工作，已受理操作沿原租约完成，保留原会话与外部执行 owner。能力及成熟度由包内 `agent-adapter.json` 声明。
 
 Web 入口在 manifest 中直接声明 `entries.web.module: "./web/client.mjs"`。完整 Web 构建生成该文件，将 `activate` 直接导出到本包独立的 `/assets/…` 模块；发布器据此将卡片资源固定到同一 Web 版本。无需额外的 `web.mjs` 转发文件。

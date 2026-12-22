@@ -86,7 +86,7 @@ export function readTranscriptEdges(filePath: string): { head: string[]; tail: s
   }
 }
 
-function messageText(record: TranscriptRecord): string | undefined {
+export function codebuddyMessageText(record: TranscriptRecord): string | undefined {
   const content = record.content;
   if (!Array.isArray(content)) return undefined;
   const parts: string[] = [];
@@ -121,7 +121,12 @@ export function readCodebuddySession(filePath: string): CodebuddySessionSummary 
   const edges = readTranscriptEdges(filePath);
   if (!edges) return undefined;
   const fileName = path.basename(filePath, ".jsonl");
-  let id = SESSION_ID_PATTERN.test(fileName) ? fileName : undefined;
+  const id = SESSION_ID_PATTERN.test(fileName) ? fileName : undefined;
+  if (!id) return undefined;
+  const ownRecord = (line: string) => {
+    const record = parseRecord(line);
+    return record && (record.sessionId === undefined || record.sessionId === id) ? record : undefined;
+  };
   let projectPath: string | undefined;
   let firstUserText: string | undefined;
   let sessionMetaTitle: string | undefined;
@@ -130,17 +135,16 @@ export function readCodebuddySession(filePath: string): CodebuddySessionSummary 
   let records = 0;
 
   for (const line of edges.head) {
-    const record = parseRecord(line);
+    const record = ownRecord(line);
     if (!record) continue;
     records += 1;
-    if (typeof record.sessionId === "string" && SESSION_ID_PATTERN.test(record.sessionId)) id = record.sessionId;
     if (typeof record.cwd === "string" && record.cwd.trim()) projectPath = record.cwd;
     if (typeof record.timestamp === "number" && record.timestamp > lastTimestamp) lastTimestamp = record.timestamp;
-    if (!firstUserText && record.type === "message" && record.role === "user") firstUserText = messageText(record);
+    if (!firstUserText && record.type === "message" && record.role === "user") firstUserText = codebuddyMessageText(record);
     if (!aiTitle && record.type === "ai-title" && typeof record.aiTitle === "string") aiTitle = record.aiTitle.trim();
   }
   for (let index = edges.tail.length - 1; index >= 0; index -= 1) {
-    const record = parseRecord(edges.tail[index] as string);
+    const record = ownRecord(edges.tail[index] as string);
     if (!record) continue;
     records += 1;
     if (typeof record.timestamp === "number" && record.timestamp > lastTimestamp) lastTimestamp = record.timestamp;
@@ -152,12 +156,12 @@ export function readCodebuddySession(filePath: string): CodebuddySessionSummary 
   }
   // Forward pass over the tail keeps the newest `ai-title` authoritative.
   for (const line of edges.tail) {
-    const record = parseRecord(line);
+    const record = ownRecord(line);
     if (record?.type === "ai-title" && typeof record.aiTitle === "string") aiTitle = record.aiTitle.trim();
   }
   // A zero-byte or unparseable file is not a conversation, even when its name
   // looks like a session ID: interrupted CLI runs leave those behind.
-  if (!id || records === 0) return undefined;
+  if (records === 0) return undefined;
   let fileUpdatedAt = new Date(0).toISOString();
   try { fileUpdatedAt = fs.statSync(filePath).mtime.toISOString(); } catch { /* keep epoch */ }
   const name = sessionMetaTitle || aiTitle || firstUserText?.replace(/\s+/g, " ").slice(0, 60)
@@ -166,7 +170,7 @@ export function readCodebuddySession(filePath: string): CodebuddySessionSummary 
     id,
     name,
     ...(projectPath ? { projectPath } : {}),
-    ...(lastTimestamp ? { updatedAt: new Date(lastTimestamp).toISOString() } : {}),
+    ...(lastTimestamp && Number.isFinite(new Date(lastTimestamp).getTime()) ? { updatedAt: new Date(lastTimestamp).toISOString() } : {}),
     fileUpdatedAt,
     titled: Boolean(sessionMetaTitle || aiTitle),
     transcriptPath: filePath,
@@ -209,16 +213,21 @@ function listTranscriptFiles(home: string, maxFiles: number): Array<{ filePath: 
 }
 
 /** Yield between transcript batches so a large profile cannot starve Manager requests. */
-export async function readCodebuddyDirectory(home: string, limit: number, signal?: AbortSignal) {
-  const files = listTranscriptFiles(home, limit + 1);
+export async function readCodebuddyDirectory(home: string, limit: number, signal?: AbortSignal, offset = 0,
+  accept?: (session: CodebuddySessionSummary) => boolean) {
+  const files = listTranscriptFiles(home, Number.MAX_SAFE_INTEGER);
   const sessions: CodebuddySessionSummary[] = [];
-  for (const [index, file] of files.slice(0, limit).entries()) {
+  let matched = 0;
+  for (const [index, file] of files.entries()) {
     if (index % 8 === 0) await new Promise<void>(resolve => setImmediate(resolve));
     signal?.throwIfAborted();
     const session = readCodebuddySession(file.filePath);
-    if (session) sessions.push(session);
+    if (!session || session.id !== path.basename(file.filePath, ".jsonl") || (accept && !accept(session))) continue;
+    if (matched++ < offset) continue;
+    if (sessions.length === limit) return { sessions, complete: false };
+    sessions.push(session);
   }
-  return { sessions, complete: files.length <= limit };
+  return { sessions, complete: true };
 }
 
 export type CodebuddySessionListing = Readonly<{
@@ -260,7 +269,7 @@ export function isCodebuddySessionId(value: string | undefined): boolean {
 /** Locate one transcript by exact native session ID, across every workspace. */
 export function findCodebuddySession(home: string, sessionId: string): CodebuddySessionSummary | undefined {
   const id = sessionId.trim();
-  if (!isCodebuddySessionId(id)) return undefined;
+  if (!isCodebuddySessionId(id) || (process.platform === "win32" && id.includes(":"))) return undefined;
   const root = codebuddyProjectsDir(home);
   let projectDirectories: fs.Dirent[];
   try {
@@ -268,14 +277,17 @@ export function findCodebuddySession(home: string, sessionId: string): Codebuddy
   } catch {
     return undefined;
   }
+  let found: CodebuddySessionSummary | undefined;
   for (const directory of projectDirectories) {
     if (!directory.isDirectory()) continue;
     const filePath = path.join(root, directory.name, `${id}.jsonl`);
-    if (!fs.existsSync(filePath)) continue;
+    if (!fs.lstatSync(filePath, { throwIfNoEntry: false })?.isFile()) continue;
     const summary = readCodebuddySession(filePath);
-    if (summary?.id === id) return summary;
+    if (summary?.id !== id) continue;
+    if (found) throw new Error("多个 CodeBuddy 工作区含有同一会话 ID，请先核对原会话。");
+    found = summary;
   }
-  return undefined;
+  return found;
 }
 
 export function normalizeWorkspacePath(value: string | undefined): string {
@@ -323,39 +335,23 @@ export function codebuddySessionIdFor(name: string, workspace: string | undefine
   return `rabi-${digest}`;
 }
 
-/** Total records in a transcript; used to prove a delivery appended to it. */
-export function countTranscriptRecords(filePath: string): number {
+/** Keep the original file identity and a small boundary sample in memory until the CLI exits. */
+export function markCodebuddyTranscript(filePath: string) {
+  const handle = fs.openSync(filePath, "r");
   try {
-    const stat = fs.statSync(filePath);
-    if (!stat.isFile() || stat.size === 0) return 0;
-    let handle: number | undefined;
-    try {
-      handle = fs.openSync(filePath, "r");
-      const buffer = Buffer.alloc(1024 * 1024);
-      let lineFeeds = 0;
-      let position = 0;
-      let bytes = 0;
-      for (;;) {
-        bytes = fs.readSync(handle, buffer, 0, buffer.length, position);
-        if (bytes <= 0) break;
-        for (let index = 0; index < bytes; index += 1) if (buffer[index] === 0x0a) lineFeeds += 1;
-        position += bytes;
-      }
-      // A trailing newline already counted the final record.
-      const lastByte = Buffer.alloc(1);
-      fs.readSync(handle, lastByte, 0, 1, Math.max(0, position - 1));
-      return lastByte[0] === 0x0a ? lineFeeds : lineFeeds + 1;
-    } finally {
-      if (handle !== undefined) fs.closeSync(handle);
+    const { dev, ino, size } = fs.fstatSync(handle);
+    const boundary = Buffer.alloc(Math.min(size, 512));
+    if (fs.readSync(handle, boundary, 0, boundary.length, size - boundary.length) !== boundary.length) {
+      throw new Error("CodeBuddy 原会话记录已变化，请刷新后再发送。");
     }
-  } catch {
-    return 0;
-  }
+    return { dev, ino, size, boundary };
+  } finally { fs.closeSync(handle); }
 }
 
 export type CodebuddyDeliveryObservation = Readonly<{
   /** True when the delivered text is present as a user record in the transcript. */
   observed: boolean;
+  nativeReceiptId?: string;
   recordCount: number;
   /** Assistant text written after the matched user record, when present. */
   replyText?: string;
@@ -380,44 +376,75 @@ function recordError(record: TranscriptRecord): { message?: string; code?: numbe
  * transcript is the durable receipt: the message text proves acceptance, and the
  * following assistant record carries either the reply or the native error.
  */
-export function observeCodebuddyDelivery(
+export async function observeCodebuddyDelivery(
   transcriptPath: string,
   message: string,
-  previousRecordCount: number
-): CodebuddyDeliveryObservation {
-  const recordCount = countTranscriptRecords(transcriptPath);
-  const probe = message.trim().slice(0, 200);
+  before?: ReturnType<typeof markCodebuddyTranscript>
+): Promise<CodebuddyDeliveryObservation> {
+  let recordCount = 0;
+  const probe = message.trim();
+  const sessionId = path.basename(transcriptPath, ".jsonl");
   if (!probe) return { observed: false, recordCount };
-  let lines: string[];
+  const appended: Buffer[] = [];
+  const start = before?.size ?? 0;
   try {
-    lines = fs.readFileSync(transcriptPath, "utf8").split(/\r?\n/);
+    const handle = await fs.promises.open(transcriptPath, "r");
+    try {
+      const { dev, ino, size } = await handle.stat();
+      if (before) {
+        if (before.dev !== dev || before.ino !== ino || size <= start) return { observed: false, recordCount };
+        const sample = Buffer.alloc(before.boundary.length);
+        const { bytesRead } = await handle.read(sample, 0, sample.length, start - sample.length);
+        if (bytesRead !== sample.length || !sample.equals(before.boundary)) return { observed: false, recordCount };
+      }
+      if (!size) return { observed: false, recordCount };
+      // Keep the diagnostic record total without decoding or retaining the previous conversation.
+      let position = 0;
+      let lastByte = 0;
+      for await (const chunk of handle.createReadStream({ autoClose: false, start: 0, end: size - 1 })) {
+        const bytes = chunk as Buffer;
+        for (let i = bytes.indexOf(10); i >= 0; i = bytes.indexOf(10, i + 1)) recordCount++;
+        if (position + bytes.length > start) appended.push(bytes.subarray(Math.max(0, start - position)));
+        position += bytes.length;
+        lastByte = bytes[bytes.length - 1];
+      }
+      if (position !== size) return { observed: false, recordCount };
+      if (lastByte !== 10) recordCount++;
+    } finally { await handle.close(); }
   } catch {
     return { observed: false, recordCount };
   }
+  const lines = decodeLines(Buffer.concat(appended));
+  if (before?.size && before.boundary.at(-1) !== 10) lines.shift();
   let matchedIndex = -1;
+  let nativeReceiptId: string | undefined;
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const record = parseRecord(lines[index] as string);
     if (!record || record.type !== "message" || record.role !== "user") continue;
-    const text = messageText(record)?.trim();
-    if (text && text.slice(0, probe.length) === probe) {
+    if (record.sessionId !== undefined && record.sessionId !== sessionId) continue;
+    if (codebuddyMessageText(record)?.trim() === probe) {
       matchedIndex = index;
+      if (typeof record.id === "string" && record.id.trim()) nativeReceiptId = record.id;
       break;
     }
   }
   if (matchedIndex < 0) return { observed: false, recordCount };
   for (let index = matchedIndex + 1; index < lines.length; index += 1) {
     const record = parseRecord(lines[index] as string);
-    if (!record || record.type !== "message" || record.role !== "assistant") continue;
+    if (!record || record.type !== "message" || (record.sessionId !== undefined && record.sessionId !== sessionId)) continue;
+    if (record.role === "user") break;
+    if (record.role !== "assistant") continue;
     const error = recordError(record);
     return {
       observed: true,
+      nativeReceiptId,
       recordCount,
       ...(typeof record.status === "string" ? { status: record.status } : {}),
-      ...(messageText(record) ? { replyText: messageText(record) } : {}),
+      ...(codebuddyMessageText(record) ? { replyText: codebuddyMessageText(record) } : {}),
       ...(error.message ? { errorText: error.message } : {}),
       ...(error.code === undefined ? {} : { errorCode: error.code })
     };
   }
   // The user record landed but the turn produced no assistant record yet.
-  return { observed: recordCount > previousRecordCount, recordCount };
+  return { observed: true, recordCount, nativeReceiptId };
 }

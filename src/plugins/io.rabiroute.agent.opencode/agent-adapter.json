@@ -8,6 +8,7 @@
   "agentServices": {
     "listSessions": true,
     "readMessageHistory": true,
+    "sendMessages": true,
     "viewSubagents": true,
     "usageStatistics": true
   },
@@ -20,7 +21,9 @@
       "mode": "opencode-cli"
     },
     "capabilities": {
-      "desktopQuestions": "server"
+      "desktopQuestions": "server",
+      "sessionOperations": {},
+      "managedTasks": { "agentThreads": true, "imageAttachments": true }
     }
   },
   "sessionBinding": {

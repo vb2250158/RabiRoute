@@ -2,6 +2,8 @@
 
 # Qwen Code
 
+「Agent 服务 → 用量统计」使用助手消息里的用量和单独记录的子 Agent 请求，自动去掉主请求在遥测日志中的副本。依次读取 `QWEN_RUNTIME_DIR`、`QWEN_HOME` 或默认的 `~/.qwen`。
+
 本包拥有此 Agent 的配置卡片、扫描和投递实现。Manager 与 Gateway 使用同一原生插件 profile；停用后拒绝新工作，已受理操作沿原租约完成，保留原会话与外部执行 owner。能力及成熟度由包内 `agent-adapter.json` 声明。
 
 Web 入口在 manifest 中直接声明 `entries.web.module: "./web/client.mjs"`。完整 Web 构建生成该文件，将 `activate` 直接导出到本包独立的 `/assets/…` 模块；发布器据此将卡片资源固定到同一 Web 版本。无需额外的 `web.mjs` 转发文件。

@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   deliverWorkbuddyMessage,
   ensureWorkbuddyDeliverable,
+  notifyWorkbuddySession,
   prepareWorkbuddyReplyText,
   readWorkbuddyPrimaryBinding,
   WorkbuddyDeliveryError
@@ -16,6 +17,36 @@ import { assertWorkbuddyLoopback, discoverWorkbuddyOwners, invalidateWorkbuddyGa
 import { parseWorkbuddySessionDescriptor } from "./workbuddySessionStore.js";
 
 const PASSWORD = "rabi-test-gateway-password-0001";
+
+test("WorkBuddy gateway reports native task status and admission, without message text, endpoint or credentials", async () => {
+  const config = { workbuddySessionId: "native-task", workbuddyCwd: process.cwd(), workbuddyEndpoint: "http://127.0.0.1:5763" };
+  const states: Record<string, unknown>[] = [];
+  const report = (type: string, state: Record<string, unknown>) => { assert.equal(type, "workbuddy"); states.push(state); };
+  const task = {
+    id: config.workbuddySessionId, status: "running", name: "private", userNamed: false, autoTitle: "", workspace: config.workbuddyCwd,
+    updatedAt: "2026-12-20T03:04:05Z", createdAt: "", archived: false, background: false, mode: "", model: "", live: null
+  };
+  const resolve = async () => ({ task, endpoint: config.workbuddyEndpoint });
+  const result = await notifyWorkbuddySession("private message", {
+    report, resolve, deliver: async input => ({ sessionId: input.sessionId, accepted: true, ok: true })
+  }, config);
+  assert.equal(result.accepted, true);
+  assert.deepEqual(states.map(s => s.deliveryState), ["checking", "sending", "accepted"]);
+  assert.equal(states.at(-1)?.taskStatus, "running");
+  assert.equal(states.at(-1)?.monitorThreadId, task.id);
+  assert.ok(states.at(-1)?.lastNotificationAt);
+  for (const outcome of ["unknown", "unreachable", "unauthorized", "rejected"] as const) {
+    const error = new WorkbuddyDeliveryError(PASSWORD, outcome);
+    await assert.rejects(notifyWorkbuddySession("private message", {
+      report, resolve, deliver: async () => { throw error; }
+    }, config), e => e === error);
+    assert.equal(states.at(-1)?.lastNotificationErrorCategory, outcome);
+    assert.equal(states.at(-1)?.lastNotificationAt, undefined);
+  }
+  await assert.rejects(notifyWorkbuddySession("private message", { report }, {}), WorkbuddyDeliveryError);
+  assert.equal(states.at(-1)?.bound, false);
+  assert.doesNotMatch(JSON.stringify(states), /private|127\.0\.0\.1|rabi-test-gateway-password/);
+});
 
 test("native owner discovery refreshes stale metadata and initializes private endpoint credentials once", async () => {
   const original = parseWorkbuddySessionDescriptor({ pid: process.pid, sessionId: "exact-owner", kind: "interactive",

@@ -2,6 +2,8 @@
 
 # Windsurf (Codeium)
 
+**Agent sessions** shows conversations exported by the Cascade transcript hook. Write a draft and choose **Copy message**, then paste and send it in the original conversation. Enter adds a line break. Each draft stays with its session until you reload the page. Copying makes no request to Windsurf.
+
 Hands RabiRoute messages to a **manual handoff** inside the local **Windsurf editor**: write the prompt to a file, put it on the clipboard, open the IDE, and let the human paste it into the Cascade panel and confirm. This package owns the Agent's settings card, discovery, control actions and handoff implementation; metadata declares the real capability and maturity.
 
 Agent Sessions reads exported user and assistant text from Windsurf's `~/.windsurf/transcripts/{trajectory_id}.jsonl` files and pages it by the original trajectory ID. This read-only integration is **experimental**. The user-installed `post_cascade_response_with_transcript` hook creates the files. Send in the original Cascade conversation. [Windsurf Cascade Hooks](https://docs.windsurf.com/de/windsurf/cascade/hooks)

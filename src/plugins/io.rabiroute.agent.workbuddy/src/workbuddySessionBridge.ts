@@ -9,6 +9,7 @@ import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
 import fs from "node:fs";
 import path from "node:path";
 import { applicationRuntimeLayout } from "@rabiroute/host-api/shared/runtimeLayout";
+import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporter";
 import {
   assertWorkbuddyLoopback,
   invalidateWorkbuddyGatewayPassword,
@@ -254,29 +255,50 @@ export async function ensureWorkbuddyOwnerConnected(binding: WorkbuddyPrimaryBin
   return ensureWorkbuddyDeliverable(binding, connected);
 }
 
-/**
- * The WorkBuddy adapter entry point, mirroring `notifyDshSession`. Resolves the
- * binding, validates the live owner, then delivers on the single real path.
- */
+const deliveryFailures = {
+  rejected: "WorkBuddy 未受理消息，请核对任务绑定。",
+  unreachable: "WorkBuddy 会话进程未连接。",
+  unauthorized: "WorkBuddy 会话鉴权失败。",
+  unknown: "WorkBuddy 受理结果待确认，请查看原任务。"
+};
+
+/** Report the native task snapshot and the gateway receipt separately. Neither implies turn completion. */
 export async function notifyWorkbuddySession(
   message: string,
-  _options: Record<string, never> = {},
+  options: {
+    report?: typeof reportAgentState;
+    resolve?: typeof ensureWorkbuddyOwnerConnected;
+    deliver?: typeof deliverWorkbuddyMessage;
+  } = {},
   configuration?: Record<string, unknown>
 ): Promise<{ sessionId: string; accepted: true }> {
   const binding = readWorkbuddyPrimaryBinding(undefined, configuration);
-  if (!binding) {
-    throw new WorkbuddyDeliveryError(
-      "当前路由没有配置 WorkBuddy 任务绑定；请先在设置里选择任务并保存。",
-      "rejected"
-    );
+  const state: Record<string, unknown> = {
+    bound: Boolean(binding),
+    ...(binding && { monitorThreadId: binding.sessionId })
+  };
+  const report = (deliveryState: string, details?: Record<string, unknown>) => {
+    (options.report ?? reportAgentState)("workbuddy", { ...state, deliveryState, ...details });
+  };
+  try {
+    if (!binding) {
+      throw new WorkbuddyDeliveryError(
+        "当前路由没有配置 WorkBuddy 任务绑定；请先在设置里选择任务并保存。",
+        "rejected"
+      );
+    }
+    report("checking");
+    const { task, endpoint } = await (options.resolve ?? ensureWorkbuddyOwnerConnected)(binding);
+    Object.assign(state, { monitorThreadId: task.id, taskStatus: task.status, taskUpdatedAt: task.updatedAt });
+    report("sending");
+    const result = await (options.deliver ?? deliverWorkbuddyMessage)({ sessionId: task.id, text: message, endpoint });
+    report("accepted", { lastNotificationAt: new Date().toISOString() });
+    return { sessionId: task.id, accepted: result.accepted };
+  } catch (error) {
+    const category = error instanceof WorkbuddyDeliveryError ? error.outcome : "unknown";
+    report(category, { lastNotificationErrorCategory: category, lastNotificationError: deliveryFailures[category] });
+    throw error;
   }
-  const { task, endpoint } = await ensureWorkbuddyOwnerConnected(binding);
-  const result = await deliverWorkbuddyMessage({
-    sessionId: task.id,
-    text: message,
-    endpoint
-  });
-  return { sessionId: task.id, accepted: result.accepted };
 }
 
 /** Normalized workspace helper re-exported for settings save-time validation. */

@@ -101,7 +101,12 @@ export const installedAgentAdapterManifests = [
       "name": "Claude Code CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true
+      }
+    }
   },
   {
     "type": "cline",
@@ -127,7 +132,9 @@ export const installedAgentAdapterManifests = [
       "mode": "codebuddy-cli-print"
     },
     "capabilities": {
+      "sessionOperations": {},
       "managedTasks": {
+        "agentThreads": true,
         "messageProcessingAgent": true
       }
     }
@@ -453,7 +460,12 @@ export const installedAgentAdapterManifests = [
       "mode": "opencode-cli"
     },
     "capabilities": {
-      "desktopQuestions": "server"
+      "desktopQuestions": "server",
+      "sessionOperations": {},
+      "managedTasks": {
+        "agentThreads": true,
+        "imageAttachments": true
+      }
     }
   },
   {

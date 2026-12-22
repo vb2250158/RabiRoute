@@ -5,7 +5,7 @@
   "rabiEnhancements": [
     { "id": "skills", "label": "Skills" }
   ],
-  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true, "usageStatistics": true },
   "initializationModes": { "gateway": "independent" },
   "manifest": {
     "type": "openclaw",

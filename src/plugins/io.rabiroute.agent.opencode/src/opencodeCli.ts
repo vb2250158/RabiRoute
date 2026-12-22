@@ -62,7 +62,7 @@ export type OpencodeRunEvent = {
   type?: string;
   timestamp?: number;
   sessionID?: string;
-  part?: { type?: string; text?: string; cost?: number };
+  part?: { type?: string; text?: string; cost?: number; messageID?: string; sessionID?: string; reason?: string };
   error?: { name?: string; data?: { message?: string; statusCode?: number; responseBody?: string } };
 };
 
@@ -70,6 +70,7 @@ export type OpencodeRunResult = {
   sessionId?: string;
   conflictingSessionId?: string;
   finishedSessionId?: string;
+  finishedMessageId?: string;
   texts: string[];
   errorMessage?: string;
   errorName?: string;
@@ -179,17 +180,23 @@ export function parseRunOutput(stdout: string): OpencodeRunResult {
     }
     result.eventCount += 1;
     const sessionId = typeof event.sessionID === "string" ? event.sessionID.trim() : "";
-    if (sessionId) {
-      result.sessionId ??= sessionId;
-      if (result.sessionId !== sessionId) result.conflictingSessionId ??= sessionId;
+    for (const id of [sessionId, event.part?.sessionID]) {
+      if (typeof id !== "string" || !id.trim()) continue;
+      result.sessionId ??= id.trim();
+      if (result.sessionId !== id.trim()) result.conflictingSessionId ??= id.trim();
     }
     if (event.type === "text" && typeof event.part?.text === "string") result.texts.push(event.part.text);
     if (event.type === "error" && event.error) {
       result.errorName = event.error.name;
       result.errorMessage = event.error.data?.message || event.error.name || "opencode 运行失败";
     }
+    // A tool step can be followed by another model step. A truncated run has no final receipt.
+    if (event.type === "step_start" || event.type === "step_finish") {
+      const complete = event.type === "step_finish" && event.part?.reason !== "tool-calls";
+      result.finishedSessionId = complete ? sessionId : undefined;
+      result.finishedMessageId = complete && typeof event.part?.messageID === "string" ? event.part.messageID.trim() : undefined;
+    }
     if (event.type === "step_finish") {
-      if (sessionId) result.finishedSessionId = sessionId;
       if (typeof event.part?.cost === "number") result.cost = event.part.cost;
     }
   }
@@ -259,7 +266,8 @@ export function waitForOpencodeProcess(child: ChildProcess, timeoutMs: number, s
   });
 }
 
-type Runner = (input: { command: string; args: string[]; cwd?: string; stdin?: string; timeoutMs: number }) => Promise<OpencodeProcessOutcome>;
+export type OpencodeRunner = (input: { command: string; args: string[]; cwd?: string; stdin?: string; timeoutMs: number }) => Promise<OpencodeProcessOutcome>;
+type Runner = OpencodeRunner;
 
 export const spawnOpencode: Runner = ({ command, args, cwd, stdin, timeoutMs }) => {
   const script = isWindowsCommandScript(command);
@@ -347,7 +355,33 @@ export type OpencodeDeliveryReceipt = {
   replyPreview?: string;
   cost?: number;
   statePath: string;
+  nativeReceiptId?: string;
 };
+
+/** The route and Agent sessions use the same CLI invocation and native completion evidence. */
+export async function runOpencodeTurn(
+  input: Pick<OpencodeDeliveryRequest, "model" | "agent" | "files" | "message"> & {
+    bin: string; sessionId: string; directory: string;
+  },
+  runner: OpencodeRunner = spawnOpencode
+) {
+  const { sessionId, directory, bin, message } = input;
+  const outcome = await runner({
+    command: bin, args: buildRunArguments(input), cwd: directory, stdin: message, timeoutMs: opencodeTimeoutMs()
+  });
+  const parsed = parseRunOutput(outcome.stdout);
+  let failure: OpencodeCliError | undefined;
+  if (outcome.timedOut || outcome.signal || outcome.code !== 0 || parsed.errorMessage) {
+    failure = classifyOpencodeFailure({ stderr: outcome.stderr, stdout: outcome.stdout, parsed, exitCode: outcome.code, timedOut: outcome.timedOut });
+  } else {
+    const otherSessionId = parsed.sessionId === sessionId ? parsed.conflictingSessionId : parsed.sessionId;
+    if (otherSessionId) failure = new OpencodeCliError("OPENCODE_SESSION_MISMATCH",
+      `OpenCode 返回了会话 ${otherSessionId}，与请求的 ${sessionId} 不一致。请核对原会话的消息记录。`, { sessionId, otherSessionId });
+    else if (parsed.finishedSessionId !== sessionId) failure = new OpencodeCliError("OPENCODE_OUTPUT_UNREADABLE",
+      `OpenCode 已退出，但未返回会话 ${sessionId} 的完成事件。请核对原会话的消息记录。`, { sessionId });
+  }
+  return { parsed, failure, exitCode: outcome.code };
+}
 
 let deliveryQueue: Promise<unknown> = Promise.resolve();
 
@@ -404,28 +438,11 @@ async function deliverInternal(request: OpencodeDeliveryRequest, options: { runn
   const delivering: OpencodeCliState = { ...base, monitorProjectPath: directory, sessionLookup, lastPromptPath: promptPath, notificationCount: (await readPersistedCount(statePath)) };
   report(delivering);
 
-  const outcome = await (options.runner ?? spawnOpencode)({
-    command: bin,
-    args: buildRunArguments({ sessionId, directory, model: request.model, agent: request.agent, files: request.files }),
-    cwd: directory,
-    stdin: message,
-    timeoutMs: opencodeTimeoutMs()
-  });
-  const parsed = parseRunOutput(outcome.stdout);
-  let failure: OpencodeCliError | undefined;
-  if (outcome.timedOut || outcome.signal || outcome.code !== 0 || parsed.errorMessage) {
-    failure = classifyOpencodeFailure({ stderr: outcome.stderr, stdout: outcome.stdout, parsed, exitCode: outcome.code, timedOut: outcome.timedOut });
-  } else {
-    const otherSessionId = parsed.sessionId === sessionId ? parsed.conflictingSessionId : parsed.sessionId;
-    if (otherSessionId) failure = new OpencodeCliError("OPENCODE_SESSION_MISMATCH",
-      `OpenCode 返回了会话 ${otherSessionId}，与请求的 ${sessionId} 不一致。请核对原会话的消息记录。`, { sessionId, otherSessionId });
-    else if (parsed.finishedSessionId !== sessionId) failure = new OpencodeCliError("OPENCODE_OUTPUT_UNREADABLE",
-      `OpenCode 已退出，但未返回会话 ${sessionId} 的完成事件。请核对原会话的消息记录。`, { sessionId });
-  }
+  const { parsed, failure, exitCode } = await runOpencodeTurn({ ...request, sessionId, directory, bin }, options.runner);
   if (failure) {
     const failed: OpencodeCliState = {
       ...delivering, bound: false, lastNotificationError: failure.message, lastNotificationErrorCode: failure.code,
-      lastNotificationErrorAt: new Date().toISOString(), lastExitCode: outcome.code
+      lastNotificationErrorAt: new Date().toISOString(), lastExitCode: exitCode
     };
     await persistState(failed, statePath).catch(() => {});
     report(failed);
@@ -437,12 +454,13 @@ async function deliverInternal(request: OpencodeDeliveryRequest, options: { runn
     notificationCount: (delivering.notificationCount ?? 0) + 1,
     lastNotificationAt: new Date().toISOString(),
     lastNotificationError: undefined, lastNotificationErrorCode: undefined, lastNotificationErrorAt: undefined,
-    lastReplyPreview: replyPreview, lastCost: parsed.cost, lastExitCode: outcome.code,
+    lastReplyPreview: replyPreview, lastCost: parsed.cost, lastExitCode: exitCode,
     lastSessionId: sessionId
   };
   await persistState(delivered, statePath);
   report(delivered);
-  return { sessionId, sessionName: delivering.monitorThreadName, directory, replyPreview, cost: parsed.cost, statePath };
+  return { sessionId, sessionName: delivering.monitorThreadName, directory, replyPreview, cost: parsed.cost, statePath,
+    ...(parsed.finishedMessageId ? { nativeReceiptId: parsed.finishedMessageId } : {}) };
 }
 
 async function readPersistedCount(file: string): Promise<number> {

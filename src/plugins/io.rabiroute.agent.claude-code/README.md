@@ -2,6 +2,8 @@
 
 # Claude Code（CLI）
 
+在「Agent 服务 → Agent 会话」选择原会话，可按页查看用户消息和回答，发送文字继续对话。Rabi 通过标准输入传入文字，用原项目目录和完整 ID 调用 `--resume`。若找不到唯一会话或工作目录不一致，发送会停止。
+
 本包拥有 Claude Code Agent 端的配置卡片、扫描、会话发现和投递实现。Manager 与 Gateway 使用同一原生插件 profile；停用后拒绝新工作，已受理操作沿原租约完成。能力与成熟度由包内 `agent-adapter.json` 声明。
 
 ## 能力等级：`experimental`

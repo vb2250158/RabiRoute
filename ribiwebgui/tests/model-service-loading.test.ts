@@ -59,6 +59,51 @@ async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?:
   return { state, window, document, refresh: () => requestPageRefresh(window), previews, names: () => Array.from(state.rows.value, r => r.name).sort() };
 }
 
+test("the WorkBuddy account dialog refreshes on return and stops when closed", async t => {
+  const dialog = new URL("../src/components/SubscriptionAccounts.vue", import.meta.url);
+  const script = compileScript(parse(readFileSync(dialog, "utf8")).descriptor, { id: "accounts" });
+  const compiled = ts.transpileModule(script.content, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+  });
+  const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), { hidden: false });
+  const module = { exports: {} };
+  let start: () => void, stop: () => void, reads = 0, changes = 0;
+  const mocks: Record<string, unknown> = {
+    vue: { ...vue, onMounted: (fn: typeof start) => { start = fn; }, onBeforeUnmount: (fn: typeof stop) => { stop = fn; } },
+    "../i18n/index": { useI18n: () => ({ isEnglish: vue.ref(false) }) },
+    "./apiModelCatalog": { requestApiModel: async () => ({ accounts: [], desktop: [{ id: String(++reads) }] }) }
+  };
+  runInNewContext(compiled.outputText, {
+    window, document, module, exports: module.exports, AbortController, AbortSignal, clearTimeout,
+    setInterval: () => assert.fail("account discovery must not poll"),
+    require: (name: string) => mocks[name] ?? required(name)
+  });
+  const dialogComponent = module.exports as { default: vue.ComponentOptions };
+  const scope = vue.effectScope();
+  t.after(() => scope.stop());
+  scope.run(() => dialogComponent.default.setup!({ initial: "workbuddy" }, {
+    expose() {}, emit: (event: string) => { if (event === "changed") changes++; }
+  } as vue.SetupContext));
+  start!();
+  await settle();
+  assert.equal(reads, 1);
+  document.hidden = true;
+  window.dispatchEvent(new Event("focus"));
+  assert.equal(reads, 1);
+  document.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  window.dispatchEvent(new Event("focus"));
+  await settle();
+  assert.equal(reads, 2);
+  assert.equal(changes, 1);
+  stop!();
+  window.dispatchEvent(new Event("focus"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await settle();
+  assert.equal(reads, 2);
+});
+
 test("returning from WorkBuddy scans subscriptions once and skips hidden tabs", async t => {
   let reads = 0;
   const { window, document } = await mount(t, async () => { reads++; return subscriptions; });

@@ -1,6 +1,7 @@
 {
   "type": "workbuddy",
   "capability": "agent.adapter.workbuddy@1",
+  "agentStateReporting": true,
   "initializationModes": { "manager": "independent", "gateway": "independent" },
   "agentServices": {
     "listSessions": true,

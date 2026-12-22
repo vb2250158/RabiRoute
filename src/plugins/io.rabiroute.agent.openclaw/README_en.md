@@ -2,6 +2,8 @@
 
 # OpenClaw
 
+**Agent services → Usage statistics** reads assistant usage from `agents/<agent>/sessions/*.jsonl` under `OPENCLAW_STATE_DIR` or `~/.openclaw`. The input total includes the separately reported cache reads and writes.
+
 Deliver chat messages to the OpenClaw runtime bundled with QClaw on this machine, addressed to a specific OpenClaw session. This package owns the Agent card, discovery, session listing and delivery implementation; Manager and Gateway share one native plugin profile.
 
 **Maturity: `experimental`.** Verified: discovery, runtime location, gateway health probing, device pairing state, session list parsing and failure classification. **Not verified:** bind → two messages into the same session → observe result. The local OpenClaw has no approved device pairing and the agent has no model credentials. Evidence is listed below.

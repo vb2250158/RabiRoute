@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
 import { config } from "@rabiroute/host-api/config";
 import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporter";
@@ -39,6 +39,7 @@ export type ClaudeCodeDeliveryRecord = Readonly<{
   deliveryId: string;
   sessionId: string;
   outcome: ClaudeCodeDeliveryOutcome;
+  nativeReceiptId?: string;
   at: string;
   error?: string;
 }>;
@@ -71,6 +72,7 @@ export type ClaudeCodeState = {
 };
 
 export type ClaudeCodeChild = Readonly<{
+  stdin?: NodeJS.WritableStream | null;
   pid?: number;
   exitCode: number | null;
   stdout: NodeJS.ReadableStream | null;
@@ -104,8 +106,14 @@ export type ClaudeCodeNotifierDependencies = Readonly<{
   existsDirectory?: (candidate: string) => boolean;
 }>;
 
+type ClaudeResume = {
+  threadId: string; workspace: string; prompt: string; deliveryId?: string;
+  beforeSend(): Promise<void>; onStart(): void;
+};
+
 export type ClaudeCodeNotifier = Readonly<{
   notify(envelope: RabiDeliveryEnvelope, options?: AgentDeliveryOptions): Promise<void>;
+  resume(request: ClaudeResume): Promise<string | undefined>;
   readState(): ClaudeCodeState;
   statePath: string;
 }>;
@@ -353,40 +361,52 @@ export function createClaudeCodeNotifier(dependencies: ClaudeCodeNotifierDepende
     });
   }
 
-  async function runDelivery(envelope: RabiDeliveryEnvelope, options?: AgentDeliveryOptions): Promise<void> {
+  async function runDelivery(prompt: string, id: string | undefined, options?: AgentDeliveryOptions,
+    resume?: ClaudeResume): Promise<string | undefined> {
     const configuration = resolveClaudeCodeConfiguration(env, routeFields);
-    const prompt = renderRabiDelivery(envelope);
-    const deliveryId = safeDeliveryId(envelope.deliveryId?.trim() || newSessionId());
+    const deliveryId = resume && id
+      ? "thread-" + createHash("sha256").update(id).digest("hex")
+      : safeDeliveryId(id?.trim() || newSessionId());
+    if (resume) {
+      if (!isClaudeSessionId(resume.threadId) || !resume.prompt.trim() || !path.isAbsolute(resume.workspace)) {
+        throw new Error("请指定 Claude Code 原会话、工作目录和消息。");
+      }
+      await resume.beforeSend();
+    }
     const prior = previousDelivery(deliveryId);
     if (prior) {
-      if (prior.outcome === "completed") return;
+      if (prior.outcome === "completed" && (!resume || prior.sessionId === resume.threadId)) return prior.nativeReceiptId;
+      if (resume) throw Object.assign(new Error("同一投递已有执行记录，请核对原会话。"), { code: "AGENT_DELIVERY_UNCONFIRMED" });
       throw failureOf(claudeFailure(
         "cli-error",
         `投递 ${deliveryId} 上次结果为 ${prior.outcome}，为避免同一投递重复执行不会再运行；请由上游生成新的投递 ID。`
       ));
     }
     // An explicit thread ID is the authoritative target when a caller supplies one.
-    const requestedSessionId = options?.threadId?.trim() || configuration.sessionId;
+    const requestedSessionId = resume?.threadId ?? (options?.threadId?.trim() || configuration.sessionId);
     if (requestedSessionId && !isClaudeSessionId(requestedSessionId)) {
       throw failureOf(claudeFailure("invalid-session-id", `目标会话 ID 不是完整 Claude Code 会话 ID：${requestedSessionId}`));
     }
     const resumeSessionId = requestedSessionId;
-    const cwd = options?.workspace?.trim() || configuration.cwd;
+    const cwd = resume?.workspace ?? (options?.workspace?.trim() || configuration.cwd);
     if (cwd && !existsDirectory(cwd)) {
       throw failureOf(claudeFailure("workspace", `工作目录不存在或不是目录：${cwd}`));
     }
     const createSessionId = resumeSessionId ? "" : newSessionId();
     const pendingSessionId = resumeSessionId || createSessionId;
     const stamp = now();
-    const promptPath = path.join(promptDirectory, `${stamp.getTime()}-${deliveryId}.txt`);
-    fs.mkdirSync(path.dirname(promptPath), { recursive: true });
-    fs.writeFileSync(promptPath, prompt, { encoding: "utf8", mode: 0o600 });
+    const promptPath = resume ? undefined : path.join(promptDirectory, `${stamp.getTime()}-${deliveryId}.txt`);
+    if (promptPath) {
+      fs.mkdirSync(path.dirname(promptPath), { recursive: true });
+      fs.writeFileSync(promptPath, prompt, { encoding: "utf8", mode: 0o600 });
+    }
     const args = buildClaudeArguments({
       sessionId: resumeSessionId,
       createSessionId,
       sessionName: configuration.sessionName,
       permissionMode: configuration.permissionMode,
       model: configuration.model,
+      stdin: Boolean(resume),
       prompt,
       promptPath
     });
@@ -413,7 +433,7 @@ export function createClaudeCodeNotifier(dependencies: ClaudeCodeNotifierDepende
       // The prompt body stays in its private file; the ledger records only where it lives.
       promptPath,
       promptCharacters: prompt.length,
-      inlinePrompt: prompt.length <= maxInlinePromptCharacters,
+      inlinePrompt: !resume && prompt.length <= maxInlinePromptCharacters,
       stage: "accepted"
     });
 
@@ -424,8 +444,13 @@ export function createClaudeCodeNotifier(dependencies: ClaudeCodeNotifierDepende
         env: { ...process.env, ...env },
         shell: false,
         windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"]
+        stdio: [resume ? "pipe" : "ignore", "pipe", "pipe"]
       });
+      if (resume) {
+        resume.onStart();
+        child.stdin?.on("error", () => { /* The native completion record determines delivery. */ });
+        child.stdin?.end(prompt);
+      }
       outcome = await waitForClaudeProcess(child, timeoutFor(configuration.timeoutMs), stopProcessTree);
     } catch (error) {
       const failure = classifyClaudeSpawnError(error, command, cwd);
@@ -444,7 +469,7 @@ export function createClaudeCodeNotifier(dependencies: ClaudeCodeNotifierDepende
       finishFailure({ deliveryId, sessionId: pendingSessionId, failure, outcome, resolvedSessionId: parsed.sessionId });
       throw failureOf(failure);
     }
-    if (outcome.code !== 0 || outcome.signal) {
+    if (outcome.code !== 0 || outcome.signal || parsed.isError || parsed.subtype?.startsWith("error")) {
       const failure = classifyClaudeCodeFailure({
         code: outcome.code,
         signal: outcome.signal,
@@ -502,6 +527,7 @@ export function createClaudeCodeNotifier(dependencies: ClaudeCodeNotifierDepende
       deliveryId,
       sessionId: resolvedSessionId,
       outcome: "completed",
+      nativeReceiptId: parsed.uuid,
       at: finishedAt.toISOString()
     });
     appendDeliveryLog(deliveryLogPath, {
@@ -514,18 +540,28 @@ export function createClaudeCodeNotifier(dependencies: ClaudeCodeNotifierDepende
       resultPreview: truncate(parsed.result ?? "", 2_000),
       statePath: state.statePath
     });
+    return parsed.uuid;
+  }
+
+  function enqueue(key: string, run: () => Promise<string | undefined>) {
+    const next = (queues.get(key) ?? Promise.resolve()).then(run);
+    const drained = next.then(() => {}, () => {});
+    queues.set(key, drained);
+    void drained.then(() => { if (queues.get(key) === drained) queues.delete(key); });
+    return next;
   }
 
   return {
     statePath: store.path,
     readState: () => store.read(),
-    notify(envelope, options) {
+    async notify(envelope, options) {
       const key = options?.threadId?.trim() || resolveClaudeCodeConfiguration(env, routeFields).sessionId || "claude-code";
-      const previous = queues.get(key) ?? Promise.resolve();
-      const next = previous.catch(() => undefined).then(() => runDelivery(envelope, options));
-      queues.set(key, next.catch(() => undefined));
-      return next;
-    }  };
+      await enqueue(key, () => runDelivery(renderRabiDelivery(envelope), envelope.deliveryId, options));
+    },
+    resume(request) {
+      return enqueue(request.threadId, () => runDelivery(request.prompt, request.deliveryId, undefined, request));
+    }
+  };
 }
 
 let singleton: ClaudeCodeNotifier | undefined;

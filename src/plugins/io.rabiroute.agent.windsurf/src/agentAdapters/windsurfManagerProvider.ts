@@ -15,7 +15,7 @@ export function createManager(
   return {
     operations: {
       ...commonManagerOperations(options, descriptor, signal),
-      ...createWindsurfNativeThreads(),
+      ...createWindsurfNativeThreads(undefined, signal),
       status: () => getWindsurfStatus(options.host.rootDir),
       open: payload => openWindsurfIde((payload ?? {}) as { executable?: string; workspace?: string }),
       'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),

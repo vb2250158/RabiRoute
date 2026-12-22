@@ -2,17 +2,19 @@
 import { computed, ref } from 'vue';
 import { WEB_CHAT_ATTACHMENT_COUNT, WEB_CHAT_ATTACHMENT_MAX_BYTES, WEB_CHAT_ATTACHMENTS_MAX_BYTES } from '@shared/agentWebChat';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
+import { copyTextToClipboard } from '../../../../../ribiwebgui/src/clipboard';
 import { chatComposerAction, readChatComposerShortcuts } from '../../../../../ribiwebgui/src/chatComposerShortcuts';
 import { useAgentSessionDrafts } from '../persona/agentWebChatDrafts';
 import { canAttachToWebChat, type WebChatTarget } from '../persona/agentWebChatClient';
 
-const props = defineProps<{ target?: WebChatTarget; enqueue: (target: WebChatTarget, text: string, files: File[]) => void }>();
+const props = defineProps<{ target?: WebChatTarget; manualKey?: string; enqueue: (target: WebChatTarget, text: string, files: File[]) => void }>();
 const { t } = useI18n();
 const row = ref<HTMLElement>();
 const picker = ref<HTMLInputElement>();
 const drafts = useAgentSessionDrafts();
+const draftKey = computed(() => props.manualKey || props.target?.key);
 const draft = computed(() => {
-  const key = props.target?.key;
+  const key = draftKey.value;
   return key ? drafts.get(key) : undefined;
 });
 const canAttach = computed(() => props.target ? canAttachToWebChat(props.target.agent) : false);
@@ -23,8 +25,8 @@ function draftFor(key: string) {
 }
 
 function edit(value: string) {
-  if (!props.target) return;
-  const current = draftFor(props.target.key);
+  if (!draftKey.value) return;
+  const current = draftFor(draftKey.value);
   current.text = value;
   current.message = '';
 }
@@ -61,7 +63,22 @@ function pasteFiles(event: ClipboardEvent) {
   if (canAttach.value && files.length) addFiles(files);
 }
 
+async function copyDraft() {
+  const current = draft.value;
+  if (!current || !current.text.trim()) return;
+  const text = current.text;
+  try {
+    await copyTextToClipboard(text);
+    if (current.text === text) current.message = '草稿已复制。';
+  } catch {
+    if (draft.value !== current || current.text !== text) return;
+    row.value?.querySelector<HTMLTextAreaElement>('textarea:not([readonly])')?.select();
+    current.message = '浏览器无法复制，请手动复制选中的文字。';
+  }
+}
+
 function submit() {
+  if (props.manualKey) return copyDraft();
   const target = props.target;
   const current = draft.value;
   if (!target || !current || (!current.text.trim() && !current.files.length)) return;
@@ -71,7 +88,7 @@ function submit() {
 }
 
 function handleKey(event: KeyboardEvent) {
-  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+  if (props.manualKey || event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
   const action = chatComposerAction(event, readChatComposerShortcuts());
   event.preventDefault();
   if (!action || event.repeat) return;
@@ -89,7 +106,7 @@ function handleKey(event: KeyboardEvent) {
 </script>
 
 <template>
-  <form v-if="target" class="session-composer" @submit.prevent="submit">
+  <form v-if="draftKey" class="session-composer" @submit.prevent="submit">
     <div v-if="draft?.files.length" class="composer-files">
       <v-chip v-for="(file,index) in draft.files" :key="`${index}:${file.name}`" closable size="small" :title="file.name" @click:close="draft.files.splice(index,1)">
         <span class="composer-filename" data-no-i18n>{{ file.name }}</span>
@@ -97,9 +114,10 @@ function handleKey(event: KeyboardEvent) {
     </div>
     <div class="composer-row" ref="row">
       <input ref="picker" type="file" multiple hidden @change="pickFiles" @cancel="pickerOwner = undefined" />
-      <v-btn icon="mdi-paperclip" variant="text" size="small" :aria-label="t('添加附件')" :title="t(canAttach ? '添加附件' : '此 Agent 端仅支持发送文字。')" :disabled="!canAttach" @click="openPicker" />
-      <v-textarea :model-value="draft?.text || ''" @update:model-value="edit" @keydown="handleKey" @paste="pasteFiles" :aria-label="t('发送消息到此会话')" :placeholder="t('输入消息')" :maxlength="200000" rows="1" max-rows="5" auto-grow density="compact" variant="plain" hide-details />
-      <v-btn type="submit" icon="mdi-send" color="secondary" variant="text" :aria-label="t('发送消息')" :title="t('发送消息')" :disabled="!draft?.text.trim() && !draft?.files.length" />
+      <v-btn v-if="!manualKey" icon="mdi-paperclip" variant="text" size="small" :aria-label="t('添加附件')" :title="t(canAttach ? '添加附件' : '此 Agent 端仅支持发送文字。')" :disabled="!canAttach" @click="openPicker" />
+      <v-textarea :class="{ 'ps-2': manualKey }" :model-value="draft?.text || ''" @update:model-value="edit" @keydown="handleKey" @paste="pasteFiles" :aria-label="t(manualKey ? '撰写草稿' : '发送消息到此会话')" :placeholder="t(manualKey ? '撰写草稿' : '输入消息')" :maxlength="200000" rows="1" max-rows="5" auto-grow density="compact" variant="plain" hide-details />
+      <v-btn v-if="manualKey" type="submit" prepend-icon="mdi-content-copy" variant="text" color="secondary" :disabled="!draft?.text.trim()">{{ t('复制消息') }}</v-btn>
+      <v-btn v-else type="submit" icon="mdi-send" color="secondary" variant="text" :aria-label="t('发送消息')" :title="t('发送消息')" :disabled="!draft?.text.trim() && !draft?.files.length" />
     </div>
     <p v-if="draft?.message" class="text-caption text-medium-emphasis" role="status">{{ t(draft.message) }}</p>
   </form>

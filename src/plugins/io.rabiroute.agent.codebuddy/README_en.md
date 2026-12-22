@@ -2,6 +2,8 @@
 
 # CodeBuddy (Tencent AI coding Agent)
 
+In **Agent services → Agent sessions**, read the conversation in pages or send text to the selected session. Rabi resumes the full ID and stops if it cannot find the target. Acceptance requires a new user message in the original transcript matching the entire submitted text.
+
 This package delivers RabiRoute messages into a specific session of the local
 **Tencent CodeBuddy CLI** (npm `@tencent-ai/codebuddy-code`, command `codebuddy`),
 and reports install, sign-in, project, session and diagnostic state in the

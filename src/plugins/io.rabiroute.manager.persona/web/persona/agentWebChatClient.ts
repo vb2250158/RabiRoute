@@ -13,7 +13,8 @@ type WebChatCallerReceipt = {
 };
 
 export function canAttachToWebChat(agent: PersonaSessionAgent): boolean {
-  return !agent.binding && agent.usesOwnerDirectory !== false && webChatHostCanReadUploads(agent.dshBaseUrl);
+  return !agent.binding && !agent.manualHandoff && agent.acceptsImages !== false
+    && agent.usesOwnerDirectory !== false && webChatHostCanReadUploads(agent.dshBaseUrl);
 }
 
 function encodeAttachment(file: File): Promise<WebChatAttachment> {

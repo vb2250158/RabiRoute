@@ -15,7 +15,7 @@ import {
 } from "./codebuddyHome.js";
 import {
   codebuddySessionIdFor,
-  countTranscriptRecords,
+  markCodebuddyTranscript,
   findCodebuddySession,
   findCodebuddySessionByName,
   isCodebuddySessionId,
@@ -118,6 +118,8 @@ export function readCodebuddyAdapterState(): CodebuddyCliState {
 }
 
 export type CodebuddyDeliveryOptions = Readonly<{
+  /** Interactive session sends can only resume the selected original task. */
+  exact?: { authorize(): Promise<void>; onStart(): void };
   /** Exact native session ID from the Route binding. */
   threadId?: string;
   /** Workspace for this delivery; the bound session's own cwd applies when empty. */
@@ -130,6 +132,7 @@ export type CodebuddyDeliveryOptions = Readonly<{
 
 export type CodebuddyDeliveryResult = Readonly<{
   sessionId: string;
+  nativeReceiptId?: string;
   created: boolean;
   resumed: boolean;
   observed: boolean;
@@ -199,6 +202,9 @@ export function planCodebuddyDelivery(home: string, options: CodebuddyDeliveryOp
     if (!bound) warnings.push(`保存的会话 ${savedId} 在本机 CodeBuddy 会话目录中不存在。`);
   } else if (savedId) {
     warnings.push(`保存的会话 ID 不是合法的 CodeBuddy 会话 ID（${savedId}）；已改为按名称查找。`);
+  }
+  if (options.exact && (!bound?.projectPath || !path.isAbsolute(bound.projectPath) || bound.id !== options.threadId)) {
+    throw new CodebuddyDeliveryError("session-invalid", "找不到指定的 CodeBuddy 会话或原工作目录。");
   }
   const workspace = resolveWorkspace(options.workspace, bound);
   if (bound && bound.projectPath && !sameWorkspace(bound.projectPath, workspace)) {
@@ -353,6 +359,7 @@ function runCodebuddyPrompt(
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"]
   });
+  options.exact?.onStart();
   return new Promise<PromptRun>((resolve, reject) => {
     let stdout = "";
     let stderr = "";
@@ -389,8 +396,7 @@ function runCodebuddyPrompt(
     });
     // The message travels on stdin so long Rabi deliveries are never truncated
     // by the platform command-line limit.
-    child.stdin?.write(message);
-    child.stdin?.end();
+    child.stdin?.end(message);
   });
 }
 
@@ -461,8 +467,8 @@ function classifyFailure(input: {
         : `CodeBuddy 返回错误：${truncate(observation.errorText, 400)}`,
       observation.errorText);
   }
-  if (stream.isError && native) {
-    return new CodebuddyDeliveryError("cli-error", `CodeBuddy 执行失败：${truncate(native, 400)}`, truncate(native));
+  if (stream.isError) {
+    return new CodebuddyDeliveryError("cli-error", native ? `CodeBuddy 执行失败：${truncate(native, 400)}` : "CodeBuddy 返回了错误回执。", truncate(native));
   }
   if ((run.code !== null && run.code !== 0) && !observation?.observed) {
     return new CodebuddyDeliveryError("cli-error",
@@ -477,6 +483,7 @@ function classifyFailure(input: {
 }
 
 async function deliverOnce(message: string, options: CodebuddyDeliveryOptions): Promise<CodebuddyDeliveryResult> {
+  await options.exact?.authorize();
   const home = codebuddyHomeDir();
   const startedAt = Date.now();
   const state = readState();
@@ -486,7 +493,7 @@ async function deliverOnce(message: string, options: CodebuddyDeliveryOptions): 
       `项目目录不存在：${plan.workspace}。请重新选择存在的目录后再投递。`);
   }
   const entry = resolveCli(options.cliBin ?? process.env.CODEBUDDY_CLI_BIN, home);
-  const previousRecordCount = plan.transcriptPath ? countTranscriptRecords(plan.transcriptPath) : 0;
+  const before = plan.transcriptPath ? markCodebuddyTranscript(plan.transcriptPath) : undefined;
   const timeoutMs = promptTimeoutMs();
   let run: PromptRun;
   try {
@@ -510,13 +517,16 @@ async function deliverOnce(message: string, options: CodebuddyDeliveryOptions): 
   }
   const events = parseCodebuddyStreamEvents(run.stdout);
   const stream = summarizeCodebuddyStream(events);
-  const sessionId = stream.sessionId || plan.sessionId;
+  const sessionId = plan.sessionId;
+  const conflicting = events.some(event => typeof event.session_id === "string" && event.session_id !== sessionId);
   const claimed = findCodebuddySession(home, sessionId);
   const transcriptPath = claimed?.transcriptPath ?? plan.transcriptPath;
   const observation = transcriptPath
-    ? observeCodebuddyDelivery(transcriptPath, message, previousRecordCount)
+    ? await observeCodebuddyDelivery(transcriptPath, message, before)
     : { observed: false, recordCount: 0 };
-  const failure = classifyFailure({ run, stream, observation });
+  const failure = conflicting
+    ? new CodebuddyDeliveryError("delivery-unconfirmed", "CodeBuddy 回执含其他会话 ID，请先核对原会话。")
+    : classifyFailure({ run, stream, observation });
   const durationMs = Date.now() - startedAt;
   const outputPath = appendDeliveryRecord({
     time: new Date().toISOString(),
@@ -574,6 +584,7 @@ async function deliverOnce(message: string, options: CodebuddyDeliveryOptions): 
     created: plan.created,
     resumed: plan.resumed,
     observed: observation.observed,
+    ...(observation.nativeReceiptId ? { nativeReceiptId: observation.nativeReceiptId } : {}),
     recordCount: observation.recordCount,
     ...(transcriptPath ? { transcriptPath } : {}),
     ...(replyPreview ? { replyText: replyPreview } : {}),

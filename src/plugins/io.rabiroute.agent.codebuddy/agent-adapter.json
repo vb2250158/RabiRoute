@@ -4,6 +4,8 @@
   "agentStateReporting": true,
   "agentServices": {
     "listSessions": true,
+    "readMessageHistory": true,
+    "sendMessages": true,
     "usageStatistics": true
   },
   "manifest": {
@@ -15,7 +17,9 @@
       "mode": "codebuddy-cli-print"
     },
     "capabilities": {
+      "sessionOperations": {},
       "managedTasks": {
+        "agentThreads": true,
         "messageProcessingAgent": true
       }
     }

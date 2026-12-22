@@ -210,24 +210,26 @@ openclaw、roo-code。
 - 不修改用户级环境变量、注册表、外部应用启动参数。
 - 没有目录依据的端不写文件。**猜错目录比不做更糟**：会在用户机器上留下垃圾目录。
 
-## 七、会话能力覆盖（35 个端）
+## 七、会话能力覆盖（36 个端）
+
+按桌面配置中各适配器的 `agent-adapter.json` 统计。当前电脑各插件声明的能力可在「Agent 服务 → Agent 能力支持列表」查看。
 
 | 能力 | 覆盖 | 说明 |
 | --- | --- | --- |
-| 会话列表 | 27 | 两条实现路径：scan 产出 sessions，或 `createAcpSessionOperations` |
-| 消息历史 | 25 | ACP 端走公共工厂；其余端各自读自己的存储 |
-| 发送消息 | 22 | 只有 codex / dsh / minimaxCode 能指定插入或排队 |
-| 运行状态 | 29 | `reportAgentState` 进程级上报，需 `manager.agent-state-control@1` 汇总 |
+| 会话列表 | 34 | 由原端目录、适配器扫描或 ACP 提供 |
+| 消息历史 | 31 | 通过原端记录或 ACP 读取 |
+| 发送消息 | 31 | Codex、DSH、MiniMax Code 可指定插入或排队，WorkBuddy 可请求插入。另有 3 个端可复制草稿后手动发送 |
+| 运行状态 | 30 | `reportAgentState` 进程级上报，由 `manager.agent-state-control@1` 汇总。其中 4 个人工交接端只能报告交接进度 |
 | 查看子 Agent | 6 | codex / crush / qoder / warp / zed / opencode，界面并入增强标签 |
-| 用量统计 | — | adapter 不实现，采集在 `manager.agent-usage` |
+| 用量统计 | 9 | 适配器声明 `usageStatistics`，`manager.agent-usage` 读取原端报告的用量 |
 
-**判断某个端「能不能支持」的判据不是它有没有实现名，而是数据最终从哪来**：
+判断支持范围时，核对实际的数据来源。
 
 - 会话列表 → scan 结果里有没有 `sessions`
 - 消息历史 → 能不能把消息投影成 `NativeThreadMessageEntry`
 - 子 Agent → 会话数据里有没有父子关联（`parent_id` / `threads.members`）
 
-### 三个端确实做不了
+### 当前限制
 
 - `aider`：没有会话存储格式
 - `marvis`：`transport: manual`，没有自动化通道
@@ -235,6 +237,6 @@ openclaw、roo-code。
 
 ### 新增一个端的最小步骤
 
-1. 改它自己的 `agent-adapter.json`（`agentServices` / `turnDelivery` / `rabiEnhancements`）
-2. 跑 `node scripts/generate-agent-capability-defaults.mjs`
-3. 共享层代码一行都不用动——如果真需要动，说明抽象又漏了
+1. 实现并验证端内操作。将已验收的能力写入 `agent-adapter.json`，由 Manager 插件发布对应字段。
+2. 运行 `node scripts/generate-agent-plugin-metadata.mjs` 和 `node scripts/generate-agent-capability-defaults.mjs`。
+3. 对照活动插件目录检查能力表，并从会话页验证实际行为。

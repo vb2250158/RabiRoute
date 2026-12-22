@@ -113,6 +113,8 @@ export type ClaudeCodeArgumentInput = Readonly<{
   model?: string;
   /** Full rendered prompt, used inline when it is short enough. */
   prompt: string;
+  /** The session API already supplies the complete rendered message. */
+  stdin?: boolean;
   /** Private prompt file path used for long prompts. */
   promptPath?: string;
   extraArgs?: readonly string[];
@@ -146,6 +148,7 @@ export function buildClaudeArguments(input: ClaudeCodeArgumentInput): string[] {
   const model = text(input.model);
   if (model) args.push("--model", model);
   for (const extra of input.extraArgs ?? []) if (extra) args.push(extra);
+  if (input.stdin) return args;
   const prompt = input.prompt;
   if (prompt.length <= maxInlinePromptCharacters) {
     args.push(prompt);
@@ -159,6 +162,7 @@ export function buildClaudeArguments(input: ClaudeCodeArgumentInput): string[] {
 
 export type ClaudeCodeJsonResult = Readonly<{
   sessionId?: string;
+  uuid?: string;
   result?: string;
   isError?: boolean;
   subtype?: string;
@@ -183,6 +187,7 @@ export function parseClaudeJsonOutput(stdout: string): ClaudeCodeJsonResult {
     const result = typeof record.result === "string" ? record.result : undefined;
     return {
       ...(sessionId ? { sessionId } : {}),
+      ...(typeof record.uuid === "string" && record.uuid.trim() ? { uuid: record.uuid.trim() } : {}),
       ...(result === undefined ? {} : { result }),
       ...(record.is_error === true ? { isError: true } : {}),
       ...(typeof record.subtype === "string" ? { subtype: record.subtype } : {}),

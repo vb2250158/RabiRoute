@@ -194,6 +194,78 @@ export async function readDsh(file, health) {
   return rows;
 }
 
+// Google-format prompt counts already include cache hits. Tool prompts and
+// reasoning are separate from prompt and candidate counts respectively.
+function generation(key, timestamp, model, input, cached, output, thoughts, tool) {
+  return event(key, timestamp, model, count(input) + count(tool), cached, count(output) + count(thoughts));
+}
+
+export async function readGemini(file, health) {
+  const rows = new Map();
+  let session = health.context?.session;
+  function consume(row) {
+    if (!row || typeof row !== "object") return;
+    if (!session && typeof row.sessionId === "string" && row.sessionId) session = row.sessionId;
+    if (!session) return;
+    // Both the older JSON snapshot and the JSONL checkpoint can replay messages.
+    const records = row.$set?.messages ?? row.messages;
+    for (const message of Array.isArray(records) ? records : [row]) {
+      if (message?.type !== "gemini" || !message.tokens || typeof message.id !== "string" || !message.id) continue;
+      const { input, cached, output, thoughts, tool } = message.tokens;
+      const item = generation([session, message.id].join(":"), message.timestamp, message.model, input, cached, output, thoughts, tool);
+      if (item) rows.set(item.key, item);
+    }
+  }
+  if (file.endsWith(".json")) {
+    try { consume(JSON.parse(await readFile(file, "utf8"))); }
+    catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      health.invalid++;
+    }
+  } else {
+    for await (const row of logEvents(file, /"(?:sessionId|tokens)"\s*:/, health)) consume(row);
+    health.context = { session };
+  }
+  return [...rows.values()];
+}
+
+export async function readQwen(file, health) {
+  const rows = new Map();
+  for await (const row of logEvents(file, /"(?:usageMetadata|input_token_count|output_token_count)"\s*:/, health)) {
+    if (!row?.sessionId) continue;
+    let item;
+    if (row.type === "assistant" && row.uuid && row.usageMetadata) {
+      const usage = row.usageMetadata;
+      item = generation([row.sessionId, row.uuid].join(":"), row.timestamp, row.model,
+        usage.promptTokenCount, usage.cachedContentTokenCount, usage.candidatesTokenCount,
+        usage.thoughtsTokenCount, usage.toolUsePromptTokenCount);
+    } else if (row.type === "system" && row.subtype === "ui_telemetry") {
+      // The sidecar repeats the main assistant call. Only child executions are
+      // additional requests, keyed by execution, never by the enclosing prompt.
+      const api = row.systemPayload?.uiEvent;
+      if (api?.["event.name"] !== "qwen-code.api_response" || !api.subagent_id || !api.execution_id) continue;
+      item = generation([row.sessionId, api.subagent_id, api.execution_id].join(":"), row.timestamp, api.model,
+        api.input_token_count, api.cached_content_token_count, api.output_token_count, api.thoughts_token_count);
+    }
+    if (item) rows.set(item.key, item);
+  }
+  return [...rows.values()];
+}
+
+export async function readOpenClaw(file, health) {
+  const rows = new Map();
+  for await (const row of logEvents(file, /"usage"\s*:/, health)) {
+    const message = row?.message;
+    if (row?.type !== "message" || !row.id || message?.role !== "assistant" || !message.usage) continue;
+    const { input, output, cacheRead, cacheWrite } = message.usage;
+    // The native normalized input excludes both cached reads and writes.
+    const item = event([basename(file), row.id].join(":"), message.timestamp ?? row.timestamp, message.model,
+      count(input) + count(cacheRead) + count(cacheWrite), cacheRead, output, cacheWrite);
+    if (item) rows.set(item.key, item);
+  }
+  return [...rows.values()];
+}
+
 export async function readBuddy(file, health) {
   const rows = [];
   for await (const row of logEvents(file, /"rawUsage"\s*:/, health)) {

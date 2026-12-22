@@ -2,6 +2,8 @@
 
 # Windsurf（Codeium）
 
+在「Agent 会话」可以查看 Cascade 导出的聊天记录。写好草稿后点「复制消息」，回到原会话粘贴并发送。回车可换行，切换会话会保留当前页面里的草稿。复制不会向 Windsurf 发出请求。
+
 把 RabiRoute 的消息交给本机 **Windsurf 编辑器**里的人工接力：写出 prompt 文件、放进剪贴板、打开 IDE，由你在 Cascade 面板粘贴后自行确认。本包拥有该 Agent 的配置卡片、扫描、控制动作和交接实现；能力与成熟度由包内 `agent-adapter.json` 声明。
 
 「Agent 会话」从 Windsurf 的 `~/.windsurf/transcripts/{trajectory_id}.jsonl` 读取 Cascade 已导出的用户与助手文本，并以原始 trajectory ID 分页。该只读入口为 **experimental**。文件由用户安装的 `post_cascade_response_with_transcript` Hook 生成，发送继续在原 Cascade 会话进行。 [Windsurf Cascade Hooks](https://docs.windsurf.com/de/windsurf/cascade/hooks)

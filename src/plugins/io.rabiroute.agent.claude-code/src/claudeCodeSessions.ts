@@ -21,6 +21,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
+import { isClaudeSessionId } from "./claudeCodeConfig.js";
 
 export type ClaudeCommandResult = Readonly<{
   code: number | null;
@@ -290,7 +291,7 @@ function collapse(value: string, maxLength = 80): string {
   return compact.length <= maxLength ? compact : `${compact.slice(0, maxLength)}…`;
 }
 
-function messageText(message: unknown): string | undefined {
+export function claudeMessageText(message: unknown): string | undefined {
   if (typeof message === "string") return message;
   if (!message || typeof message !== "object" || Array.isArray(message)) return undefined;
   const content = (message as { content?: unknown }).content;
@@ -323,7 +324,11 @@ export function summarizeClaudeTranscript(lines: readonly string[]): ClaudeTrans
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
       entry = parsed as Record<string, unknown>;
     } catch { continue; }
-    if (typeof entry.sessionId === "string" && !facts.sessionId) facts.sessionId = entry.sessionId.trim();
+    if (entry.isSidechain || entry.isMeta) continue;
+    if (typeof entry.sessionId === "string") {
+      if (facts.sessionId && facts.sessionId !== entry.sessionId.trim()) continue;
+      facts.sessionId = entry.sessionId.trim();
+    }
     if (typeof entry.cwd === "string" && !facts.cwd) facts.cwd = entry.cwd.trim();
     if (typeof entry.timestamp === "string") facts.lastTimestamp = entry.timestamp;
     if (typeof entry.customTitle === "string" && entry.customTitle.trim()) {
@@ -335,7 +340,7 @@ export function summarizeClaudeTranscript(lines: readonly string[]): ClaudeTrans
     }
     if (typeof entry.summary === "string" && entry.summary.trim() && !summary) summary = entry.summary;
     if (!firstPrompt && entry.type === "user" && entry.isSidechain !== true) {
-      const candidate = messageText(entry.message);
+      const candidate = claudeMessageText(entry.message);
       if (candidate && candidate.trim() && !userPromptSkip.some(pattern => pattern.test(candidate.trim()))) {
         firstPrompt = candidate;
       }
@@ -383,6 +388,9 @@ export type ClaudeSessionScanOptions = Readonly<{
   query?: string;
   maxTranscripts?: number;
   signal?: AbortSignal;
+  /** Resolve a full ID without opening every other transcript or applying a recency cap. */
+  exactId?: string;
+  accept?: (session: ClaudeSessionRecord) => boolean;
 }>;
 
 /**
@@ -391,6 +399,8 @@ export type ClaudeSessionScanOptions = Readonly<{
  */
 export async function readClaudeSessions(projectsRoot: string, options: ClaudeSessionScanOptions = {}): Promise<ClaudeSessionScan> {
   const limit = Math.max(1, Math.min(options.limit ?? 100, 500));
+  const exact = options.exactId;
+  if (exact !== undefined && (!isClaudeSessionId(exact) || exact !== exact.trim())) throw new Error("Invalid Claude Code session ID.");
   const offset = Math.max(0, Math.floor(options.offset ?? 0));
   const query = options.query?.trim().toLowerCase() ?? "";
   const maxTranscripts = Math.max(limit, options.maxTranscripts ?? 2_000);
@@ -408,7 +418,7 @@ export async function readClaudeSessions(projectsRoot: string, options: ClaudeSe
     options.signal?.throwIfAborted();
     let entries: string[];
     try {
-      entries = await fsp.readdir(directory);
+      entries = exact ? [exact + ".jsonl"] : await fsp.readdir(directory);
     } catch {
       unreadableProjects.push(path.basename(directory));
       continue;
@@ -417,7 +427,7 @@ export async function readClaudeSessions(projectsRoot: string, options: ClaudeSe
       if (!entry.toLowerCase().endsWith(".jsonl")) continue;
       const filePath = path.join(directory, entry);
       try {
-        const stats = await fsp.stat(filePath);
+        const stats = await fsp.lstat(filePath);
         if (!stats.isFile()) continue;
         files.push({ filePath, mtimeMs: stats.mtimeMs, projectDir: directory });
       } catch { /* a torn file is skipped, the rest of the scan continues */ }
@@ -433,7 +443,8 @@ export async function readClaudeSessions(projectsRoot: string, options: ClaudeSe
     try {
       facts = summarizeClaudeTranscript(await readHead(file.filePath));
     } catch { /* unreadable transcript head is not a session failure */ }
-    const sessionId = facts.sessionId || id;
+    if (facts.sessionId && facts.sessionId !== id) continue;
+    const sessionId = id;
     const name = facts.name || `Claude Code ${sessionId.slice(0, 8)}`;
     const record: ClaudeSessionRecord = {
       id: sessionId,
@@ -447,7 +458,7 @@ export async function readClaudeSessions(projectsRoot: string, options: ClaudeSe
       const haystack = `${record.id}\n${record.name}\n${record.projectPath ?? ""}`.toLowerCase();
       if (!haystack.includes(query)) continue;
     }
-    sessions.push(record);
+    if (!options.accept || options.accept(record)) sessions.push(record);
   }
   const page = sessions.slice(offset, offset + limit);
   const total = sessions.length;

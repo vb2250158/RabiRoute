@@ -25,6 +25,7 @@ function envelope(deliveryId = "delivery-1"): RabiDeliveryEnvelope {
   return {
     messageSource: { type: "system", eventType: "manual_test", eventName: "手动测试", eventId: "test-event" },
     messageContent: "RabiRoute Claude Code adapter smoke test.",
+    sentAt: "2027-01-02T03:04:05.000Z",
     deliveryId
   };
 }

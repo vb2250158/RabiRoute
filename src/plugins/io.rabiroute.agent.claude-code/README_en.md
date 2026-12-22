@@ -2,6 +2,8 @@
 
 # Claude Code (CLI)
 
+Select an existing conversation in **Agent services → Agent sessions** to page through user messages and replies or send text. Rabi passes the text on standard input and calls `--resume` with the full ID in the original project directory. Sending stops if the session is ambiguous or the directory differs.
+
 This package owns the Claude Code agent card, discovery, session lookup and delivery implementation. Manager and Gateway use the same native plugin profile; disabling rejects new work while admitted operations finish under their original lease. Package metadata declares capabilities and maturity.
 
 ## Maturity: `experimental`

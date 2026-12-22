@@ -2,6 +2,8 @@
 
 # CodeBuddy（腾讯 AI 编程 Agent）
 
+在「Agent 服务 → Agent 会话」可以分批查看原生消息，向选定会话发送文字。这里按完整 ID 续接，找不到目标时会停止。只有原会话中新增的完整用户消息匹配本次正文时，Rabi 才确认已受理。
+
 本包把 RabiRoute 的消息投递给本机 **腾讯 CodeBuddy CLI**（npm 包 `@tencent-ai/codebuddy-code`，命令 `codebuddy`）的指定会话，并在 RibiWebGUI「Agent 路由」展示安装、登录、项目、会话与诊断状态。
 
 本包拥有该 Agent 的配置卡片、扫描、绑定与投递实现。Manager 与 Gateway 使用同一原生插件 profile；停用后拒绝新工作，已受理的投递沿原子进程完成。

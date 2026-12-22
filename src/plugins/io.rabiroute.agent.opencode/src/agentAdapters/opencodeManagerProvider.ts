@@ -12,12 +12,12 @@ import { createOpencodeNativeThreads } from "../opencodeNativeThreads.js";
 export function createManager(
   options: AgentManagerImplementationOptions,
   descriptor: AgentManagerDescriptor,
-  _signal: AbortSignal
+  signal: AbortSignal
 ): AgentOwnedManager {
-  const threads = createOpencodeNativeThreads();
+  const threads = createOpencodeNativeThreads(undefined, undefined, signal, () => options.host.readOnly());
   return {
     operations: {
-      ...commonManagerOperations(options, descriptor, _signal),
+      ...commonManagerOperations(options, descriptor, signal),
       ...threads,
       'skills.sync': payload => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : undefined),
       'skills.inspect': () => inspectSkills(options.host.packageRoot)
@@ -32,7 +32,7 @@ export function createManager(
     ],
     start() {
       // 安装与升级都会走到这里：把 Rabi 技能自动投影到本端技能目录。失败只记录，不影响适配器可用。
-      if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'opencode', packageRoot: options.host.packageRoot, targetRoot: opencodeSkillDirectory(), signal: _signal });
+      if (!options.host.readOnly()) void autoSyncRabiSkills({ type: 'opencode', packageRoot: options.host.packageRoot, targetRoot: opencodeSkillDirectory(), signal });
     }
   };
 }

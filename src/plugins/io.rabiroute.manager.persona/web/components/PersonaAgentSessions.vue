@@ -277,7 +277,10 @@ const olderHistory = ref<LoadOlderAgentHistory | null>(null);
 const loadingHistory = ref(false), loadingTasks = computed(() => !entries.size && nodeLoading.value);
 const historyError = ref(''), partialHistory = ref(false);
 
-const composerTarget = computed(() => props.active && selectedEntry.value?.live && agent.value && currentSession.value && !currentSession.value.archived && !currentSession.value.readOnly
+const canCompose = computed(() => props.active && selectedEntry.value?.live && currentSession.value && !currentSession.value.archived);
+const manualKey = computed(() => canCompose.value && agent.value?.manualHandoff && sessionOwner.value
+  ? 'copy:' + sessionOwner.value : undefined);
+const composerTarget = computed(() => canCompose.value && agent.value && !manualKey.value && !currentSession.value?.readOnly
   && (!agent.value.services || agent.value.services.sendMessages === true)
   ? { key: sessionOwner.value, agent: agent.value, threadId: currentSessionId.value }
   : undefined);
@@ -850,12 +853,13 @@ onBeforeUnmount(() => {
         <div v-if="unread" class="new-messages">
           <v-btn size="small" color="secondary" variant="flat" prepend-icon="mdi-arrow-down" @click="showLatest">{{ t('回到最新消息') }}</v-btn>
         </div>
-        <div v-if="composerTarget && currentSession" class="session-destination">
+        <div v-if="(composerTarget || manualKey) && currentSession" class="session-destination">
           <v-icon icon="mdi-monitor" size="17" aria-hidden="true" />
           <span :title="destinationLabel" data-no-i18n>{{ destinationLabel }}</span>
-          <span>{{ t('Agent 状态') }} · {{ t(sessionLabels[taskState(currentSession)]) }}</span>
+          <span v-if="manualKey">{{ t('请在原会话粘贴并发送') }}</span>
+          <span v-else>{{ t('Agent 状态') }} · {{ t(sessionLabels[taskState(currentSession)]) }}</span>
         </div>
-        <PersonaAgentSessionComposer :target="composerTarget" :enqueue="enqueue" />
+        <PersonaAgentSessionComposer :target="composerTarget" :manual-key="manualKey" :enqueue="enqueue" />
       </template>
       <template v-if="membersAvailable" #details>
         <div class="session-members-heading"><strong>{{ t('子 Agent') }}</strong>

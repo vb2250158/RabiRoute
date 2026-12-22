@@ -39,7 +39,6 @@ const desktopState = (state?: DesktopProfile['state']) => state === 'signed-in'
   ? label('桌面已登录', 'Signed in on desktop') : state === 'expired'
   ? label('桌面登录已过期', 'Desktop login expired') : label('检测到桌面账号', 'Desktop account detected');
 let timer: ReturnType<typeof setTimeout> | undefined;
-let scanTimer: ReturnType<typeof setInterval> | undefined;
 let scanning = false;
 
 // A background read must never replace the result of an action or close a confirmation.
@@ -189,10 +188,8 @@ onMounted(() => {
   void load();
   window.addEventListener("focus", refreshDesktop);
   document.addEventListener("visibilitychange", refreshDesktop);
-  scanTimer = setInterval(refreshDesktop, 10000);
 });
 onBeforeUnmount(() => {
-  clearInterval(scanTimer);
   window.removeEventListener("focus", refreshDesktop);
   document.removeEventListener("visibilitychange", refreshDesktop);
   stopLogin();

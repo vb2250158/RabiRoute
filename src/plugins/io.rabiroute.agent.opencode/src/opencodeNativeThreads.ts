@@ -8,8 +8,11 @@ import {
   type NativeThreadMessageEntry,
 } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
+import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
+import { normalizePathForComparison } from "@rabiroute/host-api/shared/pathPolicy";
 import type { AgentThreadSummary } from "@rabiroute/host-api/agentThreads";
 import type { AgentAdapterInvocation } from "@rabiroute/plugin-sdk";
+import { assertSafeSessionId, OpencodeCliError, resolveOpencodeBin, runOpencodeTurn, type OpencodeRunner } from "./opencodeCli.js";
 
 /**
  * OpenCode 把会话存在本地 SQLite（`~/.local/share/opencode/opencode.db`）：
@@ -20,11 +23,12 @@ import type { AgentAdapterInvocation } from "@rabiroute/plugin-sdk";
  * 只读打开。列表与历史都交给共享的 `filterNativeAgentThreads` /
  * `pageNativeAgentThreadMessages` 处理分页与游标，本文件只负责端自己的 SQL 与投影。
  *
- * 发送不接：OpenCode 需要交互终端，走 `opencode run --session` 属于独立进程，不在本适配器范围。
+ * 会话续接交给同一 OpenCode CLI，原生数据库只用于核对目标和读取历史。
  */
 
 type SqlRow = Record<string, unknown>;
 type ListInput = Parameters<typeof filterNativeAgentThreads>[1];
+type SendInput = { threadId: string; prompt: string; cwd?: string; imagePaths?: string[]; model?: string; reasoningEffort?: string };
 
 function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
@@ -71,6 +75,7 @@ function threadSummary(row: SqlRow, parentCwd?: string): AgentThreadSummary {
     ...(text(row.directory) ?? parentCwd ? { cwd: text(row.directory) ?? parentCwd! } : {}),
     ...(Number.isFinite(archivedAt) && archivedAt > 0 ? { archived: true } : {}),
     ...(text(row.parent_id) ? { parentThreadId: text(row.parent_id)! } : {}),
+    ...(archivedAt > 0 || text(row.parent_id) || !text(row.directory) ? { readOnly: true } : {}),
   };
 }
 
@@ -91,10 +96,11 @@ function readMessageEntries(database: DatabaseSync, sessionId: string): NativeTh
   for (const row of rows) {
     const id = text(row.id);
     if (!id) continue;
-    const role = parseData(row.message_data).role === "assistant" ? "assistant" : "user";
+    const role = parseData(row.message_data).role;
+    if (role !== "assistant" && role !== "user") continue;
     const entry = byMessage.get(id) ?? { at: Number(row.time_created) || 0, role, texts: [] };
     const part = parseData(row.part_data);
-    if (part.type === "text" && typeof part.text === "string" && part.text.trim()) entry.texts.push(part.text);
+    if (part.type === "text" && !part.synthetic && !part.ignored && typeof part.text === "string" && part.text.trim()) entry.texts.push(part.text);
     byMessage.set(id, entry);
   }
 
@@ -112,13 +118,9 @@ function readMessageEntries(database: DatabaseSync, sessionId: string): NativeTh
     }));
 }
 
-const manualOnly = () => {
-  throw new EndpointDeliveryNotSentError(
-    "Open OpenCode and send the prompt there. This adapter only reads local session history."
-  );
-};
-
-export function createOpencodeNativeThreads(file = opencodeDatabasePath()) {
+export function createOpencodeNativeThreads(file = opencodeDatabasePath(), runner?: OpencodeRunner, lifetime?: AbortSignal,
+  readOnly: () => boolean = () => false) {
+  const active = new Set<string>();
   /** 每次调用都新开只读连接，避免长时间持锁。 */
   function withDatabase<T>(read: (database: DatabaseSync) => T, invocation?: AgentAdapterInvocation): T {
     invocation?.assertCurrent?.();
@@ -134,15 +136,66 @@ export function createOpencodeNativeThreads(file = opencodeDatabasePath()) {
   /** 共享过滤要求 query 与 allowedWorkspaces 存在；调用方没给时补默认，避免形态不全就崩。 */
   function listQuery(input: Partial<ListInput>): ListInput {
     return {
+      limit: 50, offset: 0,
+      ...input,
       query: typeof input.query === "string" ? input.query : "",
       allowedWorkspaces: Array.isArray(input.allowedWorkspaces) ? input.allowedWorkspaces : [],
-      ...input,
-    } as ListInput;
+    };
+  }
+
+  function readThread(threadId: string, invocation?: AgentAdapterInvocation) {
+    return withDatabase(database => {
+      const row = database.prepare(`select id, title, directory, parent_id, time_created, time_updated, time_archived
+        from session where id = ?`).get(threadId) as SqlRow | undefined;
+      if (!row) throw new Error(`OpenCode 找不到会话 ${threadId}。`);
+      return threadSummary(row);
+    }, invocation);
+  }
+
+  async function send(input: SendInput, invocation?: AgentAdapterInvocation, authorize?: () => void | Promise<void>) {
+    const { threadId, prompt, cwd, imagePaths, model, reasoningEffort } = input;
+    let started = false;
+    let reserved = false;
+    try {
+      lifetime?.throwIfAborted();
+      invocation?.signal?.throwIfAborted();
+      if (assertSafeSessionId(threadId) !== threadId || !prompt.trim()) throw new Error("请指定原 OpenCode 会话和消息。");
+      if (reasoningEffort !== undefined) throw new Error("OpenCode 使用原会话的推理设置。");
+      if (active.has(threadId)) throw new Error("OpenCode 正在处理这个会话的消息，请在本轮结束后继续。");
+      active.add(threadId);
+      reserved = true;
+      await authorize?.();
+      const thread = readThread(threadId, invocation);
+      const directory = thread.cwd;
+      if (thread.readOnly || !directory || !path.isAbsolute(directory)) throw new Error("请选择有工作目录的未归档 OpenCode 主会话。");
+      if (cwd && normalizePathForComparison(cwd) !== normalizePathForComparison(directory)) {
+        throw new Error("工作目录与 OpenCode 原会话不一致。");
+      }
+      const bin = resolveOpencodeBin();
+      if (readOnly()) throw new Error("Manager is read-only.");
+      lifetime?.throwIfAborted();
+      invocation?.signal?.throwIfAborted();
+      started = true;
+      const { parsed, failure } = await runOpencodeTurn({
+        bin, directory, sessionId: threadId, message: prompt, model, files: imagePaths
+      }, runner);
+      if (failure) throw failure;
+      return { threadId, action: "started" as const, openedThread: false, transport: "process" as const,
+        acceptedBy: "opencode_cli", ...(parsed.finishedMessageId ? { nativeReceiptId: parsed.finishedMessageId } : {}) };
+    } catch (error) {
+      if (!started || (error instanceof OpencodeCliError && error.code === "OPENCODE_CLI_MISSING" && !error.details)) {
+        throw new EndpointDeliveryNotSentError(error);
+      }
+      throw Object.assign(new Error("OpenCode 未确认本次投递，请先核对原会话的消息记录。", { cause: error }),
+        { code: "AGENT_DELIVERY_UNCONFIRMED", sessionId: threadId });
+    } finally {
+      if (reserved) active.delete(threadId);
+    }
   }
 
   return {
     "threads.list": (input: Partial<ListInput>, invocation?: AgentAdapterInvocation) =>
-      filterNativeAgentThreads(withDatabase(database => readSessionRows(database, true)
+      !existsSync(file) ? [] : filterNativeAgentThreads(withDatabase(database => readSessionRows(database, true)
         .map(row => threadSummary(row)), invocation), listQuery(input)),
 
     "threads.members": (input: Partial<ListInput> & { parentThreadId: string }, invocation?: AgentAdapterInvocation) =>
@@ -154,13 +207,7 @@ export function createOpencodeNativeThreads(file = opencodeDatabasePath()) {
         return filterNativeAgentThreads(rows.map(row => threadSummary(row, parentCwd)), listQuery(input));
       }, invocation),
 
-    "threads.read": ({ threadId }: { threadId: string }, invocation?: AgentAdapterInvocation) =>
-      withDatabase(database => {
-        const row = database.prepare(`select id, title, directory, parent_id, time_created, time_updated, time_archived
-          from session where id = ?`).get(threadId) as SqlRow | undefined;
-        if (!row) throw new Error(`OpenCode 找不到会话 ${threadId}。`);
-        return threadSummary(row);
-      }, invocation),
+    "threads.read": ({ threadId }: { threadId: string }, invocation?: AgentAdapterInvocation) => readThread(threadId, invocation),
 
     "threads.history": ({ sessionId, cursor, limit }: { sessionId: string; cursor?: string; limit?: number },
       invocation?: AgentAdapterInvocation) =>
@@ -168,7 +215,14 @@ export function createOpencodeNativeThreads(file = opencodeDatabasePath()) {
         sessionId, "opencode-native-session", readMessageEntries(database, sessionId), { cursor, limit }
       ), invocation),
 
-    "threads.send": manualOnly,
-    "endpoint.execute": manualOnly,
+    "threads.send": send,
+    async "endpoint.execute"(_payload: unknown, invocation?: AgentAdapterInvocation) {
+      const args = invocation?.nativeArgs as [NativeOwnerDelivery, unknown, () => void | Promise<void>] | undefined;
+      if (!args || typeof args[2] !== "function") throw new EndpointDeliveryNotSentError("缺少 OpenCode 的原始投递授权。");
+      const [delivery, , authorize] = args;
+      const { cwd, model, reasoningEffort, localImages } = delivery.executionOptions;
+      return send({ threadId: delivery.target.sessionId, prompt: delivery.prompt, cwd, model, reasoningEffort,
+        imagePaths: localImages?.map(image => image.path) }, invocation, authorize);
+    },
   };
 }
