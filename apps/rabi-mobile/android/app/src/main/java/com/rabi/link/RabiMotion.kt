@@ -45,13 +45,16 @@ internal object RabiMotion {
         interpolator = easeEnter
     }
 
-    /** Fades and lifts a freshly attached screen. Returns false when motion is reduced. */
+    /** Keep the first frame readable. The previous screen has already been detached. */
     fun enter(view: View, context: Context, distance: Float = RabiMotionTokens.DISTANCE_PAGE): Boolean {
-        if (reduced(context)) return false
-        view.alpha = 0f
-        view.translationY = distance
         view.animate().cancel()
-        view.animate().alpha(1f).translationY(0f)
+        view.alpha = 1f
+        if (reduced(context)) {
+            view.translationY = 0f
+            return false
+        }
+        view.translationY = distance
+        view.animate().translationY(0f)
             .setDuration(RabiMotionTokens.DURATION_PAGE).setInterpolator(easeEnter).start()
         return true
     }

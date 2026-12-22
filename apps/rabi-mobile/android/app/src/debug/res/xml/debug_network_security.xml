@@ -3,7 +3,7 @@
     <base-config cleartextTrafficPermitted="false" />
     <!-- Instrumentation fixtures bind loopback only. Release retains its platform policy. -->
     <domain-config cleartextTrafficPermitted="true">
-        <domain>127.0.0.1</domain>
-        <domain>localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
     </domain-config>
 </network-security-config>

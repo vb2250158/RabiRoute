@@ -8,15 +8,18 @@ import android.os.Looper
 import android.util.Base64
 import android.view.View
 import android.widget.Toast
-import com.rabi.link.MobileAgentDirectory.Endpoint
+import com.rabi.link.MobileAgentSession.Computer
 import com.rabi.link.MobileAgentDirectory.PHONE
 import com.rabi.link.MobileAgentDirectory.Period
-import com.rabi.link.MobileAgentDirectory.Snapshot
-import com.rabi.link.agent.PhoneAgentController
 import com.rabi.link.transport.RabiManagerHttpTransport
 import com.rabiroute.sdk.RabiHttpException
 import com.rabiroute.sdk.RabiLinkPc
-import com.rabiroute.sdk.RabiRouteSdk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -27,74 +30,54 @@ import java.util.concurrent.Executors
 internal class MobileAgentServices(
     private val activity: Activity,
     private val relay: RabiLinkRelayConfig,
-    private val sdk: RabiRouteSdk,
     private val transport: RabiManagerHttpTransport,
     private val showing: () -> Boolean,
     private val openSettings: () -> Unit,
     private val openPhone: (String, String, String) -> Unit,
     private val openPc: (RabiLinkPc, MobileAgentDestination) -> Unit
 ) {
-    companion object {
-        /** For the home dashboard's existing IO pass. Does not open a network connection. */
-        fun homePreview(context: Context): JSONArray {
-            val app = context.applicationContext
-            val relay = RabiLinkRelaySettings.load(app)
-            if (!relay.configured || RabiLinkRelaySettings.accountId(app).isBlank()) return JSONArray()
-            val scope = RabiComputerDirectoryCache.scope(app, relay)
-            val prefs = app.getSharedPreferences("rabi_agent_services", Context.MODE_PRIVATE)
-            val entries = MobileAgentPreview.decode(prefs.getString("recent", null), scope, System.currentTimeMillis())
-            val phone = runCatching { MobileAgentDirectory.phone(PhoneAgentController.activityDirectory(app)) }.getOrNull()
-            if (relay != RabiLinkRelaySettings.load(app) || scope != RabiComputerDirectoryCache.scope(app,relay)) return JSONArray()
-            return MobileAgentPreview.home(entries, phone)
-        }
+    // Session state belongs to Main. Hold immutable snapshot references while formatting the list.
+    private class Device(node: Computer) {
+        val name = node.name
+        val key = node.key
+        val online = node.online
+        val offline = node.worker?.online == false
+        val issue = node.issue
+        val pageIssue = node.pageIssue
+        val directory = node.directory
+        val preview = node.preview
+        val live = node.live
+        val paging = node.paging
+        val reading = node.reading
     }
 
-    private class Computer(val key: String, var name: String) {
-        var worker: RabiLinkPc? = null
-        var directory: Snapshot? = null
-        var preview: MobileAgentPreview? = null
-        var issue = ""
-        var reading = false
-        var readingRunning = false
-        var paging = false
-        val online get() = worker?.online == true
-        private var receivedAt = 0L
-        var verified: Boolean
-            get() = System.currentTimeMillis() - receivedAt in 0L until MobileAgentPreview.ACTIVITY_MS
-            set(value) { receivedAt = if (value) System.currentTimeMillis() else 0L }
-        val live get() = online && verified && issue.isEmpty()
-
-        fun projection(pinned: Set<String>): JSONObject {
-            val sources = directory?.endpoints.orEmpty()
-            val confirmed = live
-            val status = when {
-                worker?.online == false -> "offline"
-                issue.isNotEmpty() -> "failed"
-                !confirmed -> "syncing"
-                directory?.ready == true && sources.all { it.live } -> "ready"
-                sources.any { it.live } -> "partial"
-                sources.any { it.sourceState == "unavailable" } -> "unavailable"
-                sources.any { it.sourceState == "stale" || it.sourceState == "offline" } -> "stale"
-                else -> "syncing"
-            }
-            val rows = MobileAgentDirectory.viewRows(sources, confirmed, pinned)
-            // Only cache rows retained by capture() for a currently missing source are added here.
-            if (directory == null || sources.any { !it.live } || directory?.ready != true) {
-                val known = sources.flatMap { it.rows }.mapTo(hashSetOf()) { it.key }
-                preview?.rows?.let { cached ->
-                    for (i in 0 until cached.length()) {
-                        val row = cached.getJSONObject(i)
-                        if (row.getString("key") !in known) rows.put(row)
-                    }
+    private fun Device.projection(pinned: Set<String>): JSONObject {
+        val sources = directory?.endpoints.orEmpty()
+        val confirmed = live
+        val status = when {
+            offline -> "offline"
+            issue.isNotEmpty() -> "failed"
+            !confirmed && directory != null -> "stale"
+            !confirmed -> "syncing"
+            else -> directory?.syncStatus(preview) ?: "syncing"
+        }
+        val rows = MobileAgentDirectory.viewRows(sources, confirmed, pinned)
+        // Only cache rows retained by capture() for a currently missing source are added here.
+        if (directory == null || sources.any { !it.live } || !directory.ready) {
+            val known = sources.flatMap { it.rows }.mapTo(hashSetOf()) { it.key }
+            preview?.rows?.let { cached ->
+                for (i in 0 until cached.length()) {
+                    val row = cached.getJSONObject(i)
+                    if (row.getString("key") !in known) rows.put(row)
                 }
             }
-            return JSONObject().put("key", key).put("name", name).put("online", online)
-                .put("offline", worker?.online == false).put("issue", issue).put("sync", status)
-                .put("refreshing", reading && !paging && online && !confirmed)
-                .put("agents", JSONArray().also { agents ->
-                    if (confirmed) sources.forEach { agents.put(it.option()) }
-                }).put("rows", rows).put("more", confirmed && directory?.next != null)
         }
+        return JSONObject().put("key", key).put("name", name).put("online", online)
+            .put("offline", offline).put("issue", issue.ifBlank { pageIssue }).put("sync", status)
+            .put("refreshing", reading && !paging && online && !confirmed)
+            .put("agents", JSONArray().also { agents ->
+                if (confirmed) sources.forEach { agents.put(it.option()) }
+            }).put("rows", rows).put("more", confirmed && directory?.next != null)
     }
 
     private val app = activity.applicationContext
@@ -104,18 +87,16 @@ internal class MobileAgentServices(
     private val preferences = app.getSharedPreferences("rabi_agent_services", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newFixedThreadPool(4)
-    private val tick = Runnable { refresh() }
-    private val computers = linkedMapOf<String, Computer>()
+    private val session get() = MobileAgentSync.snapshot()?.takeIf { it.relay == relay && it.account == account }
+    private val computers get() = session?.computers.orEmpty()
+    private val phone get() = session?.phone
     private val pinned = mutableSetOf<String>()
     private var brands = JSONObject()
-    private var phone: Endpoint? = null
-    private var phoneIssue = ""
-    private var notice = ""
     private var started = false
-    private var initialized = false
-    private var readingRelay = false
-    private var readingPhone = false
-    private var receivedRelay = false
+    private var preparingFirstPage = false
+    private val paint = Runnable { render() }
+    private val rendering = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var preparing: Job? = null
     private var usage: JSONObject? = null
     private var usageRequest = 0
     private var creating = false
@@ -125,7 +106,7 @@ internal class MobileAgentServices(
 
     val view = MobileWorkspaceView(activity, MobileWorkspaceView.Surface.AGENT, ::action).apply {
         addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewAttachedToWindow(v: View) = resume()
             override fun onViewDetachedFromWindow(v: View) = pause()
         })
     }
@@ -134,6 +115,7 @@ internal class MobileAgentServices(
         account == RabiLinkRelaySettings.accountId(app) && relay == RabiLinkRelaySettings.load(app)
 
     private fun visible() = showing() && view.isAttachedToWindow && current()
+    private fun canPaint() = visible() || (preparingFirstPage && current())
 
     private fun <T> read(work: () -> T, deliver: (Result<T>) -> Unit) {
         io.execute {
@@ -145,185 +127,40 @@ internal class MobileAgentServices(
         }
     }
 
-    fun refresh() {
+    /** Preload only the initial session list. Requests and navigation still require a visible page. */
+    fun prepare() {
+        if (!signedIn || !current() || view.isAttachedToWindow || started) return
+        preparingFirstPage = true
+        start()
+    }
+
+    fun resume() {
         if (!visible()) return
-        if (!signedIn) return render()
-        if (!started) {
+        preparingFirstPage = false
+        start()
+    }
+
+    private fun start() {
+        if (signedIn && !started) {
             started = true
-            render()
-            read({
-                val saved = MobileAgentPreview.decode(preferences.getString("recent", null), scope, System.currentTimeMillis())
-                saved to preferences.getStringSet("pins-" + scope, emptySet()).orEmpty().toSet()
-            }) { cached ->
-                cached.getOrNull()?.let { (entries, pins) ->
-                    pinned.addAll(pins)
-                    entries.forEach { row -> computers[row.key] = Computer(row.key, row.name).apply { preview = row } }
-                }
-                initialized = true
-                refresh()
-            }
+            pinned.addAll(preferences.getStringSet("pins-" + scope, emptySet()).orEmpty())
             read(::loadBrands) { result ->
                 brands = result.getOrNull() ?: JSONObject()
-                render()
-            }
-            return
-        }
-        if (!initialized) return
-        main.removeCallbacks(tick)
-        main.postDelayed(tick, 15_000)
-        if (!readingPhone) {
-            readingPhone = true
-            read({ MobileAgentDirectory.phone(PhoneAgentController.activityDirectory(app)) }) { result ->
-                readingPhone = false
-                phone = result.getOrNull()
-                phoneIssue = if (phone == null) "本机会话读取失败，请重试。" else ""
-                render()
+                changed()
             }
         }
-        if (!readingRelay) {
-            readingRelay = true
-            read({ sdk.getMobileState(relay.baseUrl, relay.token).workers }) { result ->
-                readingRelay = false
-                receivedRelay = true
-                result.onSuccess(::acceptWorkers).onFailure { error ->
-                    if (error.denied()) {
-                        computers.clear()
-                        usage = null
-                        cache()
-                        notice = "设备授权已失效，请重新登录。"
-                    } else {
-                        var changed = false
-                        computers.values.forEach {
-                            it.worker = null
-                            it.verified = false
-                            if (it.preview?.markHistorical() == true) changed = true
-                        }
-                        if (changed) cache()
-                        notice = "暂时连不上电脑，先显示上次的记录。"
-                    }
-                }
-                render()
-            }
-        }
-        render()
+        changed()
     }
 
-    private fun acceptWorkers(workers: List<RabiLinkPc>) {
-        notice = ""
-        val next = linkedMapOf<String, Computer>()
-        val ids = workers.groupingBy { it.id }.eachCount()
-        var changed = false
-        for (pc in workers) {
-            if (pc.id.isBlank() || pc.guid.isBlank() || ids[pc.id] != 1) continue
-            val key = MobileAgentDirectory.key(pc.id, pc.guid)
-            val node = computers[key] ?: Computer(key, pc.name)
-            node.name = pc.name.ifBlank { pc.id }
-            node.worker = pc
-            if (!pc.online) {
-                node.issue = ""
-                node.verified = false
-                if (node.preview?.markHistorical() == true) changed = true
-            }
-            next[key] = node
-        }
-        val removed = !next.keys.containsAll(computers.keys)
-        computers.clear()
-        computers.putAll(next)
-        if (removed || changed) {
-            if (usage?.optString("device") !in computers.keys) usage = null
-            cache()
-        }
-        if (visible()) computers.values.filter { it.online }.forEach { load(it) }
+    fun changed() {
+        if (!canPaint()) return
+        main.removeCallbacks(paint)
+        if (preparingFirstPage) main.postDelayed(paint, 100L) else main.post(paint)
     }
 
-    private fun load(node: Computer, offset: Int? = null) {
-        val pc = node.worker?.takeIf { it.online } ?: return
-        if (node.reading) return
-        val previous = node.directory
-        val titles = if (offset == null) node.preview?.titles().orEmpty() else emptyMap()
-        node.reading = true
-        node.paging = offset != null
-        read({
-            if (offset == null) {
-                val data = data(pc, MobileAgentDirectory.OVERVIEW)
-                MobileAgentDirectory.overview(node.key, data, previous, titles)
-            } else {
-                val data = data(pc, MobileAgentDirectory.ranked(offset))
-                MobileAgentDirectory.append(requireNotNull(previous), data, offset)
-            }
-        }) { result ->
-            node.reading = false
-            node.paging = false
-            if (computers[node.key] !== node || !node.online) return@read
-            result.onSuccess { directory ->
-                node.issue = ""
-                node.directory = directory
-                node.verified = true
-                node.preview = MobileAgentPreview.capture(node.key, node.name, directory, System.currentTimeMillis(), node.preview)
-                    .takeIf { it.rows.length() > 0 }
-                cache()
-                if (offset == null && directory.needsRunning && !node.readingRunning && visible()) {
-                    loadRunning(node, pc, directory, previous)
-                }
-            }.onFailure { error ->
-                node.verified = false
-                if (error.denied()) {
-                    revoke(node)
-                } else if (node.preview?.markHistorical() == true) cache()
-                node.issue = when {
-                    error.denied() -> "当前连接没有读取会话的权限。"
-                    error is RabiHttpException && error.statusCode == 404 -> "请更新电脑上的 Rabi，再读取会话。"
-                    error is java.net.SocketTimeoutException ||
-                        (error is RabiHttpException && (error.statusCode == 408 || error.statusCode == 504)) -> "读取会话超时"
-                    else -> "暂时无法同步会话"
-                }
-            }
-            render()
-        }
-    }
-
-    private fun revoke(node: Computer) {
-        node.preview = null
-        node.directory = null
-        node.worker = null
-        node.verified = false
-        if (usage?.optString("device") == node.key) usage = null
-        cache()
-    }
-
-    // Only truncated sources need an activity lookup. Render the first page immediately;
-    // an optional read must not delay navigation, pagination or the next directory refresh.
-    private fun loadRunning(node: Computer, pc: RabiLinkPc, snapshot: Snapshot, previous: Snapshot?) {
-        node.readingRunning = true
-        val pending = snapshot.pendingRunning(previous, System.currentTimeMillis())
-        node.directory = pending
-        read({ MobileAgentDirectory.running(snapshot, data(pc, MobileAgentDirectory.RUNNING)) }) { result ->
-            node.readingRunning = false
-            if (computers[node.key] !== node) return@read
-            if (result.exceptionOrNull()?.denied() == true) {
-                revoke(node)
-                node.issue = "当前连接没有读取会话的权限。"
-                render()
-                return@read
-            }
-            if (node.directory !== pending) return@read
-            node.directory = snapshot
-            if (node.reading || !node.live || result.isFailure) {
-                if (pending !== snapshot) render()
-                return@read
-            }
-            val directory = result.getOrThrow()
-            node.directory = directory
-            node.preview = MobileAgentPreview.capture(node.key, node.name, directory, System.currentTimeMillis(), node.preview)
-                .takeIf { it.rows.length() > 0 }
-            cache()
-            render()
-        }
-    }
-
-    private fun cache() {
-        val entries = computers.values.mapNotNull { it.preview }
-        preferences.edit().putString("recent", MobileAgentPreview.encode(scope, entries)).apply()
+    private fun refresh() {
+        session?.refresh()
+        changed()
     }
 
     private fun Throwable.denied() = this is RabiHttpException && (statusCode == 401 || statusCode == 403)
@@ -363,24 +200,37 @@ internal class MobileAgentServices(
     }
 
     private fun render() {
-        if (!visible()) return
-        val devices = JSONArray()
-        phone?.let { owner ->
-            devices.put(JSONObject().put("key", PHONE).put("name", "这台手机").put("online", true)
-                .put("phone", true).put("agents", JSONArray().put(owner.option()))
-                .put("rows", MobileAgentDirectory.viewRows(listOf(owner), true, pinned)))
-        }
-        computers.values.forEach { devices.put(it.projection(pinned)) }
-        val cold = !receivedRelay || readingPhone && phone == null ||
-            computers.values.any { it.reading && it.directory == null }
-        val issues = listOf(notice, phoneIssue).filter { it.isNotBlank() }.joinToString(" ")
-        view.render(JSONObject().put("devices", devices).put("brands", brands)
-            .put("loading", signedIn && cold).put("signIn", !signedIn).put("usage", usage)
-            .put("notice", issues).put("moreLoading", computers.values.any { it.paging }))
-        receipt?.let { result ->
-            receipt = null
-            view.evaluateJavascript("window.agentServiceReceipt(" + JSONObject.quote(result.message) + "," +
-                result.sent + "," + result.checkFirst + ")", null)
+        if (!canPaint()) return
+        val model = session
+        val nodes = model?.computers?.values.orEmpty().map(::Device)
+        val local = model?.phone
+        val pins = pinned.toSet()
+        val cold = model == null || !model.receivedRelay ||
+            (nodes.none { it.live || it.issue.isNotEmpty() } &&
+                (!model.readPhone || nodes.any { it.reading && it.directory == null }))
+        if (computers[usage?.optString("device")]?.denied != false) usage = null
+        val issues = listOfNotNull(model?.notice, model?.phoneIssue).filter { it.isNotBlank() }.joinToString(" ")
+        val value = JSONObject().put("brands", brands).put("loading", signedIn && cold)
+            .put("signIn", !signedIn).put("usage", usage)
+            .put("notice", issues).put("moreLoading", nodes.any { it.paging })
+        preparing?.cancel()
+        preparing = rendering.launch {
+            view.renderPrepared(value, { frame ->
+                val devices = JSONArray()
+                local?.let { owner ->
+                    devices.put(JSONObject().put("key", PHONE).put("name", "这台手机").put("online", true)
+                        .put("phone", true).put("agents", JSONArray().put(owner.option()))
+                        .put("rows", MobileAgentDirectory.viewRows(listOf(owner), true, pins)))
+                }
+                nodes.forEach { devices.put(it.projection(pins)) }
+                frame.put("devices", devices)
+            }) { canPaint() && model === session }
+            if (!visible() || model !== session) return@launch
+            receipt?.let { result ->
+                receipt = null
+                view.evaluateJavascript("window.agentServiceReceipt(" + JSONObject.quote(result.message) + "," +
+                    result.sent + "," + result.checkFirst + ")", null)
+            }
         }
     }
 
@@ -395,7 +245,7 @@ internal class MobileAgentServices(
         val key = message.optString("key")
         val device = message.optString("device")
         val computer = computers[device]
-        val worker = computer?.worker?.takeIf { it.online }
+        val worker = computer?.takeIf { it.online }?.worker
         when (action) {
             "refresh" -> refresh()
             "phoneNew", "phoneFiles", "phoneSessions" -> {
@@ -432,7 +282,7 @@ internal class MobileAgentServices(
             }
             "more" -> {
                 computers.values.filter { it.live && (device.isEmpty() || it.key == device) }.forEach { node ->
-                    node.directory?.next?.let { load(node, it) }
+                    node.more()
                 }
                 render()
             }
@@ -447,9 +297,9 @@ internal class MobileAgentServices(
             "checked" -> {
                 val signature = pendingReview ?: return false
                 if (creating) return false
-                val key = "pending-" + scope
-                val pending = preferences.getStringSet(key, emptySet()).orEmpty()
-                preferences.edit().putStringSet(key, pending - signature).apply()
+                val pendingKey = "pending-" + scope
+                val pending = preferences.getStringSet(pendingKey, emptySet()).orEmpty()
+                preferences.edit().putStringSet(pendingKey, pending - signature).apply()
                 pendingReview = null
             }
             "create" -> {
@@ -476,18 +326,18 @@ internal class MobileAgentServices(
     private fun loadUsage(node: Computer, period: Period, generation: Int, attempt: Int = 0) {
         val pc = node.worker?.takeIf { it.online } ?: return
         val matching = usage?.takeIf { it.optString("device") == node.key && it.optInt("days") == period.days }
-        val state = matching ?: JSONObject().put("device", node.key).put("days", period.days)
+        val state = matching?.let { JSONObject(it.toString()) } ?: JSONObject().put("device", node.key).put("days", period.days)
         usage = state.put("loading", true).put("notice", "")
         render()
         read({ period.project(node.key, data(pc, period.path)) }) { result ->
-            if (generation != usageRequest || computers[node.key] !== node) return@read
+            if (generation != usageRequest || computers[node.key] !== node || node.denied) return@read
             usage = result.getOrElse { error ->
                 val note = when {
                     error.denied() -> "当前连接没有读取用量的权限。"
                     error is RabiHttpException && error.statusCode == 404 -> "这台电脑暂未提供用量统计。"
                     else -> "暂时无法读取用量，请稍后刷新。"
                 }
-                val previous = if (error.denied()) JSONObject().put("device", node.key).put("days", period.days) else state
+                val previous = if (error.denied()) JSONObject().put("device", node.key).put("days", period.days) else JSONObject(state.toString())
                 previous.put("loading", false).put("notice", note)
             }
             if (usage?.optBoolean("loading") == true) {
@@ -495,7 +345,7 @@ internal class MobileAgentServices(
                     if (generation == usageRequest && visible() && computers[node.key] === node)
                         loadUsage(node, period, generation, attempt + 1)
                 }, 2500)
-                else usage?.put("loading", false)?.put("notice", "电脑仍在统计用量，稍后可刷新。")
+                else usage = usage?.let { JSONObject(it.toString()).put("loading", false).put("notice", "电脑仍在统计用量，稍后可刷新。") }
             }
             render()
         }
@@ -542,14 +392,17 @@ internal class MobileAgentServices(
     }
 
     fun pause() {
-        main.removeCallbacks(tick)
+        preparingFirstPage = false
+        main.removeCallbacks(paint)
+        preparing?.cancel()
         usageRequest++
-        if (usage?.optBoolean("loading") == true) usage?.put("loading", false)?.put("notice", "点击刷新，继续读取用量。")
+        if (usage?.optBoolean("loading") == true) usage = usage?.let { JSONObject(it.toString()).put("loading", false).put("notice", "点击刷新，继续读取用量。") }
     }
 
     fun release() {
         closed = true
         main.removeCallbacksAndMessages(null)
+        rendering.cancel()
         io.shutdown()
         view.release()
     }

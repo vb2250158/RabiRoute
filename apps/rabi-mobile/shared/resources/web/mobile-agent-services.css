@@ -239,9 +239,28 @@ dialog .search { flex:none; margin-bottom:10px }
 .groups .scroll>.hint { padding:14px 6px }
 .groups .scroll>.link { padding-inline:6px; margin-top:6px }
 @media (hover:hover) { button:not(:disabled):hover:not(.primary):not([aria-pressed=true]) { background:var(--quiet) } }
+/* Keep the retry action visible above Android's bottom navigation in landscape. */
+@media (max-height:440px) {
+  #sessions header { min-height:var(--hit); padding-block:2px }
+  #states { margin-top:0 }
+  #states button { min-height:var(--hit) }
+  #feed .blank { margin:12px auto 8px; max-width:560px }
+  #feed .blank .avatar { display:none }
+  #feed .blank h2,#feed .blank p { margin:0 }
+  #feed .blank .tools { margin-top:8px }
+}
+@media (max-height:440px) and (min-width:540px) {
+  #feed .blank { display:grid; grid-template-columns:44px 1fr auto; column-gap:12px; align-items:center; text-align:left; text-wrap:pretty }
+  #feed .blank .avatar { display:grid; grid-row:1/3; width:44px; height:44px }
+  #feed .blank .avatar svg { width:22px; height:22px }
+  #feed .blank :is(h2,p) { grid-column:2 }
+  #feed .blank .tools { grid-column:3; grid-row:1/3; margin:0 }
+}
 @media(max-width:360px) {
   :root { --agent-gap:10px; --agent-size:38px }
   #states { gap:4px }
+  #states button { gap:0 3px; flex-wrap:wrap; align-content:center }
+  #states .count { flex:none }
   .filter,.details { gap:5px }
   .search { padding-left:9px; gap:5px }
   .groups { gap:6px; grid-template-columns:minmax(0,43%) minmax(0,1fr) }
@@ -253,8 +272,6 @@ dialog .search { flex:none; margin-bottom:10px }
   #workspaces .link { padding-inline:3px }
 }
 @media(max-width:330px) {
-  #states .count { display:none }
-  #states { gap:4px }
   .tag:is([data-kind=running],[data-kind=waiting],[data-kind=pending],[data-kind=failed]) { padding-inline:5px }
 }
 @media(max-height:540px) {

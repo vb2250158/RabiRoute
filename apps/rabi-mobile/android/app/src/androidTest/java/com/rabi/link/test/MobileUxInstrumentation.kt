@@ -4,16 +4,20 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.graphics.Rect
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.PixelCopy
 import android.widget.TextView
 import android.webkit.WebView
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import com.rabi.link.MainActivity
+import com.rabi.link.MobileAgentSync
 import com.rabi.link.RabiAppearanceActivity
 import com.rabi.link.RabiChatStore
 import com.rabi.link.RabiComputerDirectoryCache
@@ -57,20 +61,74 @@ class MobileUxInstrumentation : Instrumentation() {
     private fun clickAction(activity: Activity, description: String) {
         views(activity.window.decorView).first { it.isClickable && it.contentDescription?.toString() == description }.performClick()
     }
-    private fun screenshot(name: String, activity: Activity? = null) {
-        var activityBitmap: Bitmap? = null
-        if (activity != null) runOnMainSync {
+    private fun checkOnMain(block: () -> Unit) {
+        var failure: Throwable? = null
+        runOnMainSync { failure = runCatching(block).exceptionOrNull() }
+        failure?.let { throw it }
+    }
+    private fun screenshot(name: String, activity: Activity): Long {
+        val start = SystemClock.uptimeMillis()
+        val done = CountDownLatch(1)
+        var result = PixelCopy.ERROR_UNKNOWN
+        lateinit var bitmap: Bitmap
+        checkOnMain {
             val content = activity.findViewById<View>(android.R.id.content)
-            activityBitmap = Bitmap.createBitmap(content.width, content.height, Bitmap.Config.ARGB_8888)
-                .also { content.draw(Canvas(it)) }
+            val web = views(content).filterIsInstance<WebView>().firstOrNull { it.isShown }
+            if (web != null) {
+                for (parent in generateSequence<View>(web) { it.parent as? View }) {
+                    check(parent.alpha == 1f) { "Transparent frame while opening $name" }
+                }
+            }
+            // A DOM query can succeed before the WebView's rendered pixels reach the window.
+            fun capture() {
+                content.viewTreeObserver.registerFrameCommitCallback {
+                    val xy = IntArray(2)
+                    content.getLocationInWindow(xy)
+                    val bounds = Rect(xy[0], xy[1], xy[0] + content.width, xy[1] + content.height)
+                    bitmap = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ARGB_8888)
+                    PixelCopy.request(activity.window, bounds, bitmap, { code ->
+                        result = code
+                        done.countDown()
+                    }, Handler(Looper.getMainLooper()))
+                }
+                content.invalidate()
+            }
+            if (web == null) capture() else web.postVisualStateCallback(start, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) = capture()
+            })
         }
-        (activityBitmap ?: uiAutomation.takeScreenshot())?.let { bitmap ->
+        check(done.await(webTimeoutSeconds, TimeUnit.SECONDS)) { "No frame for $name" }
+        val presented = SystemClock.uptimeMillis()
+        try {
+            check(result == PixelCopy.SUCCESS) { "Unable to read $name ($result)" }
             java.io.File(targetContext.cacheDir,"mobile-ux-$name.png").outputStream().use {
                 bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
             }
+        } finally {
             bitmap.recycle()
         }
+        return presented
     }
+    private fun launchMain(openSettings: Boolean = true): MainActivity {
+        if (targetContext.packageName != "com.rabi.link.assistantacceptance") {
+            return startActivitySync(Intent(targetContext, MainActivity::class.java)
+                .putExtra("open_settings", openSettings).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        }
+        // Some devices block a background instrumentation process from launching its first activity.
+        // Use the shell only for the isolated test package and bound the wait for its first window.
+        val monitor = addMonitor(MainActivity::class.java.name, null, false)
+        try {
+            val command = "am start -n com.rabi.link.assistantacceptance/com.rabi.link.MainActivity --ez open_settings $openSettings"
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+            val main = waitForMonitorWithTimeout(monitor, 10_000) as? MainActivity
+                ?: error("Timed out launching isolated mobile activity")
+            waitForIdleSync()
+            return main
+        } finally {
+            removeMonitor(monitor)
+        }
+    }
+
     override fun onStart() {
         if (agentDirectoryCacheOnly) return runAgentDirectoryCacheOnly()
         if (questionsOnly) return runQuestionsOnly()
@@ -81,18 +139,17 @@ class MobileUxInstrumentation : Instrumentation() {
         var code = Activity.RESULT_OK
         var activity: Activity? = null
         try {
-            activity = startActivitySync(Intent(targetContext,MainActivity::class.java)
-                .putExtra("open_settings",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            activity = launchMain()
             waitForIdleSync()
-            val main = activity as MainActivity
-            runOnMainSync {
+            val main = activity
+            checkOnMain {
                 check(texts(main).any { it.text.toString() == "连接与电脑" })
                 val guidance = MainActivity::class.java.getDeclaredField("status").apply { isAccessible = true }.get(main) as TextView
                 check(!guidance.isShown)
                 clickAction(main,"连接与电脑")
                 check(guidance.isShown)
                 clickAction(main,"连接与电脑")
-                clickAction(main,"语音与消息")
+                clickAction(main,"消息与播报")
                 check(texts(main).any { it.isShown && it.text.toString() == "自动播放语音回复" })
                 check(texts(main).any { it.isShown && it.text.toString() == "主动联系偏好" })
                 check(texts(main).filter { it.text.toString() == "语音模型" }.none { it.isShown })
@@ -100,7 +157,7 @@ class MobileUxInstrumentation : Instrumentation() {
                 check(texts(main).any { it.isShown && it.text.toString() == "语音模型" })
                 clickAction(main,"声音与存储高级设置")
             }
-            screenshot("settings")
+            screenshot("settings", main)
             result.putString("settings","PASS: daily controls visible; model/storage advanced controls expand and collapse")
 
             // Existing read conversations exercise refresh without modifying message contents or sending anything.
@@ -122,7 +179,7 @@ class MobileUxInstrumentation : Instrumentation() {
                     }
                     check(webCheck(main, "viewport.scrollTop === 0")) { "Refresh moved the history reader to the bottom" }
                     result.putString("chatScroll","PASS: real conversation refresh preserves the top reading position")
-                    screenshot("chat-history")
+                    screenshot("chat-history", main)
                 } else result.putString("chatScroll","NOT_COVERED: available history fits on screen")
             } else result.putString("chatScroll","NOT_COVERED: no already-read conversation with sufficient history")
 
@@ -148,41 +205,56 @@ class MobileUxInstrumentation : Instrumentation() {
                 val relay = RabiLinkRelaySettings.load(targetContext)
                 val cached = RabiLinkPc("fixture-pc", "", "Cached Computer", "", "", true, "", JSONObject())
                 RabiComputerDirectoryCache.save(targetContext, relay, listOf(cached))
+                RabiComputerDirectoryCache.forgetPresence(RabiComputerDirectoryCache.scope(targetContext, relay))
                 val release = CountDownLatch(1)
                 fixture.releaseDirectory = release
-                val main = startActivitySync(Intent(targetContext, MainActivity::class.java)
-                    .putExtra("open_settings", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+                val main = launchMain()
                 activity = main
                 runOnMainSync {
-                    MainActivity::class.java.getDeclaredMethod("showAgentServices").apply { isAccessible = true }.invoke(main)
+                    MainActivity::class.java.getDeclaredMethod("navigateWorkspace", String::class.java)
+                        .apply { isAccessible = true }.invoke(main, "devices")
                 }
-                awaitVisibleText(main, "Cached Computer")
-                runOnMainSync {
-                    check(texts(main).any { it.isShown && it.text == "状态未确认" })
-                    check(texts(main).none { it.isShown && it.text == "正在读取电脑列表…" })
-                }
+                awaitDeviceText(main, "Cached Computer", "待确认")
                 release.countDown()
-                awaitVisibleText(main, "Test Computer")
+                awaitDeviceText(main, "Test Computer", "在线")
                 check(RabiComputerDirectoryCache.read(targetContext, relay)?.single()?.name == "Test Computer")
 
                 fixture.directoryName = "Renamed Computer"
+                MobileAgentSync.rosterChanged(null)
                 targetContext.sendBroadcast(Intent("com.rabi.link.computers.DIRECTORY_CHANGED")
                     .setPackage(targetContext.packageName))
-                awaitVisibleText(main, "Renamed Computer")
+                awaitDeviceText(main, "Renamed Computer", "在线")
 
                 fixture.rejectDirectory = true
-                runOnMainSync { clickAction(main, "刷新电脑列表") }
-                awaitVisibleText(main, "暂时无法更新电脑列表。")
-                awaitVisibleText(main, "Renamed Computer")
+                evaluate(main, "document.querySelector('#dashboard-head [aria-label=刷新设备]').click()")
+                awaitDeviceText(main, "暂时无法更新电脑列表。", "Renamed Computer", "待确认")
+                check(webCheck(main, "!document.querySelector('#dashboard .device-state.online')"))
+                screenshot("device-retry", main)
 
-                runOnMainSync {
+                val opened = SystemClock.uptimeMillis()
+                checkOnMain {
+                    MainActivity::class.java.getDeclaredMethod("showAgentServices").apply { isAccessible = true }.invoke(main)
+                }
+                val readyBy = opened + 8_000L
+                while (!webCheck(main, "document.querySelector('#sessions')?.innerText.includes('暂时无法更新电脑列表')")) {
+                    check(SystemClock.uptimeMillis() < readyBy) { "Agent page did not inherit the directory status" }
+                    SystemClock.sleep(30)
+                }
+                result.putLong("agentFrameMs", screenshot("agent-retry", main) - opened)
+                check(webCheck(main, """(() => {
+                    const retry = document.querySelector('#feed .blank .tools button, #notice button');
+                    const box = retry?.getBoundingClientRect();
+                    return !!box && box.height >= 44 && box.bottom <= innerHeight && box.top >= 0;
+                })()""")) { "The Agent retry button is not fully visible" }
+
+                checkOnMain {
                     MainActivity::class.java.getDeclaredMethod("showPcHistory", Boolean::class.javaPrimitiveType)
                         .apply { isAccessible = true }.invoke(main, false)
                     val history = texts(main).first { it.isShown && it.text == "消息记录" }
                     check((history.parent as View).performClick())
                 }
                 val deadline = SystemClock.uptimeMillis() + 8_000L
-                var cachedHistoryComputer = false
+                var cachedHistoryComputer: Boolean
                 do {
                     cachedHistoryComputer = uiAutomation.rootInActiveWindow
                         ?.findAccessibilityNodeInfosByText("Renamed Computer（状态未确认）")?.isNotEmpty() == true
@@ -200,15 +272,14 @@ class MobileUxInstrumentation : Instrumentation() {
         finish(code, result)
     }
 
-    private fun awaitVisibleText(activity: Activity, label: String) {
+    private fun awaitDeviceText(activity: Activity, vararg labels: String) {
         val deadline = SystemClock.uptimeMillis() + 8_000L
+        val expression = "${JSONArray(labels.toList())}.every(s=>document.querySelector('#dashboard')?.innerText.includes(s))"
         do {
-            var visible = false
-            runOnMainSync { visible = texts(activity).any { it.isShown && it.text == label } }
-            if (visible) return
-            SystemClock.sleep(30)
+            if (webCheck(activity, expression)) return
+            SystemClock.sleep(50)
         } while (SystemClock.uptimeMillis() < deadline)
-        error("Never displayed: $label")
+        error("Missing device state: ${labels.toList()}")
     }
 
     private fun evaluate(activity: Activity, expression: String): String {
@@ -251,7 +322,8 @@ class MobileUxInstrumentation : Instrumentation() {
     }
 
     private fun checkConversationRow(result: Bundle) {
-        val activity = startActivitySync(Intent(targetContext, RabiAppearanceActivity::class.java)
+        val activity = if (targetContext.packageName == "com.rabi.link.assistantacceptance") launchMain()
+            else startActivitySync(Intent(targetContext, RabiAppearanceActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             val strings = mutableListOf<String>()
@@ -274,27 +346,39 @@ class MobileUxInstrumentation : Instrumentation() {
     private fun runChatStatusOnly() {
         val result = Bundle()
         var main: MainActivity? = null
+        val fixture = MobileCallInstrumentation.Fixture()
         try {
-            val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            requireFixturePackage()
+            fixture.directoryName = "开发电脑"
+            fixture.directoryOnline = false
+            RabiLinkRelaySettings.saveAuthenticated(targetContext, fixture.base, "test-token", "status-fixture")
+            val activity = launchMain()
             main = activity
-            runOnMainSync {
-                val pc = RabiLinkPc("status-test-pc", "", "开发电脑", "", "", false, "", JSONObject())
+            val deadline = SystemClock.uptimeMillis() + 8_000L
+            var offline = false
+            while (!offline && SystemClock.uptimeMillis() < deadline) {
+                runOnMainSync { offline = MobileAgentSync.snapshot()?.roster?.get("fixture-pc")?.online == false }
+                if (!offline) SystemClock.sleep(50)
+            }
+            check(offline) { "The offline PC was missing from the live directory" }
+            checkOnMain {
                 val route = RabiRouteInfo("status-test-route", "", "", "", false, false,
                     "status-test-role", "测试角色", emptyList(), emptyList(), "", "", false, "",
-                    JSONObject().put("ownerWorkerId", pc.id))
-                val relay = RabiLinkRelaySettings.load(activity)
+                    JSONObject().put("ownerWorkerId", "fixture-pc"))
                 val type = MainActivity::class.java
                 fun setField(name: String, value: Any) {
                     type.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
                 }
+                type.getDeclaredMethod("prepareMessageViews").apply { isAccessible = true }.invoke(activity)
                 setField("availableRoutes", listOf(route))
-                setField("routeComputers", relay to mapOf(pc.id to pc))
                 setField("routesLoaded", true)
                 setField("routeRequestAt", android.os.SystemClock.elapsedRealtime())
                 type.getDeclaredMethod("showConversationDetail", String::class.java)
                     .apply { isAccessible = true }.invoke(activity, route.id)
-                check(texts(activity).any { it.isShown && it.text.toString() == "离线 · 开发电脑 · 离线时无法查询" })
+                val subtitle = type.getDeclaredField("chatHeaderStatus").apply { isAccessible = true }.get(activity) as TextView
+                check(subtitle.isShown && subtitle.text.toString() == "离线 · 开发电脑 · 离线时无法查询") {
+                    "Offline chat header: ${subtitle.text}"
+                }
             }
             waitForIdleSync()
             screenshot("chat-persona-status", activity)
@@ -305,6 +389,7 @@ class MobileUxInstrumentation : Instrumentation() {
             finish(Activity.RESULT_CANCELED, result)
         } finally {
             main?.let { activity -> runOnMainSync { activity.finish() } }
+            fixture.close()
         }
     }
 
@@ -339,8 +424,7 @@ class MobileUxInstrumentation : Instrumentation() {
                     val pendingAnswer = "phone-question-${java.util.UUID.nameUUIDFromBytes(pendingKey.toByteArray(Charsets.UTF_8))}"
                     store.append(pendingAnswer, "user", "text", "等待原回执", "", "text/plain",
                         route, "", pendingAnswer, "unconfirmed", "")
-                    val main = startActivitySync(Intent(targetContext, MainActivity::class.java)
-                        .putExtra("open_settings", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+                    val main = launchMain()
                     activity = main
                     waitForIdleSync()
                     runOnMainSync {
@@ -358,7 +442,7 @@ class MobileUxInstrumentation : Instrumentation() {
                     awaitDocument(main)
                     checkMessageNavigation(main, route)
                     result.putString("navigation", "PASS: Android message list and chat reuse their loaded documents; list layout, search and cached row survive navigation")
-                    screenshot("agent-questions")
+                    screenshot("agent-questions", main)
                     check(webCheck(main, """(() => {
                         const option = [...document.querySelectorAll(".choice")].find(node => node.textContent === "使用稳定版");
                         if (!option) return false;
@@ -472,18 +556,23 @@ class MobileUxInstrumentation : Instrumentation() {
             )
             MainActivity::class.java.getDeclaredField("availableRoutes").apply { isAccessible = true }.set(main, listOf(row))
         }
-        show("showConversationList")
+        show("navigateWorkspace", "messages")
         awaitDocument(main)
         val list = webView()
-        check(webCheck(main, """(() => {
+        val layout = evaluate(main, """(() => {
             const row = document.querySelector('.row');
-            return document.getElementById('navigation').hidden &&
-                document.querySelector('.account-name').textContent === '已登录' &&
-                [...document.querySelectorAll('.shortcut')].map(button => button.ariaLabel).join() === '设备,消息记录,语音助手' &&
-                row.querySelector('.heading .source')?.textContent === 'Test Computer' &&
-                row.querySelector('.preview') && row.getBoundingClientRect().height < 72;
-        })()""")) { "The Android message list layout differs from the compact layout" }
-        screenshot("message-list")
+            const height = row.getBoundingClientRect().height;
+            const shortcuts = [...document.querySelectorAll('#shortcuts .shortcut')].map(button=>button.getAttribute('aria-label')).join();
+            const links = [...document.querySelectorAll('#message-short .message-link span')].map(node=>node.textContent).join();
+            if (!document.getElementById('navigation').hidden || document.getElementById('messages').hidden) return "navigation";
+            if (shortcuts !== "消息记录,发起聊天" || links !== "语音助手,角色聊天,消息记录") return [shortcuts,links];
+            if (row.querySelector('.summary .source')?.textContent !== 'Test Computer') return "computer";
+            const expected = parseFloat(getComputedStyle(row.querySelector('.open')).minHeight);
+            if (!row.querySelector('.preview') || expected !== 74 || Math.abs(height - expected) > 1) return ["row",height,expected];
+            return true;
+        })()""")
+        check(layout == "true") { "The Android message list layout differs: $layout" }
+        screenshot("message-list", main)
         evaluate(main, """search.value = 'Test Persona'; search.dispatchEvent(new Event('input'));
             window.listNavigationProbe = search;""")
         runOnMainSync {
@@ -526,8 +615,7 @@ class MobileUxInstrumentation : Instrumentation() {
                 previousTheme = RabiMobileTheme.preference(targetContext)
                 check(RabiMobileTheme.save(targetContext, it))
             }
-            val main = startActivitySync(Intent(targetContext, MainActivity::class.java)
-                .putExtra("open_settings", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            val main = launchMain()
             activity = main
             waitForIdleSync()
             checkChatTimeline(main)
@@ -614,9 +702,14 @@ class MobileUxInstrumentation : Instrumentation() {
                 const first = corners("我把分镜排好了。");
                 const mid = corners("先看开头的三个镜头。");
                 const last = corners("第三镜的停顿可以再留半秒。");
-                if (first[0] !== "14px" || first[3] !== "3px" || mid[0] !== mid[3] || last[0] !== "3px" || last[3] !== "14px") return [first,mid,last];
+                const token = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+                const outer = token("--layout-radius-card"), tail = token("--layout-space-tight");
+                if (first[0] !== tail || first[3] !== "3px" || mid[0] !== "3px" || mid[3] !== "3px" ||
+                    last[0] !== "3px" || last[3] !== outer) return [first,mid,last,outer,tail];
                 if (bubble("第三镜的停顿可以再留半秒。").backgroundColor === bubble("好，我来改第三镜。").backgroundColor) return "layout step 5";
-                if (new Set(corners("我再发一次附件。")).size !== 1 || new Set(corners("先把文字发给你。")).size !== 1) return "layout step 6";
+                for (const text of ["我再发一次附件。","先把文字发给你。"]) {
+                    if (corners(text).join() !== [outer,tail,outer,outer].join()) return ["delivery boundary", corners(text)];
+                }
                 if (!row("开头先留一点空镜。\n第二句旁白出来时，再换到近景。") || viewport.scrollHeight <= viewport.clientHeight + 48) return [viewport.scrollHeight,viewport.clientHeight,rows.length];
                 viewport.scrollTop = 0;
                 return true;
@@ -638,8 +731,8 @@ class MobileUxInstrumentation : Instrumentation() {
             if (!receiptApplied) SystemClock.sleep(50)
         }
         check(receiptApplied) { "Confirmed receipt did not clear the delivery footer while preserving scroll" }
-        screenshot(chatTheme?.let { "chat-timeline-$it" } ?: "chat-timeline")
+        screenshot(chatTheme?.let { "chat-timeline-$it" } ?: "chat-timeline", main)
         evaluate(main, "viewport.scrollTop = viewport.scrollHeight")
-        screenshot("chat-voice")
+        screenshot("chat-voice", main)
     }
 }

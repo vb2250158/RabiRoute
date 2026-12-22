@@ -36,9 +36,9 @@ Android shows the answer's delivery status on the original question card. If sen
 
 In a conversation, tap the paperclip to the left of the text field to open the available tools, such as pictures, files, or recordings. Tap the text field to close the toolbox and continue editing your draft.
 
-Open the Agent Services tab at the bottom and select an online computer to view its Agent sessions and usage statistics. The page uses the phone's current RabiLink connection. Relay verifies the device ID and instance GUID from the directory before opening it.
+Tap **Agent** on Android to see sessions from the phone and your PCs. Saved sessions appear first. Each PC updates independently when a task starts, finishes or needs a reply. Tap the chart for usage on the selected PC.
 
-The Agent Services computer list opens with locally saved names and verifies availability in the background. The Android Message History picker uses the same cache. Both refresh after a reconnect, a directory change, or a manual refresh. If the update fails, the list keeps the displayed computers and marks unverified availability.
+Home, Agent and the glasses widgets share the session updates received by the phone. Devices and Message History show saved computer names while checking availability. An unverified status means the connection could not be confirmed. The phone retries when the network returns. You can also tap **Refresh**. RabiLink verifies the PC ID and instance GUID before opening a session.
 
 The mobile app retains the loaded conversations and search query when switching bottom tabs. Background updates refresh individual conversations, and returning to Messages restores the previous scroll position.
 

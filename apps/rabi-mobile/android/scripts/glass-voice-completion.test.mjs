@@ -7,7 +7,7 @@ const html = readFileSync(new URL('../app/src/main/assets/glass-widgets.html', i
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 // Run the shipped WebView script with a controlled clock and no Android or browser installation.
-function editor({ native = true, reduceMotion = false, policy = null, voiceTarget } = {}) {
+function editor({ native = true, reduceMotion = false, policy = null, voiceTarget, agent = false } = {}) {
   let now = 100000;
   const elements = new Map();
   const timers = new Map();
@@ -36,7 +36,8 @@ function editor({ native = true, reduceMotion = false, policy = null, voiceTarge
     },
     GlassEditor: native ? {
       ready() {}, loadDisplay: () => JSON.stringify(policy),
-      load: () => '[{"k":"voice","x":125,"y":320},{"k":"completed","x":164,"y":80},{"k":"question","x":12,"y":448}]'
+      load: () => agent ? '[{"k":"agent","x":12,"y":96}]'
+        : '[{"k":"voice","x":125,"y":320},{"k":"completed","x":164,"y":80},{"k":"question","x":12,"y":448}]'
     } : undefined,
     matchMedia: () => ({ matches: reduceMotion, addEventListener() {} }),
     localStorage: { getItem: () => null }, ResizeObserver: class { observe() {} },
@@ -45,7 +46,7 @@ function editor({ native = true, reduceMotion = false, policy = null, voiceTarge
     clearTimeout(fn) { timers.delete(fn); }
   };
   env.window = env;
-  const ui = runInNewContext(script + '\n;({make,widget,applyStatus,paintVoice,showSamples,initialRule,currentPolicy,holdOptions,baseWidth,baseHeight,draw,pick,pack})', env);
+  const ui = runInNewContext(script + '\n;({make,widget,applyStatus,paintVoice,showSamples,initialRule,currentPolicy,holdOptions,baseWidth,baseHeight,draw,pick,pack,agentNode:()=>nodes.get("agent")?.node})', env);
   return {
     ...ui,
     advance(ms) {
@@ -57,6 +58,32 @@ function editor({ native = true, reduceMotion = false, policy = null, voiceTarge
     samples: () => elements.get('samples').innerHTML
   };
 }
+
+test('native Agent preview updates without a glass connection and distinguishes unknown from idle', () => {
+  const ui = editor({ agent: true });
+  const label = () => ui.render('agent');
+  assert.match(label(), /读取中/);
+  let node = ui.agentNode();
+  assert.ok(node);
+  for (const [agentSync, hint] of [['offline','电脑离线'],['unavailable','暂不可用'],['signedOut','请登录']]) {
+    ui.applyStatus({ status:'unknown', count:0, agentSync });
+    assert.ok(label().includes(hint));
+    assert.doesNotMatch(label(), /空闲|等待同步/);
+    assert.notEqual(ui.agentNode(), node);
+    node = ui.agentNode();
+  }
+  const running = { status:'working', count:2, partial:true, index:1, titles:['One <2>', 'Task B'] };
+  ui.applyStatus(running);
+  assert.match(label(), />2\+</);
+  assert.match(label(), /One &lt;2&gt;/);
+  assert.match(ui.render('agent', { rows:2 }), /Task B/);
+  node = ui.agentNode();
+  ui.applyStatus({ ...running, glassLevel:88 });
+  assert.equal(ui.agentNode(), node);
+  ui.applyStatus({ status:'idle', count:0 });
+  assert.match(label(), /空闲/);
+  assert.doesNotMatch(label(), /Task B|读取中/);
+});
 
 test('glasses, preview, mobile assistant and desktop use the same paper and pen paths', () => {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');

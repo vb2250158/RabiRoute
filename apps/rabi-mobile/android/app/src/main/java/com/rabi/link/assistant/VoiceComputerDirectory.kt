@@ -7,7 +7,7 @@ import com.rabi.link.RabiLinkRelayConfig
 import com.rabi.link.RabiLinkRelaySettings
 import com.rabiroute.sdk.RabiHttpException
 import com.rabiroute.sdk.RabiLinkMobileState
-import com.rabiroute.sdk.RabiRouteSdk
+import com.rabi.link.mobileWorkers
 
 /** The directory belongs to the signed-in application, even before a chat PC is selected. */
 internal class VoiceComputerDirectory(private val context: Context, private val relay: RabiLinkRelayConfig) {
@@ -24,7 +24,7 @@ internal class VoiceComputerDirectory(private val context: Context, private val 
     fun refresh(): RabiLinkMobileState {
         check(current()) { "MOBILE_COMPUTER_CHANGED" }
         val state = try {
-            RabiRouteSdk().getMobileState(relay.baseUrl, relay.token)
+            mobileWorkers.read(relay)
         } catch (error: RabiHttpException) {
             if (error.statusCode !in listOf(401, 403)) throw error
             if (current()) RabiComputerDirectoryCache.clear(context, relay)

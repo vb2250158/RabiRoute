@@ -21,13 +21,20 @@ function dashboard() {
       addEventListener: (name, fn) => { listeners[name] = fn; },
       setAttribute: (name, value) => { attributes[name] = value; },
       click: () => listeners.click(),
-      querySelector: selector => selector==="img"?children.find(item=>item.tag==="img"):null,
+      querySelector(selector) {
+        if (selector==="img") return children.find(item=>item.tag==="img");
+        if (selector==="input[type=search]") return tree(this).find(item=>item.type==="search");
+        return null;
+      },
+      focus() { document.activeElement=this; },
+      setSelectionRange(start,end) { this.selectionStart=start;this.selectionEnd=end; },
     };
   }
   const head = element("header"), panel = element("main");
   const nodes = { "dashboard-head": head, dashboard: panel };
+  const document = { getElementById: id => nodes[id] };
   const create = vm.runInNewContext(scripts + "\ncreateMobileDashboard", {
-    document: { getElementById: id => nodes[id] },
+    document,
     window: { scrollY: 0, scrollTo() {} },
     mobileChatTimeFormatter: () => () => "12:00",
   });
@@ -40,8 +47,60 @@ function dashboard() {
   function tree(node) {
     return [node, ...node.children.filter(item => typeof item !== "string").flatMap(tree)];
   }
-  return { render, head, events, content: () => tree(panel) };
+  return { render, head, events, document, content: () => tree(panel) };
 }
+
+test("a focused filter survives data changes and never steals focus when returning to home", () => {
+  const {render,content,document}=dashboard();
+  render("search",{});
+  const prior=content().find(item=>item.type==="search");
+  prior.focus();
+  prior.setSelectionRange(1,2);
+  render("search",{conversations:[{id:"test",title:"Example"}]});
+  const next=content().find(item=>item.type==="search");
+  assert.notEqual(next,prior);
+  assert.equal(document.activeElement,next);
+  assert.deepEqual([next.selectionStart,next.selectionEnd],[1,2]);
+  assert.equal(render("home",{}),true);
+  assert.ok(!content().some(item=>item.type==="search"));
+});
+
+test("failed refresh distinguishes cached devices from an empty directory and removes the notice on recovery", () => {
+  const {render,content}=dashboard();
+  const directoryNotice="暂时无法更新电脑列表。";
+  const contains=label=>content().some(item=>item.label===label);
+  render("devices",{});
+  assert.ok(contains("还没有可用电脑"));
+  render("devices",{directoryNotice});
+  assert.ok(contains(directoryNotice)&&!contains("还没有可用电脑"));
+  const agentComputers=[{id:"pc",label:"电脑",statusKnown:false,online:false}];
+  render("devices",{directoryNotice,agentComputers});
+  assert.ok(contains("待确认")&&contains("电脑")&&!contains("在线"));
+  assert.equal(content().find(item=>item.attributes.role==="status").label,directoryNotice);
+  render("devices",{agentComputers});
+  assert.ok(!contains(directoryNotice));
+  render("devices",{agentComputers,settings:[{action:"widgets"}]});
+  assert.ok(contains("眼镜与小组件"));
+});
+
+test("background activity keeps the current input and device controls mounted", () => {
+  const {render, head, content}=dashboard();
+  const pc={id:"pc",label:"电脑",statusKnown:true,online:true,guid:"paired"};
+  const base={agentComputers:[pc],launchActions:["agent-services","roles"]};
+  const updated={...base,agentActivity:[{key:"running",title:"任务"}],voice:{label:"正在聆听"}};
+  for(const page of ["devices","roles","all","search"]) {
+    render(page,base);
+    const control=content().find(item=>item.tag===(page==="devices"?"button":"input"));
+    assert.ok(control);
+    const back=head.children[0];
+    render(page,updated);
+    assert.equal(head.children[0],back);
+    assert.ok(content().includes(control));
+  }
+  render("devices",base);
+  render("devices",{...updated,agentComputers:[{...pc,online:false}]});
+  assert.ok(content().some(item=>item.label==="离线"));
+});
 
 test("Devices keeps an accessible leading back button while the directory loads and refreshes", () => {
   const { render, head, events } = dashboard();

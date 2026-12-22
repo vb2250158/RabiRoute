@@ -201,6 +201,17 @@ test('motion parameters track the shared tokens and never require animation to c
   assert.equal(ids.states.children[2].data['aria-pressed'],'true');
 });
 
+test('narrow screens keep both live totals visible, including counts over 99',()=>{
+  const {ids,pc,render}=workspace();
+  pc.rows=Array.from({length:202},(_,i)=>({...pc.rows[0],key:'job-'+i,state:i<101?'running':'waiting'}));
+  render({devices:[pc]});
+  for (const tab of ids.states.children.slice(1,3)) {
+    assert.equal(tab.children[0].hidden,false);
+    assert.equal(tab.children[0].textContent,'99+');
+  }
+  assert.doesNotMatch(source('css'),/#states\s+\.count\s*\{[^}]*display:\s*none/i);
+});
+
 test('filter totals reflect current search and live states, never stale activity',()=>{
   const {ids,events,pc,phone,render}=workspace();
   const [all,running,waiting]=ids.states.children;
@@ -239,6 +250,33 @@ test('a failed initial directory has one retry, cached details update or close o
   assert.equal(ids.sheet.open,true);
   render({devices:[]});
   assert.equal(ids.sheet.open,false);
+});
+
+test('one missing PC does not turn a healthy empty filter into a global failure',()=>{
+  const {ids,pc,render,events}=workspace();
+  const healthy={...pc,sync:'ready'};
+  const slow={key:'slow',name:'另一台电脑',online:true,sync:'failed',rows:[],issue:'读取会话超时'};
+  render({devices:[healthy,slow]});
+  ids.states.children[1].click();
+  assert.equal(ids.notice.children[0].textContent,slow.issue);
+  const empty=ids.rows.children[0];
+  assert.equal(empty.children[1].children[0],'暂无进行中的会话');
+  assert.match(empty.children[2].children[0],/已同步的设备/);
+  empty.children.at(-1).children[0].click();
+  assert.equal(ids.rows.children[0].dataset.key,'desktop');
+  render({devices:[healthy,{...slow,refreshing:true}]});
+  const retry=ids.notice.children[1];
+  assert.equal(retry.disabled,true);
+  retry.click();
+  assert.deepEqual(events,[]);
+  render({devices:[{...slow,refreshing:true}]});
+  const again=ids.rows.children[0].children.at(-1).children[0];
+  assert.equal(again.disabled,true);
+  again.click();
+  assert.deepEqual(events,[]);
+  render({devices:[slow]});
+  ids.rows.children[0].children.at(-1).children[0].click();
+  assert.deepEqual(events,[{action:'refresh'}]);
 });
 
 test('the two columns keep search, draft, workspace and target separate when availability changes',()=>{

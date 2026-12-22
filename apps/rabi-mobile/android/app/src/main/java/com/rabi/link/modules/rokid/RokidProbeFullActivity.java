@@ -1075,6 +1075,7 @@ public class RokidProbeFullActivity extends Activity implements RokidProbeUi.Act
                 }
 
                 @Override
+                @androidx.annotation.RequiresApi(33)
                 public void onAssociationCreated(AssociationInfo associationInfo) {
                     append("Phone SDK Companion association created "
                             + (associationInfo == null ? "info=null" : "id=" + associationInfo.getId()

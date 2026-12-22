@@ -8,7 +8,7 @@ import com.rabi.link.transport.AsrDirectory
 import com.rabi.link.transport.RabiManagerHttpTransport
 import com.rabiroute.sdk.RabiLinkPc
 import com.rabiroute.sdk.RabiHttpException
-import com.rabiroute.sdk.RabiRouteSdk
+import com.rabi.link.mobileWorkers
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -58,7 +58,7 @@ class ResidentAssistant(context: Context) : AutoCloseable {
             if (!force && error == null && SystemClock.elapsedRealtime() - checkedAt < 15_000) state?.let { return it }
             try {
                 val revision = MobileVoiceSettings.revision
-                val target = RabiRouteSdk().getMobileState(account.baseUrl, account.token).workers
+                val target = mobileWorkers.read(account, force).workers
                     .singleOrNull { it.id == computer && it.online } ?: error("MOBILE_COMPUTER_UNAVAILABLE")
                 val response = transport.request(account.baseUrl, account.token, target, "GET",
                     "/api/voice-assistant/state?view=mobile", emptyMap(), ByteArray(0))

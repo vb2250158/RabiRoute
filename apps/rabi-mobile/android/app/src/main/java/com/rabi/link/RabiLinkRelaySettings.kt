@@ -66,6 +66,8 @@ object RabiLinkRelaySettings {
     private const val KEY_STATUS_SYNC_ENABLED = "deviceStatusSyncEnabled"
     private const val KEY_ACCOUNT_ID = "verifiedAccountId"
 
+    internal fun preferences(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
     @JvmStatic
     fun accountId(context: Context): String =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_ACCOUNT_ID, "").orEmpty()

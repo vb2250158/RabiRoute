@@ -79,6 +79,22 @@ internal object MobileAgentDirectory {
     data class Snapshot(val endpoints: List<Endpoint>, val ready: Boolean, val next: Int? = null) {
         val needsRunning get() = endpoints.any { it.live && it.more && !it.runningChecked }
 
+        // A PC advertises installed adapters even when they have never supplied sessions.
+        // Keep those adapters visible in the picker without making working sessions look stale.
+        fun syncStatus(preview: MobileAgentPreview? = null): String {
+            if (endpoints.isEmpty()) return if (ready) "ready" else "syncing"
+            if (endpoints.any { it.live }) {
+                val affected = endpoints.any { !it.live && (it.rows.isNotEmpty() || preview?.containsOwner(it.key) == true) }
+                return if (affected) "partial" else "ready"
+            }
+            return when {
+                endpoints.any { it.sourceState == "unavailable" } -> "unavailable"
+                endpoints.any { it.sourceState == "stale" || it.sourceState == "offline" } -> "stale"
+                ready -> "unavailable"
+                else -> "syncing"
+            }
+        }
+
         // Do not blink a just-confirmed task off and on between the two reads. Only the
         // visible list uses this transient projection; it never refreshes the cached clock.
         fun pendingRunning(previous: Snapshot?, now: Long): Snapshot {
@@ -132,13 +148,16 @@ internal object MobileAgentDirectory {
      */
     @JvmOverloads
     fun overview(device: String, data: JSONObject, previous: Snapshot? = null,
-                 savedTitles: Map<String, String> = emptyMap()): Snapshot {
+                 savedTitles: Map<String, String> = emptyMap(), invalidate: Boolean = false): Snapshot {
         val sources = data.getJSONArray("sources").objects().filter {
             it.field("deviceId") == null && it.field("provider") != null && it.field("state") != "unsupported"
         }
         val endpoints = mutableListOf<Endpoint>()
         val ready = data.optBoolean("ready")
+        val hostCounts = sources.filter { it.optBoolean("host") }.groupingBy { it.getString("provider") }.eachCount()
+        val prior = previous?.endpoints.orEmpty().filter { it.device == device }.associateBy { it.source }
         val seen = hashSetOf<String>()
+        var restartPaging = invalidate
         for (s in sources) {
             val source = s.field("sourceId")?.takeIf { SOURCE_ID.matches(it) } ?: continue
             val provider = s.getString("provider")
@@ -147,14 +166,14 @@ internal object MobileAgentDirectory {
             val host = s.optBoolean("host")
             if (!seen.add(source)) continue
             if (host && (agent != "local:$provider" && !(provider == "dsh" && agent.startsWith("local:dsh:")) ||
-                    sources.count { it.optBoolean("host") && it.field("provider")==provider } != 1)) continue
+                    hostCounts[provider] != 1)) continue
             val items = s.optJSONArray("items")
             val more = s.optBoolean("hasMore")
-            val existing = previous?.endpoints?.find { it.device == device && it.source == source &&
+            val existing = prior[source]?.takeIf {
                 it.instance == instance && it.agent == agent && it.provider == provider && it.host == host }
             val complete = items != null && (items.length() > 0 || !more)
             val state = s.field("state")?.takeUnless { it == "ready" && !complete } ?: "syncing"
-            if (!complete && existing != null) {
+            if (existing != null && (!complete || state != "ready" && items?.length() == 0)) {
                 endpoints.add(existing.copy(live=false, sourceState=state))
                 continue
             }
@@ -169,13 +188,19 @@ internal object MobileAgentDirectory {
             val rows = items?.objects().orEmpty().mapNotNull { task(owner,it,known) }
             // The provider's first 30 rows are not an activity index. Never renew activity
             // outside that page using the timestamp of a different observation.
-            val sameObservation = owner.observedAt > 0 && owner.observedAt == existing?.observedAt
+            // An IPC event can change a task without advancing the source collection clock.
+            val sameObservation = !invalidate && existing?.live == true &&
+                owner.observedAt > 0L && owner.observedAt == existing.observedAt
             val extra = if (more) existing?.rows.orEmpty().map { row ->
-                if (owner.live && row.observedAt > 0 && row.observedAt == owner.observedAt) row
+                if (owner.live && sameObservation && row.observedAt == owner.observedAt) row
                 else row.historical()
             } else emptyList()
-            endpoints.add(owner.copy(rows=(rows + extra).distinctBy { it.key },
-                runningChecked=sameObservation && existing?.live == true && existing.runningChecked))
+            val combined = (rows + extra).distinctBy { it.key }
+            val newObservation = !sameObservation && owner.observedAt > 0L
+            if (owner.live && more && (newObservation || previous?.next == null) &&
+                combined.any { !it.confirmed }) restartPaging = true
+            endpoints.add(owner.copy(rows=combined,
+                runningChecked=sameObservation && existing?.runningChecked == true))
         }
         if (!ready) previous?.endpoints?.filter { it.device == device && it.source !in seen }
             ?.forEach { endpoints.add(it.copy(live=false,sourceState="syncing")) }
@@ -183,7 +208,7 @@ internal object MobileAgentDirectory {
             endpoints.none { it.more && it.live } -> null
             // A consumed cursor belongs to the old snapshot. A running-only check cannot
             // revalidate a waiting or idle task that now sits beyond the overview.
-            previous?.next == null && endpoints.any { it.more && it.live && it.rows.any { row -> !row.confirmed } } -> 0
+            restartPaging -> 0
             previous != null && previous.endpoints.filter { it.more && it.live }.map { it.key }.toSet() ==
                 endpoints.filter { it.more && it.live }.map { it.key }.toSet() -> previous.next
             else -> 0
@@ -193,24 +218,31 @@ internal object MobileAgentDirectory {
 
     fun append(previous: Snapshot, data: JSONObject, offset: Int): Snapshot {
         require(previous.next == offset)
-        val next = data.optInt("nextOffset",-1).takeIf { it>offset }
-        return merge(previous, data, runningOnly=false).copy(ready=data.optBoolean("ready"),next=next)
+        val next = if (data.isNull("nextOffset")) null else data.optInt("nextOffset",offset).coerceAtLeast(offset)
+        return merge(previous, data, runningOnly=false, next=next)
     }
 
     /** Supplement truncated first pages without consuming the user's pagination cursor. */
     fun running(previous: Snapshot, data: JSONObject): Snapshot = merge(previous, data, runningOnly=true)
 
-    private fun merge(previous: Snapshot, data: JSONObject, runningOnly: Boolean): Snapshot {
+    private fun merge(previous: Snapshot, data: JSONObject, runningOnly: Boolean, next: Int? = null): Snapshot {
         val rows = data.getJSONArray("threads").objects().filter { it.field("deviceId") == null }.groupBy { it.field("sourceId") }
         val present = data.getJSONArray("sources").objects().filter { it.field("deviceId") == null }.associateBy { it.field("sourceId") }
+        var retryPage = false
         val sources = previous.endpoints.map { source ->
             if (runningOnly && (!source.live || !source.more)) return@map source
             val owner = present[source.source]
             if (!source.live || owner?.field("state") != "ready" || owner.field("provider") != source.provider ||
-                owner.field("instanceId") != source.instance || owner.field("agentId") != source.agent)
+                owner.field("instanceId") != source.instance || owner.field("agentId") != source.agent) {
+                if (source.live && source.more) retryPage = true
                 return@map if (runningOnly) source else source.copy(live=false,sourceState="syncing")
+            }
             val at = owner.observedAt()
-            if (at in 1L until source.observedAt) return@map source
+            if (at in 1L until source.observedAt) {
+                // Keep other providers' successful rows but don't consume a page we couldn't apply.
+                if (source.more) retryPage = true
+                return@map source
+            }
             val latest = source.copy(observedAt=at.takeIf { it > 0 } ?: source.observedAt)
             val known = source.rows.associateBy { it.key }
             val titles = known.mapValues { it.value.title }
@@ -225,7 +257,8 @@ internal object MobileAgentDirectory {
             latest.copy(rows=(extra+source.rows).distinctBy { it.key },
                 runningChecked=runningOnly && at > 0 && data.optInt("nextOffset",-1) < 0)
         }
-        return previous.copy(endpoints=sources)
+        return if (runningOnly) previous.copy(endpoints=sources)
+        else Snapshot(sources, data.optBoolean("ready"), if (retryPage) previous.next else next)
     }
 
     fun viewRows(endpoints: List<Endpoint>, online: Boolean, pinned: Set<String>, now: Long = System.currentTimeMillis()) = JSONArray().also { out ->

@@ -1034,7 +1034,8 @@ function sessionRows(i,shell,sample=false){
  if(!rows)return shell+drawPath('agent',9,8,24)+svgText(42,28,23,amount,w-45)+'</g>';
  const indicator=total?statusRing(164,head+16):'<path class="mark" transform="translate(155 '+(head+7)+') scale(.75)" d="'+(unknown?'M3 12h4m3 0h4m3 0h4':'M3 12l6 6L21 6')+'"/>';
  let out=shell+outlineCard(1,head+1,w-2,30,15)+drawPath('agent',11,head+5,22)+svgText(41,head+22,18,'Agent 动态',110)+indicator+svgText(181,head+22,18,amount,44);
- const page=unknown?'等待同步':!total?'空闲':count?(start+1)+'–'+(start+count)+' / '+total:'';
+ const hint={signedOut:'请登录',offline:'电脑离线',unavailable:'暂不可用',loading:'读取中'}[status.agentSync];
+ const page=unknown?(hint||'读取中'):!total?'空闲':count?(start+1)+'–'+(start+count)+' / '+total:'';
  out+=svgText(w-12,head+22,15,page,w-216,'minor','end');
  for(let n=0;n<count;n++){
   const [title,pc,label,logo]=list[n],stride=rowPitch(i),top=down?h-36-(count-n)*stride:36+n*stride;
@@ -1341,7 +1342,7 @@ function signalChange(node){
 function previewNode(i,active,edit){
  const id=identity(i),dir=anchor(i),old=nodes.get(id);
  const stamp=[i.size,i.scale,i.brief,i.rows,i.binding,i.petSize,i.bubble,i.k==='pet'?(desktopBubble(i)?[dir.x,dir.y<0]:dir.x>0):i.k==='agent'&&dir.y>0];
- if(i.k==='agent')stamp.push(readings.refs,readings.srcs,readings.count,readings.index,readings.text,readings.source,readings.status,readings.titles,readings.partial);
+ if(i.k==='agent')stamp.push(readings.refs,readings.srcs,readings.count,readings.index,readings.text,readings.source,readings.status,readings.titles,readings.partial,readings.agentSync);
  if(i.k==='card')stamp.push(cards.get(id));
  if(i.k==='completed'||i.k==='question'){const s=notices[i.k];stamp.push(s.event||s.seq<0?s.seq:null)}
  if(i.k==='phoneBattery')stamp.push(readings.level,readings.phoneCharging);

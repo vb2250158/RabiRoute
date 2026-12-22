@@ -209,6 +209,7 @@
     };
     let snapshot = {};
     let renderedRows = new Map();
+    let messagesRenderedAt = -1;
     let renderedStatus;
     let hasSnapshot = false;
     let tab = "home";
@@ -512,6 +513,7 @@
     }
 
     function renderMessages(animate = false) {
+      messagesRenderedAt = Math.floor(Date.now() / 60000);
       const query = search.value.trim().toLocaleLowerCase();
       const rows = (snapshot.conversations ?? []).filter(row => !query ||
         [row.title, row.source, row.preview, row.destination].some(value => (value ?? "").toLocaleLowerCase().includes(query)));
@@ -586,6 +588,8 @@
       const shortcutsChanged = first || nativeNavigationChanged || !sameItems(snapshot.shortcuts, next.shortcuts)
         || JSON.stringify(snapshot.launchActions) !== JSON.stringify(next.launchActions);
       const settingsChanged = !sameItems(snapshot.settings, next.settings);
+      const messagesChanged = first || Math.floor(Date.now() / 60000) !== messagesRenderedAt
+        || !sameItem(snapshot.status, next.status) || !sameItems(snapshot.conversations, next.conversations);
       const agentServicesChanged = !sameItems(snapshot.agentComputers, next.agentComputers)
         || !sameItem(snapshot.agentStatus, next.agentStatus) || snapshot.agentRefreshing !== next.agentRefreshing
         || snapshot.agentConnected !== next.agentConnected;
@@ -607,7 +611,7 @@
       if (settingsChanged) renderSettings();
       if (agentServicesChanged) renderAgentServices();
       const switched = !first && previousTab !== tab;
-      renderMessages(!first && !switched && tab === "messages" && !search.value && !reducedMotion());
+      if (messagesChanged) renderMessages(!first && !switched && tab === "messages" && !search.value && !reducedMotion());
       if (first || shortcutsChanged || nativeNavigationChanged || switched) showTab(switched);
       else dashboard(tab, snapshot);
       if (first) messageScroll = next.scrollY ?? 0;

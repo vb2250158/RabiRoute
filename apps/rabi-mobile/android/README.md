@@ -42,7 +42,9 @@
 
 点底部「Agent」进入「Agent 服务」，直接查看本机和电脑上的会话。可按「进行中」「待回复」「已完成」筛选，也能搜索任务、电脑或 Agent。点右上角图表查看所选电脑的用量。「进行中」只统计已确认的会话。首屏没列全时，手机会在后台补查运行中的会话。翻过的旧页面保留各条记录原来的同步时间。
 
-点会话详情，分别查看上次更新和上次同步的时间。电脑暂时连不上时仍可查看最近一天内同步的记录。首页仅显示最近一分钟内确认过的电脑端进行中和待回复会话。重新连接后，点「刷新」查看当前状态。
+在会话详情可查看上次更新和同步时间。电脑暂时连不上时，仍可查看一天内同步过的记录。首页只展示最近一分钟确认过的电脑端进行中和待回复会话。其他电脑更新较慢时，已收到的结果会先显示。页面会说明哪些电脑离线、暂时无法访问或需要更新。
+
+打开应用或消息服务运行期间，手机会订阅电脑的会话变化。断网重连和回到前台时，手机会自动补查缺失或过期的状态，也可以点「刷新」。切换首页、消息、设备和设置时保留已打开的内容。消息更新时，正在阅读的历史位置和输入框里的草稿会保留。
 
 点右上角「新建会话」，选设备和 Agent。选本机时，第一条消息只会填入草稿，点发送后才会交给模型。选择电脑时，「新建并发送」会在对应电脑建立会话并发送第一条消息。打开电脑会话前，RabiLink 会核对设备 ID 和 GUID。若实例已变更，请刷新后重新选择。
 
@@ -291,6 +293,8 @@ Rabi Link 只让用户安装一个手机 APK，正式手机包名只有 `com.rab
 - 安装前记录目标设备、已有包名和本轮安装的包。通过、失败或中止后，先收集证据，再卸载本轮临时安装的隔离包和 instrumentation 包，用 `adb shell pm list packages` 回读。设备离线时将清理记为待完成。已有包及其数据按用户确认的范围清理。
 
 ## 当前模块结构
+
+验证 Agent 事件时，在同一局域网构建并安装隔离应用和测试包，构建参数为 `-PmobileSlim -PmobileAssistantAcceptance -PmobileTestRunner=com.rabi.link.test.AgentEventsInstrumentation`。在仓库根目录运行 `node --import tsx apps/rabi-mobile/android/scripts/Test-AgentEventsOnPhone.mjs <设备序列号> <电脑局域网IPv4> <手机局域网IPv4> both`。测试使用临时密钥和测试会话，分别检查局域网直连与点对点通道是否收到订阅就绪、目录变化事件，并回读为进行中。局域网协商沿用授权设备的签名和加密信令。测试结束后按上面的步骤卸载两个临时包。
 
 - `bridge/`：单 APK 内部桥接模型，包含 `DeviceModule`、`Capability`、`ProbeResult`、`BridgeEvent`、`RabiLinkStorage` 和模块注册表。
 - `modules/xiaomi/`：小米手环 / 小米运动健康能力模块，包含独立 `XiaomiProbeActivity` 测试页、BLE 探针、Health Connect、小米云、小米 Provider 和相关 Android 组件；BLE 扫描生命周期和 GATT 连接由 `XiaomiBleProbeController` 归口，BLE 扫描结果缓存和设备列表映射由 `XiaomiBleScanResults` 承接，GATT 服务枚举、公开特征读取队列和心率通知订阅由 `XiaomiBleGattProbe` 承接，BLE 标准服务/特征 UUID 由 `XiaomiBleProfiles` 管理，广播、设备名/地址、心率字节和特征值格式化由 `XiaomiBleFormatter` 承接；Health Connect 前台授权、设置入口、复制结果和页面日志由 `HealthConnectActivity` 承接，前台最近 24 小时心率结果行渲染由 `HealthConnectForegroundHeartRateProbe` 归口，前台/后台共用心率读取和样本归一化由 `HealthConnectHeartRateReader` 归口，后台广播入口由 `HealthConnectReadReceiver` 承接，后台读心率/睡眠/步数由 `HealthConnectBackgroundProbe` 归口，Health Connect 时间/时长格式化和心率样本模型由 `HealthConnectFormat` 归口，后台心率 JSON 落盘由 `HealthConnectResultStore` 承接；小米云 prefs key、intent extra、文件名和 MIME 类型统一由 `MiHealthCloudContract` 管理，OAuth 页面按钮、授权回调和服务启动由 `MiHealthOAuthActivity` 编排，OAuth 表单控件和输入规范化由 `MiHealthOAuthForm` 承接，授权 URL 和回调参数解析由 `MiHealthOAuthAuthorizationUrlBuilder` / `MiHealthOAuthCallbackParser` 承接，OAuth 配置、token 保存、状态文本和云拉取 Service Intent 由 `MiHealthOAuthSettingsStore` 归口，云拉取请求参数由 `MiHealthCloudProbeRequest` 解释，最近一次结果和 raw 证据目录由 `MiHealthCloudArtifacts` 归口，云拉取 Intent/defaults 由 `MiHealthCloudProbeIntents` 构造，云拉取通知由 `MiHealthCloudNotificationPresenter` 生成，SDK/HTTP 超时由 `MiHealthCloudCallRunner` 统一执行，小米云 SDK 的 data source / dataset 分页由 `MiHealthCloudSdkPageRunner` 执行，raw HTTP 请求取证由 `MiHealthCloudRawHttpRecorder` 承接，raw 响应文件清理/落盘由 `MiHealthCloudRawHttpFiles` 归口，raw 响应 JSON 摘要由 `MiHealthCloudRawHttpSummary` 归口，本次探针的 source/page/error/point 缓冲和 SDK DataPoint 归一化由 `MiHealthCloudResultAccumulator` 管理，云结果 JSON/Markdown/log/自动 ZIP 落盘由 `MiHealthCloudResultStore` 承接，云结果 Markdown 报告结构由 `MiHealthCloudMarkdownReportRenderer` 渲染，Markdown 摘要统计由 `MiHealthCloudMarkdownStatsRenderer` 计算，Markdown 点位值/转义/时间展示由 `MiHealthCloudMarkdownFormat` 归口，ZIP 证据包由 `MiHealthCloudZipExporter` 写出，时间格式化由 `MiHealthCloudTimeFormatter` 统一处理，最近结果的查看、复制、分享和保存流程由 `MiHealthCloudResultActions` 编排，JSON 摘要解析由 `MiHealthCloudJsonSummaryAppender` 承接，下载目录写入由 `MiHealthCloudDownloadExporter` 承接，系统分享 Intent 由 `MiHealthCloudShareSender` 承接。

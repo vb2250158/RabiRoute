@@ -17,6 +17,7 @@ internal class PhoneAgentStore(private val root: File, private val key: () -> Se
     private val workspace = File(root, "workspace")
     private val index = File(root, "sessions.bin")
     private var cachedIndex: JSONObject? = null
+    internal var indexChanged: (() -> Unit)? = null
     private var cachedSession: JSONObject? = null
     private val openRequests = mutableSetOf<String>()
 
@@ -53,6 +54,7 @@ internal class PhoneAgentStore(private val root: File, private val key: () -> Se
     private fun saveIndex(next: JSONObject) {
         put(index, next)
         cachedIndex = next
+        indexChanged?.invoke()
     }
 
     private fun sessionFile(id: String): File {

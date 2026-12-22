@@ -5,11 +5,15 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import com.rabi.link.MobileAgentSync
+import com.rabi.link.RabiLinkRelayConfig
+import com.rabi.link.RabiLinkRelaySettings
 import org.json.JSONObject
 
 /** Local editor only. The page has no network, file access or navigation. */
@@ -30,19 +34,45 @@ class RokidGlassesActivity : Activity() {
             editor.evaluateJavascript("updateInfo($info)",null)
         }
     }
-    private val showWidgetStatus = object : Runnable {
-        private var previous: String? = null
-        override fun run() {
-            if (isFinishing || dead) return
-            if (ready) {
-                val snapshot = GlassWidgetLink.widgetStatus()
-                if (snapshot != previous) {
-                    previous = snapshot
-                    editor.evaluateJavascript("applyStatus(JSON.parse(" + JSONObject.quote(snapshot) + "))", null)
-                }
-            }
-            editor.postDelayed(this, 1000)
+    private var resumed = false
+    private var agents: AutoCloseable? = null
+    private var owner: Pair<String, RabiLinkRelayConfig>? = null
+    private var feed = GlassAgentFeed()
+    private var agentPage = JSONObject()
+    private var previous: String? = null
+    private var posted = false
+    private val showWidgetStatus = Runnable {
+        posted = false
+        if (!resumed || !ready || isFinishing || dead) return@Runnable
+        val snapshot = GlassWidgetLink.previewStatus(agentPage)
+        if (snapshot != previous) {
+            previous = snapshot
+            editor.evaluateJavascript("applyStatus(JSON.parse(" + JSONObject.quote(snapshot) + "))", null)
         }
+    }
+    private val statusChanged: () -> Unit = {
+        // A shared refresh can update both the phone projection and the current glass page.
+        if (resumed && ready && !posted) posted = editor.post(showWidgetStatus)
+    }
+    private val expiry = Runnable { updatePage() }
+
+    private fun updatePage() {
+        editor.removeCallbacks(expiry)
+        if (!resumed) return
+        val now = SystemClock.elapsedRealtime()
+        agentPage = feed.preview(now)
+        feed.nextExpiry(now)?.let { editor.postDelayed(expiry, it - now) }
+        statusChanged()
+    }
+
+    private fun observeAgents(running: MobileAgentSync.Running) {
+        if (!resumed) return
+        val account = RabiLinkRelaySettings.accountId(this) to RabiLinkRelaySettings.load(this)
+        if (account != owner) {
+            feed = GlassAgentFeed()
+            owner = account
+        }
+        if (feed.update(running, SystemClock.elapsedRealtime()) != GlassAgentFeed.Change.NONE) updatePage()
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -73,11 +103,24 @@ class RokidGlassesActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        resumed = true
+        GlassWidgetLink.statusObserver = statusChanged
         GlassWidgetLink.resumed(this)
-        editor.post(showWidgetStatus)
+        agents = MobileAgentSync.observeRunning(applicationContext, ::observeAgents)
+        statusChanged()
     }
     override fun onPause() {
+        resumed = false
+        agents?.close()
+        agents = null
+        if (GlassWidgetLink.statusObserver === statusChanged) GlassWidgetLink.statusObserver = null
+        editor.removeCallbacks(expiry)
         editor.removeCallbacks(showWidgetStatus)
+        posted = false
+        previous = null
+        owner = null
+        feed = GlassAgentFeed()
+        agentPage = JSONObject()
         GlassWidgetLink.liveLayout(this,"")
         if(ready)editor.evaluateJavascript("setLive(false)",null)
         GlassWidgetLink.paused(this)
@@ -191,7 +234,12 @@ class RokidGlassesActivity : Activity() {
         }.getOrDefault(false)
         @JavascriptInterface fun save(value:String) = runCatching { GlassWidgetLink.save(applicationContext,value) }.getOrDefault(false)
         @JavascriptInterface fun close() = runOnUiThread { finish() }
-        @JavascriptInterface fun ready() = runOnUiThread { ready=true;refresh() }
+        @JavascriptInterface fun ready() = runOnUiThread {
+            if (dead || isFinishing) return@runOnUiThread
+            ready = true
+            refresh()
+            statusChanged()
+        }
         @JavascriptInterface fun openCompanion() = runOnUiThread {
             if (!dead && ready && !isFinishing && hasWindowFocus()) {
                 val result = runCatching { RokidCompanion.open(this@RokidGlassesActivity) }

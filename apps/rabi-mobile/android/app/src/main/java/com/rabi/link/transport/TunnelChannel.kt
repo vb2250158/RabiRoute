@@ -43,7 +43,8 @@ internal abstract class TunnelChannel : AutoCloseable {
             catch(error: Throwable) { channel.close(); throw error }
         }
 
-        fun rtc(context: Context, timeout: (String, Long) -> Long = { _, fallback -> fallback }, signal: (String) -> String): TunnelChannel {
+        fun rtc(context: Context, timeout: (String, Long) -> Long = { _, fallback -> fallback },
+                localOnly: Boolean = false, signal: (String) -> String): TunnelChannel {
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context.applicationContext).createInitializationOptions())
             val factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
             var peer: PeerConnection? = null; var data: DataChannel? = null
@@ -59,7 +60,9 @@ internal abstract class TunnelChannel : AutoCloseable {
                     Thread { data?.close(); data?.dispose(); peer?.close(); peer?.dispose(); factory.dispose() }.start()
                 }
             }
-            val config = PeerConnection.RTCConfiguration(listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()))
+            val servers = if (localOnly) emptyList() else
+                listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
+            val config = PeerConnection.RTCConfiguration(servers)
             try {
                 peer = factory.createPeerConnection(config,object : PeerConnection.Observer {
                     override fun onSignalingChange(state: PeerConnection.SignalingState) {}
@@ -74,18 +77,25 @@ internal abstract class TunnelChannel : AutoCloseable {
                     override fun onRenegotiationNeeded() {}
                     override fun onAddTrack(receiver: RtpReceiver,streams: Array<out MediaStream>) {}
                 }) ?: error("P2P unavailable")
-                data = peer!!.createDataChannel("rabi.tunnel.v1",DataChannel.Init())
-                data!!.registerObserver(object : DataChannel.Observer {
+                data = peer.createDataChannel("rabi.tunnel.v1", DataChannel.Init())
+                    ?: error("P2P data channel unavailable")
+                data.registerObserver(object : DataChannel.Observer {
                     override fun onBufferedAmountChange(previous: Long) {}
-                    override fun onStateChange() { if(data?.state()==DataChannel.State.OPEN) opened.countDown(); if(data?.state()==DataChannel.State.CLOSED) channel.close() }
+                    override fun onStateChange() {
+                        when (data.state()) {
+                            DataChannel.State.OPEN -> opened.countDown()
+                            DataChannel.State.CLOSED -> channel.close()
+                            else -> Unit
+                        }
+                    }
                     override fun onMessage(buffer: DataChannel.Buffer) { channel.receive(ByteArray(buffer.data.remaining()).also { buffer.data.get(it) }) }
                 })
-                val offer = SdpResult(timeout("android.tunnel.sdp",3000)); peer!!.createOffer(offer,MediaConstraints()); val description = offer.description()
-                val local = SdpResult(timeout("android.tunnel.sdp",3000)); peer!!.setLocalDescription(local,description); local.await()
+                val offer = SdpResult(timeout("android.tunnel.sdp",3000)); peer.createOffer(offer,MediaConstraints()); val description = offer.description()
+                val local = SdpResult(timeout("android.tunnel.sdp",3000)); peer.setLocalDescription(local,description); local.await()
                 check(gathered.await(timeout("android.tunnel.ice",5000),TimeUnit.MILLISECONDS) && !channel.closed) { "P2P discovery timeout" }
-                val answer = signal(peer!!.localDescription.description)
+                val answer = signal(peer.localDescription.description)
                 require(answer.startsWith("v=0") && answer.contains("m=application ") && !answer.contains(" typ relay"))
-                val remote = SdpResult(timeout("android.tunnel.sdp",3000)); peer!!.setRemoteDescription(remote,SessionDescription(SessionDescription.Type.ANSWER,answer)); remote.await()
+                val remote = SdpResult(timeout("android.tunnel.sdp",3000)); peer.setRemoteDescription(remote,SessionDescription(SessionDescription.Type.ANSWER,answer)); remote.await()
                 check(opened.await(timeout("android.tunnel.connect",5000),TimeUnit.MILLISECONDS) && !channel.closed) { "P2P connect timeout" }
                 return channel
             } catch(error: Throwable) { channel.close(); throw error }

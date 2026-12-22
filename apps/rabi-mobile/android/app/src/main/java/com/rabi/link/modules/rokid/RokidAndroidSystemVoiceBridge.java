@@ -394,7 +394,19 @@ final class RokidAndroidSystemVoiceBridge {
         }
     }
 
+    // Public BluetoothHeadset.startVoiceRecognition requires BLUETOOTH_CONNECT on S+.
+    // SDK 34 also annotates it with a system-only permission. A vendor may still deny
+    // the call, so report the actual failure from the profile callback.
+    @android.annotation.SuppressLint("MissingPermission")
+    private static boolean requestHeadsetVoice(BluetoothHeadset headset, BluetoothDevice device) {
+        return headset.startVoiceRecognition(device);
+    }
+
     boolean startBluetoothHeadsetVoiceRecognition() {
+        if (appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            listener.onSystemVoiceError("android_bt_headset", "Bluetooth connection permission required");
+            return false;
+        }
         bluetoothRouteRequested = true;
         BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
         if (adapter == null) {
@@ -410,7 +422,17 @@ final class RokidAndroidSystemVoiceBridge {
                         return;
                     }
                     bluetoothHeadsetProxy = (BluetoothHeadset) proxy;
-                    List<BluetoothDevice> connected = bluetoothHeadsetProxy.getConnectedDevices();
+                    if (appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                        listener.onSystemVoiceError("android_bt_headset", "Bluetooth connection permission revoked");
+                        return;
+                    }
+                    List<BluetoothDevice> connected;
+                    try {
+                        connected = bluetoothHeadsetProxy.getConnectedDevices();
+                    } catch (SecurityException denied) {
+                        listener.onSystemVoiceError("android_bt_headset", "Bluetooth connection denied");
+                        return;
+                    }
                     BluetoothDevice target = chooseLikelyBluetoothDevice(connected);
                     String targetSource = "connected";
                     List<BluetoothDevice> bonded = new ArrayList<>();
@@ -428,9 +450,10 @@ final class RokidAndroidSystemVoiceBridge {
                     }
                     boolean voiceStarted = false;
                     try {
-                        voiceStarted = bluetoothHeadsetProxy.startVoiceRecognition(target);
+                        voiceStarted = requestHeadsetVoice(bluetoothHeadsetProxy, target);
                     } catch (RuntimeException error) {
-                        listener.onSystemVoiceError("android_bt_headset", "startVoiceRecognition " + error.getClass().getSimpleName() + ": " + error.getMessage());
+                        listener.onSystemVoiceError("android_bt_headset", "startVoiceRecognition " + error.getClass().getSimpleName());
+                        return;
                     }
                     log("Android Bluetooth HEADSET voice recognition requested=" + voiceStarted
                             + " target=" + describeBluetoothDevice(target)

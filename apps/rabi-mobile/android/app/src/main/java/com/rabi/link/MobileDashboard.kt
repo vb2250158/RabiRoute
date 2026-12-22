@@ -57,8 +57,11 @@ internal class MobileDashboard(private val context: Context) {
             .put("recentId", preferences.getString("recent.$scope", ""))
             .put("homeOptions", options?.let { runCatching { JSONObject(it) }.getOrNull() })
         if (page != "devices") return voice
-        val directory = if (workers != null) RabiComputerDirectoryCache.display(workers.values.toList())
-            else RabiComputerDirectoryCache.preview(context, relay)
+        val directory = when {
+            workers != null -> RabiComputerDirectoryCache.display(workers.values.toList())
+            snapshot.optString("directoryNotice").isNotBlank() -> RabiComputerDirectoryCache.read(context, relay).orEmpty()
+            else -> RabiComputerDirectoryCache.preview(context, relay)
+        }
         val selected = ResidentAssistant.selectedComputer(context)
         val computers = JSONArray()
         directory.sortedByDescending { it.online == true }.forEach { item ->

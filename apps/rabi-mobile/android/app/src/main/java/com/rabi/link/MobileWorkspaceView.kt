@@ -3,6 +3,8 @@ package com.rabi.link
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -10,8 +12,14 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /** Renders the bundled mobile workspace and forwards only structured UI actions. */
 internal class MobileWorkspaceView(
@@ -25,6 +33,7 @@ internal class MobileWorkspaceView(
         AGENT("mobile-agent-services", "mobileAgents", "renderAgentServices"),
     }
 
+    private val main = Handler(Looper.getMainLooper())
     private var loaded = false
     private var disposed = false
     private var snapshot: String? = null
@@ -42,34 +51,45 @@ internal class MobileWorkspaceView(
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (disposed) return
-                loaded = true
-                presentedSnapshot = null
-                presentSnapshot()
+                if (!disposed) {
+                    loaded = true
+                    presentedSnapshot = null
+                    presentSnapshot()
+                }
             }
         }
-        val markdown = if (surface == Surface.THREAD) context.assets.open("web/chat-markdown.js")
-            .bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
-        val timeScript = context.assets.open("web/mobile-chat-time.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        var html = context.assets.open("web/${surface.resource}.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            .replace("<script src=\"mobile-chat-time.js\"></script>", "<script>$timeScript</script>")
-            .replace("<script src=\"chat-markdown.js\"></script>", "<script>$markdown</script>")
-        val parts = when (surface) {
-            Surface.WORKSPACE -> listOf("mobile-dashboard.css", "mobile-illustrations.js", "mobile-dashboard.js")
-            Surface.AGENT -> listOf("mobile-agent-services.css", "mobile-agent-services.js")
-            Surface.THREAD -> emptyList()
+        val app = context.applicationContext
+        val prepared = documents[surface]
+        if (prepared != null) loadDocument(prepared)
+        else loader.execute {
+            val html = document(app, surface)
+            // View.post waits for attachment. An idle, preloaded Agent page must finish before its first tap.
+            main.post { if (!disposed) loadDocument(html) }
         }
-        for (file in parts) {
-            val source = context.assets.open("web/$file").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            html = if (file.endsWith(".css")) {
-                html.replace("""<link rel="stylesheet" href="$file">""", "<style>$source</style>")
-            } else html.replace("""<script src="$file"></script>""", "<script>$source</script>")
-        }
+    }
+
+    private fun loadDocument(html: String) {
         loadDataWithBaseURL("https://appassets.androidplatform.net", html, "text/html", "UTF-8", null)
     }
 
     fun render(value: JSONObject) {
         if (disposed) return
+        style(value)
+        present(value.toString())
+    }
+
+    /** Capture theme on Main and encode a frozen model off Main. The caller owns cancellation. */
+    suspend fun renderPrepared(value: JSONObject, prepare: (JSONObject) -> Unit, current: () -> Boolean) {
+        if (disposed) return
+        style(value)
+        val encoded = withContext(Dispatchers.Default) {
+            prepare(value)
+            value.toString()
+        }
+        if (!disposed && current()) present(encoded)
+    }
+
+    private fun style(value: JSONObject) {
         if (surface == Surface.THREAD) value.put("chatFontSize", RabiMobileTheme.chatFontSize(context))
         value.put("dark", RabiMobileTheme.isDark())
         value.put("palette", JSONObject().apply {
@@ -84,14 +104,16 @@ internal class MobileWorkspaceView(
             put("incoming", cssColor(androidx.core.graphics.ColorUtils.blendARGB(RabiMobileUi.background, RabiMobileUi.border, .42f)))
             put("outgoing", cssColor(androidx.core.graphics.ColorUtils.blendARGB(RabiMobileUi.accentSurface, RabiMobileUi.accentBorder, .32f)))
         })
-        val encoded = value.toString()
+    }
+
+    private fun present(encoded: String) {
         if (encoded == snapshot) return
         snapshot = encoded
         presentSnapshot()
     }
 
     private fun presentSnapshot() {
-        if (loaded && isAttachedToWindow) snapshot?.let { encoded ->
+        if (loaded && (isAttachedToWindow || surface == Surface.AGENT)) snapshot?.let { encoded ->
             if (encoded == presentedSnapshot) return
             presentedSnapshot = encoded
             evaluateJavascript("window.${surface.renderFunction}($encoded)", null)
@@ -109,6 +131,7 @@ internal class MobileWorkspaceView(
         (parent as? ViewGroup)?.removeView(this)
         snapshot = null
         presentedSnapshot = null
+        main.removeCallbacksAndMessages(null)
         removeJavascriptInterface(surface.channel)
         stopLoading()
         destroy()
@@ -119,7 +142,7 @@ internal class MobileWorkspaceView(
         fun postMessage(value: String) {
             if (value.length > 100_000) return
             val message = runCatching { JSONObject(value) }.getOrNull() ?: return
-            post {
+            main.post {
                 if (disposed || !isAttachedToWindow || onAction(message)) return@post
                 val state = snapshot?.let { JSONObject(it) } ?: return@post
                 state.put("allowSubmitAgain", true)
@@ -134,6 +157,38 @@ internal class MobileWorkspaceView(
     private fun cssColor(color: Int): String = String.format(Locale.ROOT, "#%06x", color and 0xFFFFFF)
 
     companion object {
+        // Only immutable bundled assets are shared. No WebView, Activity or account state is retained.
+        private val documents = ConcurrentHashMap<Surface, String>()
+        private val loader = ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS, LinkedBlockingQueue())
+
+        fun warm(context: Context, surface: Surface) {
+            if (documents.containsKey(surface)) return
+            val app = context.applicationContext
+            loader.execute { document(app, surface) }
+        }
+
+        private fun document(app: Context, surface: Surface): String =
+            documents.computeIfAbsent(surface) {
+                val markdown = if (surface == Surface.THREAD) app.assets.open("web/chat-markdown.js")
+                    .bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
+                val timeScript = app.assets.open("web/mobile-chat-time.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                var html = app.assets.open("web/${surface.resource}.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    .replace("<script src=\"mobile-chat-time.js\"></script>", "<script>$timeScript</script>")
+                    .replace("<script src=\"chat-markdown.js\"></script>", "<script>$markdown</script>")
+                val parts = when (surface) {
+                    Surface.WORKSPACE -> listOf("mobile-dashboard.css", "mobile-illustrations.js", "mobile-dashboard.js")
+                    Surface.AGENT -> listOf("mobile-agent-services.css", "mobile-agent-services.js")
+                    Surface.THREAD -> emptyList()
+                }
+                for (file in parts) {
+                    val source = app.assets.open("web/$file").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    html = if (file.endsWith(".css")) {
+                        html.replace("""<link rel="stylesheet" href="$file">""", "<style>$source</style>")
+                    } else html.replace("""<script src="$file"></script>""", "<script>$source</script>")
+                }
+                html
+            }
+
         fun avatarUri(bitmap: Bitmap): String? {
             val width = bitmap.width
             val height = bitmap.height

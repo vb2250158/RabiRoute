@@ -8,6 +8,10 @@
     </queries>
     <application android:networkSecurityConfig="@xml/debug_network_security"
         tools:replace="android:networkSecurityConfig">
+        <!-- AGP 8.4 checks the debug overlay in isolation when it declares a service.
+             Keep the same types as main, without overriding the manifest merger. -->
+        <service android:name=".RabiConversationService"
+            android:foregroundServiceType="microphone|dataSync|connectedDevice|location" />
         <service android:name=".phonecontrol.PhoneTouchService" android:exported="true"
             android:label="@string/phone_touch_service_label" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

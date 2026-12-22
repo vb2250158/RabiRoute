@@ -158,6 +158,7 @@ class MobileCallInstrumentation : Instrumentation() {
         @Volatile var rejectInputs = false
         @Volatile var inputRejectionStatus = "503 Service Unavailable"
         @Volatile var directoryName = "Test Computer"
+        @Volatile var directoryOnline = true
         @Volatile var releaseDirectory: java.util.concurrent.CountDownLatch? = null
         @Volatile var rejectDirectory = false
         init {
@@ -186,7 +187,7 @@ class MobileCallInstrumentation : Instrumentation() {
                             else if (path == "/api/rabilink/mobile/state") {
                                 releaseDirectory?.await(8, java.util.concurrent.TimeUnit.SECONDS)
                                 if (rejectDirectory) status = "503 Service Unavailable"
-                                val workers = """[{"id":"fixture-pc","name":${JSONObject.quote(directoryName)},"online":true,"capabilities":["webgui"]}]"""
+                                val workers = """[{"id":"fixture-pc","guid":"fixture-pc-guid","name":${JSONObject.quote(directoryName)},"online":$directoryOnline,"capabilities":["webgui"]}]"""
                                 """{"code":0,"workers":$workers,"data":{"workers":$workers}}"""
                             }
                             else if (path.startsWith("/api/rabilink/devices/input") || path == "/api/rabilink/devices/question-answer") {

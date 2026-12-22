@@ -29,7 +29,7 @@ import com.rabi.link.recording.RabiRecordingHubActivity
 import com.rabi.link.recording.RecordingSignal
 import com.rabi.link.transport.RabiManagerHttpTransport
 import com.rabi.link.transport.RabiSpeechTunnel
-import com.rabiroute.sdk.RabiRouteSdk
+import com.rabi.link.mobileWorkers
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.ByteArrayInputStream
@@ -316,7 +316,7 @@ class MobileAssistantActivity : Activity() {
         check(account.configured && !computerId.isNullOrBlank()) { "MOBILE_COMPUTER_REQUIRED" }
         check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
         ResidentAssistant.current(account, computerId)?.worker?.let { return it }
-        return RabiRouteSdk().getMobileState(account.baseUrl, account.token).workers
+        return mobileWorkers.read(account).workers
             .singleOrNull { it.id == computerId } ?: error("MOBILE_COMPUTER_UNAVAILABLE")
     }
 
@@ -469,7 +469,7 @@ class MobileAssistantActivity : Activity() {
             require(machine.length in 1..200)
             val state = if (operation == "models") directory.refresh() else {
                 check(currentComputer()) { "MOBILE_COMPUTER_CHANGED" }
-                RabiRouteSdk().getMobileState(account.baseUrl, account.token)
+                mobileWorkers.read(account)
             }
             state.workers.singleOrNull { it.id == machine } ?: error("MOBILE_COMPUTER_UNAVAILABLE")
         }

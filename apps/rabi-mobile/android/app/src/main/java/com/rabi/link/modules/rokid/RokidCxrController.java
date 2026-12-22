@@ -195,7 +195,11 @@ public final class RokidCxrController {
         try {
             try (InputStream input = context.getAssets().open(asset);
                  FileOutputStream output = new FileOutputStream(staging)) {
-                input.transferTo(output);
+                byte[] buffer = new byte[32 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
             }
             Files.move(staging.toPath(), apk.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             return apk;

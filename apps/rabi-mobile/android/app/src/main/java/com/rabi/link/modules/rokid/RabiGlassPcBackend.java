@@ -454,7 +454,8 @@ public final class RabiGlassPcBackend {
 
     public synchronized void configure(String baseUrl, String token, String deviceId) {
         String nextDeviceId = clean(deviceId).isEmpty() ? "rabi-glass" : clean(deviceId);
-        if (!this.baseUrl.equals(trimSlash(baseUrl)) || !this.token.equals(clean(token)) || !this.deviceId.equals(nextDeviceId)) {
+        boolean connectionChanged = !this.baseUrl.equals(trimSlash(baseUrl)) || !this.token.equals(clean(token)) || !this.deviceId.equals(nextDeviceId);
+        if (connectionChanged) {
             replySourceGeneration++;
         }
         if (!this.baseUrl.equals(trimSlash(baseUrl)) || !this.token.equals(clean(token))) {
@@ -472,7 +473,7 @@ public final class RabiGlassPcBackend {
         audioSpool.setEndpointIdentity(endpointIdentity());
         audioSpool.setAsrEndpointIdentity(asrEndpointIdentity());
         HttpURLConnection current = eventConnection;
-        if (running && current != null) {
+        if (running && current != null && connectionChanged) {
             eventReconnectRequested.set(true);
             current.disconnect();
         }

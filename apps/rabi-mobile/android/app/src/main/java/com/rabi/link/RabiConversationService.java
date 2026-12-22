@@ -454,6 +454,7 @@ public final class RabiConversationService extends Service {
             try {
                 if (manager != null && manager.getActiveNetwork() != null) {
                     networkKnownOffline = false;
+                    MobileAgentSync.connectivity(true);
                     if (target != null) target.onNetworkAvailable();
                     return;
                 }
@@ -562,6 +563,7 @@ public final class RabiConversationService extends Service {
                 .putBoolean("callActive", false)
                 .putString("callStatus", "没有进行中的通话").apply();
         super.onCreate();
+        MobileAgentSync.startService(this);
         com.rabi.link.assistant.MobileVoiceSettings.retry(this);
         managerHttpTransport = new com.rabi.link.transport.RabiManagerHttpTransport(this);
         deviceAgentWake = new com.rabi.link.modules.rokid.RabiDeviceAgentWakeConsumer(this, () -> glassController,
@@ -772,13 +774,18 @@ public final class RabiConversationService extends Service {
                 sendBroadcast(new Intent(ACTION_ACCOUNT_PROFILE_CHANGED).setPackage(getPackageName()));
             }
             @Override public void onComputerDirectoryChanged() {
+                MobileAgentSync.rosterChanged(null);
                 sendBroadcast(new Intent(ACTION_COMPUTER_DIRECTORY_CHANGED).setPackage(getPackageName()));
             }
             @Override public void onRelayEventsReady(String accountScope) {
+                RabiChatAgentActivity.invalidate(accountScope);
+                MobileAgentSync.rosterChanged(accountScope);
                 sendBroadcast(new Intent(ACTION_RELAY_EVENTS_READY).setPackage(getPackageName())
                         .putExtra(EXTRA_ACCOUNT_SCOPE, accountScope));
             }
             @Override public void onRouteAgentActivityChanged(String accountScope, String workerId, String routeId, String status) {
+                RabiChatAgentActivity.recordEvent(accountScope, workerId, routeId, status);
+                MobileAgentSync.routeChanged(accountScope, workerId);
                 GlassWidgetLink.activity(accountScope, workerId, routeId, status);
                 sendBroadcast(new Intent(ACTION_ROUTE_AGENT_ACTIVITY_CHANGED).setPackage(getPackageName())
                         .putExtra(EXTRA_ACCOUNT_SCOPE, accountScope)
@@ -868,6 +875,7 @@ public final class RabiConversationService extends Service {
 
     private void markNetworkAvailable() {
         networkKnownOffline = false;
+        MobileAgentSync.connectivity(true);
         cancelNetworkEventFallbackCheck();
         RabiGlassPcBackend target = backend;
         if (target != null) target.onNetworkAvailable();
@@ -881,6 +889,7 @@ public final class RabiConversationService extends Service {
 
     private void markNetworkUnavailable() {
         networkKnownOffline = true;
+        MobileAgentSync.connectivity(false);
         RabiGlassPcBackend target = backend;
         if (target != null) target.onNetworkUnavailable();
         if (voiceCall != null) callStatus("offline", "网络已断开，记录仍保留；超过90秒的输入不交给 Agent");
@@ -2174,6 +2183,7 @@ public final class RabiConversationService extends Service {
     }
 
     @Override public void onDestroy() {
+        MobileAgentSync.stopService(this);
         if (deviceAgentWake != null) deviceAgentWake.close();
         if (managerHttpTransport != null) managerHttpTransport.close();
         if (phoneEyeBridge != null) phoneEyeBridge.close();

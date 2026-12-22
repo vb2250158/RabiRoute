@@ -328,6 +328,11 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
   }
   function renderDevices() {
     const pcs=data.agentComputers || [];
+    if(pcs.length && data.directoryNotice) {
+      const notice=element("p","dash-note",data.directoryNotice);
+      notice.setAttribute("role","status");
+      panel.append(notice);
+    }
     const primary=pcs.find(item=>item.active&&item.online) || pcs.find(item=>item.online) || pcs[0];
     const status=item=>item.statusKnown===false?"待确认":item.online?"在线":"离线";
     const badge=item=>element("span","device-state"+(item.online?" online":""),status(item));
@@ -352,7 +357,7 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
       card.append(line,controls);panel.append(card);
     }
     if(pcs.length!==1)panel.append(section("我的电脑","管理","manageDevices",pcs.length));
-    if(!pcs.length) panel.append(showStatus(data.directoryPending
+    if(!pcs.length) panel.append(showStatus(data.directoryNotice ? {title:data.directoryNotice} : data.directoryPending
       ? {title:"正在更新电脑列表",loading:true}
       : {title:"还没有可用电脑",detail:"点右上角的加号添加电脑，或在「管理」中检查连接。"}));
     for(const pc of pcs.filter(item=>item!==primary))panel.append(row(pc.label,pc.active?"当前电脑":pc.asr?"提供语音识别":"Rabi PC",()=>visit(pc),
@@ -452,9 +457,10 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
       cover:Number.isInteger(value.cover)&&covers[value.cover]?value.cover:0,hero:value.hero||"",
       hidePending:!!value.hidePending,hideRecent:!!value.hideRecent};
   }
-  function redraw() {
+  function redraw(preserveFocus=true) {
     const old=panel.querySelector("input[type=search]");
-    const focus=old===document.activeElement,caret=old?.selectionStart;
+    const focus=preserveFocus&&old&&old===document.activeElement;
+    const start=old?.selectionStart,end=old?.selectionEnd;
     const y=window.scrollY;
     panel.replaceChildren();
     if(page==="home")renderHome();
@@ -463,7 +469,10 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
     else renderDirectory();
     if(focus) {
       const next=panel.querySelector("input[type=search]");
-      next.focus({preventScroll:true});next.setSelectionRange(caret,caret);
+      if(next) {
+        next.focus({preventScroll:true});
+        next.setSelectionRange(start,end);
+      }
     }
     window.scrollTo(0,y);
   }
@@ -475,11 +484,14 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
     head.hidden=panel.hidden=!Object.hasOwn(names,page);
     if(head.hidden){signature="";draft=undefined;return false}
     data=next;
-    // Directory polling must not replace the visible home, including a button under the finger.
-    const key=JSON.stringify(page==="home"
-      ? [page,next.dark,next.conversations,next.shortcuts,next.status,!!next.voice,next.agentActivity,next.recentId,next.homeOptions,next.launchActions]
-      : [page,next.dark,next.conversations,next.shortcuts,next.status,next.voice,next.agentComputers,next.agentActivity,
-        next.settings,next.recentId,next.homeOptions,next.directoryPending,next.phone,next.healthAt,next.phoneRecording,next.launchActions]);
+    // Keep the current control mounted when a different page's subscription changes.
+    let fields;
+    if(page==="home") fields=[next.conversations,next.shortcuts,next.status,!!next.voice,next.agentActivity,next.recentId,next.homeOptions,next.launchActions];
+    else if(page==="devices") fields=[next.agentComputers,next.directoryPending,next.directoryNotice,next.phone,next.healthAt,next.phoneRecording,
+      next.settings?.find(item=>item.action==="widgets")];
+    else if(page==="custom") fields=[next.conversations,!!next.voice,next.recentId,next.homeOptions,next.launchActions];
+    else fields=[page==="all"?null:next.conversations,next.shortcuts,next.status,next.launchActions];
+    const key=JSON.stringify([page,next.dark,...fields]);
     if(!changed&&signature===key) {
       if(page==="home")updateVoice();
       return true;
@@ -491,8 +503,8 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
       draft=page==="custom"?{...options,shortcuts:[...options.shortcuts]}:undefined;
       queries.delete("custom");
     }
-    rows=[...(data.conversations || [])].sort((a,b)=>(b.time||0)-(a.time||0));
-    renderHead();redraw();
+    rows=page==="devices"||page==="all"?[]:[...(data.conversations || [])].sort((a,b)=>(b.time||0)-(a.time||0));
+    renderHead();redraw(!changed);
     if(changed)window.scrollTo(0,positions.get(page)||0);
     return true;
   };

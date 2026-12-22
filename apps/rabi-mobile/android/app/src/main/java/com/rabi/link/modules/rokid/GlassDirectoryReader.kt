@@ -4,6 +4,7 @@ import android.content.Context
 import com.rabi.link.RabiLinkRelayConfig
 import com.rabi.link.transport.RabiBufferedManagerTransport
 import com.rabi.link.transport.RabiManagerHttpTransport
+import com.rabi.link.transport.PeerLanSignal
 import com.rabiroute.sdk.RabiHttpException
 import com.rabiroute.sdk.RabiLinkManagerHttpResponse
 import com.rabiroute.sdk.RabiLinkPc
@@ -27,7 +28,8 @@ internal class GlassDirectoryReader(context: Context, private val config: RabiLi
 
     fun get(worker: RabiLinkPc, path: String): RabiLinkManagerHttpResponse {
         val key = worker.id to worker.guid
-        return routes.read(key) { native ->
+        val local = PeerLanSignal.candidates(worker.rawJson.optJSONArray("peerUrls")).any { it.local }
+        return routes.read(key, local) { native ->
             check(!closed)
             if (native) manager.request(config.baseUrl, config.token, worker, "GET", path, headers, empty)
             else buffered.request(config.baseUrl, config.token, worker, "GET", path, headers, empty, null, 8_000)
@@ -48,10 +50,11 @@ internal class GlassDirectoryReader(context: Context, private val config: RabiLi
 /** Keep a working route per computer. The native tunnel may have a longer timeout
  * for large transfers, so bound the entire directory read, including negotiation. */
 internal class GlassDirectoryRoutes(private val budgetMs: Long = 24_000) {
-    private val nativeFirst = ConcurrentHashMap.newKeySet<Pair<String, String>>()
+    private val workingRoute = ConcurrentHashMap<Pair<String, String>, Boolean>()
 
-    fun read(key: Pair<String, String>, fetch: (Boolean) -> RabiLinkManagerHttpResponse): RabiLinkManagerHttpResponse {
-        val first = key in nativeFirst
+    fun read(key: Pair<String, String>, preferNative: Boolean = false,
+             fetch: (Boolean) -> RabiLinkManagerHttpResponse): RabiLinkManagerHttpResponse {
+        val first = workingRoute[key] ?: preferNative
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs)
         fun attempt(native: Boolean, firstAttempt: Boolean): RabiLinkManagerHttpResponse {
             val remaining = deadline - System.nanoTime()
@@ -80,9 +83,7 @@ internal class GlassDirectoryRoutes(private val budgetMs: Long = 24_000) {
         if (initial != null && initial.statusCode !in retryable) return initial
         // Only retry a read after a timeout or gateway failure. Never retry a denial.
         val next = attempt(!first, false)
-        if (next.statusCode == 200) {
-            if (first) nativeFirst.remove(key) else nativeFirst.add(key)
-        }
+        if (next.statusCode == 200) workingRoute[key] = !first
         return next
     }
 

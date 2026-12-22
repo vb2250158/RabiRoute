@@ -34,14 +34,34 @@ class RabiSpeechTunnel @JvmOverloads constructor(private val context: Context, p
     internal class PeerDescriptionUnavailable(val status: Int, cause: Throwable? = null) :
         IllegalStateException("Peer description unavailable ($status)", cause)
 
-    private fun signal(capability: String,operation: String,input: JSONObject): JSONObject {
+    private fun signal(capability: String,operation: String,input: JSONObject,
+                       local: PeerLanSignal.Address? = null): JSONObject {
         val id = UUID.randomUUID().toString()
         val request = JSONObject().put("requestId",id).put("targetDeviceId",worker.id).put("expiresAt",System.currentTimeMillis()+60_000)
             .put("capability",capability).put("operation",operation).put("input",input)
         if(generation.isNotBlank()) request.put("generation",generation)
-        val payload = JSONObject().put("targetDeviceId",worker.id).put("packet",TunnelCrypto.peerPacket(request,relay.token))
+        val encrypted = TunnelCrypto.peerPacket(request,relay.token)
+        val packet = if (local == null) proxySignal(encrypted, capability, operation) else {
+            // RTC and relay offers also wait for the PC to negotiate a connection. The
+            // short interface probe deadline only applies to discovery and bootstrap.
+            val budget = when (input.optString("kind")) {
+                "p2p", "relay" -> timeouts.get("android.tunnel.signal", 15_000).coerceAtMost(8_000)
+                else -> timeouts.get("android.tunnel.lanConnect", 700)
+            }
+            PeerLanSignal.exchange(local, encrypted, budget.toInt())
+        }
+        val response=TunnelCrypto.openPeer(packet,relay.token); val identity=response.getJSONObject("identity")
+        check(response.getString("requestId")==id && identity.getString("deviceId")==worker.id)
+        check(generation.isBlank() || generation==identity.getString("generation")) { "Peer generation changed" }
+        check(response.optBoolean("ok")) { response.optString("error","Peer handshake denied") }
+        generation=identity.getString("generation")
+        return response.getJSONObject("data")
+    }
+
+    private fun proxySignal(encrypted: JSONObject, capability: String, operation: String): JSONObject {
+        val payload = JSONObject().put("targetDeviceId",worker.id).put("packet",encrypted)
         val connection = URL(relay.baseUrl.trimEnd('/')+"/api/rabilink/peer/proxy").openConnection() as HttpURLConnection
-        val packet = try {
+        return try {
             connection.requestMethod="POST"; connection.connectTimeout=timeouts.get("android.tunnel.connect",5000).toInt(); connection.readTimeout=timeouts.get("android.tunnel.signal",15000).toInt(); connection.setRequestProperty("X-Rabi-Timeout-Ms",connection.readTimeout.toString()); connection.instanceFollowRedirects=false
             connection.setRequestProperty("X-RabiLink-Token",relay.token); connection.setRequestProperty("Content-Type","application/json")
             val bytes=payload.toString().toByteArray(); connection.doOutput=true; connection.setFixedLengthStreamingMode(bytes.size); connection.outputStream.use { it.write(bytes) }
@@ -54,12 +74,6 @@ class RabiSpeechTunnel @JvmOverloads constructor(private val context: Context, p
             if (capability != "system" || operation != "describe") throw timeout
             throw PeerDescriptionUnavailable(408, timeout)
         } finally { connection.disconnect() }
-        val response=TunnelCrypto.openPeer(packet,relay.token); val identity=response.getJSONObject("identity")
-        check(response.getString("requestId")==id && identity.getString("deviceId")==worker.id)
-        check(generation.isBlank() || generation==identity.getString("generation")) { "Peer generation changed" }
-        check(response.optBoolean("ok")) { response.optString("error","Peer handshake denied") }
-        generation=identity.getString("generation")
-        return response.getJSONObject("data")
     }
 
     @Synchronized fun connect() {
@@ -87,34 +101,65 @@ class RabiSpeechTunnel @JvmOverloads constructor(private val context: Context, p
                 if(disposed) { disconnect(); error("Tunnel disposed") }
             } catch(error: Throwable) { candidate.close(); throw error }
         }
-        fun tryLan(): Boolean {
-        val urls=worker.rawJson.optJSONArray("peerUrls")
-        val deadline=System.nanoTime()+timeouts.get("android.tunnel.lanDiscovery",2000)*1_000_000
-        for(index in 0 until minOf(4,urls?.length() ?: 0)) {
-            val remaining=(deadline-System.nanoTime())/1_000_000; if(remaining<=0) break
+        val addresses = PeerLanSignal.candidates(worker.rawJson.optJSONArray("peerUrls"))
+        fun tryLan(candidates: List<PeerLanSignal.Address>): Boolean {
+            val deadline = System.nanoTime() + timeouts.get("android.tunnel.lanDiscovery",2000)*1_000_000
+            for (address in candidates) {
+                check(!disposed)
+                val remaining = (deadline-System.nanoTime())/1_000_000
+                if (remaining <= 0) break
+                val wait = minOf(remaining,timeouts.get("android.tunnel.lanConnect",700))
+                val url = "ws://${address.uri.rawAuthority}/api/rabilink/peer/tunnel/socket?source=$device"
+                try {
+                    establish(TunnelChannel.websocket(url,emptyMap(),wait), "lan", wait)
+                    return true
+                } catch (cancelled: InterruptedException) {
+                    throw cancelled
+                } catch (_: Exception) { /* Another advertised interface may still be reachable. */ }
+            }
+            return false
+        }
+        val local = addresses.filter { it.local }
+        val pinned = delegatedGrant != null || trusted != null &&
+            (service == "speech" || prefs.getBoolean("grant:$scope:$service",false))
+        if (pinned && tryLan(local.ifEmpty { addresses })) return
+        // A restarted PC may still know our public key but needs a new generation's
+        // application bootstrap. Authenticate its encrypted description over the LAN.
+        // Only discovery may try another address. Never replay a dispatched bootstrap.
+        val peer = if (delegatedGrant != null) null else local.firstOrNull { address ->
+            check(!disposed)
             try {
-                val url=URI(urls!!.getString(index)); val parts=url.host.split('.').map { it.toInt() }
-                require(url.scheme=="http" && url.userInfo==null && parts.size==4 && parts.all { it in 0..255 })
-                require(parts[0]==10 || parts[0]==172 && parts[1] in 16..31 || parts[0]==192 && parts[1]==168 || parts[0]==169 && parts[1]==254)
-                establish(TunnelChannel.websocket("ws://${url.rawAuthority}/api/rabilink/peer/tunnel/socket?source=$device",emptyMap(),minOf(remaining,timeouts.get("android.tunnel.lanConnect",700))),"lan",minOf(remaining,timeouts.get("android.tunnel.lanConnect",700))); return true
-            } catch (_: Exception) { }
+                signal("system","describe",JSONObject(),address)
+                true
+            } catch (_: java.io.IOException) { false }
         }
-        return false
+        check(!disposed)
+        if (peer == null) {
+            if (pinned && local.isNotEmpty() && tryLan(addresses.filterNot { it.local })) return
+            signal("system","describe",JSONObject())
         }
-        // A pinned peer can reconnect locally even while the rendezvous server is unavailable.
-        if((delegatedGrant!=null || trusted != null && (service == "speech" || prefs.getBoolean("grant:$scope:$service",false))) && tryLan()) return
-        signal("system","describe",JSONObject())
-        val identity=if(delegatedGrant==null)signal("transport","tunnel",crypto.bootstrap(worker.id,service)) else JSONObject().put("publicKey",delegatedGrant.publicKey)
+        val identity=if(delegatedGrant==null)signal("transport","tunnel",crypto.bootstrap(worker.id,service),peer) else JSONObject().put("publicKey",delegatedGrant.publicKey)
         key=identity.getString("publicKey")
         check(trusted==null || trusted==key) { "Peer identity changed (${trusted?.length}/${key.length}; ${TunnelCrypto.hex(MessageDigest.getInstance("SHA-256").digest(key.toByteArray())).take(16)})" }
         if(trusted==null) check(prefs.edit().putString(scope,key.trimEnd()).commit())
         check(prefs.edit().putBoolean("grant:$scope:$service",true).commit())
-        if(tryLan()) return
+        if (tryLan(if (peer == null) addresses else listOf(peer))) return
+        // Keep using the same verified signalling path when an account PC does not
+        // list the phone as a LAN WebSocket host. RTC still authenticates both ends.
+        check(!disposed)
         try {
-            establish(TunnelChannel.rtc(context, timeouts::get) { offer -> signal("transport","tunnel",JSONObject().put("kind","p2p").put("source",device).put("sdp",offer)).getString("sdp") },"p2p",timeouts.get("android.tunnel.handshake",5000)); return
-        } catch (_: Exception) { }
+            establish(TunnelChannel.rtc(context, timeouts::get, localOnly = peer != null) { offer ->
+                check(!disposed)
+                val input = JSONObject().put("kind", "p2p").put("source", device).put("sdp", offer)
+                signal("transport", "tunnel", input, peer).getString("sdp")
+            }, "p2p", timeouts.get("android.tunnel.handshake", 5000))
+            return
+        } catch (cancelled: InterruptedException) {
+            throw cancelled
+        } catch (_: Exception) { /* A new relay room is the last transport option. */ }
+        check(!disposed)
         val room=UUID.randomUUID().toString()
-        signal("transport","tunnel",JSONObject().put("kind","relay").put("source",device).put("room",room))
+        signal("transport","tunnel",JSONObject().put("kind","relay").put("source",device).put("room",room),peer)
         val base=URI(relay.baseUrl)
         establish(TunnelChannel.websocket("${if(base.scheme=="https") "wss" else "ws"}://${base.rawAuthority}/api/rabilink/tunnel/socket?room=$room",mapOf("X-RabiLink-Token" to relay.token,"X-Rabi-Timeout-Ms" to timeouts.get("android.tunnel.idle",65000).toString()),timeouts.get("android.tunnel.connect",5000)),"relay",timeouts.get("android.tunnel.handshake",5000))
     }

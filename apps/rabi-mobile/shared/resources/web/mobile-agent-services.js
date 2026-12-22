@@ -202,7 +202,7 @@
       if (!stats && matches(query,'全部设备')) entries.push(item(logo('','devices'),'全部设备','',()=>choose(''),!current));
       for (const pc of stats ? computers() : state.devices) {
         if (!matches(query,pc.name,pc.phone ? '手机 本机 Agent' : '电脑')) continue;
-        const note = pc.phone ? '本机 Agent' : pc.offline ? '离线' : pc.issue ? '同步失败' :
+        const note = pc.phone ? '本机 Agent' : pc.offline ? '离线' : pc.issue ? pc.issue :
           pc.sync === 'syncing' ? '正在同步' : pc.sync === 'partial' ? '部分已更新' :
           pc.sync === 'stale' || pc.sync === 'unavailable' ? '在线 · 状态待更新' : pc.online ? '在线' : '等待连接';
         entries.push(item(logo(pc.phone ? 'phone' : '','monitor'),pc.name,note,()=>choose(pc.key),pc.key===current));
@@ -377,9 +377,11 @@
     const top = anchor && anchor.offsetTop;
     const scroll = ui.feed.scrollTop;
     const history = historyNotice(list,alert,pcs);
-    const refreshing = !!history && !!list[0].pc.refreshing;
+    const affected = pcs.filter(pc=>!pc.phone && !pc.offline && (pc.issue || pc.sync !== 'ready'));
+    const refreshing = affected.length > 0 && affected.every(pc=>pc.refreshing);
+    const partial = !!alert && pcs.some(pc=>!pc.phone && pc.sync === 'ready' && !pc.issue);
     ui.notice.dataset.history = String(!!history);
-    if (list.length && (alert || history)) {
+    if ((list.length || partial) && (alert || history)) {
       write(issueText,history || alert);
       retry.disabled = refreshing;
       retry.setAttribute('aria-busy',String(refreshing));
@@ -391,10 +393,20 @@
     if (!list.length) {
       if (state.loading && !query) contents.push(blank('history','正在读取会话','进行中的会话排在前面。'));
       else if (state.signIn) contents.push(blank('monitor','连接 RabiLink','先登录并连接你的设备。',link('monitor','打开设置',()=>send('settings'))));
-      else if (alert) contents.push(blank('cloud',alert === '电脑已离线'?'电脑已离线':'会话暂时不可用',
-        alert === '电脑已离线'?'电脑上线后，可以继续查看会话。':alert,
-        link('refresh','重新读取',()=>send('refresh')),...(query?[link('close','清除筛选',clearFilters)]:[])));
-      else if (syncing && !q) contents.push(blank('history','正在同步会话','同步后会显示最新状态。',link('refresh','刷新',()=>send('refresh'))));
+      else if (partial) {
+        const heading = q ? '没有匹配的会话' : filter === 'all' ? '暂无会话' : '暂无'+status[filter]+'的会话';
+        contents.push(blank('search',heading,'当前只显示已同步的设备。',...(query?[button('soft',clearFilters,'清除筛选')]:[])));
+      }
+      else if (alert) {
+        const again = link('refresh',refreshing?'同步中':'重新读取',()=>send('refresh'));
+        again.disabled = refreshing;
+        again.setAttribute('aria-busy',String(refreshing));
+        contents.push(blank('cloud',alert === '电脑已离线'?'电脑已离线':'会话暂时不可用',
+          alert === '电脑已离线'?'电脑上线后，可以继续查看会话。':alert,
+          again,...(query?[link('close','清除筛选',clearFilters)]:[])));
+      }
+      else if (syncing && !q) contents.push(blank('history','正在同步会话','同步后会显示最新状态。',
+        ...(refreshing?[]:[link('refresh','刷新',()=>send('refresh'))])));
       else if (query) {
         const heading = !q && filter !== 'all' ? '暂无'+status[filter]+'的会话' : '没有匹配的会话';
         const hint = q ? '试试任务名、设备名或 Agent 名。' : '可以切换设备或查看全部会话。';

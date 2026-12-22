@@ -51,7 +51,11 @@ internal class PhoneAgentController(
             val scope = MessageDigest.getInstance("SHA-256").digest(("$origin\u0000$id").toByteArray())
                 .joinToString("") { (it.toInt() and 255).toString(16).padStart(2,'0') }
             return synchronized(stores) {
-                stores.getOrPut(scope) { PhoneAgentStore(File(app.noBackupFilesDir, "phone-agent/$scope"), ::sessionKey) }
+                stores.getOrPut(scope) {
+                    PhoneAgentStore(File(app.noBackupFilesDir, "phone-agent/$scope"), ::sessionKey).apply {
+                        indexChanged = com.rabi.link.MobileAgentSync::phoneChanged
+                    }
+                }
             }
         }
 

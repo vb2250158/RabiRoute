@@ -17,9 +17,12 @@ public class RabiAudioCrossSourceContractTest {
         throw new AssertionError("RabiRoute checkout containing PC speech source is required");
     }
     private static String text(Path path) throws Exception { return new String(Files.readAllBytes(path), StandardCharsets.UTF_8); }
+    private static String phoneBackend(Path root) throws Exception {
+        return text(root.resolve("apps/rabi-mobile/android/app/src/main/java/com/rabi/link/modules/rokid/RabiGlassPcBackend.java"));
+    }
     @Test public void androidCapabilitiesPathIsAnActualPcGetRoute() throws Exception {
         Path root = repository();
-        String android = text(root.resolve("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/rokid/RabiGlassPcBackend.java"));
+        String android = phoneBackend(root);
         String pc = text(root.resolve("src/plugins/rabi-speech/rabispeech/app.py"));
         Matcher request = Pattern.compile("jsonRequest\\(\"GET\", \"/api/rabilink/speech([^\"]*capabilities)\"").matcher(android);
         assertTrue("Android capability GET call not found", request.find());
@@ -27,7 +30,7 @@ public class RabiAudioCrossSourceContractTest {
     }
     @Test public void pcConsumesCanonicalDeviceKindRatherThanOptionalSourceAlias() throws Exception {
         Path root = repository();
-        String android = text(root.resolve("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/rokid/RabiGlassPcBackend.java"));
+        String android = phoneBackend(root);
         String pc = text(root.resolve("src/plugins/rabi-speech/rabispeech/app.py"));
         String remote = text(root.resolve("src/plugins/rabi-speech/rabispeech/remote_audio.py"));
         assertEquals("phone", RabiGlassPcBackend.normalizeCaptureSource("mobile"));

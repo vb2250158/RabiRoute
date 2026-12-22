@@ -16,7 +16,8 @@ internal class RunningAgentDirectory {
                    val observedAt: Long = 0L)
     data class Observation(val provider: String, val at: Long)
     data class Snapshot(val rows: Map<Key, Row>, val complete: Set<String>, val ready: Boolean,
-                        val observed: Map<String, Observation> = emptyMap())
+                        val observed: Map<String, Observation> = emptyMap(),
+                        val receivedAt: Long? = rows.values.firstOrNull()?.seen)
 
     private var rows = linkedMapOf<Key, Row>()
     // Keep just the failed keys and their source observations across local lease expiry.
@@ -28,6 +29,7 @@ internal class RunningAgentDirectory {
     var changes = 0L
         private set
     val size get() = rows.size
+    val nextExpiry get() = rows.values.minOfOrNull { it.seen + LEASE }
 
     fun clear() {
         rows.clear()
@@ -55,9 +57,9 @@ internal class RunningAgentDirectory {
         }
     }
 
-    fun forgetWorker(worker: String) {
+    fun forgetWorker(worker: String, remainingIdle: Boolean = false) {
         failedSamples.keys.removeAll { it.worker == worker }
-        if (rows.keys.removeAll { it.worker == worker } && rows.isEmpty()) confirmed = false
+        if (rows.keys.removeAll { it.worker == worker } && rows.isEmpty()) confirmed = remainingIdle
         if (selected !in rows) selected = rows.keys.firstOrNull()
     }
 
@@ -229,7 +231,7 @@ internal class RunningAgentDirectory {
             // A warming directory can include an old "complete" flag. The desktop only
             // retires missing rows when the owning directory is actually ready.
             return Snapshot(rows, if (ready) complete else emptySet(), ready && (rows.isNotEmpty() || complete.isNotEmpty()),
-                if (ready) observed else emptyMap())
+                if (ready) observed else emptyMap(), now)
         }
     }
 }

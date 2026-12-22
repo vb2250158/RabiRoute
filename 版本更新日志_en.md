@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Android Home, Agent and glasses widgets share session updates. Saved sessions appear first and each PC updates independently. If one PC is unreachable, other results stay visible and Devices keeps the saved name with an unverified status. Navigation and refresh preserve search filters, drafts and reading positions.
 - RabiLink Android 0.3.165-dev (168) and Rabi Glass 0.3.13 (24) support custom glasses widgets. Preview and install a package from a computer Agent reply or paste it into Custom. The phone updates content from time and battery rules. Widget upgrades preserve placement.
 
 - Model Services supports direct sign-in for multiple Codex accounts, detects WorkBuddy desktop sign-ins and supports browser authorization and switching accounts for WorkBuddy China. No DSH installation is required. (Core 0.1.206, Voice Assistant 1.1.115)

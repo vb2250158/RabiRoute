@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import com.rabi.link.transport.RabiManagerHttpTransport
 import com.rabiroute.sdk.RabiLinkManagerHttpTransport
 import com.rabiroute.sdk.RabiLinkPc
-import com.rabiroute.sdk.RabiRouteSdk
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -35,9 +34,8 @@ internal class RabiPcHistory(
     }
     class AccessDenied : IllegalStateException("当前账号无法读取这台电脑的记录")
 
-    private val sdk = RabiRouteSdk()
 
-    fun directory() = sdk.getMobileState(connection.baseUrl, connection.token)
+    fun directory() = mobileWorkers.read(connection)
 
     fun personas(computer: RabiLinkPc): List<Persona> =
         json(computer, "/api/personas").optJSONArray("personas").objects().mapNotNull {

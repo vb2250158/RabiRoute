@@ -60,6 +60,44 @@ class MobileAgentDirectoryTest {
         assertTrue(MobileAgentDirectory.overview(device, directory(good.put("sourceId","bad"))).endpoints.isEmpty())
     }
 
+    @Test fun emptyInactiveAdaptersNeverBlockAUsableDirectoryAndStillReportTheirOwnState() {
+        val live = owner("codex", task()).put("observedAt",1000L)
+        val inactive = owner("amp").put("sourceId","ab".repeat(16)).put("state","unavailable")
+            .put("items",JSONObject.NULL)
+        val offline = owner("dsh").put("sourceId","ac".repeat(16)).put("state","offline")
+            .put("items",JSONObject.NULL)
+        val mixed = MobileAgentDirectory.overview(device,directory(live,inactive,offline))
+        assertEquals("ready",mixed.syncStatus())
+        assertEquals(listOf("ready","unavailable","offline"),mixed.endpoints.map { it.sourceState })
+        val oldEmpty = inactive.put("items",JSONArray()).put("observedAt",500L)
+        assertEquals("ready",MobileAgentDirectory.overview(device,directory(live,oldEmpty)).syncStatus())
+        assertFalse(mixed.endpoints.last().live)
+        assertEquals("unavailable",MobileAgentDirectory.overview(device,directory(inactive)).syncStatus())
+        assertEquals("stale",MobileAgentDirectory.overview(device,directory(offline)).syncStatus())
+        assertEquals("syncing",MobileAgentDirectory.overview(device,directory(ready=false)).syncStatus())
+        assertEquals("ready",MobileAgentDirectory.overview(device,directory()).syncStatus())
+        assertEquals("unavailable",MobileAgentDirectory.overview(device,
+            directory(owner().put("items",JSONObject.NULL))).syncStatus())
+    }
+
+    @Test fun missingPreviouslyObservedSessionsRemainPartialIncludingColdStartPreviews() {
+        val live = owner("codex",task()).put("observedAt",1000L)
+        val second = owner("dsh",task("other")).put("sourceId","ab".repeat(16)).put("observedAt",1000L)
+        val first = MobileAgentDirectory.overview(device,directory(live,second))
+        val saved = MobileAgentPreview.capture(device,"电脑",first,1000L)
+        val lost = directory(live,second.put("state","unavailable").put("items",JSONObject.NULL).put("observedAt",JSONObject.NULL))
+        val retained = MobileAgentDirectory.overview(device,lost,first)
+        assertEquals("partial",retained.syncStatus())
+        assertEquals("other",retained.endpoints.last().rows.single().id)
+        assertFalse(retained.endpoints.last().live)
+        val cold = MobileAgentDirectory.overview(device,lost)
+        assertEquals("partial",cold.syncStatus(MobileAgentPreview.capture(device,"电脑",cold,1050L,saved)))
+        val healthy = MobileAgentDirectory.overview(device,directory(live,
+            second.put("state","ready").put("items",JSONArray()).put("observedAt",1100L)),retained)
+        assertTrue(healthy.endpoints.last().rows.isEmpty())
+        assertEquals("ready",healthy.syncStatus(saved))
+    }
+
     @Test fun pagingUsesRankedOffsetRetainsLoadedRowsAndChecksOwner() {
         val root = owner("codex",task()).put("hasMore", true)
         val first = MobileAgentDirectory.overview(device, directory(root))
@@ -98,6 +136,63 @@ class MobileAgentDirectoryTest {
         val older = MobileAgentDirectory.overview(device,directory(old),newer)
         assertEquals("idle",older.endpoints.single().rows.first { it.id == thread }.state)
         assertEquals(newer.endpoints,MobileAgentDirectory.running(newer,ranked(1100L,task().put("state","running"))).endpoints)
+    }
+
+    @Test fun staleRankedPageDoesNotConsumeItsCursorOrDiscardOtherSources() {
+        val root = owner("codex",task()).put("hasMore",true).put("observedAt",1000L)
+        val second = owner("dsh",task("top")).put("hasMore",true).put("sourceId","aa".repeat(16))
+            .put("observedAt",1000L)
+        val first = MobileAgentDirectory.overview(device,directory(root,second))
+        val stale = ranked(900L,task("missing")).put("nextOffset",200)
+        stale.getJSONArray("sources").put(second)
+        stale.getJSONArray("threads").put(task("accepted").put("instanceId","instance")
+            .put("provider","dsh").put("sourceId",second.getString("sourceId")))
+        val partial = MobileAgentDirectory.append(first,stale,0)
+        assertEquals(0,partial.next)
+        assertEquals(listOf(thread),partial.endpoints.first().rows.map { it.id })
+        assertTrue(partial.endpoints.last().rows.any { it.id == "accepted" })
+        stale.getJSONArray("sources").getJSONObject(0).put("observedAt",1100L)
+        val retried = MobileAgentDirectory.append(partial,stale,0)
+        assertEquals(200,retried.next)
+        assertTrue(retried.endpoints.first().rows.any { it.id == "missing" })
+        assertEquals(1,retried.endpoints.last().rows.count { it.id == "accepted" })
+    }
+
+    @Test fun invalidationRechecksHiddenRowsEvenWhenTheManagerKeepsItsObservationClock() {
+        val root = owner("codex",task("top").put("state","idle")).put("hasMore",true).put("observedAt",1000L)
+        val first = MobileAgentDirectory.overview(device,directory(root))
+        val page = ranked(1000L,task("hidden").put("state","running")).put("nextOffset",200)
+        val loaded = MobileAgentDirectory.append(first,page,0)
+        val checked = MobileAgentDirectory.running(loaded,ranked(1000L,task("hidden").put("state","running")))
+        assertFalse(checked.needsRunning)
+        assertEquals(200,MobileAgentDirectory.overview(device,directory(root),checked).next)
+        val changed = MobileAgentDirectory.overview(device,directory(root),checked,invalidate=true)
+        assertTrue(changed.needsRunning)
+        assertEquals(0,changed.next)
+        assertTrue(changed.endpoints.single().rows.first().confirmed)
+        val pending = changed.pendingRunning(checked,1010L)
+        assertEquals("running",pending.endpoints.single().rows.last().state)
+        val confirmed = MobileAgentDirectory.running(changed,ranked(1000L,task("new").put("state","running")))
+        val rows = confirmed.endpoints.single().rows.associateBy { it.id }
+        assertTrue(rows.getValue("new").current(1050L))
+        assertFalse(rows.getValue("hidden").confirmed)
+        assertEquals("ready",rows.getValue("hidden").state)
+        assertEquals(0,MobileAgentDirectory.overview(device,directory(root.put("observedAt",1100L)),checked).next)
+    }
+
+    @Test fun reconnectCannotPromoteHiddenRowsFromBeforeTheInterruption() {
+        val root = owner("codex",task("top")).put("observedAt",1000L).put("hasMore",true)
+        val first = MobileAgentDirectory.overview(device,directory(root))
+        val checked = MobileAgentDirectory.running(first,ranked(1000L,task("hidden").put("state","running")))
+        val missing = MobileAgentDirectory.overview(device,directory(owner().put("state","unavailable")),checked)
+        assertEquals(2,missing.endpoints.single().rows.size)
+        assertFalse(missing.endpoints.single().live)
+        val recovered = MobileAgentDirectory.overview(device,directory(root),missing)
+        assertTrue(recovered.needsRunning)
+        assertFalse(recovered.endpoints.single().rows.last().confirmed)
+        assertEquals(0,MobileAgentDirectory.append(recovered,ranked(900L),0).next)
+        assertEquals(0,MobileAgentDirectory.append(recovered,ranked(1100L).put("nextOffset","bad"),0).next)
+        assertNull(MobileAgentDirectory.append(recovered,ranked(1200L),0).next)
     }
 
     @Test fun summaryNeverRenewsAnOmittedActivityOrMarksItCompleted() {
@@ -275,6 +370,28 @@ class MobileAgentDirectoryTest {
         assertFalse(row.getBoolean("live"))
         assertFalse(loaded.single().encode().toString().contains(uuid))
         assertEquals(0,MobileAgentPreview.home(loaded,null).length())
+    }
+
+    @Test fun aDamagedComputerOrRowDoesNotHideIndependentHistoryOrCreateLiveTargets() {
+        val snapshot = MobileAgentDirectory.overview(device,directory(owner("codex",task(),task("other"))))
+        val saved = MobileAgentPreview.capture(device,"一",snapshot,1000L)
+        val second = MobileAgentPreview.capture("aa".repeat(16),"二",snapshot,1000L)
+        val rows = saved.rows
+        val first = rows.getJSONObject(0).put("live",true).put("threadId","private-id").put("cwd","private-folder")
+        val damaged = JSONArray().put(first).put("bad").put(JSONObject()).put(JSONObject().put("key",""))
+            .put(JSONObject().put("key","bad-clock").put("observedAt",JSONObject.NULL))
+            .put(rows.getJSONObject(1)).put(first)
+        val entries = JSONArray().put(saved.encode().put("rows",damaged)).put("bad").put(JSONObject())
+            .put(second.encode().put("rows",JSONObject.NULL)).put(second.encode())
+        val document = JSONObject().put("scope","account").put("computers",entries).toString()
+        val loaded = MobileAgentPreview.decode(document,"account",1100L)
+        assertEquals(listOf("一","二"),loaded.map { it.name })
+        assertEquals(2,loaded.first().rows.length())
+        assertEquals(saved.titles(),loaded.first().titles())
+        assertFalse(loaded.first().rows.getJSONObject(0).getBoolean("live"))
+        assertFalse(loaded.first().encode().toString().contains("private-"))
+        assertTrue(MobileAgentPreview.decode(document,"other",1100L).isEmpty())
+        assertTrue(MobileAgentPreview.decode("{","account",1100L).isEmpty())
     }
 
     @Test fun deepLinkEscapesReservedCharactersAndRejectsExtraSelectors() {

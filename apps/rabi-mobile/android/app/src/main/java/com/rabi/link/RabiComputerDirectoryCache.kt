@@ -30,6 +30,10 @@ internal object RabiComputerDirectoryCache {
     private const val MAX_AGE_MS = 86_400_000L
     private const val KEY = "last-computer-directory"
 
+    fun forgetPresence(scope: String) {
+        if (preview?.scope == scope) preview = null
+    }
+
     fun read(context: Context, relay: RabiLinkRelayConfig, directory: String = KEY): List<Computer>? = runCatching {
         if (!relay.configured) return null
         val snapshot = JSONObject(prefs(context).getString(directory, null) ?: return null)
@@ -58,7 +62,7 @@ internal object RabiComputerDirectoryCache {
     }
 
     fun clear(context: Context, relay: RabiLinkRelayConfig, directory: String = KEY) {
-        if (directory == KEY && preview?.scope == scope(context, relay)) preview = null
+        if (directory == KEY) forgetPresence(scope(context, relay))
         val prefs = prefs(context)
         runCatching {
             val snapshot = JSONObject(prefs.getString(directory, null) ?: return)

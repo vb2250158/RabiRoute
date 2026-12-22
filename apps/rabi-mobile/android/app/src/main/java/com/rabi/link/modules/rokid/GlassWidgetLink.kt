@@ -90,11 +90,15 @@ object GlassWidgetLink {
     private val labels = mutableMapOf<Pair<String,String>,String>()
     private var scope = ""
     var observer: (() -> Unit)? = null
+    internal var statusObserver: (() -> Unit)? = null
     private var state = "已关闭"
     private var install = false
     private var profile = ""
     fun displayProfile() = profile
     fun widgetStatus(): String = current?.editorStatus() ?: "{}"
+    // Only the layout editor previews phone data. The assistant still reads the actual link.
+    internal fun previewStatus(page: JSONObject): String =
+        GlassAgentFeed.editorStatus(widgetStatus(), page, current?.agents?.current() == true)
     @JvmStatic fun voiceLevel(level: Int) {
         if (level !in -1..10) return
         main.post {
@@ -251,8 +255,8 @@ object GlassWidgetLink {
     @JvmStatic fun activity(account:String,worker:String,route:String,status:String) {
         main.post {
             val session=current?.takeIf { it.live }?:return@post
-            // Route events have no native thread identity. They are hints only.
-            session.agents?.refresh()
+            // MobileAgentSync already invalidates the directory for this event. Older
+            // glasses still use the per-route fallback below.
             if(account!=scope)return@post
             val key=worker to route
             val label=labels[key]?:return@post
@@ -320,6 +324,11 @@ object GlassWidgetLink {
         private val levels=GlassVoiceLevel()
         private val pendingLevel=Runnable { syncVoiceLevel() }
         @Volatile private var editorLevel = -1
+            set(value) {
+                if (field == value) return
+                field = value
+                if (current === this) statusObserver?.invoke()
+            }
         private var questionItem:JSONObject?=null
         private val questions=GlassQuestions()
         private var questionAttempt=0
@@ -337,12 +346,16 @@ object GlassWidgetLink {
             showCompletion()
         }
         private val expireVoice=Runnable { clearVoicePreview() }
-        @Volatile var statusJson="{}"
+        @Volatile private var statusJson="{}"
+            set(value) {
+                if (field == value) return
+                field = value
+                if (current === this) statusObserver?.invoke()
+            }
         private var seconds=0
         private var agentRows=1
         private var rotateAgents=true
         private val status=JSONObject()
-        private val agentFields=listOf("count","index","text","source","status","titles","srcs","refs","partial")
         private var applied=JSONArray()
         private val cards = GlassCardFeed()
         fun refreshCards() {
@@ -457,7 +470,7 @@ object GlassWidgetLink {
                 agentRows=rows
                 rotateAgents=rotate
                 if(period==0){
-                    for(key in agentFields)status.remove(key)
+                    GlassAgentFeed.writePage(status, null)
                     statusJson=status.toString()
                 }
                 if(period==0 && !watchCompletions){
@@ -504,7 +517,7 @@ object GlassWidgetLink {
                 packet.put("titles",titles)
             }
             // JSONObject.put(key, null) also clears a previous page's optional metadata.
-            for (key in agentFields) status.put(key,packet.opt(key))
+            GlassAgentFeed.writePage(status, packet)
             statusJson=status.toString()
             return send("agent", packet)
         }
@@ -602,7 +615,10 @@ object GlassWidgetLink {
             agents?.close()
             clearCompletions()
             agents=GlassAgentSession(context,seconds,::agentFrame,agentRows,rotateAgents,
-                completed!=null,::queueCompletion).also { it.start() }
+                completed!=null,::queueCompletion, onAccountChanged = {
+                    // Rebind outside the notification that invalidated the old account.
+                    main.post { if (current === this && live) checkAgents() }
+                }).also { it.start() }
         }
         private var stage="connect"
         private var id=""
@@ -876,8 +892,8 @@ object GlassWidgetLink {
                 return
             }
             main.removeCallbacks(pendingLevel)
-            editorLevel=captureLevel
             val delay=levels.forward(captureLevel,SystemClock.elapsedRealtime(),renew) { value ->
+                editorLevel=value
                 send("voiceLevel",JSONObject().put("level",value))
             }
             if (delay>0L) main.postDelayed(pendingLevel,delay)

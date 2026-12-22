@@ -109,9 +109,7 @@ class MainActivity : Activity() {
         homeVoiceDeadline = 0L
         refreshHomeVoice()
     }
-    private var homeActivity = org.json.JSONArray()
-    private var homeActivityRead: Any? = null
-    private var homeActivityAt = 0L
+    private var agentUpdates: AutoCloseable? = null
     private lateinit var loginView: RabiMobileLoginView
     private var loginBusy = false
     private var pendingEntryState: Bundle? = null
@@ -184,16 +182,12 @@ class MainActivity : Activity() {
     private val requestAgentServices = 1042
     private val refreshComputerCatalog = Runnable {
         when (screen) {
-            Screen.AGENT_SERVICES -> mobileAgents?.refresh()
             Screen.CHAT, Screen.CONVERSATIONS -> loadRouteTargets(force = true)
             Screen.HISTORY -> pcHistory?.refreshDirectory(invalidated = true)
             else -> Unit
         }
     }
     private val avatarTargets = mutableMapOf<String, MutableList<AvatarTarget>>()
-    private data class AvatarDirectory(val relay: RabiLinkRelayConfig, val loadedAt: Long, val workers: List<RabiLinkPc>)
-    private val avatarDirectoryLock = Any()
-    private var avatarDirectory: AvatarDirectory? = null
     private val runtimeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -203,18 +197,20 @@ class MainActivity : Activity() {
                     }
                 }
                 RabiConversationService.ACTION_COMPUTER_DIRECTORY_CHANGED -> {
-                    if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT || screen == Screen.AGENT_SERVICES || screen == Screen.HISTORY) {
+                    if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT || screen == Screen.HISTORY) {
                         runtimeHandler.removeCallbacks(refreshComputerCatalog)
                         runtimeHandler.postDelayed(refreshComputerCatalog, 350L)
                     }
                 }
                 RabiConversationService.ACTION_RELAY_EVENTS_READY -> {
                     val relay = RabiLinkRelaySettings.load(this@MainActivity)
-                    if ((screen == Screen.CHAT || screen == Screen.AGENT_SERVICES || screen == Screen.HISTORY) && relay.configured &&
+                    if (relay.configured &&
                         intent.getStringExtra(RabiConversationService.EXTRA_ACCOUNT_SCOPE) == AiuiGlassesClient.accountScope(relay)) {
                         when (screen) {
-                            Screen.CHAT -> loadChatAgentActivity(refresh = true)
-                            Screen.AGENT_SERVICES -> refreshComputerCatalog.run()
+                            Screen.CHAT, Screen.CONVERSATIONS -> {
+                                if (routeComputers?.first != relay || routeLoadFailed) loadRouteTargets(force = routeRequest == null)
+                                if (screen == Screen.CHAT) loadChatAgentActivity(refresh = true)
+                            }
                             Screen.HISTORY -> {
                                 pcHistory?.refreshVisibleLedger(invalidated = true)
                                 refreshComputerCatalog.run()
@@ -266,6 +262,9 @@ class MainActivity : Activity() {
     private fun showLogin(restore: Boolean = true, message: String = "") {
         screen = Screen.LOGIN
         unregisterRuntime()
+        retainedSettings = null
+        mobileAgents?.release()
+        mobileAgents = null
         releaseMessageViews()
         pcHistory?.close(); pcHistory = null
         val saved = RabiLinkRelaySettings.load(this)
@@ -358,6 +357,7 @@ class MainActivity : Activity() {
     }
 
     private fun openAuthenticatedEntry() {
+        MobileWorkspaceView.warm(this, MobileWorkspaceView.Surface.WORKSPACE)
         GlassWidgetLink.start(this)
         val state = pendingEntryState
         pendingEntryState = null
@@ -385,6 +385,8 @@ class MainActivity : Activity() {
             else -> showConversationList()
         }
         if (resumed) registerRuntime()
+        MobileWorkspaceView.warm(this, MobileWorkspaceView.Surface.AGENT)
+        MobileWorkspaceView.warm(this, MobileWorkspaceView.Surface.THREAD)
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), requestNotifications)
         }
@@ -693,10 +695,16 @@ class MainActivity : Activity() {
         showingSettings = false
         pendingCallRouteId = ""
         chatAgentActivity.select(null)
+        val page = agentPage()
+        setContentView(page.view)
+        page.resume()
+    }
+
+    private fun agentPage(): MobileAgentServices {
         val relay = RabiLinkRelaySettings.load(this)
-        val page = mobileAgents?.takeIf { it.current() } ?: run {
+        return mobileAgents?.takeIf { it.current() } ?: run {
             mobileAgents?.release()
-            MobileAgentServices(this, relay, sdk, managerTransport.value,
+            MobileAgentServices(this, relay, managerTransport.value,
                 showing = { resumed && screen == Screen.AGENT_SERVICES },
                 openSettings = { showSettings() },
                 openPhone = { entry, id, draft ->
@@ -720,22 +728,39 @@ class MainActivity : Activity() {
                 }
             ).also { mobileAgents = it }
         }
-        setContentView(page.view)
-        page.refresh()
+    }
+
+    // Build the first Agent document after the current screen has drawn. No new network owner.
+    private var agentPagePending = false
+    private fun prepareAgentPage() {
+        if (agentPagePending || mobileAgents?.current() == true || screen == Screen.LOGIN ||
+            screen == Screen.AGENT_SERVICES || getSystemService(android.app.ActivityManager::class.java)?.isLowRamDevice == true) return
+        agentPagePending = true
+        workspaceShell.postOnAnimation {
+            Looper.myQueue().addIdleHandler {
+                agentPagePending = false
+                if (resumed && !isFinishing && !isDestroyed && screen != Screen.LOGIN && screen != Screen.AGENT_SERVICES &&
+                    MobileAgentSync.snapshot() != null) agentPage().prepare()
+                false
+            }
+        }
     }
 
     private fun showSettings(savedConnection: RabiLinkRelayConfig = RabiLinkRelaySettings.load(this)) {
         pendingCallRouteId = ""
-        val saved = RabiLinkRelaySettings.computers(this).firstOrNull {
-            it.id == intent.getStringExtra("computer_id") && it.connection == savedConnection
-        }?.connection ?: savedConnection
+        val saved = savedConnection
         if (screen != Screen.SETTINGS && screen != Screen.LOGIN) settingsReturnScreen = screen
         screen = Screen.SETTINGS
         showingSettings = true
         avatarTargets.clear()
         mobileThread = null
-        setContentView(buildSettingsPage(saved))
+        val scope = saved to RabiLinkRelaySettings.accountId(this)
+        val existing = retainedSettings?.takeIf { it.first == scope }?.second
+        val page = existing ?: buildSettingsPage(saved).also { retainedSettings = scope to it }
+        setContentView(page)
         refreshSettingsPage()
+        refreshConversationRuntime()
+        if (existing != null && !intent.hasExtra("computer_id")) return
         if (saved.baseUrl.isNotBlank()) {
             relayUrl.setText(saved.baseUrl)
             setUrlHelp("已填入上次验证过的服务器地址。App 会自动重新检查它是否可用。", RabiGuidanceTone.SUCCESS)
@@ -745,7 +770,10 @@ class MainActivity : Activity() {
             setTokenHelp("已安全保存登录码。这里不会显示明文，也不会把它写入日志。", RabiGuidanceTone.SUCCESS)
         }
         loadConversationSettings()
-        autoPrepareSetup(saved)
+        // Explicit pairing still verifies the entered credentials and selection. Browsing
+        // settings uses the service's signed-in roster without rewriting the connection.
+        if (!saved.configured || intent.hasExtra("computer_id")) autoPrepareSetup(saved)
+        else showGuidance(RabiSetupGuidance("已保存当前连接", "可直接选择电脑，或检查登录状态。", ""))
     }
 
     private fun showPcHistory(openList: Boolean = false) {
@@ -808,18 +836,24 @@ class MainActivity : Activity() {
         if (screen != Screen.CONVERSATIONS || mobileWorkspace == null) return showConversationList()
         setContentView(requireNotNull(mobileWorkspace))
         renderConversationList()
-        if (workspacePage == "devices") loadRouteTargets(force = true)
+        if (workspacePage == "devices") MobileAgentSync.snapshot()?.foreground()
+    }
+
+    private fun currentWorkers(relay: RabiLinkRelayConfig): Map<String, RabiLinkPc>? {
+        val model = MobileAgentSync.snapshot()?.takeIf { it.relay == relay }
+        if (model?.receivedRelay == true) return model.roster
+        return routeComputers?.takeIf { it.first == relay }?.second
     }
 
     private fun openDeviceSessions(request: JSONObject) {
         if (workspacePage != "devices" || agentWebLaunchPending) return
         val relay = RabiLinkRelaySettings.load(this)
         val origin = RabiPersonaWebTarget.relayOrigin(relay.baseUrl) ?: return showSettings()
-        val computer = routeComputers?.takeIf { it.first == relay }?.second?.get(request.optString("id"))
+        val computer = currentWorkers(relay)?.get(request.optString("id"))
         if (!relay.configured || RabiLinkRelaySettings.accountId(this).isBlank() ||
             computer == null || !computer.online || computer.guid.isNullOrBlank() || computer.guid != request.optString("guid")) {
             toast("电脑状态已变化，正在刷新。")
-            loadRouteTargets(force = true)
+            MobileAgentSync.snapshot()?.refreshRoster(invalidated = true) ?: loadRouteTargets(force = true)
             return
         }
         agentWebLaunchPending = true
@@ -854,7 +888,6 @@ class MainActivity : Activity() {
             handleWorkspaceAction(message)
             true
         }.also { mobileWorkspace = it }
-        (root.parent as? android.view.ViewGroup)?.removeView(root)
         setContentView(root)
         refreshAccountProfile()
         val hasContent = root.hasContent
@@ -890,9 +923,6 @@ class MainActivity : Activity() {
         retainedThread = null
         mobileThread = null
         messageViewScope = null
-        homeActivityRead = null
-        homeActivityAt = 0L
-        homeActivity = org.json.JSONArray()
         workspaceNavigation.unread(0)
         workspaceRows = emptyMap()
         workspaceSummaries = null
@@ -900,6 +930,8 @@ class MainActivity : Activity() {
         workspaceAccountAvatar = null
         availableRoutes = emptyList()
         routeComputers = null
+        displayedRoster = null
+        displayedDirectoryNotice = ""
         routeRequest = null
         routeRefreshPending = false
         routesLoaded = false
@@ -934,7 +966,15 @@ class MainActivity : Activity() {
                 navigateWorkspace("back")
             }
             "appearance" -> startActivity(Intent(this, RabiAppearanceActivity::class.java))
-            "reload" -> loadRouteTargets(force = true)
+            "reload" -> {
+                val sync = MobileAgentSync.snapshot()
+                if (workspacePage == "devices" && sync != null) {
+                    sync.refreshRoster(invalidated = true, recheck = false)
+                } else {
+                    mobileWorkers.invalidate()
+                    loadRouteTargets(force = true)
+                }
+            }
             "retry" -> renderConversationList()
             "query" -> {
                 conversationQuery = message.optString("value")
@@ -1005,7 +1045,7 @@ class MainActivity : Activity() {
         if (!resumed || screen != Screen.CHAT) return
         val route = availableRoutes.firstOrNull { it.id == activeRouteId } ?: return
         val relay = RabiLinkRelaySettings.load(this)
-        val worker = routeComputers?.takeIf { it.first == relay }?.second
+        val worker = currentWorkers(relay)
             ?.get(route.rawJson.optString("ownerWorkerId")) ?: return
         if (worker.online) runAsync({ RoleChatCache.sync(this, relay, worker, route) }, {}, error = {})
     }
@@ -1060,7 +1100,7 @@ class MainActivity : Activity() {
         val route = availableRoutes.firstOrNull { it.id == routeId }
         if (!routesLoaded || routeLoadFailed) {
             pendingCallRouteId = routeId
-            toast("正在确认通话连接…"); loadRouteTargets(); return
+            toast("正在确认通话连接…"); loadRouteTargets(force = routeLoadFailed); return
         }
         if (route == null || !isRouteChatCapable(route)) {
             pendingCallRouteId = ""
@@ -1202,29 +1242,57 @@ class MainActivity : Activity() {
                 }
             }
             val workers = try {
-                sdk.getMobileState(relay.baseUrl, relay.token).workers
+                mobileWorkers.read(relay).workers
             } catch (error: com.rabiroute.sdk.RabiHttpException) {
                 if (error.statusCode in listOf(401, 403) && routeRequest === request && matchesConnection()) {
                     RabiComputerDirectoryCache.clear(this, relay)
                 }
                 throw error
             }
-            // Publish the directory before waiting for any individual PC's chat catalog.
-            if (routeRequest === request && matchesConnection()) RabiComputerDirectoryCache.save(this, relay, workers)
+            val byId = workers.associateBy { it.id }
+            // Device presence and a cached chat header need only the authenticated roster.
+            runOnUiThread {
+                if (isDestroyed || routeRequest !== request || !matchesConnection()) return@runOnUiThread
+                routeComputers = relay to byId
+                if (screen == Screen.CHAT) loadChatAgentActivity()
+                if (screen == Screen.CONVERSATIONS && workspacePage == "devices") renderConversationList()
+            }
             val online = workers.filter { it.online }
             val pool = java.util.concurrent.Executors.newFixedThreadPool(online.size.coerceIn(1, 4))
-            val catalogs = try {
-                val requests = online.associate { worker -> worker.id to pool.submit<List<RabiRouteInfo>> {
-                    sdk.getMobileRouteCatalog(relay.baseUrl, relay.token, worker).routes
-                } }
-                requests.mapNotNull { (id, request) -> runCatching { id to request.get() }.getOrNull() }.toMap()
+            val catalogs = linkedMapOf<String, List<RabiRouteInfo>>()
+            var latest = baseline
+            try {
+                val arrived = java.util.concurrent.ExecutorCompletionService<Pair<String, List<RabiRouteInfo>>>(pool)
+                online.forEach { worker ->
+                    arrived.submit(java.util.concurrent.Callable {
+                        worker.id to sdk.getMobileRouteCatalog(relay.baseUrl, relay.token, worker).routes
+                    })
+                }
+                repeat(online.size) { index ->
+                    val (id, fresh) = try { arrived.take().get() }
+                        catch (_: java.util.concurrent.ExecutionException) { return@repeat }
+                    catalogs[id] = fresh
+                    if (index == online.lastIndex || routeRequest !== request || !matchesConnection()) return@repeat
+                    // Use the same route identity allocation for the incremental and final catalogues.
+                    val partial = RabiConversationRules.mergeComputerCatalogs(latest, workers, catalogs)
+                    latest = partial
+                    runOnUiThread {
+                        if (isDestroyed || routeRequest !== request || !matchesConnection()) return@runOnUiThread
+                        availableRoutes = partial
+                        if (screen == Screen.CONVERSATIONS) renderConversationList()
+                        if (screen == Screen.CHAT) {
+                            chatHeaderName?.text = routeTitle(activeRouteId)
+                            loadChatAgentActivity()
+                        }
+                    }
+                }
             } finally { pool.shutdown() }
             val catalogUnavailable = online.isNotEmpty() && catalogs.isEmpty()
-            val routes = if (catalogUnavailable) baseline else RabiConversationRules.mergeComputerCatalogs(baseline, workers, catalogs)
+            val routes = if (catalogUnavailable) baseline else RabiConversationRules.mergeComputerCatalogs(latest, workers, catalogs)
             if (!catalogUnavailable && routeRequest === request && matchesConnection()) {
                 RabiRouteMetadataCache.save(applicationContext, relay, routes)
             }
-            Triple(routes, workers.associateBy { it.id }, catalogUnavailable)
+            Triple(routes, byId, catalogUnavailable)
         }, { (routes, workers, catalogUnavailable) ->
             if (routeRequest !== request) return@runAsync
             routeRequest = null
@@ -1280,26 +1348,25 @@ class MainActivity : Activity() {
         })
     }
 
-    // Read the account-scoped Agent cache off the UI thread and paint messages immediately.
-    private fun refreshHomeActivity() {
-        val scope = messageViewScope ?: return
-        if (homeActivityRead != null || chatReader.isShutdown) return
-        if (homeActivityAt > 0 && android.os.SystemClock.elapsedRealtime() - homeActivityAt < 5_000L) return
-        val pending = Any()
-        homeActivityRead = pending
-        chatReader.execute {
-            val result = runCatching { MobileAgentServices.homePreview(applicationContext) }.getOrNull()
-            runOnUiThread {
-                if (pending !== homeActivityRead) return@runOnUiThread
-                homeActivityRead = null
-                homeActivityAt = android.os.SystemClock.elapsedRealtime()
-                if (isDestroyed || isFinishing || scope != messageViewScope || result == null) return@runOnUiThread
-                val relay = RabiLinkRelaySettings.load(this)
-                if (scope != Triple(relay.baseUrl, relay.token, RabiLinkRelaySettings.accountId(this))) return@runOnUiThread
-                if (result.toString() == homeActivity.toString()) return@runOnUiThread
-                homeActivity = result
-                if (workspacePage == "home") renderConversationList()
-            }
+    private fun onAgentChanged() {
+        if (!resumed || isFinishing || isDestroyed) return
+        mobileAgents?.changed()
+        if (screen == Screen.SETTINGS) showConnectionSummary()
+        val sync = MobileAgentSync.snapshot()
+        val roster = sync?.roster
+        val notice = sync?.notice.orEmpty()
+        val changed = displayedRoster !== roster
+        if (changed || displayedDirectoryNotice != notice) {
+            displayedRoster = roster
+            displayedDirectoryNotice = notice
+            if (screen == Screen.CONVERSATIONS && workspacePage == "devices") renderConversationList()
+            if (changed && screen == Screen.CHAT) loadChatAgentActivity()
+        }
+        val snapshot = visibleHome ?: return
+        if (screen != Screen.CONVERSATIONS || workspacePage != "home") return
+        val next = sync?.home ?: org.json.JSONArray()
+        if (snapshot.optJSONArray("agentActivity")?.toString() != next.toString()) {
+            mobileWorkspace?.render(snapshot.put("agentActivity", next))
         }
     }
 
@@ -1322,7 +1389,7 @@ class MainActivity : Activity() {
         val status = dashboard.voice(RabiLinkRelaySettings.load(this))
         trackHomeVoice(snapshot, status.frameExpiresAt)
         val voice = status.json()
-        if (snapshot.optJSONObject("voice").toString() != voice.toString()) {
+        if (snapshot.optJSONObject("voice")?.toString() != voice.toString()) {
             // Reuse this screen's data without requesting the Agent directory or loading avatars.
             mobileWorkspace?.render(snapshot.put("voice", voice))
         }
@@ -1363,12 +1430,18 @@ class MainActivity : Activity() {
             .put("nativeNavigation", true)
             .put("shortcuts", shortcuts)
             .put("settings", settings)
-        val voice = dashboard.populate(snapshot, workspacePage, relay, routeComputers?.takeIf { it.first == relay }?.second, routeRequest != null)
+        val sync = MobileAgentSync.snapshot()?.takeIf { it.relay == relay }
+        displayedRoster = sync?.roster
+        displayedDirectoryNotice = sync?.notice.orEmpty()
+        if (workspacePage == "devices") snapshot.put("directoryNotice", displayedDirectoryNotice)
+        val workers = currentWorkers(relay)
+        val loadingDirectory = workers == null && displayedDirectoryNotice.isEmpty() &&
+            (routeRequest != null || sync?.receivedRelay == false)
+        val voice = dashboard.populate(snapshot, workspacePage, relay, workers, loadingDirectory)
         if (workspacePage == "home") trackHomeVoice(snapshot, voice.frameExpiresAt) else trackHomeVoice()
         if (workspacePage == "home" && relay.configured) {
-            snapshot.put("agentActivity", homeActivity)
-            refreshHomeActivity()
-        } else homeActivityAt = 0L
+            snapshot.put("agentActivity", sync?.home ?: org.json.JSONArray())
+        }
         fun showEmpty(empty: JSONObject) {
             workspaceNavigation.unread(0)
             workspaceRows = emptyMap()
@@ -1846,13 +1919,8 @@ class MainActivity : Activity() {
             .ifBlank { route.avatarVersion }
 
     private fun resolvePersonaComputer(relay: RabiLinkRelayConfig, workerId: String): RabiLinkPc =
-        synchronized(avatarDirectoryLock) {
-            val now = android.os.SystemClock.elapsedRealtime()
-            val current = avatarDirectory?.takeIf { it.relay == relay && now - it.loadedAt < 30_000L }
-                ?: AvatarDirectory(relay, now, sdk.getMobileState(relay.baseUrl, relay.token).workers).also { avatarDirectory = it }
-            current.workers.singleOrNull { it.id == workerId || it.guid == workerId }
-                ?: error("找不到角色所在的电脑，请检查该电脑的 RabiLink 连接。")
-        }
+        mobileWorkers.read(relay).workers.singleOrNull { it.id == workerId || it.guid == workerId }
+            ?: error("找不到角色所在的电脑，请检查该电脑的 RabiLink 连接。")
 
     private fun readPersonaAvatar(relay: RabiLinkRelayConfig, workerId: String, role: String, version: String): ByteArray {
         val worker = resolvePersonaComputer(relay, workerId)
@@ -1950,13 +2018,13 @@ class MainActivity : Activity() {
     private fun routeStatus(route: RabiRouteInfo?): String {
         if (route == null) return if (!routesLoaded) "正在确认角色状态…" else "历史会话 · 只读"
         val relay = RabiLinkRelaySettings.load(this)
-        val computers = routeComputers?.takeIf { it.first == relay }?.second.orEmpty()
+        val computers = currentWorkers(relay).orEmpty()
         return RabiConversationRules.personaStatus(route, computers, chatAgentActivity.currentStatus(chatActivityTarget(route, relay)))
     }
 
     private fun chatActivityTarget(route: RabiRouteInfo?, relay: RabiLinkRelayConfig): RabiChatAgentActivity.Target? {
         if (!relay.configured || route == null || route.rawJson.optBoolean("isPersonaOnly")) return null
-        val computers = routeComputers?.takeIf { it.first == relay }?.second ?: return null
+        val computers = currentWorkers(relay) ?: return null
         val worker = computers[route.rawJson.optString("ownerWorkerId")]?.takeIf { it.online } ?: return null
         return RabiChatAgentActivity.Target(AiuiGlassesClient.accountScope(relay), worker.id, RabiConversationRules.wireRouteId(route))
     }
@@ -1969,7 +2037,7 @@ class MainActivity : Activity() {
             intent.getStringExtra(RabiConversationService.EXTRA_ACTIVITY_WORKER_ID) != target.workerId ||
             intent.getStringExtra(RabiConversationService.EXTRA_ACTIVITY_ROUTE_ID) != target.routeId) return
         chatAgentActivity.select(target)
-        if (chatAgentActivity.applyEvent(target, intent.getStringExtra(RabiConversationService.EXTRA_AGENT_ACTIVITY).orEmpty())) {
+        if (chatAgentActivity.applyRecordedEvent(target, intent.getStringExtra(RabiConversationService.EXTRA_AGENT_ACTIVITY).orEmpty())) {
             chatHeaderStatus?.text = routeStatus(route)
         }
     }
@@ -1983,7 +2051,7 @@ class MainActivity : Activity() {
         chatAgentActivity.select(target)
         header.text = routeStatus(route)
         val snapshot = chatAgentActivity.beginSnapshot(refresh) ?: return
-        val worker = routeComputers?.second?.get(snapshot.target.workerId) ?: return
+        val worker = currentWorkers(relay)?.get(snapshot.target.workerId) ?: return
         fun update(status: String, complete: Boolean = true) {
             if (isDestroyed || !resumed || screen != Screen.CHAT || chatHeaderStatus !== header ||
                 RabiLinkRelaySettings.load(this) != relay) return
@@ -2086,7 +2154,7 @@ class MainActivity : Activity() {
         val scope = messageViewScope ?: return
         val relay = RabiLinkRelaySettings.load(this)
         val route = availableRoutes.firstOrNull { it.id == message.routeProfileId }
-        val worker = routeComputers?.takeIf { it.first == relay }?.second?.get(route?.rawJson?.optString("ownerWorkerId"))
+        val worker = currentWorkers(relay)?.get(route?.rawJson?.optString("ownerWorkerId"))
         runAsync({
             val path = message.localPath
             val uri = if (path.startsWith("content://")) android.net.Uri.parse(path) else {
@@ -2122,7 +2190,7 @@ class MainActivity : Activity() {
         if (RoleChatCache.isRemoteAttachment(message.localPath)) {
             val relay = RabiLinkRelaySettings.load(this)
             val route = availableRoutes.firstOrNull { it.id == message.routeProfileId }
-            val worker = routeComputers?.takeIf { it.first == relay }?.second?.get(route?.rawJson?.optString("ownerWorkerId"))
+            val worker = currentWorkers(relay)?.get(route?.rawJson?.optString("ownerWorkerId"))
                 ?: return toast("角色所在电脑暂时无法连接")
             runAsync({ RoleChatCache.download(this, relay, worker, message.localPath, message.fileName) }, { file ->
                 if (RabiLinkRelaySettings.load(this) == relay) runCatching {
@@ -2148,6 +2216,17 @@ class MainActivity : Activity() {
     }
 
     private val settingsPage get() = workspaceContent.getChildAt(0) as? MobileSettingsPage
+    private var retainedSettings: Pair<Pair<RabiLinkRelayConfig, String>, MobileSettingsPage>? = null
+    private var displayedRoster: Map<String, RabiLinkPc>? = null
+    private var displayedDirectoryNotice = ""
+
+    private fun showConnectionSummary() {
+        val page = settingsPage ?: return
+        val session = MobileAgentSync.snapshot() ?: return
+        val detail = session.roster?.let { online -> "${online.values.count { it.online }} 台电脑在线" }
+            ?: session.notice.ifBlank { return }
+        page.describe("连接与电脑", detail)
+    }
     private var widgetSwitch: android.widget.Switch? = null
 
     private fun openWidgetSettings() {
@@ -2185,6 +2264,7 @@ class MainActivity : Activity() {
 
     private fun refreshSettingsPage() {
         val page = settingsPage ?: return
+        showConnectionSummary()
         widgetSwitch?.isChecked = GlassWidgetLink.enabled(this)
         val selected = resources.getStringArray(R.array.mobile_theme_ids).indexOf(RabiMobileTheme.preference(this))
         page.describe("皮肤与外观", resources.getStringArray(R.array.mobile_theme_names).getOrNull(selected).orEmpty())
@@ -2192,7 +2272,7 @@ class MainActivity : Activity() {
         renderSettingsAccount()
     }
 
-    private fun buildSettingsPage(saved: RabiLinkRelayConfig): View {
+    private fun buildSettingsPage(saved: RabiLinkRelayConfig): MobileSettingsPage {
         val page = MobileSettingsPage(this) {
             if (RabiLinkRelaySettings.accountId(this).isBlank()) showLogin(restore = false) else openAccountProfile()
         }
@@ -2277,7 +2357,7 @@ class MainActivity : Activity() {
             syncSelectedRoleChat()
         }
         if (screen == Screen.AGENT_SERVICES) {
-            if (mobileAgents?.current() == true) mobileAgents?.refresh() else showAgentServices()
+            if (mobileAgents?.current() == true) mobileAgents?.resume() else showAgentServices()
         }
         if (screen == Screen.HISTORY) {
             pcHistory?.refreshVisibleLedger()
@@ -2286,6 +2366,8 @@ class MainActivity : Activity() {
     }
 
     private fun registerRuntime() {
+        if (agentUpdates == null) agentUpdates = MobileAgentSync.observe(this, ::onAgentChanged)
+        prepareAgentPage()
         if (!runtimeReceiverRegistered) {
             ContextCompat.registerReceiver(
                 this,
@@ -2326,6 +2408,8 @@ class MainActivity : Activity() {
     }
 
     private fun unregisterRuntime() {
+        agentUpdates?.close()
+        agentUpdates = null
         trackHomeVoice()
         runtimeHandler.removeCallbacks(refreshFromChatStore)
         runtimeHandler.removeCallbacks(refreshComputerCatalog)
@@ -2361,7 +2445,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshConversationRuntime() {
-        if (!::runtimeStatus.isInitialized) return
+        if (screen != Screen.SETTINGS || !::runtimeStatus.isInitialized) return
         val values = getSharedPreferences("rabi_conversation_runtime", MODE_PRIVATE)
         val settings = RabiConversationSettings.load(this)
         val allDay = com.rabi.link.recording.AllDayRecordingSettings.load(this)
@@ -2839,6 +2923,7 @@ class MainActivity : Activity() {
     private fun panel(color: Int, stroke: Int, radius: Int) = RabiMobileUi.panel(this, color, stroke, radius)
     private fun dp(value: Int) = RabiMobileUi.dp(this, value)
     override fun onDestroy() {
+        unregisterRuntime()
         releaseMessageViews()
         chatReader.shutdownNow()
         accountProfileEditor?.dismiss()
