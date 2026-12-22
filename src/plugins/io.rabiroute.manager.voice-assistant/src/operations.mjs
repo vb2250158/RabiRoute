@@ -1,6 +1,7 @@
 import {mobileAsrAudioLimit,mobileAsrDurationMs} from './mobile-asr-stream.mjs';
 import {mobileTtsAudioLimit,mobileTtsTextLimit} from './mobile-tts.mjs';
 import {localModelSettingsRequestAllowed} from '@rabiroute/host-api/manager/speechModelSettingsAccess';
+import {subscriptionLoginOperations} from './subscription-login-operations.mjs';
 import {codexSubscriptionAccountOperations} from './codex-subscription-account-operations.mjs';
 import {mobileModelTransferOperations} from './mobile-model-transfer.mjs';
 import {modelServiceTransferOperations} from './model-service-transfer-operations.mjs';
@@ -107,6 +108,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       },
     });
   }
+  operations.push(...subscriptionLoginOperations(owner,run,identity,input=>accessPolicy(input,false)));
   operations.push(...codexSubscriptionAccountOperations(owner,run,identity,input=>accessPolicy(input,false)));
   if (peerPorts) operations.push(
     ...modelServiceTransferOperations(owner, run, identity, peerPorts, modelSharingForRequest, localModelSettingsRequestAllowed),

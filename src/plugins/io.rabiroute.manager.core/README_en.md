@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.core
 
+**Model services → Services → Add account** supports Codex device codes and WorkBuddy China authorization. The service row and quota details also open account management.
+
 Built-in Manager plugin. Instance `manager:core` provides `manager.core@1`. Its implementation accesses host resources only through `@rabiroute/plugin-sdk` and versioned capabilities declared by the manifest.
 
 Advanced connection settings select Rabi-managed Speech or an explicit service URL. Saving unrelated connection settings preserves that mode. Managed mode uses the running Speech owner’s dynamic endpoint.

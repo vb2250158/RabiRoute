@@ -8,6 +8,13 @@ import ModelQuotaReadings from "./ModelQuotaReadings.vue";
 import { groupQuotaAccounts, type AccountStatus, type QuotaAccount, type QuotaBucket } from "./modelQuotaPresentation";
 
 const props = defineProps<{ serviceName?: string; source?: "codex" | ModelQuotaSource; connectionId?: string; deviceId?: string; fallbackUrl?: string }>();
+const emit = defineEmits<{ accounts: [provider: "codex" | "workbuddy", accountId?: string] }>();
+const canManage = computed(() => !props.deviceId && (props.source === "codex-subscription" || props.source === "workbuddy-http"));
+function manage(id?: string) {
+  if (!canManage.value) return;
+  detailsOpen.value = false;
+  emit("accounts", props.source === "workbuddy-http" ? "workbuddy" : "codex", id);
+}
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const locale = computed(() => isEnglish.value ? "en" : "zh-CN");
@@ -176,9 +183,12 @@ onBeforeUnmount(() => {
       </div>
       <v-dialog v-model="detailsOpen" scrollable max-width="760" :aria-label="detailsTitle" @after-leave="filter = undefined">
         <template #activator="{ props: activator }">
+          <div class="account-links">
           <v-btn v-bind="activator" color="primary" size="small" variant="text" class="quota-details" append-icon="mdi-chevron-right">
             {{ label(`查看 ${accounts.length} 个账号`, `View ${accounts.length} accounts`) }}
           </v-btn>
+          <v-btn v-if="canManage" size="small" color="primary" variant="text" prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
+          </div>
         </template>
         <v-card :title="detailsTitle">
           <div class="quota-filters" role="group" :aria-label="label('按额度状态筛选', 'Filter by quota status')">
@@ -191,17 +201,20 @@ onBeforeUnmount(() => {
             </v-btn>
           </div>
           <v-card-text :key="filter" class="quota-scroll">
-            <ModelQuotaReadings :accounts="visibleAccounts" :now="quotaClock" :codex="source === 'codex-subscription'" detailed />
+            <ModelQuotaReadings :accounts="visibleAccounts" :now="quotaClock" :codex="source === 'codex-subscription'" detailed :can-manage="canManage" @signin="manage" />
           </v-card-text>
           <v-card-actions>
             <v-btn prepend-icon="mdi-refresh" :loading="loading" @click="load()">{{ refreshLabel }}</v-btn>
+            <v-btn v-if="canManage" color="primary" prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
             <v-spacer />
             <v-btn @click="detailsOpen = false">{{ label("关闭", "Close") }}</v-btn>
           </v-card-actions>
         </v-card>
       </v-dialog>
     </template>
-    <ModelQuotaReadings v-else :accounts="accounts" :now="quotaClock" :codex="source === 'codex-subscription'" />
+    <ModelQuotaReadings v-else :accounts="accounts" :now="quotaClock" :codex="source === 'codex-subscription'" :can-manage="canManage" @signin="manage" />
+    <v-btn v-if="canManage && accounts.length <= 1" class="quota-details" color="primary" size="small" variant="text"
+      prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
     <a v-if="showQuotaLink" :href="fallbackUrl" target="_blank" rel="noreferrer" class="model-quota-link">
       {{ label("查看用量", "Check usage") }} <v-icon size="12">mdi-open-in-new</v-icon>
     </a>
@@ -250,6 +263,7 @@ onBeforeUnmount(() => {
 .model-quota-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
 .model-quota-summary > :not(.model-quota-refresh) { grid-column: 1; }
 .model-quota-summary p { margin: 0; }
+.account-links { display: flex; align-items: center; flex-wrap: wrap; }
 .quota-counts, .quota-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .quota-counts span { white-space: nowrap; }
 .quota-counts b { font-size: var(--rr-text-md); font-variant-numeric: tabular-nums; color: var(--rr-heading); }

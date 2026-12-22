@@ -40,7 +40,7 @@ export function codexSubscriptionAccountOperations(owner, run, identity, authori
     managerInstanceId: identity?.managerInstanceId,
   };
   return [
-    ['read', 'GET', '读取 Codex API 账号', 'List connected accounts and other accounts authorized in local DSH.'],
+    ['read', 'GET', '读取 Codex API 账号', 'List saved Codex accounts and optional local imports.'],
     ['add', 'POST', '添加 Codex API 账号', 'Add a locally authorized DSH account by its opaque ID.'],
     ['remove', 'DELETE', '移除 Codex API 账号', 'Remove an account from RabiRoute and stop offering its models.'],
   ].map(([action, method, title, description]) => {

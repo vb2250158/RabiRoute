@@ -16,9 +16,14 @@ A PC import includes the saved connection and manually added models. The destina
 
 The destination stores its own encrypted copy of the API key or selected Codex or Grok grant. It can make calls while the source is offline. Changes and removals do not sync. Importing an identical connection or an existing account leaves it unchanged. Provider token rotation may require a new sign-in. Desktop-only logins and local endpoints are unavailable for import. If confirmation is lost, refresh the destination list before retrying.
 
-## Manage Codex API subscription accounts
+## Add and manage subscription accounts
 
-Open **Model services → Add service → Manage Codex accounts** to see connected accounts. Quota appears under each username. For a new account, use **Add account** under **Settings → Subscriptions → Codex** in DSH on the model computer. Then refresh the list in RabiRoute and select the account to add. Removing an account requires confirmation. Its models are removed from RabiRoute and its DSH sign-in remains available.
+On the model host, open **Model services → Services → Add account**. Windows x64 supports sign-in without DSH. RabiRoute encrypts the saved account locally and updates services and quotas after authorization.
+
+- **Codex**. Choose **Sign in with ChatGPT**, open the sign-in page and enter the device code. The host needs Codex CLI with device code support. Each sign-in uses a temporary directory and leaves the existing Codex session intact. Repeat to add another account or sign in again from quota details. Importing existing local DSH accounts is optional.
+- **WorkBuddy**. RabiRoute detects current China and international desktop sign-ins and ignores historical backups. The desktop record only describes local status. Model access also requires valid authorization. If unavailable, connect a China account and approve access on the provider website. The new account becomes active. You can switch between saved accounts. After removing the active account, select another explicitly.
+
+Send `POST /api/model-services/subscription-login` with `provider` set to `codex` or `workbuddy` and `action` set to `start`, `poll` or `cancel`. Specify `accountId` when renewing a specific account. Use the original `loginId` to poll or cancel. Keep the sign-in URL and device code private. Read WorkBuddy accounts with `GET /api/model-services/workbuddy-accounts` or send `POST` with an `action` of `activate` or `remove` and an account `id`. Include the Manager identity headers from the corresponding list on writes.
 
 Clients with model settings access can read `GET /api/model-services/codex-subscription-accounts`. The response lists connected accounts in `accounts` and accounts eligible to add in `available`. Add an account by sending `POST` with `{ "id": "…" }` to the same path. Remove it with `DELETE /api/model-services/codex-subscription-accounts/{id}`. For writes, set the `X-RabiRoute-Expected-Application-Generation-Id` and `X-RabiRoute-Expected-Manager-Instance-Id` headers from the list response's `identity`. Read the list to confirm an uncertain result. Responses include account IDs, usernames and whether sign-in is required. Credentials stay on the model computer.
 

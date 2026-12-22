@@ -7,8 +7,10 @@ type ApiModelGrouping = { catalogReference?: boolean; catalogProvider?: string; 
 export type ApiModelInvocation = "generate-text" | "synthesize" | "autodl-speech" | "transcribe" | "search" | "video-workflow";
 export type ApiModelService = ApiModelGrouping & { id?: string; models?: AdditionalApiModel[]; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string; invocation?: ApiModelInvocation | null; workflow?: AutoDlWorkflow };
 type ApiModelCatalogView = 'configured' | 'subscriptions';
+export type LoginProvider = "codex" | "workbuddy";
+export type DesktopProfile = { region: "cn" | "global"; state: "signed-in" | "detected" | "expired" };
 export type ApiModelCatalog = { services: ApiModelService[]; providers: Record<string, Provider[]>; view?: ApiModelCatalogView; pending?: boolean;
-  workBuddyIssue?: "signin" | "unavailable" };
+  workBuddyDesktop?: DesktopProfile[]; workBuddyIssue?: "signin" | "unavailable" };
 export type SharedApiModelService = ApiModelGrouping & Pick<ApiModelService, "kind" | "provider" | "name" | "model" | "configured" | "invocation" | "workflow"> & { id: string; callable: boolean };
 
 export function isApiModelProvider(id: string, credentialMode?: string) {

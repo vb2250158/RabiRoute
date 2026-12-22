@@ -27,7 +27,7 @@ const entries = computed<RowEntry[]>(() => [
   ...(props.cliRows ?? []).map(row => ({ type: "cli" as const, row })),
   ...(props.apiRows ?? []).map(row => ({ type: "api" as const, row }))
 ]);
-const emit = defineEmits<{ apiDetails: [id: string, modelId?: string]; cliDetails: [id: string, modelId?: string] }>();
+const emit = defineEmits<{ accounts: [provider: "codex" | "workbuddy", accountId?: string]; apiDetails: [id: string, modelId?: string]; cliDetails: [id: string, modelId?: string] }>();
 defineSlots<{ action(props: { row: T }): unknown }>();
 
 const { isEnglish } = useI18n();
@@ -121,7 +121,8 @@ function restoreFocus() {
             <td v-if="showSize" class="model-table-size">
               <template v-if="services && type === 'api'">
                 <ModelQuota v-if="row.quotaSource"
-                  :key="row.quotaSource === 'codex-subscription' ? codexQuotaRevision : `${deviceId ?? ''}:${row.connectionId ?? ''}`"
+                  :key="(row.quotaSource === 'codex-subscription' || row.quotaSource === 'workbuddy-http') ? codexQuotaRevision : `${deviceId ?? ''}:${row.connectionId ?? ''}`"
+                  @accounts="(provider, accountId) => emit('accounts', provider, accountId)"
                   :service-name="row.name" :source="row.quotaSource" :connection-id="row.connectionId" :device-id="deviceId" :fallback-url="row.quotaUrl" />
                 <a v-else-if="row.quotaUrl" :href="row.quotaUrl" target="_blank" rel="noreferrer" class="model-quota-link">
                   {{ isEnglish ? "Check usage" : "查看用量" }} <v-icon size="12">mdi-open-in-new</v-icon>

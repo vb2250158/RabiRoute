@@ -3,7 +3,8 @@ import { computed } from "vue";
 import { useI18n } from "../i18n/index";
 import type { QuotaAccount } from "./modelQuotaPresentation";
 
-const props = defineProps<{ accounts: QuotaAccount[]; now: number; codex: boolean; detailed?: boolean }>();
+const props = defineProps<{ accounts: QuotaAccount[]; now: number; codex: boolean; detailed?: boolean; canManage?: boolean }>();
+const emit = defineEmits<{ signin: [id?: string] }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const locale = computed(() => isEnglish.value ? "en" : "zh-CN");
@@ -60,9 +61,12 @@ function accountDisplayName(username: string): string {
       <strong v-if="codex" class="model-quota-account-name">{{ account.username ? accountDisplayName(account.username) : label("账号 " + account.number, "Account " + account.number) }}</strong>
       <strong v-else-if="detailed" class="model-quota-account-name">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
       <div class="account-windows">
-        <p v-if="account.authorizationRequired" class="model-quota-unavailable">{{ codex
-          ? label("请在 DSH「设置 → 订阅 → Codex」重新登录该账号，再刷新额度。", "Sign in again under DSH Settings → Subscriptions → Codex, then refresh quota.")
-          : label("需要重新登录或检查密钥", "Sign in again or check the key") }}</p>
+        <p v-if="account.authorizationRequired" class="model-quota-unavailable">
+          {{ codex ? label("该账号需要重新授权", "Authorization required") : label("需要重新登录或检查密钥", "Sign in again or check the key") }}
+          <v-btn v-if="canManage" variant="text" size="small" color="primary" @click="emit('signin', account.id)">
+            {{ label("重新登录", "Sign in again") }}
+          </v-btn>
+        </p>
         <p v-else-if="account.unavailable" class="model-quota-unavailable">{{ label("读取失败，请重试", "Could not read quota. Retry") }}</p>
         <p v-else-if="!account.buckets.length && !account.credits?.length">{{ label("暂无可查询的额度", "No quota data") }}</p>
         <p v-else-if="account.stale" class="model-quota-stale">{{ label("上次记录", "Last known quota") }}</p>

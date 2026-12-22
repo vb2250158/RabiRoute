@@ -35,7 +35,8 @@ import { userFacingError } from "../userFacingError";
 import ModelUsage from "./ModelUsage.vue";
 import { modelLibraryCategories, modelLibraryTabs } from "./modelLibraryCategories";
 import ModelServiceImport from "./ModelServiceImport.vue";
-import CodexSubscriptionAccounts from "./CodexSubscriptionAccounts.vue";
+import SubscriptionAccounts from "./SubscriptionAccounts.vue";
+import type { LoginProvider } from "./apiModelCatalog";
 import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
 import { apiModelIndividualRows, apiModelLibraryRows, videoWorkflowApiUsage, type ApiModelLibraryRow } from "./modelLibraryPresentation";
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
@@ -45,9 +46,10 @@ const props = defineProps<{ kind: string; search: string; deviceId: string; libr
 const emit = defineEmits<{ saved: [] }>();
 defineSlots<{
   navigation?(): unknown;
-  toolbar?(props: { canAddApi: boolean; addApi: () => void; importApi: () => void; openCodexAccounts: () => void }): unknown;
+  toolbar?(props: { canAddApi: boolean; addApi: () => void; importApi: () => void; openAccounts: (provider?: LoginProvider, accountId?: string) => void }): unknown;
   default(props: { apiRows: ApiModelLibraryRow[]; serviceRows: ApiModelLibraryRow[]; apiLoading: boolean; subscriptionsLoading: boolean; apiFailed: boolean;
     editApiModel: (id: string, modelId?: string) => void;
+    openAccounts: (provider?: LoginProvider, accountId?: string) => void;
     canAddApi: boolean; addApi: () => void; codexQuotaRevision: number }): unknown;
   "add-model"(props: { canAddApi: boolean; addApi: () => void }): unknown;
 }>();
@@ -60,7 +62,9 @@ const sharedDetail = ref<SharedApiModelService>();
 const catalogDetail = ref<ApiModelLibraryRow>();
 const importOpen = ref(false);
 const importResult = ref("");
-const codexAccountsOpen = ref(false);
+const accountsOpen = ref<{ provider: LoginProvider; accountId?: string }>();
+const desktop = ref<Catalog["workBuddyDesktop"]>();
+const desktopSignedIn = computed(() => desktop.value?.some(profile => profile.region === "cn" && profile.state === "signed-in"));
 const codexQuotaRevision = ref(0);
 const catalogModelId = ref("");
 const draft = ref<Service>();
@@ -247,6 +251,7 @@ async function loadSubscriptions(force = false, initial?: Promise<Catalog>) {
       }
       subscriptionRows.value = value.services;
       workBuddyIssue.value = value.workBuddyIssue;
+      desktop.value = value.workBuddyDesktop;
       writePersistentPreview(subscriptionsPreviewKey, apiModelServicePreviews(value.services));
       if (!value.pending) return;
       // A successful response may only contain the providers ready at the display deadline.
@@ -285,15 +290,17 @@ async function imported(count: number) {
   emit("saved");
 }
 
-function openCodexAccounts() {
+function openAccounts(provider: LoginProvider = "codex", accountId?: string) {
+  if (props.deviceId) return;
   catalogDetail.value = undefined;
-  codexAccountsOpen.value = true;
+  accountsOpen.value = { provider, accountId };
 }
 
-function codexAccountsChanged(removed: boolean) {
+function accountsChanged(provider: LoginProvider, removed: boolean) {
   codexQuotaRevision.value += 1;
-  if (removed) {
-    subscriptionRows.value = subscriptionRows.value.filter(service => service.provider !== "codex-subscription");
+  if (removed || provider === "workbuddy") {
+    const source = provider === "codex" ? "codex-subscription" : "workbuddy-http";
+    subscriptionRows.value = subscriptionRows.value.filter(service => service.provider !== source);
     writePersistentPreview(subscriptionsPreviewKey, apiModelServicePreviews(subscriptionRows.value));
   }
   void loadSubscriptions(true);
@@ -405,7 +412,9 @@ watch(() => [props.kind, props.deviceId] as const, ([kind, deviceId], [previousK
   cancel();
   catalogDetail.value = undefined;
   sharedDetail.value = undefined;
-  codexAccountsOpen.value = false;
+  accountsOpen.value = undefined;
+  desktop.value = undefined;
+  workBuddyIssue.value = undefined;
   if (deviceId !== previousDeviceId || (deviceId && kind !== previousKind)) {
     subscriptionRevision += 1;
     subscriptionLoading.value = false;
@@ -438,23 +447,27 @@ onBeforeUnmount(() => {
     <ModelServiceImport v-if="importOpen" :kind="kind" @close="importOpen = false" @imported="imported" />
     <v-alert v-if="importResult" type="success" variant="tonal" density="compact" closable @click:close="importResult = ''">{{ importResult }}</v-alert>
     <div v-if="$slots.toolbar || $slots['add-model']" class="model-library-toolbar">
-      <slot name="toolbar" v-bind="{ canAddApi, addApi, importApi, openCodexAccounts }" />
+      <slot name="toolbar" v-bind="{ canAddApi, addApi, importApi, openAccounts }" />
       <slot name="add-model" :can-add-api="canAddApi" :add-api="addApi" />
     </div>
     <v-progress-linear v-if="apiLoading && !rows.length" indeterminate />
-    <v-alert v-if="showSubscriptions && allServices && workBuddyIssue && (!search.trim() || 'workbuddy'.includes(search.trim().toLowerCase()))"
-      type="warning" variant="tonal" density="compact">
-      {{ workBuddyIssue === "signin"
-        ? label("WorkBuddy 未接受当前授权。请在模型服务电脑上重新登录同一账号，更新 DSH 中的 WorkBuddy 授权后重试。", "WorkBuddy rejected the saved login. Sign in with the same account on the model host, update the WorkBuddy login in DSH and retry.")
-        : label("未能读取 WorkBuddy 模型，请重试。", "Could not load WorkBuddy models. Try again.") }}
-      <v-btn variant="text" size="small" :loading="subscriptionsLoading" @click="loadSubscriptions(true)">{{ label("重试", "Retry") }}</v-btn>
+    <v-alert v-if="showSubscriptions && allServices && !deviceId && (workBuddyIssue || desktop?.length)
+      && !subscriptionRows.some(service => service.provider === 'workbuddy-http') && (!search.trim() || 'workbuddy'.includes(search.trim().toLowerCase()))"
+      :type="workBuddyIssue ? 'warning' : 'info'" variant="tonal" density="compact">
+      {{ desktopSignedIn ? label("WorkBuddy 国内版桌面已登录。", "Signed in to WorkBuddy China on desktop. ")
+        : desktop?.length ? label("已检测到 WorkBuddy 桌面账号。", "WorkBuddy desktop account detected. ") : "WorkBuddy · " }}
+      {{ workBuddyIssue === "unavailable" ? label("模型读取失败。", "Could not load models.")
+        : workBuddyIssue === "signin" ? label("模型服务授权已失效。", "Model access has expired.")
+        : subscriptionsLoading ? label("正在检查模型授权…", "Checking model access…") : label("模型服务尚未授权。", "Model access requires authorization.") }}
+      <v-btn variant="tonal" size="small" @click="openAccounts('workbuddy')">{{ label("连接账号", "Connect account") }}</v-btn>
+      <v-btn variant="text" size="small" :loading="subscriptionsLoading" @click="loadSubscriptions(true)">{{ label("重新扫描", "Rescan") }}</v-btn>
     </v-alert>
     <v-alert v-if="apiFailed" type="error" variant="tonal" density="compact">
       {{ error || subscriptionError }} <v-btn variant="text" size="small" @click="error ? load(true) : loadSubscriptions()">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
     <slot :api-rows="rows" :service-rows="serviceRows" :api-loading="apiLoading" :subscriptions-loading="subscriptionsLoading" :api-failed="apiFailed" :edit-api-model="editApiModel"
-      :can-add-api="canAddApi" :add-api="addApi" :codex-quota-revision="codexQuotaRevision" />
-    <CodexSubscriptionAccounts v-if="codexAccountsOpen" @close="codexAccountsOpen = false" @changed="codexAccountsChanged" />
+      :open-accounts="openAccounts" :can-add-api="canAddApi" :add-api="addApi" :codex-quota-revision="codexQuotaRevision" />
+    <SubscriptionAccounts v-if="accountsOpen" :initial="accountsOpen.provider" :account-id="accountsOpen.accountId" @close="accountsOpen = undefined" @changed="accountsChanged" />
     <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable
       :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) catalogDetail = undefined }">
       <v-card v-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">
@@ -487,8 +500,8 @@ onBeforeUnmount(() => {
           </template>
         </v-card-text>
         <v-card-actions>
-          <v-btn v-if="catalogDetail.quotaSource === 'codex-subscription' && !deviceId" variant="text"
-            prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts">{{ label('管理账号', 'Manage accounts') }}</v-btn>
+          <v-btn v-if="(catalogDetail.quotaSource === 'codex-subscription' || catalogDetail.quotaSource === 'workbuddy-http') && !deviceId" variant="text"
+            prepend-icon="mdi-account-cog-outline" @click="openAccounts(catalogDetail.quotaSource === 'workbuddy-http' ? 'workbuddy' : 'codex')">{{ label('管理账号', 'Manage accounts') }}</v-btn>
           <v-btn v-if="catalogDetail.connectionId && !deviceId" variant="text" @click="openService(catalogDetail.connectionId)">
             {{ label('编辑连接', 'Edit connection') }}
           </v-btn>

@@ -10,7 +10,7 @@ Rabi PC 左侧「语音助手」，路径 `/voice-assistant`。插件自己拥�
 
 打开本机模型服务时，已保存的 API 模型和配置入口先显示。大语言模型页随后补齐订阅模型，发现期间仍可浏览和编辑已配置的模型。
 
-服务列表的「额度」栏显示已配置的 OpenCode Go、WorkBuddy、Codex 和 Grok 的上游额度。WorkBuddy 显示可用积分，订阅周期显示剩余百分比和供应商返回的重置时间。使用「刷新额度」重新查询。Codex 查询模型和额度时优先使用账号代理，其次读取环境变量和 Windows 手动代理设置，并遵循相应的例外规则。如果 WorkBuddy 或 Codex 返回 401，服务会用已有授权尝试续期一次。仍需登录时，请在模型服务电脑的 DSH 中更新对应账号的订阅授权。WorkBuddy 须与桌面端登录账号一致。
+服务列表的「额度」栏显示已配置的 OpenCode Go、WorkBuddy、Codex 和 Grok 的上游额度。WorkBuddy 显示可用积分，订阅周期显示剩余百分比和供应商返回的重置时间。使用「刷新额度」重新查询。Codex 查询模型和额度时优先使用账号代理，其次读取环境变量和 Windows 手动代理设置，并遵循相应的例外规则。如果 WorkBuddy 或 Codex 返回 401，服务会用已有授权尝试续期一次。仍需登录时，可在「服务列表 → 添加账号」连接 Codex 或 WorkBuddy 国内版。Codex 使用独立的设备码授权。WorkBuddy 自动识别桌面登录记录，桌面登录与模型服务授权分开显示。
 
 添加 OpenCode Go 时，在「模型服务 → 大语言模型 → 添加模型」选择「OpenAI / 兼容服务」。填写 `https://opencode.ai/inference/go/openai/v1/chat/completions`、一个订阅内的模型 ID 和 OpenCode Console API 密钥。模型库按连接展示 Go 的对话模型，打开详情可查看完整列表和编辑连接。RabiRoute 会随请求发送 OpenCode Go 所需的会话标识。[OpenCode 接入文档](https://opencode.ai/docs/console/harnesses)
 

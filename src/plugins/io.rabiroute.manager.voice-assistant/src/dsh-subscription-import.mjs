@@ -9,6 +9,27 @@ const live = session => session?.expiresAt > Date.now() + 60_000;
 const digest = value => createHash('sha256').update(value).digest('hex');
 const text = value => typeof value === 'string' && value.trim() && !/[\0\r\n]/.test(value);
 
+// Codex accountId identifies a workspace, which may have multiple members.
+// Compare the user in already-authorized grants, never accept a browser-supplied identity.
+function codexUser(account) {
+  try {
+    const claims = JSON.parse(Buffer.from(account.accessToken.split('.')[1], 'base64url').toString('utf8'));
+    const auth = claims?.['https://api.openai.com/auth'];
+    return [auth?.chatgpt_user_id, auth?.user_id, claims?.sub].find(text);
+  } catch { return undefined; }
+}
+
+const codexUsername = account => account.username?.trim() || subscriptionTokenUsername(account.accessToken);
+
+function sameCodexLogin(a, b) {
+  if (!a || a.accountId !== b.accountId) return false;
+  const left = codexUser(a), right = codexUser(b);
+  if (left && right) return left === right;
+  const name = codexUsername(a), other = codexUsername(b);
+  if (name && other) return name.toLowerCase() === other.toLowerCase();
+  return a.accessToken === b.accessToken;
+}
+
 function catalogModels(models) {
   return Array.isArray(models) ? models.flatMap(model => {
     if (!record(model) || !text(model.id)) return [];
@@ -85,7 +106,7 @@ function providerAccounts(provider, document, catalog) {
   return accounts;
 }
 
-/** Copy authorized sessions into the selected provider’s private Rabi snapshot. */
+/** Own the selected provider’s private grants, with optional DSH discovery. */
 export function createDshSubscriptionAccountSource({
   provider,
   dshHome = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'),
@@ -98,7 +119,10 @@ export function createDshSubscriptionAccountSource({
   async function readSnapshot(strict) {
     if (!snapshotFile) return { accounts: [], exists: false };
     const snapshot = await readDocument(snapshotFile);
-    if (snapshot === undefined) return { accounts: [], exists: false };
+    if (snapshot === undefined) {
+      committed = undefined;
+      return { accounts: [], exists: false };
+    }
     if (![1,2].includes(snapshot.version) || !Array.isArray(snapshot.accounts)) {
       throw Error('MODEL_SERVICE_DSH_SUBSCRIPTION_SNAPSHOT_INVALID');
     }
@@ -156,11 +180,13 @@ export function createDshSubscriptionAccountSource({
     const accounts=new Map(snapshot.accounts.map(account=>[account.id,account]));
     let discovered=[];
     if(auth){
-      try{discovered=providerAccounts(provider,auth,catalog);}catch(error){if(!snapshot.accounts.length)throw error;}
+      try { discovered = providerAccounts(provider, auth, catalog); }
+      catch (error) { if (!snapshot.accounts.length && !manage) throw error; }
     }
     for (const sourceAccount of discovered) {
       const owned=accounts.get(sourceAccount.id);
-      if (manage && snapshot.exists && !owned) continue;
+      // A direct sign-in takes ownership of this slot even when DSH has a later expiry.
+      if (owned?.directLogin || (manage && snapshot.exists && !owned)) continue;
       const current=owned && owned.expiresAt>=sourceAccount.expiresAt ? {
         ...sourceAccount, ...owned,
         username: sourceAccount.username ?? owned.username,
@@ -229,6 +255,47 @@ export function createDshSubscriptionAccountSource({
     return imported;
   });
   if (manage) {
+    if (provider === 'codex') {
+      read.saveLogin = (grant, authorize, expectedId) => enqueue(async () => {
+        const guard = () => {
+          authorize();
+          if (!snapshotFile || lifecycleSignal?.aborted || !assertWritable()) {
+            throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
+          }
+        };
+        guard();
+        if (!record(grant) || !text(grant.accountId) || !text(grant.accessToken) ||
+            !Number.isFinite(grant.expiresAt) || !live(grant) ||
+            (grant.refreshToken != null && !text(grant.refreshToken)) ||
+            (grant.username != null && !text(grant.username))) {
+          throw Error('MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED');
+        }
+        const { accounts, discovered } = await readAccounts(true);
+        const matches = account => sameCodexLogin(account, grant);
+        const previous = expectedId === undefined
+          ? [...accounts.values()].find(matches) ?? discovered.find(matches)
+          : accounts.get(expectedId);
+        if (expectedId !== undefined && !matches(previous)) {
+          throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH');
+        }
+        const username = codexUsername(grant) || previous?.username;
+        const member = codexUser(grant) || username?.toLowerCase() || randomUUID();
+        const id = previous?.id ?? digest('codex-login\0' + grant.accountId + '\0' + member);
+        if (!previous && accounts.has(id)) throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH');
+        accounts.set(id, {
+          id, accountId: grant.accountId, directLogin: true, username,
+          accessToken: grant.accessToken, expiresAt: grant.expiresAt,
+          ...(grant.refreshToken ? { refreshToken: grant.refreshToken } : {}),
+          plan: text(grant.plan) ? grant.plan : null, models: previous?.models ?? [],
+        });
+        guard();
+        if (!await persist([...accounts.values()], guard)) {
+          throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
+        }
+        refreshBackoff.delete(id);
+        return { id, username: username ?? null };
+      });
+    }
     // A rejected access grant can still have a future local expiry. Serialize
     // renewal with roster edits, and never rotate a grant after removal.
     read.renewRejected = (rejected, signal) => enqueue(async () => {
@@ -248,13 +315,20 @@ export function createDshSubscriptionAccountSource({
       return {
         id: account.id,
         username: account.username || subscriptionTokenUsername(account.accessToken) || null,
-      authorizationRequired: !live(account) && (!account.refreshToken || refreshBackoff.get(account.id) > Date.now()),
+        authorizationRequired: !live(account) && (!account.refreshToken || refreshBackoff.get(account.id) > Date.now()),
       };
+    }
+    function connected(accounts, account) {
+      if (accounts.has(account.id)) return true;
+      if (provider === 'codex') {
+        for (const existing of accounts.values()) if (sameCodexLogin(existing, account)) return true;
+      }
+      return false;
     }
     function roster({ accounts, discovered }) {
       return {
         accounts: [...accounts.values()].map(summarize),
-        available: discovered.filter(account => !accounts.has(account.id)).map(summarize),
+        available: discovered.filter(account => !connected(accounts, account)).map(summarize),
         writable: Boolean(snapshotFile && assertWritable()),
       };
     }
@@ -266,8 +340,10 @@ export function createDshSubscriptionAccountSource({
       if (action === 'add' && !current.accounts.has(id)) {
         const account = current.discovered.find(candidate => candidate.id === id);
         if (!account) throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND');
-        if (!live(account) && !account.refreshToken) throw Error('MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED');
-        current.accounts.set(id, account);
+        if (!connected(current.accounts, account)) {
+          if (!live(account) && !account.refreshToken) throw Error('MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED');
+          current.accounts.set(id, account);
+        }
       }
       if (action === 'remove') current.accounts.delete(id);
       authorize();

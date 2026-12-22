@@ -47,13 +47,33 @@ function isDomestic(domain) {
   }
 }
 
-/** Read the locally approved DSH replay credential without copying it or changing either account. */
+// Only the live profiles represent a desktop sign-in. Historical backups may
+// belong to a signed-out user. Never expose desktop tokens, UIDs or file paths.
+export async function scanWorkBuddyDesktop(localAppData = process.env.LOCALAPPDATA, now = Date.now()) {
+  if (!localAppData || !isAbsolute(localAppData)) return [];
+  const directory = join(localAppData, 'CodeBuddyExtension', 'Data', 'Public', 'auth');
+  const profiles = await Promise.all(['workbuddy-desktop.info', 'workbuddy-desktop-ai.info'].map(async file => {
+    const record = await readAccountDocument(join(directory, file)).catch(() => undefined);
+    const auth = record?.auth;
+    if (!record?.account?.uid || !auth?.accessToken || typeof auth.domain !== 'string') return;
+    const region = isDomestic(auth.domain) ? 'cn' :
+      /^(?:https:\/\/)?(?:www\.)?(?:workbuddy|codebuddy)\.ai\/?$/i.test(auth.domain) ? 'global' : undefined;
+    if (!region) return;
+    const expiry = Number(auth.expiresAt);
+    const expiresAt = expiry < 1e12 ? expiry * 1000 : expiry;
+    return { region, state: !Number.isFinite(expiresAt) || expiresAt <= 0 ? 'detected' :
+      (expiresAt > now ? 'signed-in' : 'expired') };
+  }));
+  return profiles.filter(Boolean);
+}
+
+/** Resolve an optional, already authorized compatibility import for the active account. */
 export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles }) {
   if (![dshHome, localAppData, programFiles].every(path => typeof path === 'string' && isAbsolute(path))) {
     const unavailable = async () => { throw Error('WORKBUDDY_CLI_AUTH_SOURCE_INVALID'); };
     return { resolveLauncher: unavailable, desktopAuth: unavailable, desktopCredential: unavailable };
   }
-  const desktop = join(localAppData, 'CodeBuddyExtension', 'Data', 'Public', 'auth', 'workbuddy-desktop.info');
+  const directory = join(localAppData, 'CodeBuddyExtension', 'Data', 'Public', 'auth');
   const vault = join(dshHome, 'workbuddy-vault', 'cn');
 
   async function resolveLauncher() {
@@ -69,7 +89,8 @@ export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles
       throw Error('WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID');
     }
     try {
-      const current = await readAccountDocument(desktop);
+      const current = (await Promise.all(['workbuddy-desktop.info', 'workbuddy-desktop-ai.info'].map(file =>
+        readAccountDocument(join(directory, file)).catch(() => undefined)))).find(doc => doc?.account?.uid && isDomestic(doc.auth?.domain));
       const uid = current?.account?.uid;
       if (typeof uid !== 'string' || !uid || !isDomestic(current.auth?.domain)) return;
       if (resolve(await realpath(vault)).toLowerCase() !== resolve(vault).toLowerCase()) return;

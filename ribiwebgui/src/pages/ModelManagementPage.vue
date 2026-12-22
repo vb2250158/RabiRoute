@@ -689,7 +689,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
             </div>
           </div>
         </template>
-        <template #toolbar="{ canAddApi, addApi, importApi, openCodexAccounts }">
+        <template #toolbar="{ canAddApi, addApi, importApi, openAccounts }">
           <v-text-field
             v-model="search"
             class="model-search"
@@ -705,6 +705,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
           <PeerServerSelect class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
           <div v-if="servicesOpen && !deviceId" class="service-actions">
             <v-btn variant="outlined" prepend-icon="mdi-import" @click="importApi()">{{ t("从其他电脑导入") }}</v-btn>
+            <v-btn variant="tonal" color="primary" prepend-icon="mdi-account-plus-outline" @click="openAccounts()">{{ isEnglish ? "Add account" : "添加账号" }}</v-btn>
             <v-menu location="bottom end">
               <template #activator="{ props }">
                 <v-btn v-bind="props" variant="flat" color="secondary" prepend-icon="mdi-plus" append-icon="mdi-chevron-down">
@@ -714,13 +715,15 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
               <v-list density="compact">
                 <v-list-item prepend-icon="mdi-api" :disabled="!canAddApi" @click="addApi()"
                   :title="isEnglish ? 'Add API model' : '添加 API 模型'" />
-                <v-list-item prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts()"
-                  :title="isEnglish ? 'Manage Codex accounts' : '管理 Codex 账号'" />
+                <v-list-item prepend-icon="mdi-account-cog-outline" @click="openAccounts('codex')"
+                  :title="isEnglish ? 'Codex accounts' : 'Codex 账号'" />
+                <v-list-item prepend-icon="mdi-account-cog-outline" @click="openAccounts('workbuddy')"
+                  :title="isEnglish ? 'WorkBuddy accounts' : 'WorkBuddy 账号'" />
               </v-list>
             </v-menu>
           </div>
         </template>
-        <template #default="{ apiRows, serviceRows, apiLoading, subscriptionsLoading, apiFailed, editApiModel, codexQuotaRevision }">
+        <template #default="{ apiRows, serviceRows, apiLoading, subscriptionsLoading, apiFailed, editApiModel, codexQuotaRevision, openAccounts }">
           <v-alert v-for="(error, index) in remoteCatalogErrors" :key="index" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
           <template v-if="servicesOpen">
             <v-btn v-if="focusedService" style="justify-self: start" variant="text" size="small" prepend-icon="mdi-arrow-left"
@@ -736,7 +739,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
                 </span>
               </div>
               <ModelLibraryTable services :rows="[]" :api-rows="serviceRows" :visible-services="apiRows" :labels="{ ...copy, modelLibrary: serviceLabel }"
-                :loading="apiLoading" :device-id="deviceId" :codex-quota-revision="codexQuotaRevision" @api-details="editApiModel" />
+                :loading="apiLoading" :device-id="deviceId" :codex-quota-revision="codexQuotaRevision" @api-details="editApiModel" @accounts="openAccounts" />
               <div v-if="!apiRows.length && !apiLoading && !apiFailed" class="service-empty" role="status">
                 <template v-if="search?.trim()">
                   {{ isEnglish ? "No matching services" : "没有匹配的服务" }}
@@ -875,7 +878,8 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
 @media (max-width: 640px) {
   .model-management-page :deep(.model-library-toolbar .library-device),
   .model-management-page :deep(.model-library-toolbar .model-search) { flex-basis: 100%; max-width: none; }
-  .service-actions { width: 100%; justify-content: space-between; }
+  .service-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
+  .service-actions > :first-child { grid-column: 1 / -1; }
   .service-actions :deep(.v-btn) { padding-inline: 12px; }
   .model-management-page { padding: 16px; }
   .environment-actions { margin-left: 0; }

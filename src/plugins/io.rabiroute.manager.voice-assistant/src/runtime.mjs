@@ -26,7 +26,10 @@ import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-ass
 import {createChatModel} from '../../../../packages/desktop-voice-service/src/chat-model.mjs';
 import {createCodexCliModel} from './codex-cli-model.mjs';
 import {discoverLocalCli} from '../../io.rabiroute.manager.video/workbenchCli.mjs';
-import {createWorkBuddyDesktopAuthDiscovery} from './workbuddy-desktop-auth.mjs';
+import {createWorkBuddyDesktopAuthDiscovery, scanWorkBuddyDesktop} from './workbuddy-desktop-auth.mjs';
+import { createSubscriptionLogin } from './subscription-login.mjs';
+import { startCodexLogin } from './codex-account-login.mjs';
+import { startWorkBuddyLogin } from './workbuddy-account-login.mjs';
 import {createOwnedWorkBuddyAuthorization} from './workbuddy-owned-auth.mjs';
 import {homedir} from 'node:os';
 import {assistantServiceKinds,defaultModelServiceId,modelServiceIdField,serviceSettings} from '../../../../apps/desktop-assistant/src/model-services.mjs';
@@ -210,12 +213,12 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   }
   const planServices=chatGPTPlanServices();
   const workBuddyDesktop=await createWorkBuddyDesktopAuthDiscovery({dshHome:hostOptions.workbuddyDshHome||process.env.DSH_HOME?.trim()||join(homedir(),'.dsh')})();
-  const workBuddyAuthorization=workBuddyDesktop ? createOwnedWorkBuddyAuthorization({
-    source:async()=>workBuddyDesktop.desktopCredential(await workBuddyDesktop.resolveLauncher()),
-    snapshotFile:process.arch==='x64'?join(connectionDirectory,'workbuddy-authorization.json'):undefined,
+  const workBuddyAuthorization=createOwnedWorkBuddyAuthorization({
+    source:async()=>workBuddyDesktop?.desktopCredential(await workBuddyDesktop.resolveLauncher()),
+    snapshotFile:process.platform==='win32'&&process.arch==='x64'?join(connectionDirectory,'workbuddy-authorization.json'):undefined,
     protect:value=>transformWindowsSecret(value),unprotect:value=>transformWindowsSecret(value,true),lifecycleSignal:signal,
-    assertWritable:()=>!readOnly()&&!signal?.aborted,
-  }):undefined;
+    assertWritable:()=>!closed&&!readOnly()&&!signal?.aborted,
+  });
   const quotaSnapshots=createQuotaSnapshots({file:join(connectionDirectory,'model-quota-previews.json'),
     canWrite:()=>!readOnly()&&!signal?.aborted});
   const workBuddyServices=workBuddyHttpServices({lifecycleSignal:signal,resolveDesktopAuthorization:workBuddyAuthorization,snapshots:quotaSnapshots});
@@ -286,6 +289,18 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     },
     canWrite: () => !closed && !readOnly() && !signal?.aborted,
   });
+  const logins = createSubscriptionLogin({ signal, drivers: {
+    codex: { start: startCodexLogin, async save(...args) {
+      const account = await codexAccounts.saveLogin(...args);
+      codexServices.invalidate();
+      return account;
+    } },
+    workbuddy: { start: startWorkBuddyLogin, async save(...args) {
+      const account = await workBuddyAuthorization.saveLogin(...args);
+      cachedSubscriptionModels.invalidate();
+      return account;
+    } },
+  } });
   async function subscriptionCatalog(includeAccountNames = false, progress) {
     const [other, codex] = await Promise.all([
       cachedSubscriptionModels({includeAccountNames}),
@@ -1205,6 +1220,20 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       assertCurrent();
       return quota;
     },
+    async subscriptionLogin(body, authorize, requestSignal) {
+      if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
+      return logins.update(body, () => { assertWritable(); authorize(); }, requestSignal);
+    },
+    async workBuddyAccounts(change, authorize) {
+      assertCurrent();
+      if (!change) {
+        const [roster, desktop] = await Promise.all([workBuddyAuthorization.roster(), scanWorkBuddyDesktop()]);
+        return { ...roster, desktop };
+      }
+      const roster = await workBuddyAuthorization.update(change.action, change.id, () => { assertWritable(); authorize(); });
+      cachedSubscriptionModels.invalidate();
+      return roster;
+    },
     async codexSubscriptionAccounts() {
       assertCurrent();
       const roster=await codexAccounts.roster();
@@ -1273,7 +1302,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const {modelServices}=await connectionSettings();
       if (view === 'subscriptions') {
         const progress = {};
-        const [subscriptions,discovered]=await Promise.all([subscriptionCatalog(false, progress),discoveredModelRows(modelServices)]);
+        const [subscriptions,discovered,desktop]=await Promise.all([
+          subscriptionCatalog(false, progress),discoveredModelRows(modelServices),scanWorkBuddyDesktop(),
+        ]);
+        if (desktop.length) progress.workBuddyDesktop = desktop;
         if (cachedSubscriptionModels.pending() || codexServices.pending()) progress.pending = true;
         const issue = workBuddyServices.catalogIssue();
         if (issue && !subscriptions.some(row => row.provider === 'workbuddy-http')) {
@@ -1666,6 +1698,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     async dispose(){
       if(closed)return;
       closed=true;profileRevision++;residentRevision++;
+      logins.close();
       clearTimeout(residentTimer);
       await opening?.catch(()=>{});
       const retirement=retireWake();
