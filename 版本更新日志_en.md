@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Aligned the update-center compatibility declarations with the shipped versions: io.rabiroute.manager.core 0.1.208, io.rabiroute.manager.desktop 0.1.25, io.rabiroute.manager.diagnostics 0.1.28, io.rabiroute.manager.persona 0.1.197 and io.rabiroute.manager.voice-assistant 1.1.116 `plugins/updates` declarations now match, fixing the signed update catalog failure caused by mismatched declaration versions.
+
 - DSH (`io.rabiroute.agent.dsh` 0.1.43) verifies the original session on the new local port before delivery. WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.37) keeps the task binding while the desktop app publishes its new port and skips stale listeners.
 - Android 0.3.170-dev (173) reads fewer files repeatedly at startup so audio capture can resume sooner. It still repairs unfinished recordings, isolates damaged entries and checks the remaining files after repairs.
 - Android fixes a startup crash when connecting to multiple PCs at once. If a PC lacks the session directory API, network changes and short disconnects no longer trigger repeated requests. Refresh manually or let the phone retry when the PC announces a new capability.

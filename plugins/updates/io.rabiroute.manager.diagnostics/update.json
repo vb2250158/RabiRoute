@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "pluginId": "io.rabiroute.manager.diagnostics",
-  "version": "0.1.26",
+  "version": "0.1.28",
   "host": ">=0.15.254 <0.16.0"
 }
