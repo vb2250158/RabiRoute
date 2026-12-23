@@ -174,6 +174,12 @@ onMounted(() => {
 onBeforeUnmount(() => { events?.close(); request?.abort(); });
 
 const editor = ref<InstanceType<typeof MessageEndpointEditor>>();
+watch([() => route.query.add, () => editor.value?.available], ([add, available]) => {
+  if (add !== '1' || !available) return;
+  editor.value?.openAdd();
+  const { add: _add, ...query } = route.query;
+  void router.replace({ query });
+}, { flush: 'post' });
 async function focusCreatedEndpoint(routeId: string) {
   await refreshInstances();
   if (error.value) return;
@@ -216,11 +222,16 @@ async function focusCreatedEndpoint(routeId: string) {
     </v-alert>
     <div v-if="detail && selected && historyScope" class="message-instance-content" role="tabpanel" :aria-label="selected.name" :key="selectedKey">
       <NapcatConversationHistory v-if="activeType?.layout === 'group-chat'" role-id="" :history-scope="historyScope"
-        :routes="qqRoutes" :version="version" :message-version="messageVersion" :gateway-connection-change="gatewayConnectionChange" active />
+        :routes="qqRoutes" :version="version" :message-version="messageVersion" :gateway-connection-change="gatewayConnectionChange" active>
+        <template #login>
+          <v-btn size="x-small" variant="text" :disabled="!editor?.available" @click="selected && editor?.openLogin(selected)">{{ t('去登录') }}</v-btn>
+        </template>
+      </NapcatConversationHistory>
       <EndpointConversationHistory v-else role-id="" :history-scope="historyScope" :adapter="selected.adapter"
         :title="selected.name" :version="version" :message-version="messageVersion" active />
     </div>
-    <MessageEndpointEditor :instances="instances" ref="editor" @saved="focusCreatedEndpoint" />
+    <MessageEndpointEditor :instances="instances" ref="editor" @saved="focusCreatedEndpoint"
+      @login-closed="gatewayConnectionChange = { gatewayId: $event }" />
   </div>
 </template>
 

@@ -11,6 +11,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Email (io.rabiroute.endpoint.email 0.1.3) selects a password, client code or provider sign-in based on the address. QQ numbers expand to mail addresses with instructions for getting a code. Only matching, configured providers offer sign-in buttons.
 
+- Message services (io.rabiroute.manager.persona 0.1.199) opens sign-in for the selected QQ account within the conversation and checks status again on close. The role history link now identifies its purpose and keeps the selected device.
+- Add message endpoint on the role list (io.rabiroute.manager.core 0.1.209) opens the picker in Message services. The Web app redirects old message service and QQ sign-in links there. The connector (io.rabiroute.manager.message-adapter-control 0.1.55) no longer handles sign-in links.
+
 ## 0.15.263 - 2026-12-23
 
 - Desktop (io.rabiroute.manager.desktop 0.1.26) adds screenshot text preferences. The tray supports consecutive annotations, multiline editing and moving text.

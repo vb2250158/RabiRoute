@@ -152,7 +152,7 @@ onBeforeUnmount(() => { request?.abort(); });
       <PersonaRoleTimeline :key="timelineFilter.value" :role-id="roleId" :version="version" :message-version="messageVersion" :capture-version="captureVersion" :index-result="indexResult" :source-filter="timelineFilter.source" :channels="timelineChannels" />
     </div>
     <v-alert v-if="!recordingOpen && error" type="error" variant="tonal" class="mb-3">{{ error }}</v-alert>
-    <v-alert v-if="!recordingOpen&&!catalogLoading&&!channels.length&&!error" type="info" variant="tonal" class="mb-3">{{ t('请先在角色配置中添加消息端。') }}</v-alert>
+    <v-alert v-if="!recordingOpen&&!catalogLoading&&!channels.length&&!error" type="info" variant="tonal" class="mb-3">{{ t('该角色暂无消息记录。') }}</v-alert>
     <v-alert v-for="warning in recordingOpen ? [] : warnings" :key="warning" type="warning" variant="tonal" class="mb-3">{{ t(warning) }}</v-alert>
     <template v-for="channel in channels" :key="channel.id">
       <div v-if="visited.has(channel.id)" v-show="!recordingOpen && selected === channel.id" class="history-channel-panel rr-panel-enter" :data-history-channel="channel.id" role="tabpanel" :aria-label="t(channel.label)">

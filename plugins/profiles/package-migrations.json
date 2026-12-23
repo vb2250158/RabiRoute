@@ -816,9 +816,10 @@
         "0.1.204",
         "0.1.205",
         "0.1.206",
-        "0.1.207"
+        "0.1.207",
+        "0.1.208"
       ],
-      "toVersion": "0.1.208"
+      "toVersion": "0.1.209"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -977,9 +978,10 @@
         "0.1.50",
         "0.1.51",
         "0.1.52",
-        "0.1.53"
+        "0.1.53",
+        "0.1.54"
       ],
-      "toVersion": "0.1.54"
+      "toVersion": "0.1.55"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
@@ -1208,9 +1210,10 @@
         "0.1.194",
         "0.1.195",
         "0.1.196",
-        "0.1.197"
+        "0.1.197",
+        "0.1.198"
       ],
-      "toVersion": "0.1.198"
+      "toVersion": "0.1.199"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

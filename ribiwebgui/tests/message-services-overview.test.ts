@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { legacyMessageServiceLocation } from '../src/roleScopedNavigation';
 import {
   messageInstanceKey, messageInstanceState, resolveHistoryTarget,
 } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/messageServiceSelection';
@@ -9,6 +10,34 @@ const second = { ...first, instanceId: 'other' };
 const third = { ...first, gatewayId: 'two' };
 const mail = { ...first, adapter: 'mail' };
 const items = [first, second, third, mail];
+
+test('old QQ sign-in bookmarks restore exactly the requested local account without entering role settings', () => {
+  for (const link of [
+    { path: '/routes/one/adapters', params: { id: 'one' }, query: { qqLogin: 'other' } },
+    { path: '/roles/demo/config', params: { roleId: 'demo' }, query: { tab: 'messages', route: 'one', qqLogin: 'other', source: 'peer' } }
+  ] as const) {
+    const target = legacyMessageServiceLocation(link)!;
+    assert.equal(target.path, '/message-services');
+    assert.deepEqual(target.query, { gatewayId: 'one', adapter: 'napcat', instanceId: 'other' });
+    assert.equal(resolveHistoryTarget(items, target.query), second);
+  }
+  for (const qqLogin of [null, '', ['same', 'other'], 'gone']) {
+    const target = legacyMessageServiceLocation({ path: '/routes/two/adapters', params: { id: 'two' }, query: { qqLogin } })!;
+    assert.equal(resolveHistoryTarget(items, target.query), null);
+  }
+});
+
+test('role-prefixed service bookmarks retain the account but never change the selected role or source', () => {
+  const query = { gatewayId: 'two', instanceId: 'same', adapter: 'napcat' };
+  for (const path of ['/roles/message-services', '/roles/demo/message-services']) {
+    const link = legacyMessageServiceLocation({ path, params: {}, query: { ...query, source: 'peer' } })!;
+    assert.deepEqual(link, { path: '/message-services', query });
+    assert.equal(resolveHistoryTarget(items, link.query), third);
+  }
+  for (const path of ['/message-services', '/roles/demo/message-history', '/roles/demo/config', '/routes/one/adapters']) {
+    assert.equal(legacyMessageServiceLocation({ path, params: {}, query: { tab: 'messages' } }), undefined);
+  }
+});
 
 test('message service overview retains the full route, adapter and account identity', () => {
   assert.equal(new Set(items.map(messageInstanceKey)).size, items.length);

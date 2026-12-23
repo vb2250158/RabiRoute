@@ -12,7 +12,7 @@ Open **Message services** to browse history by platform and connection instance.
 
 1. Open **Message services**, select **Add message input**, and choose **NapCat / OneBot**.
 2. Use the connection panel to select a discovered NapCat instance or enter the OneBot HTTP endpoint and access token you configured. Follow NapCat’s QQ sign-in prompts.
-3. Save, open the **NapCat / OneBot** tab, and select the instance. Use **Connection settings** to review its configuration and status.
+3. Save, open the **NapCat / OneBot** tab, and select the instance. Use **Message endpoint settings** to manage accounts. When you see **QQ is signed out**, select **Sign in** for that account without leaving the conversation.
 
 To send matching messages to an Agent, set the rules and destination task under **Role settings → Message connectors**. [Routes and integration details](routes-and-adapters_en.md)
 

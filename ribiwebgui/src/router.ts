@@ -6,6 +6,7 @@ import PluginCatalogRecoveryPage from "./pages/PluginCatalogRecoveryPage.vue";
 import { createImmediateRouteComponent } from "./immediateRouteComponent";
 import { finishRouteRender, startRouteRender } from "./performance/routeRender";
 import { createLazyRouteRecovery } from "./lazyRouteRecovery";
+import { legacyMessageServiceLocation } from "./roleScopedNavigation";
 import { pluginCatalogStore } from "./pluginCatalogStore";
 import {
   isWebPageRouteActive,
@@ -131,6 +132,8 @@ router.afterEach(async (to, _from, failure) => {
 });
 
 router.beforeEach((to) => {
+  const messageServices = legacyMessageServiceLocation(to);
+  if (messageServices) return messageServices;
   if (to.path === "/rabilink" && to.query.tab === "computer") {
     return { path: "/device-link", query: to.query, hash: to.hash };
   }

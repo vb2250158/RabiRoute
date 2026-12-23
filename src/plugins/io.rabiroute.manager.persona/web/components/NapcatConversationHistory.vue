@@ -14,7 +14,6 @@ import HistoryConversationLayout from './HistoryConversationLayout.vue';
 import { qqConversationTime } from '../../../../../ribiwebgui/src/qqChatLayout';
 import { waitForChatHistoryFrame } from '../../../../../ribiwebgui/src/personaChatHistoryLayout';
 import {qqNavigationRead} from '../../../../../ribiwebgui/src/qqPreviewQueue';
-import { routeScopedAdaptersPath } from '../../../../../ribiwebgui/src/routeScopedNavigation';
 import { messageServiceHistoryUrl, type MessageServiceHistoryScope } from '../persona/messageServiceHistoryClient';
 import { mergeQqConversations, qqConversationIdentity, qqConfiguredRoute, qqMessagePreview,qqPartsPreview,qqDisplayParts,type QqHistoryRecord } from '../../../../../ribiwebgui/src/qqMessagePresentation';
 
@@ -247,8 +246,9 @@ onBeforeUnmount(()=>{restorePosition?.abort();request?.abort();memberRequest?.ab
     <template #list-notice>
       <QqReadNotice v-if="error" summary="会话暂时无法更新，已有记录仍可查看。" :detail="error" @retry="load()" />
       <QqReadNotice v-for="route in signedOutRoutes" :key="route.routeId" summary="QQ 未登录"
-        :detail="routes.length>1?route.name:undefined" :retryable="false"
-        :action="deviceId?undefined:{label:'去登录',to:{path:routeScopedAdaptersPath(route.routeId),query:{qqLogin:route.instanceId}}}" />
+        :detail="routes.length>1?route.name:undefined" :retryable="false">
+        <slot v-if="!deviceId" name="login" />
+      </QqReadNotice>
       <QqReadNotice v-if="directoryWarning" :summary="directoryWarning" :detail="directoryDetail" @retry="loadContacts();loadMembers()" />
     </template>
     <template #list>

@@ -1,3 +1,5 @@
+import type { LocationQuery, RouteParams } from "vue-router";
+
 export function roleConfigPath(roleId: string): string {
   return roleId ? `/roles/${encodeURIComponent(roleId)}/config` : "/roles";
 }
@@ -12,6 +14,21 @@ export function roleMessageHistoryPath(roleId: string): string {
 
 export function messageServicesPath(): string {
   return "/message-services";
+}
+
+/** Resolve old bookmarks before a role or route can be selected. */
+export function legacyMessageServiceLocation({ path, params, query }: { path: string; params: RouteParams; query: LocationQuery }) {
+  if (/^\/roles\/(?:[^/]+\/)?message-services\/?$/.test(path)) {
+    const { source, ...local } = query;
+    return { path: messageServicesPath(), query: local };
+  }
+  if (!("qqLogin" in query)) return;
+  const legacyRoute = /^\/routes\/[^/]+(?:\/adapters)?\/?$/.test(path);
+  const redirected = /^\/roles\/[^/]+\/config\/?$/.test(path) && query.tab === "messages";
+  if (!legacyRoute && !redirected) return;
+  // Old sign-in links carried the gateway ID. Preserve invalid selectors for the missing-instance notice.
+  const gatewayId = legacyRoute ? params.id : query.route;
+  return { path: messageServicesPath(), query: { gatewayId, adapter: "napcat", instanceId: query.qqLogin } };
 }
 
 export function roleAgentSessionsPath(roleId: string): string {

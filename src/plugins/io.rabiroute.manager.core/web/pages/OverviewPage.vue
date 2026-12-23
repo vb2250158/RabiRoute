@@ -13,7 +13,7 @@ import type { PeerRoleOverview } from "../../src/manager/peerRoleOverviews";
 import { messageEndpointCatalog } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
-import { roleConfigPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
+import { messageServicesPath, roleConfigPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import { routeScopedAdaptersPath } from "../../../../../ribiwebgui/src/routeScopedNavigation";
 import { isRoleServicesChatPath, roleServicesChatPath } from "../../../../../ribiwebgui/src/roleServicesNavigation";
 import { sortRoleCardsByLastActive } from "../../../../../ribiwebgui/src/roleCatalogOrdering";
@@ -504,7 +504,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                 :aria-label="flowLabel(flow)"
               >
                 <RouteInputSummary v-if="flow.endpoints.length" :flow="flow" :title-for="endpointTitle" :icon-for="endpointIcon" />
-                <router-link v-else-if="gateway" class="route-add-input" :to="routeScopedAdaptersPath(store.configNameFor(gateway))">
+                <router-link v-else-if="gateway" class="route-add-input" :to="{ path: messageServicesPath(), query: { add: '1' } }">
                   <v-icon icon="mdi-plus" size="16" />{{ t("添加消息端") }}
                 </router-link>
                 <span v-else class="route-flow-empty">{{ t("暂无消息入口") }}</span>

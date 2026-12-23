@@ -21,7 +21,10 @@ const query = defineModel<string>({ required: true });
 const { t } = useI18n();
 const store = useGatewayStore();
 const roles = useRoleStore();
-const historyPath = computed(() => roleMessageHistoryPath(roles.sourceDeviceId ? '' : roles.selectedRoleId));
+const roleHistory = computed(() => ({
+  path: roleMessageHistoryPath(roles.selectedRoleId),
+  query: roles.sourceDeviceId ? { source: roles.sourceDeviceId } : {}
+}));
 const deliveries = computed(() => isWebPageRouteActive(pluginCatalogStore.pages.value, 'global.deliveries'));
 const rows = computed(() => {
   const metadata = new Map<string, MessageEndpointCatalogEntry>(props.catalog.map(entry => [entry.type, entry]));
@@ -55,7 +58,7 @@ const filtered = computed(() => {
       <v-text-field v-model="query" hide-details clearable density="compact" variant="outlined" prepend-inner-icon="mdi-magnify"
         :aria-label="t('搜索平台、实例或角色')" :placeholder="t('搜索平台、实例或角色')" @click:clear="query = ''" />
       <div class="service-actions">
-        <v-btn variant="text" :to="historyPath">{{ t('消息记录') }}</v-btn>
+        <v-btn v-if="roles.selectedRoleId" variant="text" :to="roleHistory">{{ t('角色消息记录') }}</v-btn>
         <v-btn v-if="deliveries" variant="text" to="/deliveries">{{ t('投递记录') }}</v-btn>
         <v-btn variant="flat" color="secondary" prepend-icon="mdi-plus" :disabled="!catalog.length" @click="emit('add')">{{ t('添加消息端') }}</v-btn>
       </div>

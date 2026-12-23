@@ -40,7 +40,7 @@ Manager reuses short-lived management sessions and combines concurrent authentic
 
 Health scans remain read-only. Login, startup, and configuration repair use the Manager-owned `napcat-ensure-ready` action. Startup auto login runs asynchronously after the Manager begins listening, and Manager readiness does not wait for NapCat checks or authentication.
 
-When an instance with automatic sign-in enabled disconnects, the guardian checks the bound account for a saved quick sign-in. Message history shows “QQ is signed out” when it confirms that state. In the Rabi WebGUI serving that QQ account, “Sign in” opens the login panel for the matching route.
+When an instance with automatic sign-in enabled disconnects, the guardian checks the bound account for a saved quick sign-in. Message history shows “QQ is signed out” when it confirms that state. In Message services, select “Sign in” in the conversation list to open the sign-in panel for that QQ account only. Closing the panel refreshes the account status and keeps the conversation selected.
 
 Start, restart, and stop actions are serialized by the bound QQ account. A double click, two concurrent callers, or mapped-drive and UNC paths that resolve to the same NapCat installation can therefore enter only one lifecycle operation. Immediately before spawning, RabiRoute rechecks the live OneBot login and reuses a ready instance instead of creating a second QQNT/NapCat process tree. This guard protects process lifecycle only; it does not bypass QR login, CAPTCHA, device confirmation, or any other QQ security check.
 

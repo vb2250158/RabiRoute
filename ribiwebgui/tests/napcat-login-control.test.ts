@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { compileScript, parse } from "@vue/compiler-sfc";
+import { transformSync } from "esbuild";
+import * as vue from "vue";
+import * as selection from "../../src/plugins/io.rabiroute.manager.persona/web/persona/messageServiceSelection";
 import { translateText, setLocale } from "../src/i18n/index";
 import { NapcatState } from "../../src/shared/napcatStateContract";
 
@@ -64,6 +68,53 @@ test("QQ history offers sign-in only after the bound instance reports a signed-o
     }, NapcatState);
     assert.equal(await check(route, signal), expected, state);
   }
+});
+
+test("QQ history opens just the selected sign-in card, then restores multi-account settings", async () => {
+  const base = new URL("../../src/plugins/io.rabiroute.manager.persona/web/", import.meta.url);
+  const read = (file: string) => fs.readFileSync(new URL(file, base), "utf8");
+  assert.doesNotMatch(historySource, /routeScopedAdaptersPath|qqLogin/);
+  assert.match(historySource, /<slot v-if="!deviceId" name="login"/);
+  assert.match(read("pages/MessageServicesPage.vue"), /#login>[\s\S]*?editor\?\.openLogin\(selected\)/);
+  const sfc = parse(read("components/MessageEndpointEditor.vue")).descriptor;
+  const script = compileScript(sfc, { id: "editor" });
+  const code = transformSync(script.content, { loader: "ts", format: "cjs", target: "es2022" }).code;
+  const module = { exports: {} as any };
+  const store = { ensureRouteConfig: async () => {}, saving: false };
+  new Function("module", "exports", "require", code)(module, module.exports, (id: string) => {
+    if (id === "vue") return vue;
+    if (id.endsWith("messageServiceSelection")) return selection;
+    if (id.endsWith("gatewayStore")) return { useGatewayStore: () => store };
+    if (id.endsWith("i18n/index")) return { useI18n: () => ({ t: String }) };
+    if (id.endsWith("pluginCatalogStore")) return { pluginCatalogStore: { settingsRenderers: vue.ref([]) } };
+    if (id.endsWith("messageEndpointCatalog")) return { messageEndpointCatalog: () => [{ type: "napcat" }] };
+    return {};
+  });
+  const first = { gatewayId: "one", instanceId: "one", adapter: "napcat", name: "Demo" };
+  const target = { ...first, instanceId: "two" };
+  const other = { ...target, gatewayId: "other" };
+  const props = { instances: [first, target, other] };
+  const events: unknown[][] = [];
+  const scope = vue.effectScope();
+  const model = scope.run(() => module.exports.default.setup(props, {
+    expose() {}, emit: (...args: unknown[]) => events.push(args)
+  }));
+  try {
+    await model.openLogin(target);
+    assert.equal(model.editorOpen.value, true);
+    assert.deepEqual(model.rows.value, [target]);
+    model.editorOpen.value = false;
+    model.release();
+    assert.deepEqual(events, [["loginClosed", "one"]]);
+    const opening = model.openLogin(target);
+    props.instances.splice(1, 1);
+    await opening;
+    assert.equal(model.editorOpen.value, false);
+    assert.equal(model.error.value, "消息端实例已不可用");
+    await model.open(first);
+    assert.deepEqual(model.rows.value, [first, other]);
+    assert.equal(model.loginOnly.value, false);
+  } finally { scope.stop(); }
 });
 
 test("NapCat login stays inside the Route card and exposes the three supported login modes", () => {

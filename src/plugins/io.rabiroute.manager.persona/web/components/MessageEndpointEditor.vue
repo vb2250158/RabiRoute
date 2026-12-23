@@ -8,14 +8,16 @@ import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogS
 import { useGatewayStore } from '../../../../../ribiwebgui/src/stores/gatewayStore';
 import MessageLoginCard from './MessageLoginCard.vue';
 import type { LoginInstance } from '../persona/messageLogins';
+import { messageInstanceKey as keyOf, resolveHistoryTarget } from '../persona/messageServiceSelection';
 
 const props = defineProps<{ instances?: LoginInstance[] }>();
-const emit = defineEmits<{ saved: [routeId: string] }>();
+const emit = defineEmits<{ saved: [routeId: string]; loginClosed: [gatewayId: string] }>();
 const store = useGatewayStore();
 const { t } = useI18n();
 const catalog = computed(() => messageEndpointCatalog(pluginCatalogStore.settingsRenderers.value));
 const adding = ref(false);
 const editorOpen = ref(false);
+const loginOnly = ref(false);
 const preparing = ref(false);
 const error = ref('');
 const adapter = ref('');
@@ -33,9 +35,10 @@ const labels = computed(() => {
 });
 const pending = ref('');
 const busy = computed(() => preparing.value || store.saving);
-const keyOf = (item: LoginInstance) => JSON.stringify([item.gatewayId, item.adapter, item.instanceId]);
 let disposed = false;
 function release() {
+  if (loginOnly.value && !disposed) emit('loginClosed', rows.value[0].gatewayId);
+  loginOnly.value = false;
   if (pending.value && !store.isSavedGateway(pending.value)) store.discardMessageEndpointDraft(pending.value);
   pending.value = '';
   rows.value = [];
@@ -58,7 +61,7 @@ function saved(id: string) {
   if (pending.value === id) pending.value = '';
   emit('saved', id);
 }
-async function open(instance?: LoginInstance, type = instance?.adapter) {
+async function open(instance?: LoginInstance, type = instance?.adapter, signIn = false) {
   if (busy.value || editorOpen.value || !type) return;
   preparing.value = true;
   error.value = '';
@@ -66,29 +69,42 @@ async function open(instance?: LoginInstance, type = instance?.adapter) {
     await store.ensureRouteConfig();
     if (disposed) return;
     if (store.error) throw new Error();
+    const instances = props.instances ?? [];
+    // Visible cards can request a QR code. Only mount the account that requested sign-in.
+    if (signIn && instance) {
+      const target = resolveHistoryTarget(instances, instance);
+      if (!target) {
+        error.value = t('消息端实例已不可用');
+        return;
+      }
+      rows.value = [target];
+    } else {
+      rows.value = instances.filter(item => item.adapter === type);
+    }
+    loginOnly.value = signIn;
     adapter.value = type;
-    rows.value = (props.instances ?? []).filter(item => item.adapter === type);
     if (!instance) addAccount();
     if (!rows.value.length) throw new Error();
     editorOpen.value = true;
-    if (instance) focus(rows.value.findIndex(item => keyOf(item) === keyOf(instance)));
+    if (instance && !signIn) focus(rows.value.findIndex(item => keyOf(item) === keyOf(instance)));
   } catch {
     error.value = t('暂时无法读取账号，请重试。');
   } finally { adding.value = false; preparing.value = false; }
 }
 function openAdd() { error.value = ''; adding.value = true; }
-defineExpose({ openAdd, openSettings: open, available: computed(() => catalog.value.length > 0) });
+function openLogin(instance: LoginInstance) { return open(instance, instance.adapter, true); }
+defineExpose({ openAdd, openSettings: open, openLogin, available: computed(() => catalog.value.length > 0) });
 </script>
 
 <template>
   <MessageEndpointPicker v-model="adding" :endpoints="catalog" :loading="preparing" :title="t('添加消息端')" @choose="open(undefined, $event)" />
-  <v-dialog v-model="editorOpen" width="1080" height="min(548px, calc(100dvh - 48px))" :persistent="busy" @after-leave="release">
+  <v-dialog v-model="editorOpen" :width="loginOnly ? 548 : 1080" height="min(548px, calc(100dvh - 48px))" :persistent="busy" @after-leave="release">
     <v-card rounded="xl" class="endpoint-login">
       <v-card-title class="d-flex align-center account-editor-title">
         <MessageEndpointIcon :endpoint="adapter" :fallback="entry?.icon || 'mdi-message-outline'" :size="22" />
-        <span>{{ t('消息端配置') }}</span>
+        <span>{{ loginOnly ? t('登录') : t('消息端配置') }}</span>
         <v-spacer />
-        <v-btn v-if="instances && entry && !['speech','rabilink','xiaomiHome'].includes(adapter)"
+        <v-btn v-if="!loginOnly && instances && entry && !['speech','rabilink','xiaomiHome'].includes(adapter)"
           size="small" color="primary" variant="text" class="add-account" :aria-label="t('添加账号')" :title="t('添加账号')"
           :disabled="busy || !!pending" @click="addAccount"><v-icon icon="mdi-plus" /><span class="ml-1">{{ t('添加账号') }}</span></v-btn>
         <v-btn icon="mdi-close" variant="text" size="small" :disabled="busy" :aria-label="t('关闭')" @click="editorOpen = false" />
