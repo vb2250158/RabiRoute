@@ -3,7 +3,7 @@ import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-
 import { readCodexDesktopThread, listCodexNativeSessionPage, type CodexDesktopThread } from "../codexDesktopBridge.js";
 import { readCodexRolloutBackwards, readCodexRolloutLines, statCodexRollout, type CodexRolloutSource } from "../codexRolloutReader.js";
 
-import { codexVisibleMessage } from '../../../../shared/agentSessionMessages.js';
+import { agentMessageText, codexVisibleMessage } from '../../../../shared/agentSessionMessages.js';
 import { CodexSessionPreviewReader } from '../codexSessionPreview.js';
 
 type ThreadSource = {
@@ -237,6 +237,14 @@ const sessionSchema = {
   },
   additionalProperties: true
 };
+function publicCommentary(record: unknown) {
+  const row = record as { type?: string; payload?: { type?: string; role?: string; phase?: string; recipient?: string; content?: unknown } } | null;
+  const item = row?.payload;
+  return row?.type === 'response_item' && item?.type === 'message' && item.role === 'assistant'
+    && item.phase === 'commentary' && (item.recipient == null || item.recipient === 'all')
+    && Boolean(agentMessageText(item.content).trim());
+}
+
 const historySchema = {
   type: "object",
   required: ["provider", "sessionId", "source", "entries", "nextCursor", "resumeCursor", "coverage", "warnings"],
@@ -244,6 +252,7 @@ const historySchema = {
     provider: { const: "codex" },
     sessionId: { type: "string" },
     source: { const: "codex-native-rollout" },
+    includesProgress: { type: 'boolean' },
     direction: { const: 'older' },
     entries: {
       type: "array",
@@ -420,17 +429,25 @@ export function createCodexNativeOperations(dependencies: CodexNativeOperationDe
         limit: { type: "string", pattern: "^[1-9][0-9]*$" },
         maxBytes: { type: "string", pattern: "^[1-9][0-9]*$" },
         view: { type: "string", enum: ["all","messages"] },
+        includeProgress: { type: "string", enum: ["0","1"], description: "Include public assistant updates in the messages view." },
         direction: { type: 'string', enum: ['older'] },
         cursor: { type: "string" }
       },
-      run: (input: ApiOperationInput) => history.read(input.path.sessionId!, {
-        cursor: input.url.searchParams.get("cursor") ?? undefined,
-        limit: queryNumber(input, "limit"),
-        maxBytes: queryNumber(input, "maxBytes"),
-        newestFirst: input.url.searchParams.get('direction') === 'older',
-        ...(input.url.searchParams.get("view") === "messages" ? {includeRecord:(record:unknown)=>Boolean(codexVisibleMessage(record)?.text.trim())} : {}),
-        signal: input.signal
-      })
+      run: async (input: ApiOperationInput) => {
+        const query = input.url.searchParams;
+        const messages = query.get('view') === 'messages';
+        const includesProgress = messages && query.get('includeProgress') === '1';
+        const page = await history.read(input.path.sessionId!, {
+          cursor: query.get("cursor") ?? undefined,
+          limit: queryNumber(input, "limit"),
+          maxBytes: queryNumber(input, "maxBytes"),
+          newestFirst: query.get('direction') === 'older',
+          ...(messages ? { includeRecord: (record: unknown) =>
+            Boolean(codexVisibleMessage(record)?.text.trim()) || (includesProgress && publicCommentary(record)) } : {}),
+          signal: input.signal
+        });
+        return includesProgress ? { ...page, includesProgress } : page;
+      }
     }
   ];
   return specs.map(spec => ({

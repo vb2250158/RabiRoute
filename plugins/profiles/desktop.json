@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.199",
+      "version": "0.1.200",
       "enabled": true,
       "config": {},
       "grants": []
@@ -361,7 +361,7 @@
     {
       "id": "agent:codex",
       "package": "io.rabiroute.agent.codex",
-      "version": "0.1.75",
+      "version": "0.1.76",
       "enabled": true,
       "config": {},
       "grants": []

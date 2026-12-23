@@ -34,6 +34,7 @@ export type AgentSessionMessage = {
   time: string;
   attachments?: ChatAttachment[];
   instructionHeading?: string;
+  commentary?: boolean;
 };
 export type AgentHistoryEvent = AgentSessionMessage & {
   sequence: number;
@@ -46,18 +47,22 @@ type JsonRecord = Record<string, any>;
 function object(value: unknown): JsonRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
-/** Keep only user messages, final text and DSH turn boundaries from native pages. */
+/** Retain public messages and DSH turn boundaries. Progress visibility is per conversation. */
 export function agentHistoryEvents(provider: string, page: JsonRecord): AgentHistoryEvent[] {
   if (provider === 'codex') {
     return (page.entries ?? []).flatMap((entry: unknown) => {
       const row = object(entry), record = object(row.record);
       const sequence = Number(row.sequence);
-      const visible = codexVisibleMessage(record);
-      if (!visible || !Number.isSafeInteger(sequence)) return [];
+      if (!Number.isSafeInteger(sequence)) return [];
       const payload = object(record.payload);
+      const commentary = page.includesProgress === true && record.type === 'response_item' && payload.type === 'message'
+        && payload.role === 'assistant' && payload.phase === 'commentary' && (payload.recipient == null || payload.recipient === 'all');
+      const visible = commentary ? { role: 'assistant' as const, text: '' } : codexVisibleMessage(record);
+      if (!visible) return [];
       const body = visibleParts(record.type === 'response_item' ? payload.content : visible.text, payload.images ?? payload.attachments);
       if (!body.text.trim() && !body.attachments) return [];
-      return [{ id: `codex:${sequence}`, role:visible.role, ...body, sequence, stream: record.type, time: timestamp(record.timestamp) }];
+      return [{ id: `codex:${sequence}`, role:visible.role, ...body, sequence, stream: record.type, time: timestamp(record.timestamp),
+        ...(commentary && { commentary: true }) }];
     });
   }
   if (provider !== 'dsh') {
@@ -90,7 +95,7 @@ export function agentHistoryEvents(provider: string, page: JsonRecord): AgentHis
   return [];
 }
 
-export function agentHistoryMessages(provider: string, events: readonly AgentHistoryEvent[]): AgentSessionMessage[] {
+export function agentHistoryMessages(provider: string, events: readonly AgentHistoryEvent[], includeProgress = false): AgentSessionMessage[] {
   const ordered = [...events].sort((left, right) => left.sequence - right.sequence);
   const completed = new Set(ordered.filter(event => event.boundary && event.completed).map(event => event.turn));
   const finalByTurn = new Map<number | undefined, string>();
@@ -102,16 +107,19 @@ export function agentHistoryMessages(provider: string, events: readonly AgentHis
   const messages: AgentSessionMessage[] = [];
   let previousEvent: AgentHistoryEvent | undefined;
   for (const event of ordered) {
-    if (event.boundary || provider === 'dsh' && event.role === 'assistant' && finalByTurn.get(event.turn) !== event.id) continue;
+    if (event.boundary) continue;
+    const commentary = event.commentary || (provider === 'dsh' && event.role === 'assistant' && finalByTurn.get(event.turn) !== event.id);
+    if (commentary && !includeProgress) continue;
     if (!event.text.trim() && !event.attachments) continue;
     const previous = messages.at(-1);
     // Codex records the same user/final message in both its event and response streams.
-    if (provider === 'codex' && previousEvent?.stream !== event.stream && previous?.role === event.role && previous.text === event.text) {
+    if (provider === 'codex' && !commentary && !previous?.commentary && previousEvent?.stream !== event.stream && previous?.role === event.role && previous.text === event.text) {
       if (event.attachments && !previous.attachments) previous.attachments = event.attachments;
       continue;
     }
     const instructionHeading = provider === 'codex' && event.role === 'user' ? codexInstructionHeading(event.text) : undefined;
-    messages.push({ id: event.id, role: event.role, text: event.text, time: event.time, ...(event.attachments ? { attachments: event.attachments } : {}), ...(instructionHeading ? { instructionHeading } : {}) });
+    messages.push({ id: event.id, role: event.role, text: event.text, time: event.time, ...(commentary && { commentary: true }),
+      ...(event.attachments ? { attachments: event.attachments } : {}), ...(instructionHeading ? { instructionHeading } : {}) });
     previousEvent = event;
   }
   return messages;

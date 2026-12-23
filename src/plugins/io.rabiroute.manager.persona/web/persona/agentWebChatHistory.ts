@@ -148,8 +148,8 @@ function trackQueue(events: readonly QueueEvent[], native: Map<number, Envelope>
   return tracked;
 }
 
-export function webChatHistory(provider: string, events: AgentHistoryEvent[], queue: QueueEvent[]) {
-  const history = agentHistoryMessages(provider, events);
+export function webChatHistory(provider: string, events: AgentHistoryEvent[], queue: QueueEvent[], includeProgress = false) {
+  const history = agentHistoryMessages(provider, events, includeProgress);
   const sequences = new Map(events.map(event => [event.id, event.sequence]));
   const native = new Map<number, Envelope>();
   for (const message of history) {

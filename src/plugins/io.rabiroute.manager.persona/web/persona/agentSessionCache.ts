@@ -13,6 +13,22 @@ const selectionKey = (source: string, role: string) =>
   'rabiroute:agent-session-selection:v1:' + JSON.stringify([window.__RABI_MANAGER_API_BASE__ || '', source, role]);
 const selectionStorage = () => window.sessionStorage.getItem(WEBGUI_TOKEN_SESSION_KEY) ? window.sessionStorage : window.localStorage;
 
+// One key per owner, including the native child ID. Never persist the updates themselves.
+const progressKey = (owner: string) =>
+  'rabiroute:agent-session-progress:v1:' + JSON.stringify([window.__RABI_MANAGER_API_BASE__ || '', owner]);
+
+export function readSessionProgress(owner: string): boolean {
+  try { return selectionStorage().getItem(progressKey(owner)) === '1'; }
+  catch { return false; }
+}
+
+export function writeSessionProgress(owner: string, enabled: boolean): void {
+  try {
+    if (enabled) selectionStorage().setItem(progressKey(owner), '1');
+    else selectionStorage().removeItem(progressKey(owner));
+  } catch { /* The open view also retains its changes in memory. */ }
+}
+
 // Retain only the owner and native thread identities, never titles or history.
 const pinsKey = (source: string, role: string) =>
   'rabiroute:agent-session-pins:v1:' + JSON.stringify([window.__RABI_MANAGER_API_BASE__ || '', source, role]);

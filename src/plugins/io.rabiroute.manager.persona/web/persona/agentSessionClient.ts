@@ -247,19 +247,26 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
     );
   };
   const previewCache = new Map<string,{preview:string;lastMessageTime?:string}>();
-  async function readHistory(agent: PersonaSessionAgent, taskId: string, cursor?: string, signal?: AbortSignal, newestFirst = false, recentOnly = false) {
+  async function readHistory(agent: PersonaSessionAgent, taskId: string, cursor?: string, signal?: AbortSignal, newestFirst = false, recentOnly = false, includeProgress = false) {
 
       // Native provider history applies to an unbound endpoint; a bound instance keeps its instance operation.
       const nativeProvider = !agent.binding && (agent.provider === 'codex' || agent.provider === 'dsh' && !agent.dshBaseUrl);
       if (nativeProvider) {
         const query = agent.provider === 'codex'
           ? new URLSearchParams({ view:'messages', limit: '200', maxBytes: '2097152', ...(cursor ? { cursor } : {}) })
-          : new URLSearchParams({ maxMessages: recentOnly ? '4' : '200', ...(cursor ? { beforeSeq: cursor } : {}) });
+          : new URLSearchParams({ maxMessages: recentOnly && !includeProgress ? '4' : '200', ...(cursor ? { beforeSeq: cursor } : {}) });
+        if (includeProgress && agent.provider === 'codex') query.set('includeProgress', '1');
         const path = `/api/agent/providers/${agent.provider}/sessions/${encodeURIComponent(taskId)}/history`;
         const load = () => request(targetPath(agent.binding?.ownerDeviceId, path + '?' + query), { signal });
         const newest = newestFirst && agent.provider === 'codex';
         if (newest) { query.set('direction', 'older'); query.set('limit', '40'); }
         let response = await load();
+        if (response.status === 400 && query.has('includeProgress')) {
+          // Older peers reject the extra field. Keep their ordinary filtered history readable.
+          await response.body?.cancel();
+          query.delete('includeProgress');
+          response = await load();
+        }
         if (newest && response.status === 400) {
           await response.body?.cancel();
           query.delete('direction'); query.set('limit', '200');

@@ -361,6 +361,30 @@ test("public message history advances through hidden native records within one v
 });
 
 
+test('Codex message history includes public commentary only on request and preserves older pages', async t => {
+  const message = (phase: string, text: string, recipient?: string) => JSON.stringify({ type: 'response_item',
+    payload: { type: 'message', role: 'assistant', phase, recipient, content: [{ type: 'output_text', text }] } });
+  const f = temporary(t, [metadata, message('commentary', 'Progress'), message('commentary', 'Tool input', 'functions.test'),
+    JSON.stringify({ type: 'response_item', payload: { type: 'reasoning', text: 'Private' } }),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message: 'Progress' } }),
+    message('final_answer', 'Done')].join('\n') + '\n');
+  const op = createCodexNativeOperations({ history: f.reader }).find(op => op.contract.operationId === 'agent.providers.codex.sessions.history.read')!;
+  const read = async (query: string) => {
+    const url = new URL('http://fixture.invalid?direction=older&view=messages' + query);
+    const result = await op.handler({ url, path: { sessionId } } as any) as any;
+    assert.equal(result.status, 200);
+    return result.body.data;
+  };
+  const normal = await read('');
+  assert.equal(normal.entries.length, 1);
+  assert.equal(normal.includesProgress, undefined);
+  const newest = await read('&includeProgress=1&limit=1');
+  assert.equal(newest.includesProgress, true);
+  assert.equal(newest.entries[0].record.payload.content[0].text, 'Done');
+  const earlier = await read('&includeProgress=1&cursor=' + encodeURIComponent(newest.nextCursor));
+  assert.deepEqual(earlier.entries.map((e: any) => e.record.payload.content[0].text), ['Progress']);
+});
+
 test("message pages bound malformed-row warnings while retaining the next visible message",async t=>{
   const f=temporary(t,[metadata,'bad-1','bad-2',JSON.stringify({type:'event_msg',payload:{type:'task_complete',last_agent_message:'Final'}})].join('\n')+'\n');
   const includeRecord=(record:any)=>record.type==='event_msg';

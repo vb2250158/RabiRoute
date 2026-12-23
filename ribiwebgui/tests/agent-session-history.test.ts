@@ -11,7 +11,7 @@ import { createAgentSessionClient, personaSessionAgents, agentSessionProject, ag
 import { deviceSystemIcon } from '../src/deviceSystem';
 import type { GatewayDefinition } from '../../src/shared/gatewayConfigModel';
 import { remoteAgentTargetKey } from '../../src/shared/routeAgentTargets';
-import { readAgentSessionSelection, writeAgentSessionSelection } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache';
+import { readAgentSessionSelection, writeAgentSessionSelection, readSessionProgress, writeSessionProgress } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache';
 import { WEBGUI_TOKEN_SESSION_KEY } from '../src/webguiAccessToken';
 
 const native = (sequence: number, type: string, payload: Record<string, unknown>) => ({ sequence, record: { type, payload } });
@@ -79,6 +79,30 @@ test('Codex history shows user input and final replies, filters tools/reasoning/
   assert.equal(agentHistoryNextCursor('codex', { nextCursor: 'native-cursor', entries: [] }), 'native-cursor');
 });
 
+test('progress requests stay on the selected Codex history and never request raw records on older peers', async () => {
+  const queries: URLSearchParams[] = [];
+  const client = createAgentSessionClient(async url => {
+    const query = new URL(String(url), 'https://fixture.invalid').searchParams;
+    queries.push(query);
+    if (query.has('includeProgress') && query.has('cursor')) return new Response(null, { status: 400 });
+    return Response.json({ code: 0, data: { direction: 'older', includesProgress: query.has('includeProgress'), entries: [
+      native(1, 'response_item', { type: 'message', role: 'assistant', phase: 'commentary', content: 'Progress' }),
+      native(2, 'response_item', { type: 'function_call', arguments: 'hidden' }),
+      native(3, 'event_msg', { type: 'task_complete', last_agent_message: 'Done' })
+    ] } });
+  });
+  const agent = { id: 'local:codex', provider: 'codex', key: 'codex', routes: [] };
+  const read = (enabled: boolean, cursor?: string) => client.history(agent, 'original', cursor, undefined, true, false, enabled);
+  const events = agentHistoryEvents('codex', await read(true));
+  assert.deepEqual(agentHistoryMessages('codex', events, true).map(row => [row.text, !!row.commentary]), [['Progress', true], ['Done', false]]);
+  assert.deepEqual(agentHistoryMessages('codex', events).map(row => row.text), ['Done']);
+  assert.equal((await read(false)).includesProgress, false);
+  assert.equal((await read(true, 'older-page')).includesProgress, false);
+  assert.deepEqual(queries.map(q => q.get('includeProgress')), ['1', null, '1', null]);
+  assert.ok(queries.every(q => q.get('view') === 'messages' && q.get('direction') === 'older'));
+  assert.equal(queries.at(-1)?.get('cursor'), 'older-page');
+});
+
 test('DSH history chooses the last assistant message of completed turns and keeps backwards page boundaries', () => {
   const newer = { hasMore: true, cursor: 99, records: [
     dsh(5, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'Final reply' }, { type: 'reasoning', text: 'hidden' }] } }),
@@ -92,6 +116,8 @@ test('DSH history chooses the last assistant message of completed turns and keep
     dsh(4, 'tool/result', { text: 'hidden tool result' })
   ] };
   assert.equal(agentHistoryNextCursor('dsh', newer), '5', 'beforeSeq uses first returned event, not the throughSeq watermark');
+  assert.deepEqual(agentHistoryMessages('dsh', [...agentHistoryEvents('dsh', newer), ...agentHistoryEvents('dsh', older)], true)
+    .map(row => [row.text, !!row.commentary]), [['Question', false], ['Intermediate text', true], ['Final reply', false], ['In progress', true]]);
   assert.deepEqual(agentHistoryMessages('dsh', [...agentHistoryEvents('dsh', newer), ...agentHistoryEvents('dsh', older)])
     .map(item => [item.role, item.text]), [['user', 'Question'], ['assistant', 'Final reply']]);
   assert.throws(() => agentHistoryNextCursor('dsh', { hasMore: true, records: [] }), /下一页/);
@@ -285,7 +311,8 @@ test('flat Agent selection uses the source and task while grouped histories reta
 test('the last selection survives independently of session pages and stays scoped to the role and computer', t => {
   const storage = () => {
     const entries = new Map<string, string>();
-    return { getItem: (key: string) => entries.get(key) ?? null, setItem: (key: string, value: string) => entries.set(key, value) };
+    return { getItem: (key: string) => entries.get(key) ?? null, setItem: (key: string, value: string) => entries.set(key, value),
+      removeItem: (key: string) => entries.delete(key) };
   };
   const browser = { localStorage: storage(), sessionStorage: storage(), __RABI_MANAGER_API_BASE__: '/manager/one' };
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -295,15 +322,25 @@ test('the last selection survives independently of session pages and stays scope
     else Reflect.deleteProperty(globalThis, 'window');
   });
   const selected = { entry: 'peer:one\u0000provider', taskId: 'opaque-older-session' };
+  assert.equal(readSessionProgress('parent'), false);
+  writeSessionProgress('parent', true);
+  assert.equal(readSessionProgress('parent'), true);
+  assert.equal(readSessionProgress('child'), false);
+  writeSessionProgress('child', true);
+  writeSessionProgress('parent', false);
+  assert.equal(readSessionProgress('parent'), false);
+  assert.equal(readSessionProgress('child'), true);
   assert.deepEqual(readAgentSessionSelection('', 'Role', selected), selected);
   writeAgentSessionSelection('', 'Role', selected);
   assert.deepEqual(readAgentSessionSelection('', 'Role'), selected);
   assert.equal(readAgentSessionSelection('other', 'Role'), undefined);
   assert.equal(readAgentSessionSelection('', 'OtherRole'), undefined);
   browser.__RABI_MANAGER_API_BASE__ = '/manager/two';
+  assert.equal(readSessionProgress('child'), false);
   assert.equal(readAgentSessionSelection('', 'Role'), undefined);
   browser.__RABI_MANAGER_API_BASE__ = '/manager/one';
   browser.sessionStorage.setItem(WEBGUI_TOKEN_SESSION_KEY, 'session token fixture');
+  assert.equal(readSessionProgress('child'), false);
   assert.equal(readAgentSessionSelection('', 'Role'), undefined);
   writeAgentSessionSelection('', 'Role', null);
   assert.equal(readAgentSessionSelection('', 'Role', selected), undefined);
