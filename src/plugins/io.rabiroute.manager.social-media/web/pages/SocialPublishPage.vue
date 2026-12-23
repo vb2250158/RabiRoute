@@ -11,11 +11,11 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
  * claims a platform feature the CLI does not implement.
  */
 type Platform = { id: string; title: string; notes: string; risk: string; kinds: string[] };
-type MessageEndpoint = { accountType: string; transport: string; routes: number; connectedRoutes: number; authenticatedRoutes: number };
-type Capability = { id: string; title: string; messageEndpoints?: MessageEndpoint[];
-  publishing: { kinds: string[]; toolAvailable: boolean; loginAvailable?: boolean; loginMethod?: string; officialKinds?: string[];
+type MessageEndpoint = { endpointType: string; accountType: string; routes: number; connectedRoutes: number };
+type Capability = { id: string; aliases?: string[]; messageEndpoints?: MessageEndpoint[];
+  publishing: { kinds: string[]; accounts?: string[]; toolAvailable: boolean; loginAvailable?: boolean; loginMethod?: string; officialKinds?: string[];
     /** Fields each kind accepts on this platform, from the Manager's own capability catalog. */
-    fields?: Record<string, string[]> } };
+    fields?: Record<string, string[]>; requiredFields?: Record<string, string[]> } };
 type LoginState = { state: string; qrCodeDataUrl?: string; scanned?: boolean; hint?: string; message?: string;
   channelId?: string; verifying?: boolean; reusedWindow?: boolean };
 
@@ -34,13 +34,25 @@ const checking = ref(false);
 const loginView = ref<LoginState>();
 const loggingIn = ref(false);
 
-const emptyPost = () => ({ kind: "video", title: "", file: "", desc: "", tid: "", images: "", contentFile: "", tags: "", note: "" });
+const emptyPost = () => ({
+  kind: "video", title: "", file: "", desc: "", tid: "", images: "", contentFile: "", tags: "", note: "",
+  originality: "", category: "", source: "", sourceUrl: "", thumbnail: "", declaration: "", cover: ""
+});
 const publish = ref(emptyPost());
 const publishing = ref(false);
 const publishResult = ref<{ ok: boolean; text: string }>();
 
+const capabilitiesById = computed(() => new Map(capabilities.value.map(item => [item.id, item])));
 const current = computed(() => platforms.value.find(item => item.id === selected.value));
-const capability = computed(() => capabilities.value.find(item => item.id === selected.value));
+const capability = computed(() => capabilitiesById.value.get(selected.value));
+const platformItems = computed(() => platforms.value.map(({ id, title }) => ({
+  title: t(title), value: id, keywords: [id, title, ...(capabilitiesById.value.get(id)?.aliases ?? [])]
+})));
+function matchesPlatform(title: string, query: string, item?: { raw: { keywords: string[] } }) {
+  const needle = query.trim().toLocaleLowerCase();
+  return [title, ...(item?.raw.keywords ?? [])].some(word => word.toLocaleLowerCase().includes(needle));
+}
+const savedAccounts = computed(() => capability.value?.publishing.accounts ?? []);
 // `publish` only accepts what `supportsKind` documents for the CLI/route it drives. A platform
 // can also have kinds served by a different operation (Bilibili articles go through
 // manager.bilibili.article.submit with its own fields); offering those here would let the form
@@ -57,7 +69,15 @@ const kinds = computed(() => {
 // X has no title: the compose page takes one text body. The same field sends it, but the label
 // must say what it is, otherwise "标题" reads as something X will not use.
 const isX = computed(() => selected.value === "x");
+const usesLocalSession = (id: string) => id === "x" || id === "bilibili";
+const singleSession = computed(() => usesLocalSession(selected.value));
+// The single local session has a polling key, but no user-selectable publishing alias.
+const loginAccount = computed(() => singleSession.value ? "main" : account.value.trim());
 const officialKinds = computed(() => capability.value?.publishing.officialKinds ?? []);
+const kindLabels = computed<Record<string, string>>(() => ({
+  video: t("视频"), article: t("文章"), note: isX.value ? t("帖子") : t("图文")
+}));
+const kindItems = computed(() => kinds.value.map(value => ({ value, title: kindLabels.value[value] ?? value })));
 const titleLabel = computed(() => isX.value ? t("正文（X 帖子文字）") : t("标题"));
 /**
  * Fields the current platform + kind actually accepts, from the Manager's capability catalog.
@@ -70,22 +90,36 @@ const allowed = computed<string[] | undefined>(() => {
   return map[publish.value.kind] ?? [];
 });
 const takes = (name: string) => allowed.value === undefined || allowed.value.includes(name);
+const required = computed(() => capability.value?.publishing.requiredFields?.[publish.value.kind] ?? []);
+const requiredLabel = (key: string, label: string) => t(label) + (required.value.includes(key) ? " *" : "");
+const creditOptions = computed(() => [
+  { title: t("原创"), value: "original" }, { title: t("转载"), value: "reprint" }
+]);
+const localizedChoice = (value: string) => ({ title: t(value), value });
+const sourceOptions = computed(() => ["无需标注", "AI生成", "虚构演绎", "营销信息", "转载", "个人观点", "不适宜未成年人"].map(localizedChoice));
+const declarationOptions = computed(() => ["不添加创作声明", "本文包含AI生成内容"].map(localizedChoice));
 // The form starts on `video`, but WeChat and Xueqiu only publish articles and X only notes.
 // Without this, switching platform leaves a kind the selected platform does not accept.
 watch([selected, kinds], () => {
   const available = kinds.value;
   if (available.length && !available.includes(publish.value.kind)) publish.value.kind = available[0];
 });
-const supportsPersonal = (value: unknown) => value === "douyin" || value === "xiaohongshu";
-const supportsAlias = (value: unknown) => supportsPersonal(value) || value === "youtube";
+const requiresStrictAlias = (value: unknown) => value === "douyin" || value === "xiaohongshu" || value === "youtube";
 const validAlias = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9\p{Script=Han}][a-zA-Z0-9\p{Script=Han}_-]{0,63}$/u.test(value);
-const personal = computed(() => supportsPersonal(selected.value));
 const studio = computed(() => selected.value === "youtube" && capability.value?.publishing.loginMethod === "chrome-profile");
-const validAccount = computed(() => supportsAlias(selected.value) ? validAlias(account.value) : !!account.value.trim());
+const validAccount = computed(() => singleSession.value || (requiresStrictAlias(selected.value) ? validAlias(account.value) : !!account.value.trim()));
 const toolAvailable = computed(() => !!current.value && !loading.value && (capability.value?.publishing.toolAvailable ?? installed.value));
-const canAct = computed(() => toolAvailable.value && validAccount.value && !publishing.value && !loggingIn.value && !checking.value);
-const endpoints = computed(() => personal.value ? capability.value?.messageEndpoints ?? [] : []);
+const ready = computed(() => !!current.value && !loading.value && validAccount.value && !publishing.value && !loggingIn.value && !checking.value);
+const canAct = computed(() => ready.value && toolAvailable.value);
+const canLogin = computed(() => ready.value && (capability.value?.publishing.loginAvailable ?? toolAvailable.value));
+const endpoints = computed(() => capability.value?.messageEndpoints ?? []);
+function endpointTitle(type: string) {
+  if (type === "personal") return t("个人号私信桥接");
+  if (type === "enterprise") return t("企业号私信");
+  if (type === "miniapp") return t("小程序客服");
+  return t("消息端");
+}
 let stopStream: (() => void) | undefined;
 let targetRevision = 0;
 
@@ -111,8 +145,8 @@ function openTarget() {
     account.value = "";
     return;
   }
-  if (typeof platform !== "string" || !supportsAlias(platform) || !platforms.value.some(p => p.id === platform)
-      || (alias !== undefined && !validAlias(alias))) {
+  if (typeof platform !== "string" || !platforms.value.some(p => p.id === platform)
+      || (alias !== undefined && (usesLocalSession(platform) || !validAlias(alias)))) {
     selected.value = account.value = "";
     error.value = t("投稿链接中的平台或账号别名无效，请重新选择。");
     return;
@@ -169,7 +203,7 @@ async function pollLogin(sessionId: string, signal: AbortSignal) {
     try {
       status = await request("/api/social-media/login/status" + query, { signal });
       if (signal.aborted) return;
-      if (supportsAlias(selected.value) && (status.platform !== selected.value || status.account !== account.value)) {
+      if (status.platform !== selected.value || status.account !== loginAccount.value) {
         throw new Error(t("登录结果与当前账号不符，请重新检查。"));
       }
     } catch (problem) {
@@ -198,7 +232,7 @@ async function pollLogin(sessionId: string, signal: AbortSignal) {
 }
 
 async function startLogin() {
-  if (!canAct.value || capability.value?.publishing.loginAvailable === false) return;
+  if (!canLogin.value) return;
   checkResult.value = undefined;
   stopPolling();
   closeStream();
@@ -211,12 +245,12 @@ async function startLogin() {
 
     const body = await request("/api/social-media/login", { method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ platform: selected.value, account: account.value.trim() }), signal: control.signal });
+      body: JSON.stringify({ platform: selected.value, account: loginAccount.value }), signal: control.signal });
     if (control.signal.aborted) return;
     const session = body.data ?? body;
     loginView.value = { state: session.state ?? "waiting", qrCodeDataUrl: qrImage(session),
       reusedWindow: session.reusedWindow === true, verifying: session.verifying === true, hint: session.message || "" };
-    await pollLogin(session.sessionId ?? `${selected.value}:${account.value.trim()}`, control.signal);
+    await pollLogin(session.sessionId ?? `${selected.value}:${loginAccount.value}`, control.signal);
   } catch (problem) {
     if (!control.signal.aborted) {
       error.value = problem instanceof Error ? problem.message : t("无法开始登录。");
@@ -236,7 +270,7 @@ async function checkSession() {
     const result = await request("/api/social-media/check?platform=" + encodeURIComponent(selected.value)
       + "&account=" + encodeURIComponent(account.value.trim()));
     if (revision !== targetRevision) return;
-    if (supportsAlias(selected.value) && (result.platform !== selected.value || result.account !== account.value)) {
+    if (result.platform !== selected.value || result.account !== account.value.trim()) {
       throw new Error(t("登录结果与当前账号不符，请重新检查。"));
     }
     checkResult.value = { valid: result.valid === true, output: result.output, channelId: result.channelId };
@@ -255,9 +289,12 @@ async function submit() {
     const body: Record<string, unknown> = {
       platform: selected.value, kind: publish.value.kind, account: account.value.trim(), title: publish.value.title
     };
-    for (const key of ["file", "desc", "tid", "contentFile", "note"] as const) {
+    for (const key of ["file", "desc", "tid", "contentFile", "note", "originality", "source", "sourceUrl",
+      "thumbnail", "cover", "declaration", "category"] as const) {
       // Only send a field when this platform + kind accepts it; the Manager refuses anything else.
-      if (takes(key) && publish.value[key].trim()) body[key] = publish.value[key].trim();
+      if (key === "sourceUrl" && publish.value.source !== "转载") continue;
+      const value = publish.value[key]?.trim();
+      if (takes(key) && value) body[key] = value;
     }
     const images = publish.value.images.split("\n").map(item => item.trim()).filter(Boolean);
     if (takes("images") && images.length) body.images = images;
@@ -278,31 +315,30 @@ onMounted(load);
 <template>
   <div class="social-publish">
     <header class="head">
-      <div>
-        <h1>{{ t("社媒投稿") }}</h1>
-        <p v-if="!loading && current && selected !== 'x' && selected !== 'bilibili'" class="text-body-2 text-medium-emphasis">
-          {{ installed ? t("发布工具已安装，登录态与浏览器由 Rabi 管理。")
-            : t("发布工具未安装，先安装后才能投稿。") }}
-        </p>
+      <h1 class="text-h5">{{ t("社媒投稿") }}</h1>
+      <div class="actions">
+        <v-btn variant="text" prepend-icon="mdi-arrow-left" to="/message-services" :disabled="publishing">{{ t("消息服务") }}</v-btn>
+        <v-btn variant="text" :loading="loading" @click="load">{{ t("刷新") }}</v-btn>
       </div>
-      <v-btn variant="text" :loading="loading" @click="load">{{ t("刷新") }}</v-btn>
     </header>
 
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-    <v-alert v-if="!installed && !loading && current && selected !== 'x' && selected !== 'bilibili'" type="warning" variant="tonal" density="compact" class="mb-3">
-      {{ t("未找到发布工具。安装后刷新本页即可投稿。") }}
+    <v-alert v-if="!toolAvailable && !loading && current" type="warning" variant="tonal" density="compact" class="mb-3">
+      {{ isX ? t("请启用浏览器登录插件。") : selected === "bilibili" ? t("请检查本机 B 站投稿组件。") : t("未找到发布工具。安装后刷新本页即可投稿。") }}
     </v-alert>
 
     <div class="grid">
-      <v-autocomplete v-model="selected" :disabled="publishing" :items="platforms.map(p => ({ title: p.title, value: p.id }))"
+      <v-autocomplete v-model="selected" :disabled="publishing" :items="platformItems" :custom-filter="matchesPlatform"
         :label="t('平台')" density="compact" hide-details :loading="loading" />
 
-      <v-text-field v-model="account" :label="t('账号别名')" density="compact" :disabled="!current || publishing"
-        :error-messages="supportsAlias(selected) && account && !validAccount ? t('别名限 1–64 位汉字、英文字母或数字，第二位起可用下划线和连字符。') : undefined"
-        :hint="studio ? t('每个别名使用独立的 Chrome 资料。') : t('该工具按账号别名保存登录态。')" persistent-hint />
+      <p v-if="singleSession" class="text-body-2 text-medium-emphasis">{{ t('使用本机最近登录的账号，投稿前请检查登录态。') }}</p>
+      <v-combobox v-else :key="selected" :model-value="account" :items="savedAccounts" :return-object="false"
+        @update:model-value="account = $event ?? ''" :label="t('账号别名')" density="compact" :disabled="!current || publishing"
+        :error-messages="requiresStrictAlias(selected) && account && !validAccount ? t('别名限 1–64 位汉字、英文字母或数字，第二位起可用下划线和连字符。') : undefined"
+        :hint="studio ? t('每个别名使用独立的 Chrome 资料。') : t('选择已保存的别名，或输入新别名登录。')" persistent-hint />
 
       <div class="actions">
-        <v-btn color="primary" variant="tonal" :loading="loggingIn" :disabled="!canAct || capability?.publishing.loginAvailable === false"
+        <v-btn color="primary" variant="tonal" :loading="loggingIn" :disabled="!canLogin"
           @click="startLogin">{{ studio ? t("打开专属 Chrome") : t("打开登录窗口") }}</v-btn>
         <v-btn variant="tonal" :loading="checking" :disabled="!canAct" @click="checkSession">{{ t("检查登录态") }}</v-btn>
       </div>
@@ -315,22 +351,28 @@ onMounted(load);
       <p v-else>{{ t("在运行 Rabi 的电脑上登录 YouTube Studio，选好频道后关闭专属窗口。Rabi 会核对频道。") }}</p>
     </div>
 
-    <div v-if="personal" class="my-3 text-body-2">
-      <p>{{ t("个人号私信通过桥接接入。投稿使用 sau 的独立登录态，请先核对账号别名。") }}</p>
-      <p v-if="installed && capability?.publishing.loginAvailable === false" class="text-warning">
-        {{ t("未找到投稿登录所需的 Python 或配置文件，请检查 sau 组件。") }}
-      </p>
-      <div v-for="endpoint in endpoints" :key="endpoint.accountType" class="text-medium-emphasis">
-        {{ endpoint.accountType === 'personal' ? t('个人号私信桥接') : endpoint.accountType === 'enterprise' ? t('企业号私信') : t('小程序客服') }}
-        · {{ t('已配置') }} {{ endpoint.routes }} · {{ t('已连接') }} {{ endpoint.connectedRoutes }}
+    <p v-if="!studio && toolAvailable && capability?.publishing.loginAvailable === false" class="text-warning text-body-2 my-3">
+      {{ t("未找到投稿登录所需的 Python 或配置文件，请检查 sau 组件。") }}
+    </p>
+
+    <section v-if="endpoints.length" class="message-links text-body-2">
+      <div class="actions align-center">
+        <v-btn variant="text" color="primary" size="small" prepend-icon="mdi-message-outline" :disabled="publishing"
+          :to="{ path: '/message-services', query: { social: selected } }">{{ t("管理消息端") }}</v-btn>
+        <span>{{ t("消息和投稿分别授权，投稿前请核对登录账号。") }}</span>
       </div>
-    </div>
+      <div class="actions text-medium-emphasis">
+        <span v-for="endpoint in endpoints" :key="endpoint.endpointType">
+          {{ endpointTitle(endpoint.accountType) }}
+        · {{ t('已配置') }} {{ endpoint.routes }} · {{ t('已连接') }} {{ endpoint.connectedRoutes }}
+        </span>
+      </div>
+    </section>
 
     <div v-if="current" class="facts text-body-2">
-      <span>{{ t("支持") }}：{{ kinds.join(" / ") || t("无") }}</span>
-      <span v-if="officialKinds.length">{{ t("另有官方形态") }}：{{ officialKinds.join(" / ") }}</span>
-      <span>{{ t("风险") }}：{{ current.risk }}</span>
-      <span>{{ current.notes }}</span>
+      <span v-if="!singleSession">{{ t(current.notes) }}</span>
+      <span v-if="officialKinds.length">{{ t("另有官方形态") }} · {{ officialKinds.map(kind => kindLabels[kind] ?? kind).join(" / ") }}</span>
+      <span>{{ t("风险") }} · {{ current.risk === 'high' ? t("高") : current.risk === 'medium' ? t("中") : current.risk }}</span>
     </div>
 
     <div v-if="loginView && (loginView.state === 'starting' || loginView.state === 'waiting')" class="login">
@@ -359,27 +401,30 @@ onMounted(load);
       </template>
     </v-alert>
 
-    <v-divider class="my-4" />
-
-    <h2 class="text-subtitle-1 mb-2">{{ t("投稿一个作品") }}</h2>
-    <div class="form">
-      <v-autocomplete v-model="publish.kind" :items="kinds" :label="t('形态')" density="compact" hide-details />
+    <v-divider v-if="current" class="my-4" />
+    <div v-if="current" class="form">
+      <v-autocomplete v-model="publish.kind" :items="kindItems" :label="t('投稿类型')" density="compact" hide-details />
       <v-text-field v-model="publish.title" :label="titleLabel" density="compact" hide-details />
-      <v-text-field v-model="publish.file" :label="t('视频文件路径')" density="compact" hide-details
-        :disabled="publish.kind !== 'video' || !takes('file')" />
-      <v-textarea v-if="publish.kind === 'note' && takes('note') && personal" v-model="publish.note" :label="t('图文正文')" density="compact" hide-details rows="2" />
-      <v-textarea v-model="publish.images" rows="2" :label="isX ? t('媒体文件路径（每行一个，最多 4 个）') : t('图片路径（每行一个）')"
-        density="compact" hide-details :disabled="publish.kind !== 'note' || !takes('images')" />
-      <v-text-field v-model="publish.contentFile" :label="t('文章内容文件')" density="compact" hide-details
-        :disabled="publish.kind !== 'article' || !takes('contentFile')" />
-      <v-text-field v-model="publish.desc" :label="t('简介（B站必填）')" density="compact" hide-details
-        :disabled="!takes('desc')" />
-      <v-text-field v-model="publish.tid" :label="t('分区 ID（B站必填）')" density="compact" hide-details
-        :disabled="!takes('tid')" />
-      <v-text-field v-model="publish.tags" :label="t('标签（逗号分隔）')" density="compact" hide-details
-        :disabled="!takes('tags')" />
-      <v-btn color="primary" :loading="publishing" :disabled="!canAct" @click="submit">{{ t("提交投稿") }}</v-btn>
+      <v-text-field v-if="publish.kind === 'video' && takes('file')" v-model="publish.file" :label="t('视频文件路径')" density="compact" hide-details />
+      <v-textarea v-if="publish.kind === 'note' && takes('note') && !isX" v-model="publish.note" :label="t('图文正文')" density="compact" hide-details rows="2" />
+      <v-textarea v-if="publish.kind === 'note' && takes('images')" v-model="publish.images" rows="2"
+        :label="isX ? t('媒体文件路径（每行一个，最多 4 个）') : t('图片路径（每行一个）')" density="compact" hide-details />
+      <v-text-field v-if="publish.kind === 'article' && takes('contentFile')" v-model="publish.contentFile" :label="t('文章内容文件')" density="compact" hide-details />
+      <v-text-field v-if="takes('desc')" v-model="publish.desc" :label="requiredLabel('desc', '简介')" density="compact" hide-details />
+      <v-text-field v-if="takes('tid')" v-model="publish.tid" :label="requiredLabel('tid', '分区 ID')" density="compact" hide-details />
+      <v-text-field v-if="takes('tags')" v-model="publish.tags" :label="requiredLabel('tags', '标签（逗号分隔）')" density="compact" hide-details />
+      <v-autocomplete v-if="required.includes('originality')" v-model="publish.originality" :items="creditOptions"
+        :label="requiredLabel('originality', '原创声明')" density="compact" hide-details />
+      <v-text-field v-if="required.includes('category')" v-model="publish.category" :label="requiredLabel('category', '视频分类')" density="compact" hide-details />
+      <v-autocomplete v-if="required.includes('source')" v-model="publish.source" :items="sourceOptions"
+        :label="requiredLabel('source', '信息来源')" density="compact" hide-details />
+      <v-text-field v-if="takes('sourceUrl') && publish.source === '转载'" v-model="publish.sourceUrl" :label="t('转载原文链接')" density="compact" hide-details />
+      <v-text-field v-if="required.includes('thumbnail')" v-model="publish.thumbnail" :label="requiredLabel('thumbnail', '封面文件路径')" density="compact" hide-details />
+      <v-text-field v-if="required.includes('cover')" v-model="publish.cover" :label="requiredLabel('cover', '封面文件路径')" density="compact" hide-details />
+      <v-autocomplete v-if="required.includes('declaration')" v-model="publish.declaration" :items="declarationOptions"
+        :label="requiredLabel('declaration', '创作声明')" density="compact" hide-details />
     </div>
+    <v-btn v-if="current" color="primary" class="mt-4" :loading="publishing" :disabled="!canAct" @click="submit">{{ t("提交投稿") }}</v-btn>
     <v-alert v-if="publishResult" :type="publishResult.ok ? 'success' : 'error'" variant="tonal" density="compact" class="mt-3">
       {{ publishResult.text }}
     </v-alert>
@@ -388,12 +433,17 @@ onMounted(load);
 
 <style scoped>
 .social-publish { max-width: 940px; margin: 0 auto; padding: 16px; }
-.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.message-links { margin: 16px 0; display: grid; gap: 4px; }
+.message-links > :last-child { gap: 8px 20px; }
 .facts { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; color: rgba(var(--v-theme-on-surface), 0.7); }
 .login { display: grid; justify-items: center; gap: 8px; margin: 12px 0; }
-.login img { border-radius: 8px; background: #fff; }
+.login img { border-radius: var(--rr-radius-m); background: var(--rr-surface); }
 .channel { overflow-wrap: anywhere; }
 .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; }
+@media (max-width: 580px) {
+  .grid, .form { grid-template-columns: minmax(0, 1fr); }
+}
 </style>

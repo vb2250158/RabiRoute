@@ -213,7 +213,10 @@ test("capabilities distinguish publishing, data, and authenticated messaging rou
   const response = await read.handler({});
   assert.equal(response.status, 200);
   const platforms = new Map(response.body.platforms.map(item => [item.id, item]));
-  assert.equal(platforms.size, SOCIAL_PLATFORM_IDS.length + 1);
+  assert.equal(platforms.size, SOCIAL_PLATFORM_IDS.length + 2);
+  assert.equal(response.body.platforms.length, platforms.size);
+  assert.ok([...platforms.values()].every(platform =>
+    Array.isArray(platform.aliases) && Array.isArray(platform.publishing.accounts)));
   assert.deepEqual(platforms.get("douyin").privateMessages, { endpointType: "douyin", routes: 2, authenticatedRoutes: 1 });
   assert.deepEqual(platforms.get("wechat").publishing.kinds, ["article"]);
   assert.equal(platforms.get("wechat").publishing.toolAvailable, true);
@@ -225,8 +228,66 @@ test("capabilities distinguish publishing, data, and authenticated messaging rou
   assert.deepEqual(platforms.get("tiktok").publicData.configuredMethods, ["public-link"]);
   assert.deepEqual(platforms.get("youtube").publicData.configuredMethods, ["video", "channel", "comments"]);
   assert.ok(platforms.get("youtube").publicData.operationIds.includes("manager.social-media.youtube.comments.read"));
-  assert.equal(platforms.get("bilibili").privateMessages.endpointType, null);
+  assert.equal(platforms.get("bilibili").privateMessages.endpointType, "bilibili");
+  assert.ok(platforms.get("bilibili").aliases.includes("B站"));
+  assert.ok(platforms.get("youtube").aliases.includes("油管"));
+  assert.ok(platforms.get("x").aliases.includes("推特"));
+  assert.deepEqual(platforms.get("hupu").publishing.kinds, ["video"]);
+  assert.deepEqual(platforms.get("zhihu").publishing.kinds, ["video", "article"]);
+  const facebook = platforms.get("facebook-page");
+  assert.equal(facebook.messageEndpoints[0].endpointType, "facebook-messenger");
+  assert.equal(facebook.publishing.toolAvailable, false);
+  assert.deepEqual(facebook.publishing.kinds, []);
+  assert.deepEqual(facebook.publishing.operationIds, []);
+  assert.equal(supportsKind("facebook-page", "video"), false);
+  assert.deepEqual([...platforms.values()].flatMap(p => p.messageEndpoints.map(e => e.endpointType)).sort(),
+    ["bilibili", "douyin", "douyin-personal", "facebook-messenger", "tiktok-business",
+      "wechat-official-account", "xiaohongshu-miniapp", "xiaohongshu-personal"]);
   assert.equal(JSON.stringify(response).includes("fixture-key"), false);
+});
+
+test("only saved publishing aliases appear, independent of messaging failures, credentials and CLI health", async t => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const cookiesDir = fs.mkdtempSync(path.join(os.tmpdir(), "social-aliases-"));
+  t.after(() => fs.rmSync(cookiesDir, { recursive: true, force: true }));
+  for (const name of ["hupu_投稿-2.json", "zhihu_主号_1.json", "zhihu_backup.json", "youtube_legacy.json",
+    "bilibili_ignored.json", "x_ignored.json", "tiktok_ignored.json", "unknown_ignored.json", "zhihu_ignored.tmp.json",
+    "zhihu_.json", "zhihu_ignored@example.org.json", "zhihu_ignored.json.old", "zhihu_-option.json",
+    "zhihu_" + "a".repeat(65) + ".json"]) {
+    fs.writeFileSync(path.join(cookiesDir, name), "private contents");
+  }
+  fs.mkdirSync(path.join(cookiesDir, "zhihu_ignored.json"));
+  const operations = createSocialMediaOperations({
+    cookiesDir, locate: () => ({ path: "" }),
+    bilibiliSubmission: () => assert.fail("no SDK call"),
+    fetch: () => assert.fail("no network"),
+    run: () => assert.fail("no CLI call"),
+    routeSnapshots(type) {
+      if (type === "douyin") throw new Error("private endpoint error");
+      return [null, { account: "ignored", status: { messageAdapters: { [type]: { authenticated: true, connected: true } } } }];
+    }
+  });
+  const read = operations.find(op => op.contract.operationId === "manager.social-media.capabilities.read");
+  const response = await read.handler({});
+  assert.equal(response.status, 200);
+  assert.doesNotMatch(JSON.stringify(response.body), /private contents|ignored|\.json|private endpoint error/);
+  const platforms = new Map(response.body.platforms.map(item => [item.id, item]));
+  assert.deepEqual(platforms.get("hupu").publishing.accounts, ["投稿-2"]);
+  assert.deepEqual(platforms.get("zhihu").publishing.accounts, ["backup", "主号_1"]);
+  assert.deepEqual(platforms.get("youtube").publishing.accounts, ["legacy"]);
+  for (const id of ["bilibili", "x", "tiktok", "douyin"]) assert.deepEqual(platforms.get(id).publishing.accounts, []);
+  assert.equal(platforms.get("bilibili").publishing.toolAvailable, true);
+  assert.equal(platforms.get("bilibili").publishing.loginAvailable, true);
+  assert.equal(platforms.get("hupu").publishing.toolAvailable, false);
+  assert.equal(platforms.get("douyin").messageEndpoints[0].unavailable, true);
+  assert.equal(platforms.get("douyin").messageEndpoints[1].connectedRoutes, 1);
+  assert.equal(platforms.get("douyin").messageEndpoints[1].authenticatedRoutes, 0);
+  assert.equal(platforms.get("bilibili").messageEndpoints[0].authenticatedRoutes, 1);
+  fs.unlinkSync(path.join(cookiesDir, "zhihu_backup.json"));
+  const updated = (await read.handler({})).body.platforms.find(p => p.id === "zhihu");
+  assert.deepEqual(updated.publishing.accounts, ["主号_1"]);
 });
 
 test("YouTube public reads use fixed HTTPS APIs and keep the configured key out of URLs and results", async () => {
@@ -504,6 +565,15 @@ test("capabilities publish the fields each platform/kind accepts", async () => {
   assert.equal(platforms.get("douyin").publishing.fields.video.includes("bgm"), false);
   assert.ok(platforms.get("douyin").publishing.fields.note.includes("bgm"));
   assert.ok(platforms.get("zhihu").publishing.fields.article.includes("contentFile"));
+  assert.deepEqual(platforms.get("zhihu").publishing.requiredFields, { video: ["originality"], article: [] });
+  assert.deepEqual(platforms.get("xueqiu").publishing.requiredFields.article, ["declaration"]);
+  assert.deepEqual(platforms.get("dayu").publishing.requiredFields, { video: ["category", "source", "thumbnail"], article: ["source"] });
+  assert.deepEqual(platforms.get("bilibili").publishing.requiredFields.video, ["tid", "tags", "cover"]);
+  for (const { publishing } of platforms.values()) {
+    for (const [kind, fields] of Object.entries(publishing.requiredFields)) {
+      assert.ok(fields.every(name => publishing.fields[kind].includes(name)));
+    }
+  }
   assert.equal(platforms.get("zhihu").publishing.fields.article.includes("originality"), false);
   assert.ok(platforms.get("weibo").publishing.fields.video.includes("tags"));
   assert.deepEqual(platforms.get("x").publishing.fields.note, ["note", "images"]);

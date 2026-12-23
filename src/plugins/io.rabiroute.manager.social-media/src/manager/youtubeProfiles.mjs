@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { findChrome, isYoutubeWindowOpen, openYoutubeWindow, youtubeDirectory } from "./youtubeWindow.mjs";
+import { findChrome, isYoutubeWindowOpen, openYoutubeWindow, youtubeDirectory, youtubeRoot } from "./youtubeWindow.mjs";
 import { runStudio } from "./youtubeStudio.mjs";
 
 const messages = {
@@ -28,13 +28,37 @@ function readChannel(directory) {
     return isChannel(channel) ? channel : "";
   } catch { return ""; }
 }
-function bindChannel(directory, channelId) {
+function bindChannel(directory, channelId, account) {
   const file = record(directory);
   const temp = file + "." + randomUUID();
   try {
-    fs.writeFileSync(temp, JSON.stringify({ channelId }), { flag: "wx", mode: 0o600 });
+    fs.writeFileSync(temp, JSON.stringify({ channelId, account }), { flag: "wx", mode: 0o600 });
     fs.renameSync(temp, file);
   } finally { fs.rmSync(temp, { force: true }); }
+}
+
+/** Only inspect verified channel bindings, never the browser profiles. Older
+ * bindings have no recoverable alias until the next explicit sign-in. */
+export async function savedYoutubeAccounts(dataRoot) {
+  if (!dataRoot) return [];
+  let root, folders;
+  try {
+    root = youtubeRoot(dataRoot);
+    folders = await fs.promises.readdir(root, { withFileTypes: true });
+  } catch { return []; }
+  const accounts = [];
+  for (const folder of folders) {
+    if (!folder.isDirectory() || !/^[a-f0-9]{64}$/.test(folder.name)) continue;
+    const dir = path.join(root, folder.name);
+    const file = record(dir);
+    try {
+      const info = await fs.promises.lstat(file);
+      if (!info.isFile() || info.size > 1024) continue;
+      const { account, channelId } = JSON.parse(await fs.promises.readFile(file, "utf8"));
+      if (account && isChannel(channelId) && youtubeDirectory(dataRoot, account) === dir) accounts.push(account);
+    } catch { /* A new, malformed or inaccessible profile cannot identify another account. */ }
+  }
+  return accounts;
 }
 
 /** The sign-in window is owned by the human. The only hand-off is closing the dedicated
@@ -87,7 +111,7 @@ export function createYoutubeProfiles(options) {
       if (result.ok !== true) return failed(result.reason);
       if (!isChannel(result.channelId) || (!login && result.channelId !== pinned)) return failed("changed");
       if (post && (typeof result.videoId !== "string" || !/^[\w-]{11}$/.test(result.videoId))) return failed("uncertain");
-      if (login) bindChannel(dir, result.channelId);
+      if (login) bindChannel(dir, result.channelId, account);
       return { ok: true, channelId: result.channelId, message: complete(result.channelId),
         ...(post ? { videoId: result.videoId } : {}) };
     } catch {

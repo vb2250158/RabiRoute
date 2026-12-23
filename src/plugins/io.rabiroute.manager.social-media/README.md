@@ -6,15 +6,15 @@
 
 ## 平台账号与能力
 
-在 **消息服务 → 添加消息端 → 社媒平台** 配置已接入的私信账号，再前往角色配置关联。对应消息端负责接收、记录和从原渠道回复。平台权限和接入现状见 [社媒接入调研](../../../docs/social-media-integration-assessment.md)。
+打开 **消息服务 → 社媒平台**，或在「添加消息端」里按平台名搜索。搜「虎扑」可进入视频投稿，搜「知乎」可选择文章或视频，搜「油管」可找到 YouTube。同一平台下可以分别管理消息账号、登录投稿和查看可查询的数据。添加消息账号后，在角色配置中关联消息端。各平台的权限和接入现状见 [社媒接入调研](../../../docs/social-media-integration-assessment.md)。
 
-本插件按平台提供视频、图文和文章发布以及公开数据读取。发布账号使用 `sau` 中已登录的账号名，消息账号从对应平台申请权限和配置回调。
+选择「登录与投稿」后，可选已保存的投稿别名，也可输入新别名。旧版 YouTube 资料没有保存别名时，请手动输入原别名，下次登录成功后即可从列表选择。B 站和 X 使用各自最近登录的本机账号。投稿前请检查登录态。仅投稿的平台不会创建消息连接。
 
 抖音与小红书的个人号私信通过各自的消息端桥接。企业号私信和小程序客服沿用独立的官方接入。桥接连接状态只代表桥接可用。投稿页需要单独检查发布账号的登录态。
 
 使用 `#/social-publish?platform=douyin&account=creator_1` 或 `#/social-publish?platform=xiaohongshu&account=creator_1` 打开指定投稿账号。别名由 1–64 个汉字、英文字母或数字组成，第二位起还可用下划线和连字符。打开链接只预选账号。切换平台或账号会清空本页的投稿草稿、二维码和检查结果。
 
-`GET /api/social-media/capabilities` 的 `messageEndpoints` 分开报告个人桥接与官方消息端的连接数。`privateMessages` 保留原官方消息端信息。`publishing.toolAvailable` 表示找到投稿工具，`publishing.loginAvailable` 表示检测到登录解释器和配置。两者都不代表账号已登录。
+`GET /api/social-media/capabilities` 返回平台搜索词 `aliases`、消息端 `messageEndpoints`、投稿别名 `publishing.accounts`、各类投稿的必填参数 `publishing.requiredFields` 和数据查询能力 `publicData`。投稿工具和登录组件分别报告可用性。账号别名仅用来选择本机资料，登录状态需单独检查。
 
 ## 支持的平台
 

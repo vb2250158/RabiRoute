@@ -49,8 +49,10 @@ test("deep links reject mixed identities and discard stale checks, QR codes and 
   const code = transformSync(compileScript(descriptor, { id }).content, { format: "cjs", loader: "ts" }).code;
   const vue = createRequire(import.meta.url)("vue");
   const route = vue.reactive({ query: { platform: "xiaohongshu", account: "本人_1" } });
-  const platforms = ["bilibili", "douyin", "xiaohongshu", "youtube"].map(id => ({
-    id, kinds: ["video"], publishing: { kinds: ["video"], toolAvailable: true,
+  const platforms = ["bilibili", "douyin", "xiaohongshu", "youtube", "zhihu", "hupu", "x"].map(id => ({
+    id, title: id, aliases: id === "youtube" ? ["油管"] : [], kinds: ["video"],
+    publishing: { kinds: id === "zhihu" ? ["video", "article"] : ["video"], toolAvailable: true,
+      ...(id === "zhihu" ? { accounts: ["writer"], requiredFields: { video: ["originality"], article: [] } } : {}),
       ...(id === "youtube" ? { loginMethod: "chrome-profile" } : {}) }
   }));
   const check = Promise.withResolvers(), login = Promise.withResolvers();
@@ -94,13 +96,35 @@ test("deep links reject mixed identities and discard stale checks, QR codes and 
   assert.equal(state.selected.value, "youtube");
   assert.equal(state.account.value, "studio_1");
   assert.equal(state.studio.value, true);
-  assert.equal(state.personal.value, false);
+  assert.equal(state.singleSession.value, false);
+  assert.ok(state.matchesPlatform("YouTube", "油管", { raw: state.platformItems.value.find(item => item.value === "youtube") }));
   assert.equal(state.canAct.value, true);
   assert.equal(state.loginView.value, undefined);
   await state.checkSession();
   assert.equal(state.checkResult.value, undefined);
   assert.match(state.error.value, /账号不符/);
+  route.query = { platform: "zhihu", account: "writer" };
+  await vue.nextTick();
+  assert.equal(state.account.value, "writer");
+  assert.equal(state.savedAccounts.value[0], "writer");
+  assert.equal(state.required.value[0], "originality");
+  state.publish.value.kind = "article";
+  assert.equal(state.required.value.length, 0);
+  route.query = { platform: "hupu" };
+  await vue.nextTick();
+  assert.equal(state.selected.value, "hupu");
+  assert.equal(state.savedAccounts.value.length, 0);
+  assert.equal(state.account.value, "");
+  assert.equal(state.canAct.value, false);
+  for (const platform of ["x", "bilibili"]) {
+    route.query = { platform };
+    await vue.nextTick();
+    assert.equal(state.singleSession.value, true);
+    assert.equal(state.loginAccount.value, "main");
+    assert.equal(state.canLogin.value, true);
+  }
   for (const query of [{ platform: "unknown", account: "a" }, { platform: "douyin", account: "../a" },
+    { platform: "bilibili", account: "writer" }, { platform: "x", account: "creator" },
     { platform: "youtube", account: "../channel" },
     { platform: "douyin", account: ["first", "second"] }, { account: "a" }]) {
     route.query = query;

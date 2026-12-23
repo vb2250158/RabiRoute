@@ -88,13 +88,13 @@ test("the sign-in window is not proof of login, and repeated starts share it", a
   assert.equal(f.calls.length, 1);
 });
 
-test("only verified channel IDs are persisted and all three operations reuse the same dedicated profile", async t => {
+test("only the verified channel ID and alias are persisted and all operations use the same dedicated profile", async t => {
   const f = fixture(t);
   f.answer({ ok: true, channelId: first, extra: "never-persist" });
   f.profiles.start(alias);
   await f.close();
   assert.equal(f.profiles.status(alias).state, "ready");
-  assert.deepEqual(JSON.parse(fs.readFileSync(f.pin, "utf8")), { channelId: first });
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.pin, "utf8")), { channelId: first, account: alias });
   assert.equal((await f.profiles.check(alias)).channelId, first);
   f.answer({ ok: true, channelId: first, videoId: video });
   assert.equal((await f.profiles.publish(alias, sample)).videoId, video);
@@ -104,6 +104,37 @@ test("only verified channel IDs are persisted and all three operations reuse the
   assert.equal(f.profiles.managed("other"), false);
   assert.equal(f.profiles.status("other"), undefined);
   assert.doesNotMatch(JSON.stringify(f.profiles.status(alias)), /never-persist|browser|channel\.json/);
+});
+
+test("the catalog recovers only aliases bound to the correct YouTube profile and keeps old profiles read-only", async t => {
+  const f = fixture(t);
+  f.profiles.start(alias);
+  await f.close();
+  const savePin = (name, data) => {
+    const dir = youtubeDirectory(f.root, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "channel.json"), data);
+  };
+  savePin("older", JSON.stringify({ channelId: first }));
+  savePin("mismatch", JSON.stringify({ account: "foreign", channelId: first }));
+  savePin("invalid", JSON.stringify({ account: "../outside", channelId: first }));
+  savePin("broken", "{");
+  savePin("wrong", JSON.stringify({ account: "wrong", channelId: "invalid" }));
+  const cookiesDir = path.join(f.root, "cookies");
+  fs.mkdirSync(cookiesDir);
+  fs.writeFileSync(path.join(cookiesDir, "youtube_" + alias + ".json"), "{}");
+  const ops = createSocialMediaOperations({ dataRoot: f.root, cookiesDir, locate: () => ({ path: "" }) });
+  t.after(() => ops.shutdown());
+  const read = ops.find(op => op.contract.operationId === "manager.social-media.capabilities.read");
+  const getAccounts = async () => (await read.handler({})).body.platforms.find(p => p.id === "youtube").publishing.accounts;
+  assert.deepEqual(await getAccounts(), [alias]);
+  fs.unlinkSync(path.join(cookiesDir, "youtube_" + alias + ".json"));
+  assert.deepEqual(await getAccounts(), [alias]);
+  assert.equal((await f.profiles.check("older")).ok, true);
+  assert.deepEqual(await getAccounts(), [alias]);
+  f.profiles.start("older");
+  await f.close();
+  assert.deepEqual(await getAccounts(), [alias, "older"]);
 });
 
 test("the wrong channel cannot post or silently replace the binding, even after a restart", async t => {

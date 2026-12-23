@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   buildCheckArgs, buildLoginArgs, buildPublishArgs, locateSocialMediaCli,
-  allowedFields, PUBLISH_KINDS, SOCIAL_PLATFORMS, SOCIAL_PLATFORM_IDS, supportsKind, isBrowserPlatform
+  allowedFields, requiredFields, savedCliAccounts, PUBLISH_KINDS, SOCIAL_PLATFORMS, SOCIAL_PLATFORM_IDS, supportsKind, isBrowserPlatform
 } from "./socialPlatforms.mjs";
 import {
   COLLECT_PLATFORMS, COLLECT_PLATFORM_IDS, collectPlatformSummary, collectUrlAllowed,
@@ -11,30 +11,44 @@ import {
 } from "./socialCollect.mjs";
 import { readYoutubePublicData } from "./youtubeData.mjs";
 import { readTiktokDisplayData } from "./tiktokData.mjs";
-import { createBilibiliInventory, hasBilibiliCredential, runBilibiliSdk } from "./bilibiliInventory.mjs";
+import { createBilibiliInventory, hasBilibiliCredential, locateInventoryPython, runBilibiliSdk } from "./bilibiliInventory.mjs";
 import { createLoginBridge } from "./sauLogin.mjs";
 import { createBilibiliQrLogin } from "./bilibiliQrLogin.mjs";
 import { createBilibiliSubmission } from "./bilibiliSubmission.mjs";
-import { createYoutubeProfiles } from "./youtubeProfiles.mjs";
+import { createYoutubeProfiles, savedYoutubeAccounts } from "./youtubeProfiles.mjs";
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
-const PRIVATE_MESSAGE_ENDPOINTS = new Map([
-  ["douyin", "douyin"],
-  ["wechat", "wechat-official-account"],
-  ["facebook-page", "facebook-messenger"],
-  ["xiaohongshu", "xiaohongshu-miniapp"],
-  ["tiktok", "tiktok-business"]
-]);
-const PERSONAL_INBOXES = new Map([
-  ["douyin", { endpointType: "douyin-personal", official: "enterprise" }],
-  ["xiaohongshu", { endpointType: "xiaohongshu-personal", official: "miniapp" }]
-]);
+// Merge by platform, never by login identity. A messaging-only entry does not
+// acquire a publishing command (and cannot enter SOCIAL_PLATFORM_IDS).
+const PLATFORM_CATALOG = new Map(SOCIAL_PLATFORMS.map(({ id, title, kinds }) => [id, { id, title, kinds }]));
+for (const { id, title } of COLLECT_PLATFORMS) {
+  if (!PLATFORM_CATALOG.has(id)) PLATFORM_CATALOG.set(id, { id, title, kinds: [] });
+}
+for (const details of [
+  { id: "bilibili", aliases: ["B站", "B 站", "哔站"], endpointType: "bilibili" },
+  { id: "douyin", endpointType: "douyin", accountType: "enterprise", bridge: "douyin-personal" },
+  { id: "xiaohongshu", aliases: ["小红书", "小红薯", "XHS"], endpointType: "xiaohongshu-miniapp", accountType: "miniapp", bridge: "xiaohongshu-personal" },
+  { id: "wechat", aliases: ["公众号", "微信公众平台"], endpointType: "wechat-official-account" },
+  { id: "tiktok", aliases: ["TikTok Business"], endpointType: "tiktok-business" },
+  { id: "facebook-page", title: "Facebook Page", aliases: ["Facebook", "Messenger", "脸书"], endpointType: "facebook-messenger" },
+  { id: "youtube", aliases: ["油管", "YouTube", "YouTube Studio", "YT"] },
+  { id: "x", aliases: ["推特", "Twitter"] },
+  { id: "tencent", aliases: ["视频号", "WeChat Channels"] }
+]) {
+  PLATFORM_CATALOG.set(details.id, { kinds: [], ...PLATFORM_CATALOG.get(details.id), ...details });
+}
 
 function messagingState(routeSnapshots, endpointType) {
-  const routes = endpointType ? routeSnapshots?.(endpointType) ?? [] : [];
-  const connected = routes.map(route => route.status?.messageAdapters?.[endpointType])
+  let routes;
+  try { routes = endpointType ? routeSnapshots?.(endpointType) ?? [] : []; }
+  catch { routes = null; }
+  if (!Array.isArray(routes)) {
+    return { endpointType, routes: 0, connectedRoutes: 0, authenticatedRoutes: 0, unavailable: true };
+  }
+  const instances = routes.filter(Boolean);
+  const connected = instances.map(route => route.status?.messageAdapters?.[endpointType])
     .filter(runtime => runtime?.connected === true);
-  return { endpointType, routes: routes.length, connectedRoutes: connected.length,
+  return { endpointType, routes: instances.length, connectedRoutes: connected.length,
     authenticatedRoutes: connected.filter(runtime => runtime.authenticated === true).length };
 }
 
@@ -51,11 +65,6 @@ const DATA_OPERATIONS = new Map([
   ["tiktok:profile", ["manager.social-media.tiktok.profile.read"]],
   ["tiktok:video", ["manager.social-media.tiktok.video.read"]],
   ["tiktok:videos", ["manager.social-media.tiktok.list.read"]]
-]);
-const PLATFORM_CATALOG = new Map([
-  ...SOCIAL_PLATFORMS.map(({ id, title, kinds }) => [id, { id, title, kinds }]),
-  ...COLLECT_PLATFORMS.filter(({ id }) => !SOCIAL_PLATFORM_IDS.includes(id))
-    .map(({ id, title }) => [id, { id, title, kinds: [] }])
 ]);
 
 /**
@@ -188,18 +197,21 @@ export function createSocialMediaOperations(options = {}) {
   const failure = json(object({ code: { const: -1 }, error: string }));
   const integer = { type: "integer", minimum: 0 };
   const capability = object({
-    id: string, title: string,
+    id: string, title: string, aliases: { type: "array", items: string },
     publishing: object({ kinds: { type: "array", items: string }, toolAvailable: bool, officialKinds: { type: "array", items: string }, operationIds: { type: "array", items: string },
       tool: string, loginAvailable: bool, loginMethod: string,
+      accounts: { type: "array", items: string, description: "Saved publishing aliases only. Check the selected account before use." },
       // Per-kind field lists so a caller (the page) can show only the inputs that this
       // platform/kind combination actually accepts, instead of learning from a refusal.
+      requiredFields: { type: "object", additionalProperties: { type: "array", items: string } },
       fields: { type: "object", additionalProperties: { type: "array", items: string } } },
-        ["kinds", "toolAvailable", "officialKinds", "operationIds", "fields"]),
+        ["kinds", "toolAvailable", "officialKinds", "operationIds", "fields", "requiredFields", "accounts"]),
     publicData: object({ methods: { type: "array", items: string }, configured: bool, configuredMethods: { type: "array", items: string }, operationIds: { type: "array", items: string } }),
     interactionOperationIds: { type: "array", items: string },
     privateMessages: object({ endpointType: { type: ["string", "null"] }, routes: integer, authenticatedRoutes: integer }),
     messageEndpoints: { type: "array", items: object({ endpointType: string, accountType: string, transport: string,
-      routes: integer, connectedRoutes: integer, authenticatedRoutes: integer }) }
+      routes: integer, connectedRoutes: integer, authenticatedRoutes: integer, unavailable: bool },
+      ["endpointType", "accountType", "transport", "routes", "connectedRoutes", "authenticatedRoutes"]) }
   });
   const headers = Object.freeze({
     "access-control-allow-headers": "authorization, content-type",
@@ -561,25 +573,27 @@ export function createSocialMediaOperations(options = {}) {
       { "200": json(object({ code: { const: 0 }, platforms: { type: "array", items: object({ id: string, kinds: { type: "array", items: string } }) } })) },
       () => ({ code: 0, platforms: SOCIAL_PLATFORM_IDS.map(id => ({ id, kinds: PUBLISH_KINDS.filter(kind => supportsKind(id, kind)) })) })),
     definition("capabilities.read", "GET", "capabilities",
-      "List platform-specific video, article, public data, and private messaging capabilities and local prerequisites.",
+      "List platforms, search aliases, messaging, publishing, public data and saved publishing aliases. Saved aliases do not establish authentication.",
       { "200": json(object({ code: { const: 0 }, platforms: { type: "array", items: capability } })) },
-      () => {
+      async () => {
         const cli = locate();
         const toolAvailable = Boolean(cli.path);
-        const { loginAvailable } = sauRuntime(cli);
+        const { loginAvailable, cookies } = sauRuntime(cli);
+        const [accounts, channels] = await Promise.all([savedCliAccounts(cookies), savedYoutubeAccounts(options.dataRoot)]);
+        accounts.set("youtube", [...new Set([...(accounts.get("youtube") ?? []), ...channels])]);
         const collectConfigured = !resolveCollectBaseUrl(collectConfig().baseUrl).error;
         const youtubeConfigured = Boolean(youtubeKey());
         const tiktokConfigured = Boolean(tiktokAccessToken());
-        return { code: 0, platforms: [...PLATFORM_CATALOG.values()].map(({ id, title, kinds }) => {
-          const endpointType = PRIVATE_MESSAGE_ENDPOINTS.get(id) ?? null;
+        return { code: 0, platforms: [...PLATFORM_CATALOG.values()].map(({
+          id, title, kinds, aliases = [], endpointType = null, accountType = "official", bridge
+        }) => {
           const official = messagingState(options.routeSnapshots, endpointType);
-          const personal = PERSONAL_INBOXES.get(id);
           const messageEndpoints = endpointType ? [
-            { ...official, accountType: personal?.official ?? "official", transport: "platform" }
+            { ...official, accountType, transport: "platform" }
           ] : [];
-          if (personal) {
+          if (bridge) {
             // A bridge connection proves only local transport readiness. It cannot attest a platform login.
-            messageEndpoints.push({ ...messagingState(options.routeSnapshots, personal.endpointType),
+            messageEndpoints.push({ ...messagingState(options.routeSnapshots, bridge),
               accountType: "personal", transport: "bridge", authenticatedRoutes: 0 });
           }
           const methods = [];
@@ -605,17 +619,28 @@ export function createSocialMediaOperations(options = {}) {
             publishOperations.push("manager.social-media.bilibili.video.submit");
             publishOperations.push("manager.bilibili.article.submit");
           }
+          let runtime = kinds.length ? { tool: "sau", toolAvailable, loginAvailable: toolAvailable && loginAvailable }
+            : { toolAvailable: false, loginAvailable: false };
+          if (isBrowserPlatform(id)) {
+            runtime = { tool: "browser", toolAvailable: Boolean(browserAccounts?.postX), loginAvailable: Boolean(browserAccounts?.startLogin) };
+          } else if (id === "youtube") {
+            runtime = { ...runtime, loginAvailable: youtube.available(), loginMethod: "chrome-profile" };
+          } else if (id === "bilibili") {
+            runtime = { tool: "bilibili-sdk", loginAvailable: true,
+              toolAvailable: Boolean(options.bilibiliSubmission || locateInventoryPython({ env: options.env })) };
+          }
+          const fields = Object.fromEntries(kinds.map(kind => [kind, allowedFields(id, kind) ?? []]));
+          const required = Object.fromEntries(kinds.map(kind => [kind, requiredFields(id, kind)]));
+          if (id === "bilibili") {
+            // The unified form calls the SDK path above (thumbnail is an alias for cover).
+            fields.video = ["file", "title", "desc", "tid", "tags", "cover", "thumbnail", "cover43",
+              "original", "source", "noReprint", "neutralMark", "delayTime"];
+            required.video = ["tid", "tags", "cover"];
+          }
           return {
-            id, title, publishing: { kinds: [...new Set([...kinds, ...officialKinds])],
-              // X publishes through a browser, not the CLI: "toolAvailable" would read as
-              // "cannot publish" when the browser login plugin is what it actually needs.
-              toolAvailable: kinds.length > 0 && (isBrowserPlatform(id) ? Boolean(browserAccounts?.postX) : toolAvailable),
-              ...(personal ? { tool: "sau", loginAvailable: toolAvailable && loginAvailable } : {}),
-              ...(id === "youtube" ? { tool: "sau", loginAvailable: youtube.available(), loginMethod: "chrome-profile" } : {}),
-              officialKinds, operationIds: publishOperations,
-              // Each kind's accepted fields, so a caller can render only the inputs that
-              // this platform/kind actually takes.
-              fields: Object.fromEntries(kinds.map(kind => [kind, allowedFields(id, kind) ?? []])) },
+            id, title, aliases, publishing: { kinds: [...new Set([...kinds, ...officialKinds])],
+              ...runtime, accounts: (accounts.get(id) ?? []).sort(),
+              officialKinds, operationIds: publishOperations, fields, requiredFields: required },
             publicData: { methods, configured: configuredMethods.length > 0, configuredMethods, operationIds: methods.flatMap(method => DATA_OPERATIONS.get(id + ":" + method) ?? DATA_OPERATIONS.get(method) ?? []) },
             interactionOperationIds: id === "douyin" ? ["manager.douyin.video-comments.reply"] : [],
             privateMessages: { endpointType, routes: official.routes, authenticatedRoutes: official.authenticatedRoutes },

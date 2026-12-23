@@ -126,10 +126,35 @@ export function locateSocialMediaCli(options = {}) {
   return { path: "", source: "" };
 }
 
-// The publishing CLI maps aliases to individual account files. Keep user input a single, exact alias.
+// User-facing suggestions must be single aliases, never paths or raw file names.
+export function isAccountAlias(account) {
+  return typeof account === "string" && /^[a-zA-Z0-9\p{Script=Han}][a-zA-Z0-9\p{Script=Han}_-]{0,63}$/u.test(account);
+}
+
 function invalidPersonalAlias(platform, account) {
-  return (platform === "douyin" || platform === "xiaohongshu" || platform === "youtube") &&
-    (typeof account !== "string" || !/^[a-zA-Z0-9\p{Script=Han}][a-zA-Z0-9\p{Script=Han}_-]{0,63}$/u.test(account));
+  return (platform === "douyin" || platform === "xiaohongshu" || platform === "youtube") && !isAccountAlias(account);
+}
+
+/** List names only. A saved file is never proof of authentication. */
+export async function savedCliAccounts(cookiesDir) {
+  const accounts = new Map();
+  if (!cookiesDir) return accounts;
+  let files;
+  try { files = await fs.promises.readdir(cookiesDir, { withFileTypes: true }); }
+  catch { return accounts; } // First sign-in or an unavailable component.
+  for (const file of files) {
+    if (!file.isFile() || !file.name.endsWith(".json")) continue;
+    const split = file.name.indexOf("_");
+    if (split < 1) continue;
+    const platform = file.name.slice(0, split);
+    // Bilibili uses a single SDK credential. X uses the browser login service.
+    if (!platformSummary(platform)?.accountFlag || platform === "bilibili") continue;
+    const alias = file.name.slice(split + 1, -5);
+    if (!isAccountAlias(alias)) continue;
+    if (!accounts.has(platform)) accounts.set(platform, []);
+    accounts.get(platform).push(alias);
+  }
+  return accounts;
 }
 
 function pushText(args, flag, value) {
@@ -253,6 +278,13 @@ export function allowedFields(platform, kind) {
   return PUBLISH_RULES[platform]?.flags ?? null;
 }
 
+// Additional mandatory flags depend on the CLI subcommand. Article and video
+// requirements differ even for the same platform (for example, Zhihu).
+export function requiredFields(platform, kind) {
+  if (kind === "article") return ARTICLE_REQUIRES[platform] ?? [];
+  return PUBLISH_RULES[platform]?.requires ?? [];
+}
+
 /**
  * Build the real argv the CLI expects. Account and title are mandatory in the
  * upstream interface, so a missing one is refused here instead of failing after
@@ -280,13 +312,7 @@ export function buildPublishArgs(input) {
   const titleLength = [...title].length;
   if (titleRules.titleMin && titleLength < titleRules.titleMin) return { error: `${summary.title} 标题至少 ${titleRules.titleMin} 个字。` };
   if (titleRules.titleMax && titleLength > titleRules.titleMax) return { error: `${summary.title} 标题最多 ${titleRules.titleMax} 个字。` };
-  // The video `requires` belong to the video subcommand only. An article subcommand has its
-  // own (much smaller) required set: merging them here made zhihu/dayu article impossible —
-  // omitting the field said "required", supplying it said "not supported".
-  const required = kind === "article"
-    ? (ARTICLE_REQUIRES[platform] ?? [])
-    : (rules.requires ?? []);
-  for (const name of required) {
+  for (const name of requiredFields(platform, kind)) {
     if (!String(input?.[name] ?? "").trim()) return { error: `${summary.title} 发布需要 ${FLAG_NAMES[name]}。` };
   }
 

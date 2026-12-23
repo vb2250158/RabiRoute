@@ -6,9 +6,11 @@ Publish content to Chinese and international social platforms. Backed by the [`d
 
 ## Platform accounts and capabilities
 
-Open **Message services → Add message endpoint → Social platforms** to configure an available inbox, then link it to a role. The platform endpoint receives messages, records them, and replies through the originating account. See the [integration assessment](../../../docs/social-media-integration-assessment_en.md) for platform permissions and coverage.
+Open **Message services → Social platforms** or search in **Add message endpoint**. Hupu offers video posts, Zhihu offers articles and videos, and YouTube also matches “油管”. Select a platform to manage messaging accounts, sign in to publish or check available data queries. Link a configured inbox to a role in role settings. See the [integration assessment](../../../docs/social-media-integration-assessment_en.md) for platform permissions and coverage.
 
-This plugin provides video, image post, and article publishing and public data reads. Publishing selects an account saved in `sau`. Each inbox endpoint uses the platform's messaging authorization and callback settings.
+Choose **Sign in and publish** to select a saved alias or enter a new one. Enter the original alias for older YouTube profiles until the next successful sign-in saves it. Bilibili and X each use the last account signed in locally. Check the session before publishing. Platforms that only support publishing do not create message connections.
+
+`GET /api/social-media/capabilities` returns search terms in `aliases`, inboxes in `messageEndpoints`, saved aliases in `publishing.accounts`, mandatory fields by format in `publishing.requiredFields` and data queries in `publicData`. Tool readiness, sign-in availability and session validity are separate checks.
 
 ## Supported platforms
 
