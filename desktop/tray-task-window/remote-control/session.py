@@ -41,6 +41,15 @@ class InputFailure(RuntimeError):
     can_retry = False
 
 
+class DisplayChanged(Exception):
+    """The current picture or its coordinate grant must be replaced."""
+
+
+class ControlEnded(RuntimeError):
+    """The original lease is gone. Only an explicit user action can start another."""
+    can_retry = True
+
+
 class Manager:
     def __init__(self, config):
         self.config = config
@@ -124,6 +133,11 @@ class Manager:
             value = json.load(response)
             if response.status != 200 or value.get("code") != 0:
                 message = str(value.get("message") or "远程请求失败")
+                if action == "screen.capture" and (value.get("errorCode") == "COMPUTER_DESKTOP_LAYOUT_CHANGED"
+                        or message in ("Capture displayId is absent from the current layout.",
+                                       "The source display layout changed; observe again.",
+                                       "The desktop media layout changed.", "Desktop layout changed.")):
+                    raise DisplayChanged()
                 if action == "control.begin":
                     code = value.get("errorCode")
                     section = MacPermissionError.sections.get(code) if isinstance(code, str) else None
@@ -558,6 +572,10 @@ class Session:
         self.switch = asyncio.Event()
         self.actions = asyncio.Queue(maxsize=128)
         self.source = self.control = self.direct = None
+        self.owner = {}
+        self.input_revoked = False
+        self.refresh_pending = False
+        self.reset_held = False
         self.motion_source = None
         self.local_cursor = False
         self.input_epoch = 0
@@ -573,17 +591,26 @@ class Session:
         self.queue_ms = self.input_ms = None
 
     def select(self, display_id):
-        if display_id != self.selected and not self.stopped.is_set():
-            display_request(self.displays, display_id)
+        # A menu opened before a hotplug can still deliver an obsolete choice.
+        if (display_id != self.selected and not self.stopped.is_set()
+                and (display_id is None or any(d["displayId"] == display_id for d in self.displays))):
             self.selected = display_id
             self.switch.set()
+
+    def request_refresh(self):
+        # Both the receiver and the input worker can notice the same change.
+        # Only stream() may negotiate a replacement, after teardown completes.
+        if not self.stopped.is_set() and not self.refresh_pending:
+            self.refresh_pending = True
+            self.switch.set()
+            self.view.refreshing.emit()
 
     def input_stalled(self, now=None):
         # Even a static desktop normally refreshes twice a second. The input
         # channel can still report open after its video sender has disappeared.
         if self.discard_inputs:
             return True
-        if self.direct is None or not self.last_frame:
+        if self.snapshot_inputs is not None or not self.last_frame:
             return False
         return (time.monotonic() if now is None else now) - self.last_frame >= 2
 
@@ -632,6 +659,10 @@ class Session:
         self.pending_pointer = None
         try:
             await self.actions.join()
+            if self.refresh_pending:
+                # The outgoing media grant is invalid even for mouse-up.
+                # Release on the lease, after rechecking its owner.
+                return
             for key in tuple(self.held_keys):
                 await self.actions.put(({"type": "keyUp", "keys": [key]}, source, time.monotonic()))
             for button in tuple(self.held_buttons):
@@ -670,8 +701,41 @@ class Session:
         self.view.input_hint.emit("画面已过期，请在刷新后重新操作")
         return True
 
+    def recover_changed_display(self, result, payload, direct):
+        # The ordered channel binds the lease but omits its ID. HTTP must
+        # identify both the lease and the exact input request that was rejected.
+        if (not self.control or not payload.get("source")
+                or result.get("requestId") != payload["requestId"]
+                or result.get("controlSessionId", self.control if direct else None) != self.control
+                or result.get("state") not in ("failed", "cancelled")
+                or result.get("releaseState") not in (None, "released", "held")):
+            return False
+        reason = result.get("reason")
+        # Older Windows web-input batches reject stale screenshots without
+        # an error code. Require proof that this exact operation had no effect.
+        if reason == "The source display layout changed; observe again.":
+            source = payload["source"]
+            if (direct or not source.get("frameId") or "desktopCoordinateId" in source
+                    or result.get("errorCode") not in (None, "COMPUTER_INPUT_SOURCE_STALE")
+                    or result.get("state") != "failed" or result.get("releaseState") != "released"
+                    or result.get("completedActions") != 0 or result.get("injectedEvents") != 0):
+                return False
+        elif (result.get("errorCode") != "COMPUTER_DESKTOP_LAYOUT_CHANGED"
+              and reason not in ("native-input-layout-changed", "The desktop media layout changed.",
+                                 "The original desktop media source has ended.")):
+            return False
+        if result.get("releaseState") == "released":
+            self.held_keys.clear()
+            self.held_buttons.clear()
+        else:
+            self.reset_held = True
+        self.request_refresh()
+        return True
+
     async def transmit(self, item, windowed):
         try:
+            if self.refresh_pending or self.input_revoked:
+                return
             action, source, queued = item
             kind = action["type"]
             # A preceding receipt or move barrier may have outlived the video.
@@ -693,11 +757,22 @@ class Session:
             start = time.monotonic()
             # This is the first send of a release, after the move barrier.
             # Never resend an action that was already sent on the data channel.
-            result = await self.direct.send(payload) if self.direct and not stale else None
-            if result is None:
-                if windowed:
+            try:
+                result = await self.direct.send(payload) if self.direct and not stale else None
+                if windowed and result is None:
                     # Never let HTTP overtake an outstanding data-channel move.
                     raise InputFailure("输入通道中断，已停止控制")
+            except InputFailure:
+                # Hotplug may close the ordered channel before the status poll.
+                # Drop only an unmodified cursor position, never a drag or click.
+                if (kind == "move" and "durationMs" not in action and self.control
+                        and source is self.motion_source and not self.held_keys and not self.held_buttons
+                        and self.direct and not self.direct.ready):
+                    self.request_refresh()
+                    return
+                raise
+            sent_direct = result is not None
+            if not sent_direct:
                 try:
                     result = await self.manager.call("input.execute", controlSessionId=self.control,
                                                      webLiveInput=True, inputMode="shared", **payload)
@@ -707,7 +782,14 @@ class Session:
                 raise InputFailure("输入回执无效，已停止控制")
             if windowed and result.get("state") == "superseded":
                 return
+            if (windowed and self.refresh_pending and result.get("requestId") == payload["requestId"]
+                    and result.get("state") == "cancelled" and not result.get("reason")):
+                # The sender cancels its last buffered move when the preceding
+                # move loses its display. No button or key uses this window.
+                return
             if result.get("state") not in ("injected", "completed"):
+                if self.recover_changed_display(result, payload, sent_direct):
+                    return
                 if self.recover_expired_snapshot(result, payload):
                     return
                 raise InputFailure("输入未确认，已停止控制")
@@ -773,6 +855,14 @@ class Session:
         except asyncio.TimeoutError:
             pass
 
+    async def capture(self, request, **options):
+        try:
+            return await self.manager.call("screen.capture", **request, **options)
+        except (TimeoutError, ConnectionError, http.client.HTTPException) as error:
+            # Revalidate the control owner before requesting another picture.
+            # This path never retries an input command or control.begin.
+            raise DisplayChanged() from error
+
     async def video(self, request, fps, direct, fast):
         peer = RTCPeerConnection(RTCConfiguration(iceServers=[], bundlePolicy=RTCBundlePolicy.MAX_BUNDLE))
         receiver = None
@@ -784,7 +874,7 @@ class Session:
             video = await offer(peer, fps, buffer)
             if fast:
                 video["sdp"] += "a=x-rabi-lan:1\r\n"
-            image = await self.manager.call("screen.capture", **request, desktopVideoOffer=video)
+            image = await self.capture(request, desktopVideoOffer=video)
             if self.switch.is_set():
                 return "switch"
             answer = image.get("desktopVideoAnswer", {}).get("sdp")
@@ -798,9 +888,10 @@ class Session:
             self.local_cursor = "a=x-rabi-local-cursor:1" in answer.splitlines()
             layout = image["source"]["layoutRevision"]
             grant = bound_source(image)
+            epoch = image["desktopLayoutEpoch"] if grant else None
+            await self.confirm(epoch)
             source = [image["source"]]
             if grant:
-                await self.confirm(image["desktopLayoutEpoch"])
                 source[0] = grant
                 self.motion_source = grant
             self.last_frame = 0
@@ -810,6 +901,11 @@ class Session:
             startup_grace = bool(fast and grant)
             while not self.switch.is_set():
                 await self.wait(1)
+                if self.switch.is_set() or self.stopped.is_set():
+                    break
+                # The sender can close video at the same time as the lease.
+                # Even a successful JPEG capture does not prove control.
+                await self.confirm(epoch)
                 if self.switch.is_set() or self.stopped.is_set():
                     break
                 if self.source is not None and self.input_stalled():
@@ -825,16 +921,19 @@ class Session:
                 seen_connected = seen_connected or state == "connected"
                 if receiver.done() or state in ("failed", "closed") or timed_out:
                     return "lost" if self.frames != received_before else "retry"
-                if grant:
-                    await self.confirm(image["desktopLayoutEpoch"])
-                else:
-                    update = await self.manager.call("screen.capture", **request, desktopVideoMetadata=True)
+                if not grant:
+                    update = await self.capture(request, desktopVideoMetadata=True)
                     if layout != update["source"]["layoutRevision"]:
-                        raise RuntimeError("显示器布局已更改，请重新连接")
+                        raise DisplayChanged()
                     if image.get("desktopVideoMetadataSupported") and not update.get("desktopVideoMetadata"):
-                        return "lost"
+                        raise DisplayChanged()
                     source[0] = update["source"]
             return "switch"
+        except DisplayChanged:
+            self.request_refresh()
+            return "switch"
+        except Exception as error:
+            self.revoke_input(error)
         finally:
             if receiver:
                 receiver.cancel()
@@ -847,17 +946,73 @@ class Session:
                 self.direct = None
                 await close_video(peer)
 
-    async def confirm(self, epoch):
+    @staticmethod
+    def ownership(status):
+        source = status.get("source") if isinstance(status.get("source"), dict) else {}
+        return {"request": status.get("requestId"), "source": source.get("id"),
+                "connection": source.get("connectionId")}
+
+    def revoke_input(self, error):
+        # The decoder may take time to close. Invalidate queued input now,
+        # including releases which no longer belong to a live control lease.
+        self.input_revoked = True
+        self.source = self.pending_pointer = None
+        self.switch.set()
+        raise error
+
+    async def active_control(self):
         status = await self.manager.call("control.status", controlSessionId=self.control)
-        if (status.get("state") != "active" or status.get("controlSessionId") != self.control
-                or status.get("desktopVideoInputEpoch") != epoch):
-            raise RuntimeError("远端控制或显示器布局已更改，请重新连接")
+        if (isinstance(status, dict) and status.get("state") in ("ended", "absent")
+                and status.get("controlSessionId") == self.control):
+            self.control = None
+            self.revoke_input(ControlEnded("远端控制会话已结束"))
+        if (not isinstance(status, dict) or status.get("state") != "active"
+                or status.get("controlSessionId") != self.control):
+            self.revoke_input(RuntimeError("无法确认远端控制会话，已停止操作"))
+        owner = self.ownership(status)
+        if any(value and owner[key] != value for key, value in self.owner.items()):
+            # Never send control.end to a different owner.
+            self.control = None
+            self.revoke_input(RuntimeError("远端控制权已变更，已停止操作"))
+        if status.get("webLiveInput") is False:
+            self.revoke_input(RuntimeError("远端已停用键鼠控制"))
+        return status
+
+    async def confirm(self, epoch=None):
+        try:
+            status = await self.active_control()
+        except (TimeoutError, ConnectionError, http.client.HTTPException) as error:
+            raise DisplayChanged() from error
+        current = status.get("desktopVideoInputEpoch")
+        if epoch is not None and (type(current) is not int or current != epoch):
+            raise DisplayChanged()
+
+    async def release_after_change(self):
+        if not (self.held_buttons or self.held_keys or self.reset_held):
+            return
+        # An ordinary shared batch ends by releasing the lease's held input.
+        # A wait needs no coordinate source and injects no new key or button.
+        request = uid()
+        try:
+            receipt = await self.manager.call("input.execute", controlSessionId=self.control, requestId=request,
+                                              inputMode="shared", actions=[{"type": "wait", "durationMs": 1}])
+        except (OSError, http.client.HTTPException, RuntimeError, ValueError) as error:
+            raise InputFailure("无法确认键鼠已释放") from error
+        if (not isinstance(receipt, dict) or receipt.get("requestId") != request
+                or receipt.get("controlSessionId") != self.control
+                or receipt.get("state") not in ("injected", "completed")
+                or receipt.get("releaseState") != "released" or receipt.get("injectedEvents") != 0):
+            raise InputFailure("无法确认键鼠已释放")
+        self.held_keys.clear()
+        self.held_buttons.clear()
+        self.reset_held = False
 
     async def screenshots(self, request, fps):
         self.view.rate.emit(0)
         layout = None
         start = time.monotonic()
         retry = start + 20
+        verify_at = start
         self.snapshot_inputs = {}
         try:
             while not self.switch.is_set() and time.monotonic() < retry:
@@ -877,12 +1032,17 @@ class Session:
                             break
                 epoch = self.input_epoch
                 start = time.monotonic()
-                image = await self.manager.call("screen.capture", **request)
+                image = await self.capture(request)
                 if self.switch.is_set():
                     break
                 if layout is not None and layout != image["source"]["layoutRevision"]:
-                    raise RuntimeError("显示器布局已更改，请重新连接")
+                    raise DisplayChanged()
                 layout = image["source"]["layoutRevision"]
+                if time.monotonic() >= verify_at:
+                    await self.confirm()
+                    verify_at = time.monotonic() + 1
+                    if self.switch.is_set() or self.stopped.is_set():
+                        break
                 if epoch != self.input_epoch:
                     continue
                 if image.get("data"):
@@ -890,16 +1050,38 @@ class Session:
                     self.source = image["source"]
                     self.view.publish(image["data"])
                 await self.wait(max(.001, 1 / min(15, fps) - (time.monotonic() - start)))
+        except DisplayChanged:
+            self.request_refresh()
+        except Exception as error:
+            self.revoke_input(error)
         finally:
             try:
                 await self.retire_source()
             finally:
                 self.snapshot_inputs = None
 
+    async def read_displays(self):
+        result = await self.manager.call("displays.list")
+        return [item for item in result.get("displays", []) if item.get("displayId")]
+
+    async def refresh_displays(self):
+        await self.active_control()
+        if self.stopped.is_set():
+            return
+        await self.release_after_change()
+        displays = await self.read_displays()
+        if not displays or self.stopped.is_set():
+            # A disconnected monitor can be absent for several display events.
+            # Do not change a single-screen selection to the virtual desktop.
+            return
+        if self.selected is not None and not any(d["displayId"] == self.selected for d in displays):
+            self.selected = next((d for d in displays if d.get("primary")), displays[0])["displayId"]
+        self.displays = displays
+        self.refresh_pending = False
+
     async def stream(self, direct):
         try:
-            result = await self.manager.call("displays.list")
-            self.displays = [item for item in result.get("displays", []) if item.get("displayId")]
+            self.displays = await self.read_displays()
         except (OSError, RuntimeError, http.client.HTTPException):
             self.displays = []
         primary = next((item for item in self.displays if item.get("primary")), None)
@@ -907,12 +1089,45 @@ class Session:
             self.selected = primary["displayId"]
         elif len(self.displays) == 1:
             self.selected = self.displays[0]["displayId"]
+        retries = display_retries = 0
+        initial_frames = self.frames
         while not self.stopped.is_set():
             self.switch.clear()
+            if self.refresh_pending:
+                # Never overlap offers. If a display keeps flapping, back off
+                # and use the normal temporary screenshot path before retrying video.
+                # Count consecutive *failed* offers, not independent hotplugs
+                # on streams that already delivered new pictures.
+                if self.frames > initial_frames:
+                    retries = 0
+                    initial_frames = self.frames
+                delay = max(retries, display_retries)
+                if delay:
+                    await self.wait((.25, .75, 1.5, 3)[min(delay - 1, 3)])
+                if self.stopped.is_set() or self.switch.is_set():
+                    continue
+                try:
+                    await self.refresh_displays()
+                except (OSError, http.client.HTTPException):
+                    if display_retries >= 3:
+                        raise RuntimeError("暂时无法联系远端，未能刷新画面") from None
+                if self.refresh_pending:
+                    display_retries += 1
+                    continue
+                display_retries = 0
+                if self.stopped.is_set() or self.switch.is_set():
+                    continue
+                retries += 1
+            initial_frames = self.frames
             self.view.monitors.emit(self.displays, self.selected)
             request = dict(**display_request(self.displays, self.selected), maxWidth=self.config["maxWidth"],
                            desktopImageFormat="jpeg", controlSessionId=self.control)
             fps = self.config["fps"]
+            if retries >= 3:
+                await self.screenshots(request, fps)
+                if not self.refresh_pending:
+                    retries = 0
+                continue
             # A working fast path can survive a temporary interruption. Give it
             # one fresh offer on the same lease before giving up input or FPS.
             for _ in range(2):
@@ -958,6 +1173,7 @@ class Session:
             if opened.get("state") != "active" or not opened.get("controlSessionId"):
                 raise RuntimeError("未能进入远程控制")
             self.control = opened["controlSessionId"]
+            self.owner = self.ownership(opened)
             if self.stopped.is_set():
                 return
             if not opened.get("webLiveInput"):

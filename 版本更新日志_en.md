@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The standalone Windows viewer refreshes the picture when the display layout changes or video coordinates expire. It prefers the primary screen if the selected display disconnects and discards queued input until the new picture is drawn. The taskbar uses the Rabi icon and device-first titles. Tooltips explain preview mode, pointer confinement and disconnection.
+
 - Social publishing (io.rabiroute.manager.social-media 0.1.31) lets you delete a Bilibili video from its submission receipt. Rabi checks the account, title, AV ID and BV ID before deletion and checks the full inventory afterward. If Bilibili requests verification, open Creator Center and return to Rabi to check again.
 
 - **Model services (Core 0.1.211, Voice Assistant 1.1.117)** Open ChatGPT sign-in from the Codex row to add an account automatically after approval. Use a device code on other devices. Search platforms and accounts in the panel, with separate views on small screens.

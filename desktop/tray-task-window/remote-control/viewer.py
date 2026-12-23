@@ -9,9 +9,11 @@ import threading
 import time
 
 from pathlib import Path
+from uuid import UUID
 
 from PySide6.QtCore import QPointF, Qt, Signal, QSize, QTimer, QEvent, Slot, QRectF, QRect, QPoint, QVariantAnimation, QEasingCurve
-from PySide6.QtCore import QFileSystemWatcher, QObject, QThreadPool
+from PySide6.QtCore import QCoreApplication, QFileSystemWatcher, QObject, QThreadPool
+from PySide6.QtGui import QPlatformSurfaceEvent
 from PySide6.QtGui import QImage, QPainter, QCursor, QPainterPath, QIcon, QRegion, QSurfaceFormat, QPixmap, QTextCursor
 from PySide6.QtWidgets import QApplication, QWidget, QAbstractButton, QMenu, QLabel, QPushButton, QTextEdit
 from rabiroute_tray.desktop_widgets import create_session_widget
@@ -20,10 +22,68 @@ from rabiroute_tray.widget_style import (DesktopSurface, WidgetColors, ACTION_SI
 from rabiroute_tray.theme import apply_menu_theme_for_application, apply_rabi_application_theme
 from rabiroute_tray.themes import register_custom_theme
 from desktop_theme_file import read_desktop_theme
-from session import InputFailure, MacPermissionError, Session, RATES, auto_rate
+from session import ControlEnded, InputFailure, MacPermissionError, Session, RATES, auto_rate
 from starlight import SCENE, Starlight, artwork_path
 from window_layout import MINIMUM, ResizeFrame, WindowLayout
 from av.video.reformatter import VideoReformatter
+
+
+VIEWER_APP_ID = "RabiRoute.Desktop.RemoteControl"
+
+
+def viewer_icon():
+    return QIcon(str(artwork_path("rabiroute-icon.ico")))
+
+
+def set_taskbar_icon(hwnd, icon_path):
+    """Set the Windows taskbar group icon. None clears the two properties before HWND destruction."""
+    iid = UUID("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99").bytes_le  # IPropertyStore
+    fmt = UUID("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3").bytes_le  # System.AppUserModel
+    ptr = ctypes.c_void_p
+    store = ptr()
+    shell = ctypes.OleDLL("shell32")
+    shell.SHGetPropertyStoreForWindow(wintypes.HWND(hwnd), iid, ctypes.byref(store))
+    if not store.value:
+        raise OSError("Windows did not provide a window property store")
+    table = ctypes.cast(store, ctypes.POINTER(ctypes.POINTER(ptr))).contents
+    release = ctypes.WINFUNCTYPE(wintypes.ULONG, ptr)(table[2])
+    try:
+        set_value = ctypes.WINFUNCTYPE(ctypes.HRESULT, ptr, ptr, ptr)(table[6])
+
+        # PROPVARIANT holds VT_LPWSTR or VT_EMPTY and two pointer-sized words.
+        class Property(ctypes.Structure):
+            _fields_ = [("vt", wintypes.WORD), ("reserved", wintypes.WORD * 3),
+                        ("text", wintypes.LPWSTR), ("unused", ptr)]
+
+        # RelaunchIconResource precedes ID. Do not register any command or connection data.
+        values = ((3, f"{icon_path},0"), (5, VIEWER_APP_ID)) if icon_path else ((5, None), (3, None))
+        for pid, text in values:
+            key = fmt + pid.to_bytes(4, "little")
+            value = Property(vt=31, text=text) if text else Property()
+            set_value(store, key, ctypes.byref(value))
+    finally:
+        release(store)
+
+
+class ViewerTaskbarIcon(QObject):
+    """Only install on the standalone viewer, before the first show."""
+    def __init__(self, view):
+        super().__init__(view)
+        self.hwnd = None
+        view.installEventFilter(self)
+
+    def eventFilter(self, view, event):
+        if event.type() == QEvent.PlatformSurface:
+            try:
+                if event.surfaceEventType() == QPlatformSurfaceEvent.SurfaceCreated:
+                    self.hwnd = int(view.winId())
+                    set_taskbar_icon(self.hwnd, artwork_path("rabiroute-icon.ico"))
+                elif event.surfaceEventType() == QPlatformSurfaceEvent.SurfaceAboutToBeDestroyed and self.hwnd:
+                    hwnd, self.hwnd = self.hwnd, None
+                    set_taskbar_icon(hwnd, None)
+            except (OSError, AttributeError, ctypes.ArgumentError) as error:
+                print(f"[RabiRoute] Could not update taskbar icon: {error}", file=sys.stderr)
+        return False
 
 
 class ViewerTheme(QObject):
@@ -336,13 +396,12 @@ class Toolbar(QWidget):
         view.pad(p, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 15)
         p.drawPixmap(13, 11, 18, 18, view.brand)
         right = self.width()-35*len(view.actions)-16
-        label = "只读" if view.mode == "mini" else view.indicator
-        reserve = 46 if view.mode == "mini" else 138
+        label = view.toolbar_state()
+        reserve = 56 if view.mode == "mini" else 138
         if right > reserve+126:
             widget_text(p, QRect(right-reserve, 0, reserve, 40), label, view.colors.secondary, 12, center=True)
             right -= reserve
-        name = view.config.get("name") or view.config["instanceId"]
-        widget_text(p, QRect(39, 0, max(0, right-41), 40), name, view.colors.text, 14, True)
+        widget_text(p, QRect(39, 0, max(0, right-41), 40), view.device_name, view.colors.text, 14, True)
         p.end()
 
 
@@ -356,12 +415,16 @@ class Hint(QWidget):
 
     def display(self, text):
         self.text = text
-        width = min(self.parent().width()-16, max(304, len(text)*14+32))
-        self.setGeometry((self.parent().width()-width)//2, 54 if self.parent().bar.isVisible() else 14, width, 36)
+        self.arrange()
         self.show()
         self.raise_()
         self.update()
         self.dismiss.start()
+
+    def arrange(self):
+        owner = self.parent()
+        width = min(owner.width()-16, max(216, self.fontMetrics().horizontalAdvance(self.text)+44))
+        self.setGeometry((owner.width()-width)//2, 54 if owner.bar.isVisible() else 14, width, 36)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -403,13 +466,16 @@ class ConnectionHelp(QWidget):
 
     def display(self, problem):
         mac = isinstance(problem, MacPermissionError)
-        self.can_retry = isinstance(problem, (MacPermissionError, InputFailure)) and problem.can_retry
+        self.can_retry = isinstance(problem, (MacPermissionError, InputFailure, ControlEnded)) and problem.can_retry
         self.feedback.stop()
         self.copy.setText(self.path)
         self.copy.setVisible(mac)
         self.retry.setVisible(self.can_retry)
         self.title.setText("远程连接已中断")
         text = str(problem)
+        if isinstance(problem, ControlEnded):
+            self.title.setText("远控已结束")
+            text = "远端已结束本次会话。如需继续操作，请重新连接。"
         if isinstance(problem, InputFailure):
             self.title.setText("键鼠控制已停止")
             text = "未能确认上次操作的结果，重连后请先检查远端画面。"
@@ -491,12 +557,14 @@ class Viewer(DesktopSurface):
     notice = Signal(object)
     input_reset = Signal(int)
     input_hint = Signal(str)
+    refreshing = Signal()
 
     def __init__(self, config):
         super().__init__(interactive=True)
         self.floating_flags = self.windowFlags()
         self.window_policy("window")
-        self.setWindowTitle("RabiRoute · 远程控制 · " + (config.get("name") or config["instanceId"]))
+        self.device_name = config.get("name") or config["instanceId"]
+        self.setWindowTitle(f"{self.device_name} · RabiRoute 远程控制")
         self.home = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         self.config = dict(config)
         self.session = Session(self.config, self)
@@ -505,7 +573,7 @@ class Viewer(DesktopSurface):
         self.loop = None
         self.closing = self.connected = self.failed = self.exclusive = self.maximized = False
         self.mode = "window"
-        self.setWindowIcon(QIcon(str(artwork_path("rabiroute-icon.ico"))))
+        self.setWindowIcon(viewer_icon())
         self.brand = self.windowIcon().pixmap(256, 256)
         self.sky = Starlight(self.brand)
         shortcut = config["exitShortcut"]
@@ -530,6 +598,10 @@ class Viewer(DesktopSurface):
         self.bar = Toolbar(self)
         self.hint = Hint(self)
         self.input_hint.connect(self.show_input_hint)
+        self.refresh_active = False
+        self.refresh_hint = "正在刷新远程画面，键鼠已暂停"
+        self.screen_hint = ""
+        self.refreshing.connect(self.begin_refresh)
         self.help = ConnectionHelp(self)
         self.stall_hint = "画面停顿，键鼠已暂停"
         self.locked = False
@@ -548,7 +620,7 @@ class Viewer(DesktopSurface):
         self.preview = Action(self, "Mini 只读预览", "mini", lambda: self.set_mode("window" if self.mode == "mini" else "mini"))
         self.minimize = Action(self, "最小化到任务栏", "min", self.showMinimized)
         self.maximize = Action(self, "窗口全屏", "max", self.maximize_window)
-        self.full = Action(self, f"完全全屏 · 按 {self.shortcut} 退出远控", "full", self.fullscreen)
+        self.full = Action(self, f"完全全屏并锁定鼠标 · 按 {self.shortcut} 断开远控", "full", self.fullscreen)
         self.disconnect = Action(self, "断开连接", "close", self.close)
         self.motion = QVariantAnimation(self, startValue=0., endValue=1., duration=APPEAR_MS)
         self.motion.setEasingCurve(QEasingCurve.OutCubic)
@@ -675,6 +747,8 @@ class Viewer(DesktopSurface):
             self.surface.setMask(QRegion(clip.toFillPolygon().toPolygon()))
         self.border.sync()
         self.refresh_buttons()
+        if self.hint.isVisible():
+            self.hint.arrange()
         if self.failed:
             self.help.arrange()
 
@@ -704,17 +778,37 @@ class Viewer(DesktopSurface):
             button.setVisible(button in self.actions)
         for i, button in enumerate(self.actions):
             button.move(self.bar.width()-41-35*i, 3)
-        for button, label in ((self.preview, "恢复远程控制" if self.mode == "mini" else "Mini 只读预览"),
-                              (self.maximize, "还原窗口" if self.maximized else "全屏预览" if self.mode == "mini" else "窗口全屏"),
+        for button, label in ((self.preview, "返回远控窗口" if self.mode == "mini" else "Mini 只读预览 · 拖动画面可移动窗口"),
+                              (self.maximize, "还原窗口" if self.maximized else
+                               "全屏预览 · 只读" if self.mode == "mini" else "窗口全屏 · 不锁定鼠标"),
+                              (self.disconnect, "关闭窗口" if self.failed else "关闭窗口并断开远控"),
                               (self.pause, "恢复键鼠" if self.pause.isChecked() else "暂停键鼠")):
             button.setToolTip(label)
             button.setAccessibleName(label)
             button.update()
-        self.setToolTip("展开远程控制" if self.mode == "bubble" else "")
-        self.bar.setToolTip(self.status)
+        self.setToolTip(f"展开远控窗口 · {self.device_name}" if self.mode == "bubble" else "")
+        self.update_details()
         self.bar.update()
         if self.exclusive or self.mode == "bubble":
             self.bar.hide()
+
+    def toolbar_state(self):
+        if self.failed:
+            return "已断开"
+        if self.refresh_active:
+            return "刷新中"
+        if not self.connected:
+            return "连接中"
+        if self.mode == "mini":
+            return "只读"
+        return "键鼠已暂停" if self.pause.isChecked() else self.indicator
+
+    def update_details(self):
+        mode = "Mini 只读预览" if self.mode == "mini" else "远程控制"
+        if self.mode == "window" and self.connected and self.pause.isChecked():
+            mode += " · 键鼠已暂停"
+        detail = self.refresh_hint if self.refresh_active else self.status
+        self.bar.setToolTip(f"{mode} · {self.device_name}\n{detail}")
 
     def hover_at(self, point):
         if self.exclusive or self.locked or self.mode == "bubble" or self.closing or self.placement.moving or self.buttons:
@@ -724,6 +818,8 @@ class Viewer(DesktopSurface):
             self.bar.setVisible(reveal)
             if reveal:
                 self.bar.raise_()
+            if self.hint.isVisible():
+                self.hint.arrange()
 
     def enterEvent(self, event):
         self.hover_at(event.position())
@@ -740,6 +836,8 @@ class Viewer(DesktopSurface):
 
     def leaveEvent(self, event):
         self.bar.hide()
+        if self.hint.isVisible():
+            self.hint.arrange()
         super().leaveEvent(event)
 
     def paintEvent(self, event):
@@ -874,6 +972,8 @@ class Viewer(DesktopSurface):
             self.border.sync()
         if self.connected and not self.closing and self.mode != "bubble":
             self.surface.show()
+            if self.refresh_active:
+                self.show_refresh_hint()
             if self.mode == "window" and not self.isMinimized():
                 # Give the video keyboard focus within this window without
                 # stealing activation from another application during connect.
@@ -920,6 +1020,8 @@ class Viewer(DesktopSurface):
             image, self.latest = self.latest, None
             epoch = self.latest_epoch
         if image is not None and epoch == self.session.input_epoch and not self.closing and not self.failed:
+            if self.refresh_active:
+                self.check_refresh()
             if epoch != self.presenting_epoch:
                 # Both D3D and painting a JPEG complete after display_frame.
                 # The old picture must stay inert until the new one is drawn.
@@ -938,6 +1040,13 @@ class Viewer(DesktopSurface):
 
     @Slot(list, object)
     def set_monitors(self, screens, selected):
+        if (self.refresh_active and self.selected is not None and self.selected != selected
+                and not any(d["displayId"] == self.selected for d in screens)):
+            for number, screen in enumerate(screens, 1):
+                if screen["displayId"] == selected:
+                    name = "主屏" if screen.get("primary") else f"显示器 {number}"
+                    self.screen_hint = f"原显示器已断开，已切换到{name}"
+                    break
         self.screens, self.selected = screens, selected
         self.refresh_buttons()
 
@@ -987,6 +1096,8 @@ class Viewer(DesktopSurface):
         self.stats.stop()
         self.pulse.stop()
         self.status = str(message)
+        self.refresh_active = False
+        self.screen_hint = ""
         self.failed = True
         self.connected = False
         self.surface.hide()
@@ -1034,6 +1145,8 @@ class Viewer(DesktopSurface):
         self.start_connection()
 
     def report(self):
+        if self.refresh_active:
+            self.check_refresh()
         now = time.monotonic()
         elapsed, self.last = now - self.last, now
         frames = self.session.frames
@@ -1047,16 +1160,50 @@ class Viewer(DesktopSurface):
                 self.status += "  ·  本地光标"
             if self.session.input_ms is not None:
                 self.status += f"  ·  输入排队 {self.session.queue_ms} ms  ·  输入回执 {self.session.input_ms} ms"
-            self.indicator = f"{'H.264' if self.negotiated else '截图'}   ·   {(frames-self.previous)/elapsed:.0f} FPS"
+            self.indicator = f"{'视频' if self.negotiated else '截图'}   ·   {(frames-self.previous)/elapsed:.0f} FPS"
             if self.mode != "bubble":
-                self.bar.setToolTip(self.status)
+                self.update_details()
             self.bar.update()
         self.previous, self.submitted = frames, self.surface.paints
 
     def input_source(self):
-        if (not self.session.switch.is_set() and self.session.input_epoch == self.input_epoch == self.presenting_epoch
+        if (not self.session.refresh_pending and not self.session.switch.is_set()
+                and self.session.input_epoch == self.input_epoch == self.presenting_epoch
                 and self.surface.paints > self.paint_baseline):
             return self.session.source
+
+    @Slot()
+    def begin_refresh(self):
+        if self.failed or self.closing:
+            return
+        self.refresh_active = True
+        if not self.connected:
+            self.status = "正在刷新远程画面…"
+            self.update()
+        self.show_refresh_hint()
+        self.update_details()
+        self.bar.update()
+
+    def show_refresh_hint(self):
+        if (self.connected and self.mode == "window"
+                and not (self.hint.isVisible() and self.hint.text == self.exit_hint)):
+            self.hint.display(self.refresh_hint)
+            self.hint.dismiss.stop()
+
+    def check_refresh(self):
+        # Only a frame painted with a fresh grant can complete the transition.
+        if self.input_source() is None:
+            if not self.hint.isVisible():
+                self.show_refresh_hint()
+            return
+        self.refresh_active = False
+        if self.hint.isVisible() and self.hint.text == self.refresh_hint:
+            self.hint.hide()
+        if self.screen_hint:
+            self.show_input_hint(self.screen_hint)
+            self.screen_hint = ""
+        self.update_details()
+        self.bar.update()
 
     @Slot(str)
     def show_input_hint(self, text):
@@ -1065,7 +1212,7 @@ class Viewer(DesktopSurface):
 
     @Slot(int)
     def clear_input(self, epoch):
-        # The session already queued releases on the previous screen.
+        # The worker handles outstanding gestures before enabling the next source.
         self.input_epoch = epoch
         self.pending_alt = False
         self.keys.clear()
@@ -1218,22 +1365,39 @@ class Viewer(DesktopSurface):
 
 
 def create_viewer_application():
+    app = QCoreApplication.instance()
+    if app is not None:
+        return app
+    # The viewer runs under python.exe. Give the shell its own taskbar group
+    # before Qt creates any native windows, including its hidden helpers.
+    if sys.platform == "win32":
+        try:
+            ctypes.OleDLL("shell32").SetCurrentProcessExplicitAppUserModelID(VIEWER_APP_ID)
+        except (OSError, AttributeError) as error:
+            print(f"[RabiRoute] Could not set viewer AppUserModelID: {error}", file=sys.stderr)
     # The stream paces redraws. Waiting for the monitor here can starve the
     # worker receiving both video and input receipts on high-rate streams.
     surface = QSurfaceFormat.defaultFormat()
     surface.setSwapInterval(0)
     QSurfaceFormat.setDefaultFormat(surface)
-    return QApplication([])
+    app = QApplication([])
+    # An explicit display name would also be appended to every native title.
+    app.setApplicationName("RabiRoute · 远程控制")
+    app.setWindowIcon(viewer_icon())
+    return app
 
 
 def main():
     config = json.load(sys.stdin.buffer)
     if config["fps"] not in RATES:
         raise ValueError("Unsupported rate")
+    standalone = QCoreApplication.instance() is None
     app = create_viewer_application()
     directory = Path(__file__).resolve().parents[4] / "Programs/RabiRoute/data/desktop"
     apply_rabi_application_theme(app, "system")
     view = create_session_widget("remote-control", Viewer, directory, config)
+    if standalone and app.platformName() == "windows":
+        view.taskbar_icon = ViewerTaskbarIcon(view)
     view.sky.load_design(directory)
     view.open_widget()
     print("READY", flush=True)

@@ -105,6 +105,10 @@ On older executors the browser keeps the picture open and requests input only fo
 
 ### Standalone Windows viewer
 
+Look for the Rabi icon on the taskbar or in Alt+Tab. The window title starts with the device name. Hover over the toolbar for stream details or a button for its function. The pointer can leave a maximized window. Exclusive full screen confines it, and the exit shortcut disconnects the session.
+
+When the display layout changes or the video loses its input coordinates, the viewer pauses input, refreshes the display list and resumes the stream within the original control session. If the selected display disconnects, the viewer prefers the primary display and tells you which screen it switched to. Wait for the new picture before interacting. Queued clicks and keystrokes are discarded. If the remote session ends or control changes hands, the viewer stops.
+
 If a direct stream receives no frame for two seconds, the viewer pauses new input and drops queued clicks. It still allows releases for keys and buttons already pressed. Check the target before clicking again when the picture returns. The viewer combines only adjacent wheel events at the same position and in the same direction.
 
 ## Input and observation

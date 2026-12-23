@@ -564,6 +564,8 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
 
         async def call(action, **body):
             self.assertEqual(body["controlSessionId"], "lease")
+            if action == "control.status":
+                return dict(state="active", controlSessionId="lease")
             if action == "screen.capture":
                 number = len(pictures) + 1
                 pictures.append(number)
@@ -629,6 +631,8 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         calls, gate = [], asyncio.Event()
 
         async def call(action, **body):
+            if action == "control.status":
+                return dict(state="active", controlSessionId="lease")
             if action == "screen.capture":
                 calls.append(action)
                 return dict(data="jpeg", source=self.frame(len(calls)))
@@ -665,7 +669,7 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
     async def test_expiry_requires_original_request_lease_and_proof_of_no_input(self):
         for mismatch in (dict(controlSessionId="other"), dict(requestId="other"), dict(state="uncertain"),
                          dict(releaseState="held"), dict(releaseState=None), dict(injectedEvents=1),
-                         dict(completedActions=1), dict(reason="The source display layout changed; observe again.")):
+                         dict(completedActions=1), dict(reason="Unknown source error")):
             session = Session({}, Mock())
             session.control, session.source = "lease", self.frame(1)
             session.snapshot_inputs = {}
@@ -859,7 +863,7 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.poll_video([(106, "connected"), (107, "frame"), (108, "switch")]),
                          ("switch", 1, 3))
         self.assertEqual(await self.poll_video([(106, "connected"), (107, "connected")]),
-                         ("retry", 0, 2))
+                         ("retry", 0, 3))
         with self.assertRaisesRegex(RuntimeError, "远端控制"):
             await self.poll_video([(106, "connected")], active=False)
 
@@ -867,22 +871,25 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.poll_video([(101, "connected"), (106, "picture"),
                                                 (107, "frame"), (108, "switch")]), ("switch", 1, 4))
         self.assertEqual(await self.poll_video([(101, "connected"), (106, "picture"),
-                                                (107, "connected")]), ("retry", 0, 3))
-        self.assertEqual(await self.poll_video([(106, "connected"), (107, "picture")]), ("retry", 0, 2))
-        self.assertEqual(await self.poll_video([(101, "connected"), (106, "fragment")]), ("retry", 0, 2))
+                                                (107, "connected")]), ("retry", 0, 4))
+        self.assertEqual(await self.poll_video([(106, "connected"), (107, "picture")]), ("retry", 0, 3))
+        self.assertEqual(await self.poll_video([(101, "connected"), (106, "fragment")]), ("retry", 0, 3))
 
     async def test_first_poll_grace_never_extends_other_video_deadlines(self):
         for state in ("connecting", "disconnected", "failed", "closed", "done"):
             with self.subTest(state=state):
-                self.assertEqual(await self.poll_video([(106, state)]), ("retry", 0, 1))
+                self.assertEqual(await self.poll_video([(106, state)]), ("retry", 0, 2))
         for state in ("switch", "stop"):
             self.assertEqual(await self.poll_video([(106, state)]), ("switch", 0, 1))
         self.assertEqual(await self.poll_video([(101, "connected"), (106, "connected")]),
-                         ("retry", 0, 2))
+                         ("retry", 0, 3))
         self.assertEqual(await self.poll_video([(101, "frame"), (107, "connected")]),
-                         ("lost", 1, 2))
-        self.assertEqual(await self.poll_video([(109, "connected")], fast=False), ("retry", 0, 1))
-        self.assertEqual(await self.poll_video([(106, "connected")], grant=False), ("retry", 0, 0))
+                         ("lost", 1, 3))
+        self.assertEqual(await self.poll_video([(109, "connected")], fast=False), ("retry", 0, 2))
+        self.assertEqual(await self.poll_video([(106, "connected")], grant=False), ("retry", 0, 2))
+        for granted in (True, False):
+            with self.assertRaisesRegex(RuntimeError, "远端控制"):
+                await self.poll_video([(106, "closed")], grant=granted, active=False)
 
     async def test_stream_prefers_primary_and_retries_without_second_control_session(self):
         s = Session({"fps": 144, "maxWidth": 1920}, Mock())

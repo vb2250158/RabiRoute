@@ -15,7 +15,7 @@ from PySide6.QtGui import QImage, QKeyEvent, QSurfaceFormat
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication
 from rabiroute_tray.widget_position import Placement
-from session import InputFailure, MacPermissionError
+from session import ControlEnded, InputFailure, MacPermissionError
 from viewer import Viewer, create_session_widget, create_viewer_application
 
 
@@ -65,8 +65,89 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(QSurfaceFormat.defaultFormat().swapInterval(), 0)
             return self.app
 
-        with patch("viewer.QApplication", start):
+        with (patch("viewer.QCoreApplication.instance", return_value=None), patch("viewer.QApplication", start),
+              patch("viewer.ctypes.OleDLL", create=True), patch.object(self.app, "setApplicationName"),
+              patch.object(self.app, "setWindowIcon")):
             self.assertIs(create_viewer_application(), self.app)
+
+    def test_refresh_waits_for_a_painted_frame_and_reports_display_fallback(self):
+        view = self.open()
+        view.set_monitors([dict(displayId="old")], "old")
+        view.session.request_refresh()
+        self.assertIsNone(view.input_source())
+        self.assertIn("刷新", view.hint.text)
+        self.assertFalse(view.hint.dismiss.isActive())
+        view.session.input_epoch += 1
+        view.clear_input(view.session.input_epoch)
+        view.set_monitors([dict(displayId="new", primary=True)], "new")
+        view.session.switch.clear()
+        view.session.refresh_pending = False
+        view.session.source = dict(displayId="new", width=1920, height=1080)
+        with patch.object(view.surface, "display_frame"):
+            view.publish(object())
+            self.app.processEvents()
+            view.check_refresh()
+            self.assertIsNone(view.input_source())
+            self.assertTrue(view.refresh_active)
+            view.surface.paints += 1
+            view.check_refresh()
+            self.assertIs(view.input_source(), view.session.source)
+            self.assertFalse(view.refresh_active)
+            self.assertIn("主屏", view.hint.text)
+            self.assertTrue(view.hint.dismiss.isActive())
+
+    def test_refresh_hint_keeps_clear_of_toolbar_and_explicit_end_requires_a_click(self):
+        view = self.open()
+        view.bar.hide()
+        view.begin_refresh()
+        view.hover_at(QPoint(100, 1))
+        self.assertTrue(view.bar.isVisible())
+        self.assertFalse(view.hint.geometry().intersects(view.bar.geometry()))
+        view.pause.setChecked(True)
+        view.session.stopped.set()
+        with patch.object(view, "start_connection") as start:
+            view.failure(ControlEnded("远端控制会话已结束"))
+            self.assertEqual(view.toolbar_state(), "已断开")
+            self.assertTrue(view.help.retry.isVisible())
+            self.assertNotIn("键鼠已暂停", view.bar.toolTip())
+            self.assertFalse(view.hint.isVisible())
+            start.assert_not_called()
+            view.help.retry.click()
+            start.assert_called_once()
+
+    def test_refresh_preserves_exit_hint_and_does_not_enable_a_paused_window(self):
+        view = self.open()
+        view.pause.setChecked(True)
+        view.hint.display(view.exit_hint)
+        view.begin_refresh()
+        view.check_refresh()
+        self.assertEqual(view.hint.text, view.exit_hint)
+        self.assertTrue(view.pause.isChecked())
+        for mode in ("mini", "bubble"):
+            view.hint.hide()
+            view.mode = mode
+            view.begin_refresh()
+            self.assertFalse(view.hint.isVisible())
+
+    def test_window_identity_and_controls_explain_their_effects(self):
+        view = self.open(instance="Test PC")
+        self.assertEqual(view.windowTitle(), "Test PC · RabiRoute 远程控制")
+        self.assertIn("不锁定鼠标", view.maximize.toolTip())
+        self.assertIn("锁定鼠标", view.full.toolTip())
+        self.assertIn(view.shortcut, view.full.toolTip())
+        self.assertIn("断开", view.disconnect.toolTip())
+        self.assertIn("拖动", view.preview.toolTip())
+        view.set_rate(144)
+        view.report()
+        self.assertIn("视频", view.indicator)
+        self.assertIn("H.264", view.bar.toolTip())
+        view.mode = "mini"
+        view.refresh_buttons()
+        self.assertIn("只读", view.bar.toolTip())
+        self.assertIn("返回", view.preview.toolTip())
+        view.mode = "bubble"
+        view.refresh_buttons()
+        self.assertIn("Test PC", view.toolTip())
 
     def test_stalled_input_hint_yields_to_shortcuts_and_clears_with_a_fresh_frame(self):
         view = self.open()
