@@ -6,11 +6,14 @@ Sends mail through SMTP and receives it through IMAP, so a mailbox can join Rabi
 
 Maturity: `experimental`. The minimal SMTP and IMAP protocols are implemented and covered by offline unit tests, but they have not been verified against a real mailbox yet.
 
-## 0.1.3 · Connect a mailbox
+## 0.1.4 · Connect a mailbox
 
 Open Message services → Email → Instance settings. Enter an email address or use the arrow in the address field to search domains. Rabi selects the sign-in method for that address. Each account is saved separately. Signed in confirms IMAP access. SMTP authentication takes place on send.
 
-**QQ Mail** accepts a QQ number and adds `@qq.com`. In [QQ Mail on the web](https://mail.qq.com/), open Settings → Account and security → Security settings. Enable IMAP/SMTP and select Generate code. Verify your identity on Tencent’s page with your QQ password or the mobile QQ app. Paste the 16-character code into Rabi and sign in. Generate a new code after changing your QQ password. [Tencent instructions](https://help.mail.qq.com/detail/106/985)
+**QQ Mail** accepts a QQ number and adds `@qq.com`.
+
+- **Use an existing account.** Choose Password → Sign in to QQ Mail on the web. Enter your password or scan the QR code on Tencent’s site. If another mailbox opens, select the avatar → Add account. This signs you in only in your browser. Rabi does not start syncing mail.
+- **Sync with Rabi.** Choose App code. In [QQ Mail on the web](https://mail.qq.com/), open Settings → Account and security → Security settings. Enable IMAP/SMTP and select Generate code. After verification, paste the 16-character code into Rabi. On sign-in, Rabi applies active rules to the latest email and new arrivals. Generate a new code after changing your QQ password. [Tencent instructions](https://help.mail.qq.com/detail/106/985)
 
 - **Password** works with providers that allow third-party apps to use account passwords. For a custom domain, open Manual server settings.
 - **App code** accepts client codes and app passwords. For NetEase, enable IMAP/SMTP and generate a code in settings. Gmail users with 2-Step Verification can use an [app password](https://myaccount.google.com/apppasswords) where available. Follow your provider's app password instructions for iCloud and Yahoo.

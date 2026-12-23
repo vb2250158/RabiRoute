@@ -16,6 +16,7 @@ export const officialServers = {
 };
 export const outlook = servers('outlook.office365.com', 'smtp-mail.outlook.com', 587);
 export const validAddress = (value: string) => /^[^\s@<>\x00-\x1f]+@[^\s@<>]+\.[^\s@<>]+$/.test(value);
+export const validQqCode = (value: string) => /^\S{16}$/.test(value);
 
 export const profiles = [
   { domains: ['gmail.com', 'googlemail.com'], settings: officialServers.google, kind: 'google' },

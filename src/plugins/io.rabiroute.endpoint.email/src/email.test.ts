@@ -183,6 +183,12 @@ const endpoint: EmailEndpoint = {
   displayName: "小明"
 };
 
+test("QQ 旧配置中的普通密码在建立客户端连接前被拒绝", () => {
+  const qq = { ...endpoint, smtpHost: "smtp.qq.com", imapHost: "imap.qq.com", username: "test@qq.com" };
+  assert.throws(() => assertEmailEndpoint({ ...qq, password: "test-only" }), /16 位授权码/);
+  assert.doesNotThrow(() => assertEmailEndpoint({ ...qq, password: crypto.randomUUID().replaceAll("-", "").slice(0, 16) }));
+});
+
 test("缺少必填项时 assertEmailEndpoint 抛出带字段名的错误", () => {
   assert.throws(() => assertEmailEndpoint({}), /emailSmtpHost/);
   assert.throws(() => assertEmailEndpoint({ smtpHost: "smtp.example.com" }), /emailImapHost/);

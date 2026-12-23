@@ -5,13 +5,14 @@ import { mailProfile, profiles } from './providers.js';
 
 const enabled = { google: true, microsoft: true };
 
-test('QQ 号补全地址，QQ 与 Foxmail 只允许 16 位客户端授权码', () => {
+test('QQ 号补全地址，QQ 与 Foxmail 默认在腾讯网页登录，只有客户端授权码能配置收发', () => {
   const account = mailbox(' 12345678 ');
   assert.equal(account, '12345678@qq.com');
   assert.equal(mailbox('12345678@company.example'), '12345678@company.example');
   for (const address of [account, 'user@QQ.COM', 'user@foxmail.com']) {
-    assert.deepEqual(loginMethods(address, enabled), ['code']);
+    assert.deepEqual(loginMethods(address, enabled), ['web', 'code']);
     assert.deepEqual(availableProviders(address, enabled), []);
+    assert.equal(loginSettings(address, 'web', 'abcdefghijklmnop'), undefined);
     assert.equal(loginSettings(address, 'password', 'abcdefghijklmnop'), undefined);
     assert.equal(loginSettings(address, 'code', 'short'), undefined);
     const fields = loginSettings(address, 'code', 'abcd efgh ijkl mnop');

@@ -8,6 +8,7 @@
 import { randomBytes } from "node:crypto";
 import net from "node:net";
 import { gmailProxy, openTunnel } from "./mailProxy.js";
+import { validQqCode } from "./providers.js";
 import tls from "node:tls";
 
 export const DEFAULT_EMAIL_SMTP_PORT = 465;
@@ -305,6 +306,10 @@ export function assertEmailEndpoint(endpoint: Partial<EmailEndpoint>): asserts e
   if (/[\0\r\n]/.test(endpoint.username + (endpoint.password ?? ""))) throw new EmailAuthError("Invalid email credentials.");
   if (!endpoint.oauthRef && !cleanText(endpoint.password)) {
     throw new Error("Missing email account password (emailPassword).");
+  }
+  if (!endpoint.oauthRef && (endpoint.imapHost?.toLowerCase() === "imap.qq.com" || endpoint.smtpHost?.toLowerCase() === "smtp.qq.com")
+      && !validQqCode(endpoint.password ?? "")) {
+    throw new EmailAuthError("在 Rabi 同步 QQ 邮箱需要 16 位授权码。");
   }
 }
 

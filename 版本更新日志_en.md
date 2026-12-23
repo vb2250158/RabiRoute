@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Email (io.rabiroute.endpoint.email 0.1.4) opens Tencent’s web sign-in for QQ numbers. Choose App code to sync mail with Rabi. The plugin now keeps saved mail server settings on startup and updates.
+
 - Email (io.rabiroute.endpoint.email 0.1.3) selects a password, client code or provider sign-in based on the address. QQ numbers expand to mail addresses with instructions for getting a code. Only matching, configured providers offer sign-in buttons.
 
 - Message services (io.rabiroute.manager.persona 0.1.199) opens sign-in for the selected QQ account within the conversation and checks status again on close. The role history link now identifies its purpose and keeps the selected device.

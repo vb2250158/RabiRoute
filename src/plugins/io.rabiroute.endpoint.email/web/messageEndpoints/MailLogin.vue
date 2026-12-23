@@ -188,21 +188,29 @@ async function authorize(provider: OAuthProvider) {
     <v-autocomplete v-if="picker" :items="domains" :label="t('搜索邮箱服务商或后缀')" autofocus
       density="compact" hide-details :disabled="lock" @update:model-value="chooseDomain" @keydown.esc.stop="picker = false" />
     <v-tabs :model-value="selected" :mandatory="false" grow height="38" color="primary" :disabled="lock" @update:model-value="choice = $event as LoginMethod">
-      <v-tab value="password" :disabled="!methods.includes('password')">{{ t('邮箱密码') }}</v-tab>
+      <v-tab v-if="kind === 'qq'" value="web">{{ t('邮箱密码') }}</v-tab>
+      <v-tab v-else value="password" :disabled="!methods.includes('password')">{{ t('邮箱密码') }}</v-tab>
       <v-tab value="code" :disabled="!methods.includes('code')">{{ t('客户端授权码') }}</v-tab>
       <v-tab value="oauth" :disabled="!methods.includes('oauth')">{{ t('官方授权') }}</v-tab>
     </v-tabs>
-    <template v-if="mode !== 'oauth'">
+    <template v-if="mode === 'web'">
+      <p class="text-body-2">{{ t('在腾讯页面用 QQ 账号和密码登录，或用手机 QQ 扫码。') }}</p>
+      <v-btn color="primary" height="40" href="https://mail.qq.com/" target="_blank" rel="noopener noreferrer"
+        append-icon="mdi-open-in-new" :disabled="lock || !complete">{{ t('登录 QQ 邮箱网页版') }}</v-btn>
+      <p class="text-body-2 text-medium-emphasis">{{ t('如果打开了其他邮箱，点击头像 → 添加账号。') }}</p>
+      <p class="text-body-2 text-medium-emphasis">{{ t('网页登录只在浏览器中生效。如需在 Rabi 收发邮件，请选择「客户端授权码」。') }}</p>
+    </template>
+    <template v-else-if="mode !== 'oauth'">
       <v-text-field :key="mode" v-model="secret" :label="label" type="password" prepend-inner-icon="mdi-lock-outline"
         :autocomplete="mode === 'password' ? 'current-password' : 'new-password'" density="comfortable" hide-details
         :disabled="lock || !complete" />
       <div class="text-body-2 text-medium-emphasis" role="status">
-        <template v-if="kind === 'qq'">{{ t('QQ 密码只在腾讯页面验证，这里请填 16 位授权码。') }}</template>
+        <template v-if="kind === 'qq'">{{ t('登录后，Rabi 按现有规则处理最近一封邮件和新来信。') }}</template>
         <template v-else-if="kind === 'netease'">{{ t('在网易邮箱的设置中打开 POP3/SMTP/IMAP，开启 IMAP/SMTP 后生成授权码。') }}</template>
         <template v-else-if="kind === 'google'">{{ t('开启两步验证后，使用 16 位应用专用密码。') }}
           <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">{{ t('获取应用专用密码') }}</a>
         </template>
-        <template v-else-if="!complete">{{ t('输入地址后自动选择登录方式。QQ 邮箱请用 16 位授权码。') }}</template>
+        <template v-else-if="!complete">{{ t('输入邮箱地址后自动选择登录方式。QQ 邮箱可直接输入 QQ 号。') }}</template>
         <template v-else-if="!profile && !manual">{{ t('自定义域名请设置服务器，或使用官方授权。') }}</template>
         <template v-else-if="mode === 'code'">{{ t('在邮箱的安全设置中生成客户端授权码或应用专用密码。') }}</template>
       </div>
@@ -247,7 +255,7 @@ async function authorize(provider: OAuthProvider) {
       </div>
       <p v-if="feedback" role="alert" class="text-body-2 text-warning">{{ feedback }}</p>
     </template>
-    <p v-if="failed && (submitted || address === saved.emailUsername)" class="text-error text-body-2" role="alert">{{ state?.lastError }}</p>
+    <p v-if="mode !== 'web' && failed && (submitted || address === saved.emailUsername)" class="text-error text-body-2" role="alert">{{ state?.lastError }}</p>
     <p v-else-if="submitted && !authenticated" role="status" class="text-body-2">{{ t('正在等待邮箱服务器确认登录。') }}</p>
   </form>
 </template>
@@ -260,5 +268,5 @@ async function authorize(provider: OAuthProvider) {
 }
 .server-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 12px; }
 .qq-help { border-top: thin solid rgba(var(--v-border-color), var(--v-border-opacity)); padding-top: 12px; }
-a { color: rgb(var(--v-theme-primary)); }
+a:not(.v-btn) { color: rgb(var(--v-theme-primary)); }
 </style>
