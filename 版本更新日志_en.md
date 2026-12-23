@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Update Center can migrate earlier Persona versions, including 0.1.201, to 0.1.202 while preserving manual pins.
+
 - Email 0.1.7 includes previously verified mail matches in cross-source search even when the matched body or address is absent from the preview. Cross-source queries stay on the computer.
 
 - Email 0.1.6 opens a dedicated QQ Mail window for QR sign-in, browsing, previews and search. Search individual folders or select Email alone in Rabi search to check mailbox history with coverage reporting. Web sign-in leaves sending and inbound rules off.
