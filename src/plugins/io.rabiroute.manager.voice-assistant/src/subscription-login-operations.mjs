@@ -15,6 +15,7 @@ const errors = {
 const login = {
   ...empty, required: ['provider', 'action'], properties: {
     provider: { enum: ['codex', 'workbuddy'] }, action: { enum: ['start', 'poll', 'cancel'] },
+    mode: { enum: ['browser', 'device'], description: 'Codex start only. Defaults to browser. Use device when signing in from another computer.' },
     loginId: { type: 'string', pattern: '^[a-f0-9-]{36}$' }, accountId: id,
   },
 };
@@ -59,6 +60,8 @@ export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
           let data;
           if (schema === login) {
             if (body.action === 'start' ? body.loginId !== undefined : !body.loginId || body.accountId !== undefined)
+              throw Error('MODEL_SERVICE_LOGIN_INVALID');
+            if (body.mode !== undefined && (body.provider !== 'codex' || body.action !== 'start' || !login.properties.mode.enum.includes(body.mode)))
               throw Error('MODEL_SERVICE_LOGIN_INVALID');
             data = await owner.subscriptionLogin(body, guard, input.signal);
           } else {

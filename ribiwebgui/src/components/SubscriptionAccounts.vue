@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
 import { requestApiModel, type DesktopProfile, type LoginProvider } from "./apiModelCatalog";
+import { filterPlatforms, loginPlatforms, platformList } from "./subscriptionPlatforms";
 
 type Account = { id: string; username: string | null; authorizationRequired: boolean; active?: boolean };
 type Roster = {
@@ -14,11 +15,16 @@ type Roster = {
 type Challenge = { loginId: string; userCode?: string; verificationUrl: string; expiresAt: number };
 type Result = { state: "waiting" | "connected" | "cancelled"; username?: string };
 
-const props = defineProps<{ initial: LoginProvider; accountId?: string }>();
+const props = defineProps<{ initial?: LoginProvider; accountId?: string; signIn?: boolean }>();
 const emit = defineEmits<{ close: []; changed: [provider: LoginProvider, removed: boolean] }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
-const provider = ref(props.initial);
+const provider = ref(props.initial ?? platformList[0].id);
+const platform = computed(() => loginPlatforms[provider.value]);
+const platformSearch = ref("");
+const accountSearch = ref("");
+const showDetail = ref(Boolean(props.initial));
+const platforms = computed(() => filterPlatforms(platformList, platformSearch.value || ""));
 const roster = ref<Roster>();
 const target = ref(props.accountId);
 const removing = ref<Account>();
@@ -30,8 +36,12 @@ const status = ref("");
 const challenge = ref<Challenge>();
 const controller = new AbortController();
 const loginPath = "/api/model-services/subscription-login";
-const path = () => "/api/model-services/" + (provider.value === "codex" ? "codex-subscription-accounts" : "workbuddy-accounts");
+const path = () => "/api/model-services/" + platform.value.accounts;
 const accountName = (account: Account) => account.username || label("账号 ", "Account ") + account.id.slice(0, 6);
+const visibleAccounts = computed(() => {
+  const term = accountSearch.value?.trim().toLowerCase();
+  return roster.value?.accounts.filter(a => !term || accountName(a).toLowerCase().includes(term)) ?? [];
+});
 const desktopOnly = computed(() => roster.value?.desktop?.filter(profile =>
   !roster.value?.accounts.some(account => account.id === profile.id)) ?? []);
 const desktopFor = (account: Account) => roster.value?.desktop?.find(profile => profile.id === account.id);
@@ -45,7 +55,7 @@ let scanning = false;
 async function refreshDesktop() {
   const before = roster.value;
   const busy = () => loading.value || pending.value || challenge.value || removing.value || needsReadback.value;
-  if (provider.value !== "workbuddy" || document.hidden || !before || busy() || scanning) return;
+  if (!platform.value.desktop || document.hidden || !before || busy() || scanning) return;
   scanning = true;
   try {
     const result = await requestApiModel<Roster>(path(), {
@@ -81,6 +91,11 @@ function message(cause: unknown) {
   return copy[cause instanceof Error ? cause.message : ""] ?? label("操作结果暂未确认，请刷新列表。", "Could not confirm the result. Refresh the list.");
 }
 
+function selectPlatform(next: LoginProvider) {
+  showDetail.value = true;
+  if (provider.value !== next || !roster.value) void load(next);
+}
+
 async function load(next = provider.value) {
   if (loading.value || pending.value || challenge.value) return;
   if (provider.value !== next) {
@@ -90,6 +105,7 @@ async function load(next = provider.value) {
     status.value = "";
   }
   removing.value = undefined;
+  accountSearch.value = "";
   loading.value = true;
   error.value = "";
   try {
@@ -139,7 +155,6 @@ function stopLogin() {
   clearTimeout(timer);
   const loginId = challenge.value?.loginId;
   challenge.value = undefined;
-  target.value = undefined;
   if (loginId) void write(loginPath, { action: "cancel", provider: provider.value, loginId }, true).catch(() => {});
 }
 
@@ -151,7 +166,7 @@ async function poll(current: Challenge, retry = 0) {
     if (result.state === "connected") {
       challenge.value = undefined;
       target.value = undefined;
-      status.value = label("已连接 ", "Connected ") + (result.username || (provider.value === "codex" ? "Codex" : "WorkBuddy"));
+      status.value = label("已连接 ", "Connected ") + (result.username || platform.value.name);
       emit("changed", provider.value, false);
       await load();
       return;
@@ -169,23 +184,56 @@ async function poll(current: Challenge, retry = 0) {
   }
 }
 
-async function start(accountId?: string) {
-  if (!roster.value?.writable || loading.value || pending.value || challenge.value || needsReadback.value) return;
+// Reserve a tab during the click, before starting the CLI. If the browser
+// blocks it, the same challenge can still be opened from the dialog.
+function reserveTab() {
+  let tab: Window | null = null;
+  try {
+    tab = window.open("about:blank", "_blank");
+    if (tab) {
+      tab.opener = null;
+      tab.document.title = "ChatGPT";
+      tab.document.body.textContent = label("正在打开 ChatGPT 授权页…", "Opening ChatGPT sign-in…");
+    }
+    return tab;
+  } catch {
+    tab?.close();
+    return null;
+  }
+}
+
+async function start(accountId?: string, mode: "browser" | "device" = "browser") {
+  if (loading.value || pending.value || challenge.value || needsReadback.value) return;
+  showDetail.value = true;
+  const codex = provider.value === "codex";
+  const tab = codex && mode === "browser" ? reserveTab() : null;
+  if (!roster.value) await load();
+  if (!roster.value?.writable || controller.signal.aborted) {
+    tab?.close();
+    return;
+  }
   error.value = status.value = "";
   removing.value = undefined;
   target.value = accountId;
-  pending.value = "start";
+  pending.value = mode === "device" ? "device" : "start";
   try {
-    const next = await write<Challenge>(loginPath, { action: "start", provider: provider.value, accountId });
-    if (controller.signal.aborted) return;
+    const next = await write<Challenge>(loginPath, { action: "start", provider: provider.value, accountId, ...(codex && { mode }) });
+    if (controller.signal.aborted) { tab?.close(); return; }
     challenge.value = next;
     const current = challenge.value;
     timer = setTimeout(() => poll(current), 1800);
-  } catch (cause) { error.value = message(cause); }
+    if (tab && !tab.closed) {
+      try {
+        if (next.userCode) tab.close();
+        else tab.location.replace(next.verificationUrl);
+      } catch { /* The link below is still usable. */ }
+    }
+  } catch (cause) { tab?.close(); error.value = message(cause); }
   finally { pending.value = ""; }
 }
 onMounted(() => {
-  void load();
+  if (props.signIn && provider.value === "codex") void start(target.value);
+  else void load();
   window.addEventListener("focus", refreshDesktop);
   document.addEventListener("visibilitychange", refreshDesktop);
 });
@@ -198,16 +246,38 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <v-dialog :model-value="true" :persistent="Boolean(pending)" max-width="580" scrollable
+  <v-dialog :model-value="true" :persistent="Boolean(pending)" max-width="828" scrollable
+    height="min(var(--account-panel-height, 620px), calc(100dvh - 48px))"
+    :class="{ 'short-picker': !showDetail && platformList.length <= 4 }"
     :aria-label="label('添加账号', 'Add account')" @update:model-value="open => { if (!open && !pending) emit('close') }">
-    <v-card :title="label('添加账号', 'Add account')">
-      <v-card-text class="accounts">
-        <div class="providers" role="group" :aria-label="label('服务', 'Service')">
-          <v-btn v-for="item in (['codex','workbuddy'] as const)" :key="item" color="primary"
-            :aria-pressed="provider === item" :variant="provider === item ? 'tonal' : 'text'"
-            :disabled="loading || Boolean(pending || challenge)" @click="load(item)">
-            {{ item === 'codex' ? 'Codex' : 'WorkBuddy' }}
-          </v-btn>
+    <v-card class="account-dialog">
+      <v-card-title class="dialog-heading">
+        {{ label('添加账号', 'Add account') }}
+        <v-btn icon="mdi-close" variant="text" size="small" :aria-label="label('关闭', 'Close')"
+          :disabled="Boolean(pending)" @click="emit('close')" />
+      </v-card-title>
+      <v-card-text class="account-layout" :class="{ 'show-detail': showDetail }">
+        <nav class="providers" :aria-label="label('登录平台', 'Sign-in platforms')">
+          <v-text-field v-model="platformSearch" :placeholder="label('搜索平台', 'Search platforms')"
+            :aria-label="label('搜索平台', 'Search platforms')" density="compact" variant="outlined"
+            hide-details clearable prepend-inner-icon="mdi-magnify" :disabled="Boolean(pending || challenge)"
+            @keydown.enter.prevent="platforms.length === 1 && !loading && selectPlatform(platforms[0].id)" />
+          <div class="platform-list">
+            <v-btn v-for="item in platforms" :key="item.id" color="primary" class="platform-option" block
+              :title="item.name" :aria-pressed="provider === item.id" :variant="provider === item.id ? 'tonal' : 'text'"
+              :disabled="loading || Boolean(pending || challenge)" @click="selectPlatform(item.id)">
+              <v-icon :icon="item.icon" size="18" />
+              <span>{{ item.name }}</span>
+              <v-icon icon="mdi-chevron-right" size="16" />
+            </v-btn>
+            <p v-if="!platforms.length" class="note" role="status">{{ label('没有匹配的平台', 'No matching platforms') }}</p>
+          </div>
+        </nav>
+        <div class="accounts" :key="provider">
+        <div class="platform-heading">
+          <v-btn class="back" variant="text" size="small" prepend-icon="mdi-chevron-left"
+            :disabled="Boolean(pending || challenge)" @click="showDetail = false">{{ label('平台', 'Platforms') }}</v-btn>
+          <h3>{{ platform.name }}</h3>
         </div>
         <v-progress-linear v-if="loading" indeterminate color="primary" />
         <v-alert v-if="error" type="error" density="compact" variant="tonal">
@@ -216,7 +286,7 @@ onBeforeUnmount(() => {
         </v-alert>
         <v-alert v-if="status" type="success" density="compact" variant="tonal" role="status">{{ status }}</v-alert>
         <template v-if="roster">
-          <section v-if="provider === 'workbuddy' && desktopOnly.length && !challenge" class="desktop-status">
+          <section v-if="platform.desktop && desktopOnly.length && !challenge" class="desktop-status">
             <div class="desktop-title"><v-icon size="17">mdi-monitor</v-icon> {{ label('本机发现的账号', 'Detected on this computer') }}</div>
             <div v-for="profile in desktopOnly" :key="profile.id || profile.region" class="row">
               <div>
@@ -236,23 +306,33 @@ onBeforeUnmount(() => {
               <p>{{ label('在 ChatGPT 授权页输入下方设备码。请勿将设备码发给他人。', 'Enter this code on the ChatGPT page. Keep it private.') }}</p>
               <code class="device-code" translate="no">{{ challenge.userCode }}</code>
             </template>
-            <p v-else>{{ label('在 WorkBuddy 授权页确认登录，完成后这里会自动更新。', 'Confirm sign-in on the WorkBuddy page. This list will update automatically.') }}</p>
+            <template v-else-if="provider === 'codex'">
+              <p>{{ label('请在模型服务电脑上确认 ChatGPT 登录，账号会自动加入列表。', 'Confirm ChatGPT sign-in on the model host. Your account will appear here automatically.') }}</p>
+              <p class="note">{{ label('在其他设备上操作？取消后选择「跨设备登录」。', 'On a different device? Cancel and choose “Use a device code”.') }}</p>
+            </template>
+            <p v-else>{{ label('在授权页确认登录，完成后这里会自动更新。', 'Confirm sign-in in your browser. This list will update automatically.') }}</p>
             <div class="row">
               <v-btn color="primary" variant="flat" append-icon="mdi-open-in-new" :href="challenge.verificationUrl"
                 target="_blank" rel="noopener noreferrer">{{ label('打开授权页', 'Open sign-in page') }}</v-btn>
               <v-btn variant="text" @click="stopLogin">{{ label('取消登录', 'Cancel sign-in') }}</v-btn>
             </div>
           </section>
-          <section v-else class="signin" :class="{ 'add-other': provider === 'workbuddy' && roster.desktop?.length && !target }">
+          <section v-else class="signin" :class="{ 'add-other': platform.desktop && roster.desktop?.length && !target }">
             <p class="note" v-if="target">{{ label('请登录原账号，完成后将更新它的授权。', 'Sign in to the original account to renew access.') }}</p>
             <p v-else-if="provider === 'codex'" class="note">{{ label('使用 ChatGPT 账号授权，当前 Codex 客户端的登录保持不变。', 'Sign in with ChatGPT. Your current Codex session stays signed in.') }}</p>
-            <p v-else-if="!roster.desktop?.length" class="note">{{ label('未检测到 WorkBuddy 桌面登录。可直接登录国内版，或在桌面客户端登录后返回。', 'No desktop sign-in detected. Sign in to WorkBuddy China here or return after signing in on the desktop.') }}</p>
-            <v-btn color="primary" :variant="provider === 'workbuddy' && roster.desktop?.length && !target ? 'tonal' : 'flat'"
+            <p v-else-if="platform.desktop && !roster.desktop?.length" class="note">{{ label('未检测到 WorkBuddy 桌面登录。可直接登录国内版，或在桌面客户端登录后返回。', 'No desktop sign-in detected. Sign in to WorkBuddy China here or return after signing in on the desktop.') }}</p>
+            <div class="row">
+            <v-btn color="primary" :variant="platform.desktop && roster.desktop?.length && !target ? 'tonal' : 'flat'"
               prepend-icon="mdi-login" :loading="pending === 'start' && !desktopOnly.some(p => p.id === target)"
               :disabled="Boolean(pending) || loading || needsReadback" @click="start(target)">
-              {{ provider === 'codex' ? label('使用 ChatGPT 登录', 'Sign in with ChatGPT') : target ? label('重新授权', 'Renew access')
-                : roster.desktop?.length ? label('添加其他国内版账号', 'Add another China account') : label('授权 WorkBuddy 国内版', 'Connect WorkBuddy China') }}
+              {{ platform.desktop && target ? label('重新授权', 'Renew access')
+                : platform.desktop && roster.desktop?.length ? label('添加其他国内版账号', 'Add another China account') : label(...platform.signIn) }}
             </v-btn>
+            <v-btn v-if="platform.deviceCode" variant="text" size="small" :loading="pending === 'device'"
+              :disabled="Boolean(pending) || loading || needsReadback" @click="start(target, 'device')">
+              {{ label('跨设备登录', 'Use a device code') }}
+            </v-btn>
+            </div>
             <v-btn v-if="target" variant="text" size="small" @click="target = undefined">{{ label('改为添加新账号', 'Add a different account') }}</v-btn>
           </section>
           <template v-if="!challenge">
@@ -269,9 +349,13 @@ onBeforeUnmount(() => {
               <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :disabled="Boolean(pending) || loading"
                 @click="load()">{{ label('刷新列表', 'Refresh list') }}</v-btn>
             </div>
+            <v-text-field v-if="roster.accounts.length > 5" v-model="accountSearch" :placeholder="label('搜索账号', 'Search accounts')"
+              :aria-label="label('搜索账号', 'Search accounts')" :disabled="Boolean(removing)" prepend-inner-icon="mdi-magnify"
+              variant="outlined" density="compact" clearable hide-details />
             <p v-if="!roster.accounts.length" class="note">{{ label('授权成功后，账号会自动出现在这里。', 'Accounts appear here after sign-in.') }}</p>
+            <p v-else-if="!visibleAccounts.length" class="note" role="status">{{ label('没有匹配的账号', 'No matching accounts') }}</p>
             <ul v-else class="account-list">
-              <li v-for="account in roster.accounts" :key="account.id">
+              <li v-for="account in visibleAccounts" :key="account.id">
                 <div class="row">
                   <div>
                     <strong>{{ accountName(account) }}</strong>
@@ -300,19 +384,33 @@ onBeforeUnmount(() => {
             </ul>
           </template>
         </template>
+        </div>
       </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn variant="text" :disabled="Boolean(pending)" @click="emit('close')">{{ label('关闭', 'Close') }}</v-btn>
-      </v-card-actions>
     </v-card>
   </v-dialog>
 </template>
 
 <style scoped>
 .accounts, .signin, .desktop-status { display: grid; gap: 12px; align-content: start; overflow-wrap: anywhere; }
-.accounts { padding-block-start: 4px !important; grid-template-columns: minmax(0, 1fr); }
-.providers { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--rr-border); padding-bottom: 8px; }
+.dialog-heading, .platform-heading { display: flex; align-items: center; gap: 8px; }
+.dialog-heading { justify-content: space-between; border-bottom: 1px solid var(--rr-border); padding: 12px 16px 12px 22px; }
+.platform-heading { min-height: 40px; }
+.platform-heading .back { display: none; }
+.account-layout { display: grid; grid-template-columns: 228px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: 0 !important; overflow: hidden !important; }
+.accounts { overflow-y: auto; padding: 16px 22px 22px; grid-template-columns: minmax(0, 1fr); }
+.providers { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; border-inline-end: 1px solid var(--rr-border); padding: 16px 14px; }
+.platform-list { overflow-y: auto; display: grid; align-content: start; gap: 4px; }
+.platform-option { height: 44px; padding: 0 12px; }
+.platform-option :deep(.v-btn__content) { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; width: 100%; text-align: start; }
+.platform-option span { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 720px) {
+  .short-picker { --account-panel-height: 348px; }
+  .account-layout { grid-template-columns: minmax(0, 1fr); }
+  .account-layout:not(.show-detail) .accounts, .show-detail .providers { display: none; }
+  .platform-heading .back { display: inline-grid; margin-inline-start: -8px; }
+  .providers { border: 0; }
+  .accounts { padding: 10px 14px 16px; }
+}
 .desktop-status, .note, small { color: var(--rr-muted); font-size: var(--rr-text-sm); }
 .desktop-status { padding: 12px 16px; border-radius: var(--rr-radius-m); background: var(--rr-subtle); }
 .desktop-status strong { color: var(--rr-text); font-size: var(--rr-text-md); }

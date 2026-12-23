@@ -62,7 +62,7 @@ const sharedDetail = ref<SharedApiModelService>();
 const catalogDetail = ref<ApiModelLibraryRow>();
 const importOpen = ref(false);
 const importResult = ref("");
-const accountsOpen = ref<{ provider: LoginProvider; accountId?: string }>();
+const accountsOpen = ref<{ provider?: LoginProvider; accountId?: string; signIn: boolean }>();
 const desktop = ref<Catalog["workBuddyDesktop"]>();
 const desktopSignedIn = computed(() => desktop.value?.some(profile => profile.region === "cn" && profile.state === "signed-in"));
 const codexQuotaRevision = ref(0);
@@ -290,10 +290,14 @@ async function imported(count: number) {
   emit("saved");
 }
 
-function openAccounts(provider: LoginProvider = "codex", accountId?: string) {
+function openAccounts(provider?: LoginProvider, accountId?: string, signIn = false) {
   if (props.deviceId) return;
   catalogDetail.value = undefined;
-  accountsOpen.value = { provider, accountId };
+  accountsOpen.value = { provider, accountId, signIn };
+}
+
+function openQuotaAccounts(provider?: LoginProvider, accountId?: string) {
+  openAccounts(provider, accountId, provider === "codex");
 }
 
 function accountsChanged(provider: LoginProvider, removed: boolean) {
@@ -476,8 +480,9 @@ onBeforeUnmount(() => {
       {{ error || subscriptionError }} <v-btn variant="text" size="small" @click="error ? load(true) : loadSubscriptions()">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
     <slot :api-rows="rows" :service-rows="serviceRows" :api-loading="apiLoading" :subscriptions-loading="subscriptionsLoading" :api-failed="apiFailed" :edit-api-model="editApiModel"
-      :open-accounts="openAccounts" :can-add-api="canAddApi" :add-api="addApi" :codex-quota-revision="codexQuotaRevision" />
-    <SubscriptionAccounts v-if="accountsOpen" :initial="accountsOpen.provider" :account-id="accountsOpen.accountId" @close="accountsOpen = undefined" @changed="accountsChanged" />
+      :open-accounts="openQuotaAccounts" :can-add-api="canAddApi" :add-api="addApi" :codex-quota-revision="codexQuotaRevision" />
+    <SubscriptionAccounts v-if="accountsOpen" :initial="accountsOpen.provider" :account-id="accountsOpen.accountId"
+      :sign-in="accountsOpen.signIn" @close="accountsOpen = undefined" @changed="accountsChanged" />
     <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable
       :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) catalogDetail = undefined }">
       <v-card v-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">

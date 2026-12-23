@@ -8,6 +8,7 @@ import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { createMachineQuotaProxy } from './subscription-responses-http.mjs';
 
 const machineProxy = createMachineQuotaProxy();
+const browserUrl = 'https://auth.openai.com/oauth/authorize';
 const deviceUrl = 'https://auth.openai.com/codex/device';
 const unavailable = () => Error('MODEL_SERVICE_CODEX_CLI_UNAVAILABLE');
 const failed = () => Error('MODEL_SERVICE_CODEX_LOGIN_FAILED');
@@ -31,7 +32,24 @@ async function readGrant(directory) {
   };
 }
 
-async function authenticate(child, directory, signal, show, startTimeoutMs) {
+// Codex owns the callback listener, state check and token exchange. Only send
+// its official sign-in link to the browser, never a third-party redirect.
+function challengeFor(type, result) {
+  if (result?.type !== type || typeof result.loginId !== 'string' || !result.loginId) throw failed();
+  if (type === 'chatgptDeviceCode') {
+    if (result.verificationUrl !== deviceUrl || typeof result.userCode !== 'string' ||
+        !/^[A-Z0-9-]{6,24}$/.test(result.userCode)) throw failed();
+    return { verificationUrl: deviceUrl, userCode: result.userCode };
+  }
+  if (typeof result.authUrl !== 'string' || !result.authUrl.startsWith(browserUrl + '?')) throw failed();
+  const url = new URL(result.authUrl);
+  const redirects = url.searchParams.getAll('redirect_uri');
+  if (url.hash || redirects.length !== 1 ||
+      !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}\/auth\/callback$/.test(redirects[0])) throw failed();
+  return { verificationUrl: result.authUrl };
+}
+
+async function authenticate(child, directory, signal, show, startTimeoutMs, type) {
   const done = Promise.withResolvers();
   const closed = new Promise(resolve => child.once('close', resolve));
   const lines = createInterface({ input: child.stdout });
@@ -53,14 +71,13 @@ async function authenticate(child, directory, signal, show, startTimeoutMs) {
             return done.reject(unavailable());
           }
           send({ method: 'initialized' });
-          send({ method: 'account/login/start', id: 2, params: { type: 'chatgptDeviceCode' } });
+          send({ method: 'account/login/start', id: 2, params: { type } });
         } else if (id === 2) {
-          if (loginId || result?.type !== 'chatgptDeviceCode' || typeof result.loginId !== 'string' || !result.loginId ||
-              result.verificationUrl !== deviceUrl || typeof result.userCode !== 'string' ||
-              !/^[A-Z0-9-]{6,24}$/.test(result.userCode)) throw failed();
+          if (loginId) throw failed();
+          const challenge = challengeFor(type, result);
           loginId = result.loginId;
           clearTimeout(timer);
-          show({ verificationUrl: deviceUrl, userCode: result.userCode });
+          show(challenge);
         } else if (method === 'account/login/completed' && loginId && params?.loginId === loginId) {
           completed = true;
           if (params.success !== true) throw failed();
@@ -89,14 +106,16 @@ async function authenticate(child, directory, signal, show, startTimeoutMs) {
 
 /** Only the challenge goes to the UI. The account owner awaits completion and stores the grant. */
 export async function startCodexLogin({
-  signal, locate = discoverLocalCli, spawnProcess = spawn, proxyFor = machineProxy, startTimeoutMs = 30_000,
+  signal, mode = 'browser', locate = discoverLocalCli, spawnProcess = spawn, proxyFor = machineProxy, startTimeoutMs = 30_000,
 } = {}) {
+  if (mode !== 'browser' && mode !== 'device') throw failed();
+  const type = mode === 'browser' ? 'chatgpt' : 'chatgptDeviceCode';
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)].filter(Boolean));
   deadline.throwIfAborted();
   let command;
   try { command = await locate('codex'); } catch { throw unavailable(); }
   if (!command) throw unavailable();
-  const proxy = await proxyFor(deviceUrl, { signal: deadline });
+  const proxy = await proxyFor(mode === 'browser' ? browserUrl : deviceUrl, { signal: deadline });
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|USERPROFILE|HOME|APPDATA|LOCALAPPDATA)$/i.test(key)));
   if (proxy) env.HTTPS_PROXY = proxy;
@@ -112,7 +131,7 @@ export async function startCodexLogin({
           cwd: directory, env: { ...env, CODEX_HOME: directory }, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
         });
       } catch { throw unavailable(); }
-      return await authenticate(child, directory, deadline, challenge.resolve, startTimeoutMs);
+      return await authenticate(child, directory, deadline, challenge.resolve, startTimeoutMs, type);
     } finally {
       await rm(home, { recursive: true, force: true, maxRetries: 5 });
     }

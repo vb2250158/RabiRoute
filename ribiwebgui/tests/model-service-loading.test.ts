@@ -7,6 +7,7 @@ import { compileScript, parse } from "@vue/compiler-sfc";
 import ts from "typescript";
 import * as vue from "vue";
 import * as catalog from "../src/components/apiModelCatalog";
+import { filterPlatforms, platformList } from "../src/components/subscriptionPlatforms";
 import { requestPageRefresh } from "../src/pageRefreshEvent";
 
 const component = new URL("../src/components/ApiModelServices.vue", import.meta.url);
@@ -58,6 +59,16 @@ async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?:
   await settle();
   return { state, window, document, refresh: () => requestPageRefresh(window), previews, names: () => Array.from(state.rows.value, r => r.name).sort() };
 }
+
+test("platform search works across a long list, including aliases and spaced names", () => {
+  const list = [...platformList, ...Array.from({ length: 16 }, (_, n) => ({ name: "Platform " + n, aliases: "Vendor" + n }))];
+  assert.equal(filterPlatforms(list, "").length, list.length);
+  for (const [query, expected] of [["chat gpt", "Codex"], ["OPENAI", "Codex"], ["work buddy", "WorkBuddy"],
+    ["腾讯", "WorkBuddy"], ["vendor15", "Platform 15"]]) {
+    assert.deepEqual(filterPlatforms(list, query).map(p => p.name), [expected]);
+  }
+  assert.deepEqual(filterPlatforms(list, "unknown"), []);
+});
 
 test("the WorkBuddy account dialog refreshes on return and stops when closed", async t => {
   const dialog = new URL("../src/components/SubscriptionAccounts.vue", import.meta.url);

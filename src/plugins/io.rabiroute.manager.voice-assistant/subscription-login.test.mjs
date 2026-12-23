@@ -79,9 +79,12 @@ function attempt(t) {
   const ready = Promise.withResolvers();
   let saved = 0, aborted = false;
   const login = createSubscriptionLogin({ signal: lifecycle.signal, drivers: {
-    codex: { async start({ signal }) {
+    codex: { async start({ signal, mode }) {
       signal.addEventListener('abort', () => { aborted = true; });
-      return { verificationUrl: 'https://auth.openai.com/codex/device', userCode: 'SAMPLE', completion: ready.promise };
+      const challenge = mode === 'browser'
+        ? { verificationUrl: 'https://auth.openai.com/oauth/authorize' }
+        : { verificationUrl: 'https://auth.openai.com/codex/device', userCode: 'SAMPLE' };
+      return { ...challenge, completion: ready.promise };
     }, async save(value, guard, expected) {
       guard();
       saved++;
@@ -93,6 +96,38 @@ function attempt(t) {
   return { login, ready, lifecycle, saved: () => saved, aborted: () => aborted };
 }
 const start = { provider: 'codex', action: 'start', accountId: 'a'.repeat(64) };
+
+test('the login contract defaults Codex to a browser, with device codes only on request', async t => {
+  const { login, aborted } = attempt(t);
+  const [op] = subscriptionLoginOperations({ subscriptionLogin: login.update }, f => f(),
+    { applicationGenerationId: 'g', managerInstanceId: 'm' }, allow);
+  const headers = { 'x-rabiroute-expected-application-generation-id': 'g', 'x-rabiroute-expected-manager-instance-id': 'm' };
+  const run = body => op.handler({ body, request: { headers } });
+  assert.deepEqual(op.contract.request.body.schema.properties.mode.enum, ['browser', 'device']);
+  for (const body of [start, { ...start, mode: 'browser' }]) {
+    const result = await run(body);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.data.verificationUrl, 'https://auth.openai.com/oauth/authorize');
+    assert.ok(!Object.hasOwn(result.body.data, 'userCode'));
+  }
+  const device = await run({ ...start, mode: 'device' });
+  assert.equal(device.status, 200);
+  assert.equal(device.body.data.userCode, 'SAMPLE');
+  const loginId = device.body.data.loginId;
+  for (const body of [
+    { ...start, mode: 'unknown' },
+    { provider: 'workbuddy', action: 'start', mode: 'browser' },
+    { provider: 'codex', action: 'poll', loginId, mode: 'device' },
+    { provider: 'codex', action: 'cancel', loginId, mode: 'browser' },
+  ]) {
+    const result = await run(body);
+    assert.equal(result.status, 400);
+    assert.equal(result.body.message, 'MODEL_SERVICE_LOGIN_INVALID');
+  }
+  assert.equal(aborted(), false);
+  assert.equal((await run({ provider: 'codex', action: 'cancel', loginId })).body.data.state, 'cancelled');
+  assert.equal(aborted(), true);
+});
 
 test('poll claims the approved login once, without returning the grant or replaying a save', async t => {
   const { login, ready, saved } = attempt(t);

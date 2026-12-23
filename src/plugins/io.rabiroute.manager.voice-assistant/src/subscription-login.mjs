@@ -24,7 +24,7 @@ export function createSubscriptionLogin({ drivers, signal, lifetime = 600_000 })
   }
   signal.addEventListener('abort', close, { once: true });
 
-  async function start({ provider, accountId }, guard, requestSignal) {
+  async function start({ provider, accountId, mode }, guard, requestSignal) {
     if ([...attempts.values()].filter(attempt => !attempt.saved).length >= 4) throw Error('MODEL_SERVICE_LOGIN_BUSY');
     const id = randomUUID();
     const controller = new AbortController();
@@ -40,7 +40,9 @@ export function createSubscriptionLogin({ drivers, signal, lifetime = 600_000 })
         guard();
         if (controller.signal.aborted) throw Error(expired);
       }
-      const { verificationUrl, userCode, completion } = await drivers[provider].start({ signal: controller.signal });
+      const options = { signal: controller.signal };
+      if (provider === 'codex') options.mode = mode ?? 'browser';
+      const { verificationUrl, userCode, completion } = await drivers[provider].start(options);
       completion.then(grant => {
         if (!controller.signal.aborted) entry.grant = grant;
       }, () => { entry.error = 'MODEL_SERVICE_LOGIN_FAILED'; });
