@@ -6,13 +6,17 @@ Sends mail through SMTP and receives it through IMAP, so a mailbox can join Rabi
 
 Maturity: `experimental`. The minimal SMTP and IMAP protocols are implemented and covered by offline unit tests, but they have not been verified against a real mailbox yet.
 
-## 0.1.2 · Connect a mailbox
+## 0.1.3 · Connect a mailbox
 
-Open Message services → Email → Endpoint settings. Each account is saved separately. Signed in confirms IMAP access. SMTP authentication takes place on send.
+Open Message services → Email → Instance settings. Enter an email address or use the arrow in the address field to search domains. Rabi selects the sign-in method for that address. Each account is saved separately. Signed in confirms IMAP access. SMTP authentication takes place on send.
 
-- **Account login**. Enter your full address and client credential. For QQ, Foxmail and NetEase, enable IMAP/SMTP and generate an authorization code. Gmail users with 2-Step Verification can use an [app password](https://myaccount.google.com/apppasswords) where available. Follow your provider's app password instructions for iCloud and Yahoo. Keep your QQ or Google account password private.
-- **Provider sign-in**. On the computer running RabiRoute, enter your address and choose Google or Microsoft. Approve mail access with that account. Use this tab for Outlook.com and Hotmail. Each tab submits separately.
-- For other domains expand Manual server settings. IMAP uses direct TLS, usually on 993. SMTP defaults to direct TLS on 465. Disable direct TLS on 587 to require STARTTLS. Legacy plaintext-only relays must enable encryption.
+**QQ Mail** accepts a QQ number and adds `@qq.com`. In [QQ Mail on the web](https://mail.qq.com/), open Settings → Account and security → Security settings. Enable IMAP/SMTP and select Generate code. Verify your identity on Tencent’s page with your QQ password or the mobile QQ app. Paste the 16-character code into Rabi and sign in. Generate a new code after changing your QQ password. [Tencent instructions](https://help.mail.qq.com/detail/106/985)
+
+- **Password** works with providers that allow third-party apps to use account passwords. For a custom domain, open Manual server settings.
+- **App code** accepts client codes and app passwords. For NetEase, enable IMAP/SMTP and generate a code in settings. Gmail users with 2-Step Verification can use an [app password](https://myaccount.google.com/apppasswords) where available. Follow your provider's app password instructions for iCloud and Yahoo.
+- **Provider** shows sign-in buttons for configured providers matching the address. Approve mail access with the same Google or Microsoft account on the computer running RabiRoute. Outlook.com and Hotmail require Microsoft sign-in. Switching accounts or methods clears the credential field.
+
+For manual setup, IMAP uses direct TLS, usually on 993. SMTP defaults to direct TLS on 465. Disable direct TLS on 587 to require STARTTLS. Legacy plaintext-only relays must enable encryption.
 
 Gmail can use an unauthenticated local HTTP proxy from HTTPS_PROXY or Windows Internet Settings. NO_PROXY exclusions apply. TLS is still verified end to end.
 

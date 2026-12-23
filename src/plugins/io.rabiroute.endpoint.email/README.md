@@ -6,13 +6,17 @@
 
 成熟度：`experimental`。SMTP 与 IMAP 的最小协议已完整实现并通过离线单测，但尚未用真实邮箱账号做收发验收。
 
-## 0.1.2 · 登录邮箱
+## 0.1.3 · 登录邮箱
 
-打开「消息服务 → 邮件 → 消息端配置」。每个账号单独保存。看到「已登录」表示 IMAP 已连接，SMTP 在发信时验证。
+打开「消息服务 → 邮件 → 实例配置」。输入邮箱地址，或点输入框右侧的箭头搜索邮箱后缀。Rabi 会按地址选择登录方式。每个账号单独保存。「已登录」表示 IMAP 已连接，SMTP 在发信时验证。
 
-- **账号登录**。输入完整地址和客户端凭据。QQ、Foxmail 和网易邮箱需先开启 IMAP/SMTP 并生成授权码。Gmail 可在开启两步验证后使用[应用专用密码](https://myaccount.google.com/apppasswords)，部分组织账号不提供此功能。iCloud、Yahoo 等按服务商要求生成应用专用密码。请勿输入 QQ 或 Google 主密码。
-- **官方授权**。在运行 RabiRoute 的电脑上输入地址并选择 Google 或 Microsoft，使用相同账号确认邮件访问权限。Outlook.com 和 Hotmail 使用此方式。两个标签独立提交，切换标签不会发送凭据。
-- 其他域名可在账号页展开「手动设置服务器」。收信使用 IMAP 直连 TLS，默认 993。发信默认使用 465 直连 TLS。587 请关闭直连，客户端要求 STARTTLS 成功才会继续。旧版仅支持明文的 SMTP 中继需要开启加密。
+**QQ 邮箱**可以直接输入 QQ 号。Rabi 会补上 `@qq.com`。在 [QQ 邮箱网页版](https://mail.qq.com/) 打开「设置 → 账号与安全 → 安全设置」，开启 IMAP/SMTP，点「生成授权码」。在腾讯页面用 QQ 密码或手机 QQ 扫码验证，再把 16 位授权码粘贴到 Rabi，点「登录」。更改 QQ 密码后请重新生成授权码。[腾讯图解](https://help.mail.qq.com/detail/106/985)
+
+- **邮箱密码**适用于允许第三方客户端使用密码的邮箱。自定义域名可展开「手动设置服务器」。
+- **客户端授权码**也接受应用专用密码。网易邮箱请在设置中开启 IMAP/SMTP 并生成授权码。Gmail 可在开启两步验证后使用[应用专用密码](https://myaccount.google.com/apppasswords)，部分组织账号不提供此功能。iCloud、Yahoo 等按服务商要求生成应用专用密码。
+- **官方授权**只显示本机已启用且与地址匹配的登录按钮。在运行 RabiRoute 的电脑上用相同的 Google 或 Microsoft 账号确认邮件访问权限。Outlook.com 和 Hotmail 需要 Microsoft 授权。切换账号或方式会清空正在输入的凭据。
+
+手动设置时，收信使用 IMAP 直连 TLS，默认 993。发信默认使用 465 直连 TLS。587 请关闭直连，客户端要求 STARTTLS 成功才会继续。旧版仅支持明文的 SMTP 中继需要开启加密。
 
 Gmail 支持 HTTPS_PROXY 或 Windows 系统设置中的本机免密 HTTP 代理，遵循 NO_PROXY 排除项，仍校验服务端 TLS 证书。
 

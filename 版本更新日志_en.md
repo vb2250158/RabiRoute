@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Email (io.rabiroute.endpoint.email 0.1.3) selects a password, client code or provider sign-in based on the address. QQ numbers expand to mail addresses with instructions for getting a code. Only matching, configured providers offer sign-in buttons.
+
 ## 0.15.263 - 2026-12-23
 
 - Desktop (io.rabiroute.manager.desktop 0.1.26) adds screenshot text preferences. The tray supports consecutive annotations, multiline editing and moving text.

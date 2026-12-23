@@ -17,7 +17,7 @@ export const officialServers = {
 export const outlook = servers('outlook.office365.com', 'smtp-mail.outlook.com', 587);
 export const validAddress = (value: string) => /^[^\s@<>\x00-\x1f]+@[^\s@<>]+\.[^\s@<>]+$/.test(value);
 
-const profiles = [
+export const profiles = [
   { domains: ['gmail.com', 'googlemail.com'], settings: officialServers.google, kind: 'google' },
   { domains: ['outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'outlook.cn'], settings: outlook, kind: 'microsoft' },
   { domains: ['qq.com', 'foxmail.com'], settings: servers('imap.qq.com', 'smtp.qq.com'), kind: 'qq' },
@@ -40,6 +40,11 @@ const profiles = [
 export function mailProfile(address: string) {
   const domain = address.trim().toLowerCase().split('@')[1];
   return profiles.find(row => row.domains.includes(domain));
+}
+export function canAuthorize(provider: OAuthProvider, address: string) {
+  if (!address || !validAddress(address)) return false;
+  const profile = mailProfile(address);
+  return !profile || profile.kind === provider;
 }
 export function oauthServers(provider: OAuthProvider, address: string) {
   return provider === 'microsoft' && mailProfile(address)?.kind === 'microsoft' ? outlook : officialServers[provider];

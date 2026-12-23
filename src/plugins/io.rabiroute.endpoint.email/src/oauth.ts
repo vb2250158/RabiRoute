@@ -19,11 +19,17 @@ export const oauthHosts = {
 export const mailDir = join(homedir(), '.rabiroute', 'mail');
 export const nonce = () => randomBytes(32).toString('base64url');
 type Client = { clientId: string; clientSecret?: string };
-export async function mailClient(provider: OAuthProvider): Promise<Client | undefined> {
+function mailClient(provider: OAuthProvider, client?: Client): Client | undefined {
+  if (typeof client?.clientId !== 'string' || !client.clientId.trim()) return;
+  if (provider === 'google' && (typeof client.clientSecret !== 'string' || !client.clientSecret.trim())) return;
+  return client;
+}
+
+export async function mailClients(): Promise<Partial<Record<OAuthProvider, Client>>> {
   try {
-    const client = JSON.parse(await readFile(join(mailDir, 'clients.json'), 'utf8'))[provider];
-    if (client?.clientId && (provider !== 'google' || client.clientSecret)) return client;
-  } catch { /* Show setup instructions until a valid local application is configured. */ }
+    const config = JSON.parse(await readFile(join(mailDir, 'clients.json'), 'utf8'));
+    return { google: mailClient('google', config.google), microsoft: mailClient('microsoft', config.microsoft) };
+  } catch { return {}; }
 }
 
 export type Grant = { provider: OAuthProvider; username: string; refresh: string; token: string; expires: number };
@@ -46,7 +52,7 @@ async function tokenRequest(url: URL, body: URLSearchParams) {
 }
 
 export async function exchange(provider: OAuthProvider, username: string, params: Record<string, string>): Promise<Grant> {
-  const client = await mailClient(provider);
+  const client = (await mailClients())[provider];
   if (!client) throw new Error('缺少邮箱 OAuth 应用配置。');
   const response = await tokenRequest(new URL(oauthHosts[provider].token), new URLSearchParams({
     client_id: client.clientId, ...(client.clientSecret ? { client_secret: client.clientSecret } : {}), ...params

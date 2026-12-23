@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { ApiOperationDefinition } from '@rabiroute/host-api/manager/apiOperationContract';
-import { exchange, mailClient, nonce, oauthHosts, persistGrant, type Grant } from './oauth.js';
-import { validAddress, type OAuthProvider } from './providers.js';
+import { exchange, mailClients, nonce, oauthHosts, persistGrant, type Grant } from './oauth.js';
+import { canAuthorize, type OAuthProvider } from './providers.js';
 
 type Manager = { access(request: unknown, url: unknown): boolean; readOnly: boolean };
 type Attempt = { grant?: Grant; failed?: boolean; ref?: string; close(): void };
@@ -14,7 +14,7 @@ export function createMailAuthorization(manager: Manager, lifetime: AbortSignal)
   lifetime.addEventListener('abort', () => { for (const attempt of pending.values()) attempt.close(); }, { once: true });
 
   async function begin(provider: OAuthProvider, username: string) {
-    const client = await mailClient(provider);
+    const client = (await mailClients())[provider];
     if (!client) return { state: 'unconfigured' };
     if (pending.size >= 12 || lifetime.aborted) throw new Error();
     // The browser holds the poll key. Only the state nonce goes to the provider.
@@ -74,26 +74,31 @@ export function createMailAuthorization(manager: Manager, lifetime: AbortSignal)
   const field = { type: 'string', maxLength: 320 };
   return [{
     contract: {
-      operationId: 'manager.email.authorization', contractVersion: '1.0.0', method: 'POST',
+      operationId: 'manager.email.authorization', contractVersion: '1.1.0', method: 'POST',
       pathTemplate: '/api/message/email/authorization', exposure: 'public', transport: 'http', description: title,
       request: { path: empty, query: empty, headers: { type: 'object', additionalProperties: true },
         body: { kind: 'json', maxBytes: 2048, schema: { ...empty, properties: {
-          provider: field, username: field, key: field, action: { enum: ['start', 'poll', 'cancel'] }
+          provider: field, username: field, key: field, action: { enum: ['availability', 'start', 'poll', 'cancel'] }
         }, required: ['action'] } } },
       responses: { '200': response, default: response },
-      effects: { mode: 'credential-management', description: title },
+      effects: { mode: 'credential-management', description: title,
+        request: { bodyPath: ['action'], modes: { availability: 'read' } } },
       recovery: { strategy: 'read-current-state', description: '用原请求的 key 查询授权状态。' },
       validators: [{ id: 'email-authorization', description: '核对访问权限、服务商与本次浏览器授权。' }]
     },
-    discovery: { title, summary: title, tags: ['邮件', 'OAuth'], provider: 'email' },
+    discovery: { title, summary: '用 availability 查询本机已配置的登录方式，用 start 发起邮箱授权。', tags: ['邮件', 'OAuth'], provider: 'email' },
     async handler(input) {
       const fail = (status: number) => ({ status, body: { code: -1, message: '邮箱授权未完成。' } });
       const ok = (data: object) => ({ status: 200, body: { code: 0, data } });
       if (!manager.access(input.request, input.url) || manager.readOnly || lifetime.aborted) return fail(403);
       const { provider, username, action, key } = input.body as Record<string, string>;
       try {
+        if (action === 'availability') {
+          const clients = await mailClients();
+          return ok({ google: Boolean(clients.google), microsoft: Boolean(clients.microsoft) });
+        }
         if (action === 'start') {
-          if ((provider !== 'google' && provider !== 'microsoft') || !username || !validAddress(username)) return fail(400);
+          if ((provider !== 'google' && provider !== 'microsoft') || !username || !canAuthorize(provider, username)) return fail(400);
           return ok(await begin(provider, username));
         }
         const attempt = pending.get(key);
