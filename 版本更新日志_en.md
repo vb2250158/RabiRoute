@@ -9,6 +9,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+## 0.15.263 - 2026-12-23
+
+- Desktop (io.rabiroute.manager.desktop 0.1.26) adds screenshot text preferences. The tray supports consecutive annotations, multiline editing and moving text.
+- Persona (io.rabiroute.manager.persona 0.1.198) matches NapCat account names by instance and route. Codex (io.rabiroute.agent.codex 0.1.75) corrects session status after desktop restarts and archiving.
+- RabiLink bounds relay waits and prevents stale requests from blocking recovery. Mobile endpoint checks cover more cases. Windows node 0.4.69 adds a UTF-8 marker to the tray script.
+
 - Aligned the update-center compatibility declarations with the shipped versions: io.rabiroute.manager.core 0.1.208, io.rabiroute.manager.desktop 0.1.25, io.rabiroute.manager.diagnostics 0.1.28, io.rabiroute.manager.persona 0.1.197 and io.rabiroute.manager.voice-assistant 1.1.116 `plugins/updates` declarations now match, fixing the signed update catalog failure caused by mismatched declaration versions.
 
 - DSH (`io.rabiroute.agent.dsh` 0.1.43) verifies the original session on the new local port before delivery. WorkBuddy (`io.rabiroute.agent.workbuddy` 0.1.37) keeps the task binding while the desktop app publishes its new port and skips stale listeners.
@@ -19,18 +25,19 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - On Android 0.3.168-dev (171), the call Agent can send your request and its suggestions to the current task. The phone Agent resumes that task with its own permissions. The chat shows which messages the call Agent relayed.
 - On Android 0.3.167-dev (170), start a phone Agent task without selecting a persona. Choose its model, working directory, skills, MCP service and permissions. Tap the phone icon to continue the same chat. Calls only use Rabi interfaces. Tools and their invocation records stay separate.
 
-- Android Home, Agent and glasses widgets share session updates. Saved sessions appear first and each PC updates independently. If one PC is unreachable, other results stay visible and Devices keeps the saved name with an unverified status. Navigation and refresh preserve search filters, drafts and reading positions.
-- RabiLink Android 0.3.165-dev (168) and Rabi Glass 0.3.13 (24) support custom glasses widgets. Preview and install a package from a computer Agent reply or paste it into Custom. The phone updates content from time and battery rules. Widget upgrades preserve placement.
-
 - Model Services supports direct sign-in for multiple Codex accounts, detects WorkBuddy desktop sign-ins and supports browser authorization and switching accounts for WorkBuddy China. No DSH installation is required. (Core 0.1.206, Voice Assistant 1.1.115)
-
-- Model Services shows available services while subscriptions load, restores slow results automatically, and groups account quotas by status. Codex reads use Windows proxy settings and both Codex and WorkBuddy can renew a rejected login. (Core 0.1.205, Voice Assistant 1.1.114)
 
 - Agent chats show “Not delivered” when the destination confirms that the message was never sent. Once the connection is restored, choose “Retry original message” to reuse the message and its ID. If the outcome is unknown, check the receipt. The page never resends automatically. (`io.rabiroute.manager.persona` 0.1.194)
 
+- Windows desktop control stays connected when a screenshot expires and the node confirms no input was applied and all keys and buttons were released. Wait for the new picture to continue. If an input result is unknown, reconnect in the same window once the old session ends.
+- Model Services shows available services while subscriptions load, restores slow results automatically, and groups account quotas by status. Codex reads use Windows proxy settings and both Codex and WorkBuddy can renew a rejected login. (Core 0.1.205, Voice Assistant 1.1.114)
+
 - Agent sessions now show running tasks first, keeping pins and recent activity in order within each group. Recent conversations on the phone home screen also show running tasks first. (`io.rabiroute.manager.persona` 0.1.193, RabiLink Android 0.3.164-dev / 167)
 
-- Windows desktop control stays connected when a screenshot expires and the node confirms no input was applied and all keys and buttons were released. Wait for the new picture to continue. If an input result is unknown, reconnect in the same window once the old session ends.
+- RabiLink Android 0.3.165-dev (168) and Rabi Glass 0.3.13 (24) support custom glasses widgets. Preview and install a package from a computer Agent reply or paste it into Custom. The phone updates content from time and battery rules. Widget upgrades preserve placement.
+
+- Android Home, Agent and glasses widgets share session updates. Saved sessions appear first and each PC updates independently. If one PC is unreachable, other results stay visible and Devices keeps the saved name with an unverified status. Navigation and refresh preserve search filters, drafts and reading positions.
+
 - Windows checkouts now use LF for the plugin catalog and its type dependencies so that line endings alone no longer trigger a source patch migration error.
 - Session refresh discovers goose asynchronously without repeated PATH scans. (`io.rabiroute.agent.goose` 0.1.3)
 - Gemini CLI session and history lookups read local files in batches and stop scanning on cancellation. (`io.rabiroute.agent.gemini-cli` 0.1.3)
@@ -39,34 +46,42 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Wearable syncing pauses when the local service is busy and resumes after verifying the same service has recovered. Brief outages no longer consume the process restart budget. (`io.rabiroute.manager.wearable-companion` 0.1.6)
 - The Windows remote desktop viewer now processes incoming packets in small batches so mouse and keyboard acknowledgements spend less time waiting behind video data.
 - Node 0.4.67 reconnects sooner after a brief network outage. Existing terminals stay open and input is never replayed.
-- The Windows native desktop encoder now drains asynchronous Media Foundation output before shutdown, waits up to 180 ms, then falls back to a flush so high-frame-rate closes do not release in-use textures.
 - Node 0.4.66 waits for terminals, uploads, remote control and recording to finish before switching versions. Existing sessions and uploads stay usable while it waits. A timeout keeps the current version running.
 - Node 0.4.65 detects an unresponsive host even when the connection stays open. It reconnects and keeps running terminals open.
 - The Windows remote viewer now requests 60, 120 or 240 FPS on Auto when the display reports 59, 119 or 239 Hz respectively. Manual frame rate limits stay unchanged.
 - The standalone Windows remote viewer now handles theme changes separately from frame submission so mouse acknowledgments can be processed while the window is drawing.
 - Node 0.4.64 retries when the host does not confirm authentication or registration after the connection opens. Running terminals stay open.
 - In Agent sessions, `io.rabiroute.manager.persona` 0.1.189 shows your message immediately and lets you keep typing. The message stays in place while you wait for a receipt or if it returns to the queue. You can check progress and retry a confirmed delivery failure.
+- WebGUI now opens the speech benchmark report from the active web release so the link stays up to date after an upgrade.
 - Home brings recent conversations, replies and device status together. The sidebar groups everyday work, services and system tools. Account menus, sliders and language controls respect the theme and reduced motion settings.
 - Device Link in `io.rabiroute.manager.core` 0.1.202 adds card and list views, pinned devices, search by name, tag or system, and direct access to files and remote control. Recording sensitivity, the speech benchmark report and project documentation follow the current theme.
 - Role services in `io.rabiroute.manager.persona` 0.1.188 improve the flat conversation list, pinned filters, account switching and the narrow layout in Messaging. Plan details, member badges and recording timelines respect the theme. Pet bubbles can use the theme text color again.
 - Desktop settings in `io.rabiroute.manager.desktop` 0.1.24 improve the theme workshop, wallpaper editor and light and dark previews for individual widgets. Log diagnostics in `io.rabiroute.manager.diagnostics` 0.1.26 improve filtering, status colors and readability on narrow screens.
 - The Workbench audio editor in `io.rabiroute.manager.video` 0.2.231, the timeline in `io.rabiroute.manager.performance` 0.1.14 and chats in `io.rabiroute.manager.voice-assistant` 1.1.112 retain selections and input when the theme changes. Device and map controls in `io.rabiroute.manager.xiaomi-home` 0.1.21 use the current palette.
 - Benchmark reports generated by RabiSpeech `rabi-speech` 0.1.13 can follow the WebGUI theme and use the system color scheme when opened offline.
-- WebGUI now opens the speech benchmark report from the active web release so the link stays up to date after an upgrade.
-- Speech `io.rabiroute.manager.speech` 0.1.26 and Core `io.rabiroute.manager.core` 0.1.201 add recording sensitivity and a threshold preview to PC speech diagnostics. The waveform and recording panels follow the theme. Remote control settings buttons adapt to the available width.
-- On Windows nodes 0.4.63, control and recording bars update their colors without tinting the captured image. Tray menus and logs follow Windows light, dark and high contrast settings while keeping check marks, selections and scroll position.
 - The Windows remote viewer updates toolbar colors, permission help, status indicators and menus while connected. Remote content, input mode and the active connection stay intact.
 - Desktop Assistant 0.2.12 and the standalone voice client on Windows now update their windows when the local theme changes, keeping connection settings and unfinished input.
-- Switching the Windows tray theme preserves approval drafts and selections. Menu indicators, pet bubbles, capture tools and pinned frames update in place. Closing pet and capture windows releases their controls. Light widgets now keep readable titles on a dark desktop. The activity list and notices respect reduced motion.
-- The Windows tray’s Agent activity panel counts only sessions confirmed to be running. Offline or unconfirmed entries keep their last known status and show a clock icon until sync resumes.
+- On Windows nodes 0.4.63, control and recording bars update their colors without tinting the captured image. Tray menus and logs follow Windows light, dark and high contrast settings while keeping check marks, selections and scroll position.
 - RabiLink 0.3.160-dev (163) adds icons for background transcription, live chat and shared services. Switching sensitivity presets moves the preview thresholds. Recording feedback follows each actual segment and respects reduced motion.
 
 - Windows remote control now skips stale frames when decoding falls behind, so the picture catches up to the pointer sooner. Fixed cases where the viewer kept decoding old frames or waited indefinitely for the network connection to close after you closed the window.
+- Switching the Windows tray theme preserves approval drafts and selections. Menu indicators, pet bubbles, capture tools and pinned frames update in place. Closing pet and capture windows releases their controls. Light widgets now keep readable titles on a dark desktop. The activity list and notices respect reduced motion.
+- On slow connections, the Windows question widget gives Codex more time to receive answers. If delivery never started, you can retry with the original answer and delivery ID.
+
+- Speech `io.rabiroute.manager.speech` 0.1.26 and Core `io.rabiroute.manager.core` 0.1.201 add recording sensitivity and a threshold preview to PC speech diagnostics. The waveform and recording panels follow the theme. Remote control settings buttons adapt to the available width.
+
 - RabiLink 0.3.159-dev (162) separates background transcription, live conversation and shared services. Try a preset or adjust the thresholds against recent or sample levels to see the estimated segment count before saving.
 
 - Android 0.3.158-dev (161) separates recording sensitivity from the transcription threshold. Android now uses the same noise-adjusted silence rule as PC. The glasses microphone follows each segment.
 
-- On slow connections, the Windows question widget gives Codex more time to receive answers. If delivery never started, you can retry with the original answer and delivery ID.
+- The shared voice panel and canvas in the desktop and voice assistants now follow the selected theme.
+
+- Updating the Persona plugin, including a reload after a Codex adapter change, keeps RabiLink Relay and HTML sharing running.
+- RabiLink now checks for new requests again when a notification arrives during a pending check. A slow receipt for a completed read no longer holds up the next Agent directory request through every retry. The PC preserves the original response when retrying delivery.
+
+- The Windows tray’s Agent activity panel counts only sessions confirmed to be running. Offline or unconfirmed entries keep their last known status and show a clock icon until sync resumes.
+
+- The Codex 0.1.75 plugin checks the original turn after a desktop restart. It clears a stale running status only when that turn has ended and no newer activity has been reported.
 
 - RabiLink 0.3.157-dev (160) restores a waiting session to the glasses’ running count when the computer confirms it has resumed. Stale records no longer reappear while the connection is recovering.
 
@@ -108,10 +123,6 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - RabiLink Android 0.3.151-dev (154) bundles Rabi Glass 0.3.10 (21). Running sessions refresh independently per PC. The glasses distinguish idle from waiting for sync. A failed pet refresh keeps the last successful list for that PC. Each device icon shows a vertical battery that fills from the bottom, a percentage on the right and a moving lightning bolt when charging.
 
-- RabiLink Android 0.3.148-dev (151) bundles Rabi Glass 0.3.9 (20). Review widget sizes, keep each running session’s source visible and set global and per-widget display rules. Clocks can appear on the minute or hour.
-
-- RabiLink Android 0.3.144-dev · Tap the question mark in a glasses widget’s settings to see when it appears and how to adjust it. Close the dialog to continue editing the same widget.
-
 - io.rabiroute.manager.desktop 0.1.22 fixes the event-driven architecture check failure during builds: the widget library clock now documents its local display clock exception, and the Home time display uses a one-shot timer rearmed on demand without changing business state or user behavior.
 
 - RabiSpeech (`rabi-speech` 0.1.12) now sends local synthesis requests and status checks directly to the speech worker, so an unavailable environment proxy no longer interrupts read-aloud.
@@ -129,11 +140,15 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.endpoint.bilibili 0.1.5 and io.rabiroute.manager.social-media 0.1.27 now support Agent Send submissions with Route-bound account and archive checks, separate 16:9 and 4:3 covers, AI disclosure and a BV receipt. Fixed the SDK dropping the 4:3 cover.
 - io.rabiroute.agent.codex 0.1.73 fixes an asynchronous file inspection incompatibility. If the original executable is missing, discovery continues with the desktop owner. io.rabiroute.manager.persona 0.1.184 fixes type checks for the session count and restored selection.
 
+- Desktop settings plugin `io.rabiroute.manager.desktop` 0.1.19 and the Windows tray (Host 0.15.248) update screenshot annotations. With the F1 text tool, click another position to continue, press Enter for a line break, Tab for a new note below, or Esc to keep the text and finish editing. Drag the left handle to move text and the right handle to wrap it. Settings → System screenshots → Text annotations controls size, color, bold, contrast outline and shadow. New notes default to bold red 20 px text with a thin white outline. Existing annotations retain their saved appearance.
+
 - RabiLink for Android 0.3.149-dev (152) shares a pending assistant refresh with the background service. A selected recognition model stays on its original PC. Longer recordings can travel through the speech relay as binary audio. The assistant distinguishes an offline PC, denied access and a timeout. The message list pauses rendering behind the assistant to reduce memory use. After restart the assistant shows when the recording queue is recovering until the microphone resumes.
 
 - Desktop settings plugin `io.rabiroute.manager.desktop` 0.1.18 adds Theme Workshop with GitHub discovery, shared links and local imports. Preview, install and apply separately, or roll back to a previous version. Create themes from images, animated images and sandboxed HTML, sample colors and verify GitHub share links.
 
 - RabiLink for Android 0.3.148-dev (151) and iOS 0.1.9 (19) separates API connections from the model library. One service can provide multiple model types. MiniMax supports regional catalogs and trials for text, speech synthesis, images and video tasks. Import a local Codex or DSH login file and reimport at expiry.
+
+- RabiLink Android 0.3.148-dev (151) bundles Rabi Glass 0.3.9 (20). Review widget sizes, keep each running session’s source visible and set global and per-widget display rules. Clocks can appear on the minute or hour.
 
 - RabiLink for Android 0.3.146-dev (149) and iOS 0.1.8 (18) adds Settings → Model services. Add, edit, remove and try text APIs directly on the phone or import settings manually from a computer. Android can import keys over a supported paired encrypted connection. On iOS, enter the key on the phone.
 
@@ -274,6 +289,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 ## 0.15.243 - 2026-12-15
 
 - RabiLink Android 0.3.145-dev / Rabi Glass 0.3.8 · Agent session pages keep their header and brightness steady. The status icon moves once on activity changes. Widget labels and pet speech no longer fade in and out.
+- RabiLink Android 0.3.144-dev · Tap the question mark in a glasses widget’s settings to see when it appears and how to adjust it. Close the dialog to continue editing the same widget.
 - RabiLink Android 0.3.143-dev / Rabi Glass 0.3.7 · Glasses widgets support multiple pets, independent avatar sizing, simple or desktop-style bubbles, five widget sizes and drag snapping. Pin the first page of Agent sessions or rotate pages of 1–5 entries. Show widgets while the phone screen is off, or require both a dark phone screen and a selected event. Brightness can follow the phone. Animation speed is capped at 15, 30 or 60 FPS, transitions follow nine anchor positions and pet messages pause before scrolling. The editor includes a glasses app update shortcut and smaller battery indicators.
 - RabiLink Android 0.3.142-dev · Voice assistant lists every PC in the current application. A status light shows connectivity and a waveform indicates shared ASR models. The list refreshes independently and stays visible when the paired PC is offline. Search PCs and models, and reorder only ASR providers.
 - Remote control can open a Windows desktop widget and request up to 240 FPS from compatible nodes. Auto keeps browser rendering when the widget is unavailable. (`io.rabiroute.manager.core` 0.1.193, `rabi-agent` 0.4.57)
@@ -291,23 +307,23 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.240 - 2026-12-15
 
+- Drag desktop widgets across displays. Each remembers its nearest anchor and offset. Configure session clicks independently for Agent activity and completion notifications.
 - RabiLink Android 0.3.141-dev and Rabi Glass 0.3.6 show percentages within battery outlines. A failed PC lookup no longer hides running sessions from other computers.
 - RabiLink Android 0.3.140-dev and Rabi Glass 0.3.5 update only changed widgets after saving. Agent activity rotates through running sessions. Both batteries indicate charging, long pet lines scroll and Voice assistant now follows phone recognition.
-- Drag desktop widgets across displays. Each remembers its nearest anchor and offset. Configure session clicks independently for Agent activity and completion notifications.
-- **Remote control settings** next to the device list (`io.rabiroute.manager.core` 0.1.190) lets you set rendering mode, target frame rate, maximum width and exit shortcut for every computer before connecting. Auto uses an available local desktop renderer and otherwise keeps browser playback.
 - RabiLink Android 0.3.139-dev and Rabi Glass 0.3.4 add optional live placement. Drag widgets through the center or beyond the display, retrieve hidden widgets from Added, and save when ready.
 - Codex (`io.rabiroute.agent.codex` 0.1.70) shows the running Windows process, backend, repair directory and affected state files before restarting. The desktop dialog reports progress after confirmation. Ambiguous or changed targets stop the repair. Background delivery never restarts Codex.
-- Task completion notifications appear at the top for 3 seconds each. Choose whether a click opens the original session or a message composer with that session selected.
+- **Remote control settings** next to the device list (`io.rabiroute.manager.core` 0.1.190) lets you set rendering mode, target frame rate, maximum width and exit shortcut for every computer before connecting. Auto uses an available local desktop renderer and otherwise keeps browser playback.
 - Fixed long stalls when submitting Agent answers from the desktop. Replies go directly to the original session. You can switch questions while waiting and retry after a confirmed failure.
+- Task completion notifications appear at the top for 3 seconds each. Choose whether a click opens the original session or a message composer with that session selected.
 - The device list (`io.rabiroute.manager.core` 0.1.189) uses the last displayed frame when remote control ends. Browsing the list and refreshing status no longer request screenshots or trigger viewing notifications.
 - Usage statistics (`io.rabiroute.manager.agent-usage` 0.1.9) shows cached totals for the selected dates while checking logs in the background. Codex and DSH reuse daily totals. Plain Codex, Claude Code and Buddy logs resume from verified offsets. Fixed missing usage in some compressed sessions.
 - Agent rule cards show the destination QQ group or friend’s avatar, name and trigger events. Other destinations use channel icons, with distinct icons for replies to the original chat and automatic follow-ups (`io.rabiroute.manager.persona` 0.1.181).
 - Added a [glasses widget troubleshooting guide](docs/rokid-glass-widgets_en.md) covering version checks in Rokid, repeated update prompts and layout acknowledgements.
 - Agent rules in role settings show each Agent’s logo in the list, heading and rule editor (`io.rabiroute.manager.persona` 0.1.180).
-- Agent questions and Agent activity share a frosted finish on individual cards with clear gaps. Reply to local Codex async questions or configured OpenCode and Kilo Code servers, snooze or dismiss. The Agent capability table shows supported modes.
-- Settings now groups options under Desktop, Desktop widgets, Interaction and System. The side navigation follows scrolling and jumps to sections on the same page. Agent activity moved to Desktop widgets and keeps its previous visibility, retention and layout. Turning it off releases the window and subscriptions. Updated `io.rabiroute.manager.core` 0.1.188, `io.rabiroute.manager.desktop` 0.1.14 and the Windows tray.
 - Agent sessions (`io.rabiroute.manager.persona` 0.1.179) displays the local preview first and refreshes on directory changes. Temporary failures keep the list visible while the page retries. The page and Windows tray activity count use the same Manager session cache as MCP, HTTP API and CLI.
+- Agent questions and Agent activity share a frosted finish on individual cards with clear gaps. Reply to local Codex async questions or configured OpenCode and Kilo Code servers, snooze or dismiss. The Agent capability table shows supported modes.
 - In the desktop Agent activity window, new sessions slide in at the top. Removed rows fade out and the remaining rows close the gap. A thin line at the bottom of each completed card shows the time remaining. Scrolling down keeps the current view in place as sessions arrive.
+- Settings now groups options under Desktop, Desktop widgets, Interaction and System. The side navigation follows scrolling and jumps to sections on the same page. Agent activity moved to Desktop widgets and keeps its previous visibility, retention and layout. Turning it off releases the window and subscriptions. Updated `io.rabiroute.manager.core` 0.1.188, `io.rabiroute.manager.desktop` 0.1.14 and the Windows tray.
 - Persona (`io.rabiroute.manager.persona` 0.1.177) fixes premature timeouts on the Agent sessions page for responses over 450 ms. Local and directly connected devices appear first. Temporary failures keep the list visible and the notice clears after a successful refresh.
 - Computer actions sample the screen automatically. A static screen returns only the latest view. When the screen changes, up to two earlier thumbnails appear below it. The main image fits within 1600 × 1440 by default and keeps its own coordinate space.
 
@@ -320,10 +336,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.238 - 2026-12-14
 
-- RabiLink Android 0.3.137-dev limits memory use when reading recent transcripts from large recording histories. It adds an independently scrolling four-column grid and a computer picker for pets. It bundles the 0.3.3 glasses app. When the Rokid service is unavailable, foreground RabiLink opens the matching companion and reconnects. Drag widgets from the library into the preview, arrange them side by side and undo edits. The preview selects green or full color for recognized models. Brief icon animations indicate state changes. Preview, add and arrange ten widgets, including separate phone and glasses batteries, with search in both tabs in Settings → Glasses widgets. Once enabled, the glasses app launches with RabiLink. Agent updates, questions and replies appear at the edges, keeping the center clear. Drag in a pet, select a configured persona, and play cached animations on work events. Idle bubbles use desktop dialogue and duration with independent timing.
 - MiniMax Code lists conversations from the local index when available. Activity changes update the overlay without waiting for the CLI to start. (io.rabiroute.agent.minimax-code 0.1.12, io.rabiroute.manager.agent-thread-control 0.1.26)
 
 - Codex 0.4.3, WorkBuddy 0.4.4 and Antigravity 0.1.3 reuse a Windows Hook worker. Review the five updated Codex commands in `/hooks`. The native DSH plugin 0.14.10 and rabi-dsh-context 0.1.10 share progress detection and send each lifecycle event once per connection.
+- RabiLink Android 0.3.137-dev limits memory use when reading recent transcripts from large recording histories. It adds an independently scrolling four-column grid and a computer picker for pets. It bundles the 0.3.3 glasses app. When the Rokid service is unavailable, foreground RabiLink opens the matching companion and reconnects. Drag widgets from the library into the preview, arrange them side by side and undo edits. The preview selects green or full color for recognized models. Brief icon animations indicate state changes. Preview, add and arrange ten widgets, including separate phone and glasses batteries, with search in both tabs in Settings → Glasses widgets. Once enabled, the glasses app launches with RabiLink. Agent updates, questions and replies appear at the edges, keeping the center clear. Drag in a pet, select a configured persona, and play cached animations on work events. Idle bubbles use desktop dialogue and duration with independent timing.
 - The Agent directory adds five local session sources and retains execution states from WorkBuddy, OpenHands, Antigravity, Kilo Code and Roo Code. Local session events update the cache when a turn starts, waits for input or ends. (io.rabiroute.manager.agent-thread-control 0.1.25, io.rabiroute.manager.agent-communication 0.1.17, io.rabiroute.agent.claude-code 0.1.3, io.rabiroute.agent.codebuddy 0.1.3, io.rabiroute.agent.workbuddy 0.1.32, io.rabiroute.agent.openhands 0.1.3, io.rabiroute.agent.kilo-code 0.1.3, io.rabiroute.agent.roo-code 0.1.3)
 
 - Drag the bottom-right corner of the expanded Agent overlay to set its width and maximum row count. The overlay remembers both settings. A ring around each check shows how much time remains before the row disappears.

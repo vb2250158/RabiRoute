@@ -12,11 +12,12 @@ import uuid
 import threading
 import time
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
+from .screenshot_text import AnnotationEditor, TextDefaults, TextEffects, draw_text, text_document
 from .desktop_capture import capture_interactive_desktop
 from .desktop_adapter import project_app_icon
 from PySide6.QtCore import QEvent, QFileSystemWatcher, QObject, QPoint, QRect, QRectF, QSize, QThreadPool, QTimer, Qt, Signal, Slot
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
-    QPlainTextEdit,
+    QToolTip,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -62,7 +63,6 @@ _ANNOTATION_COLORS = ("#EF4444", "#F59E0B", "#22C55E", "#3B82F6")
 _ANNOTATION_DEFAULT_STROKE_WIDTH = 3
 _ANNOTATION_DEFAULT_FONT_SIZE = 18
 _TEXT_ANNOTATION_MINIMUM_SIZE = QSize(48, 30)
-_TEXT_ANNOTATION_DEFAULT_SIZE = QSize(260, 90)
 _TEXT_ANNOTATION_MINIMUM_FONT_SIZE = 10
 _TEXT_ANNOTATION_MAXIMUM_FONT_SIZE = 96
 _ANNOTATION_FONT_FAMILY = "Microsoft YaHei UI"
@@ -174,6 +174,8 @@ class ScreenshotAnnotation:
     stroke_width: int = _ANNOTATION_DEFAULT_STROKE_WIDTH
     text: str = ""
     font_size: int = _ANNOTATION_DEFAULT_FONT_SIZE
+    effects: TextEffects = TextEffects(False, False, False)
+    fixed_width: bool = False
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -184,6 +186,7 @@ class ScreenshotAnnotation:
             "strokeWidth": self.stroke_width,
             "text": self.text,
             "fontSize": self.font_size,
+            "textEffects": asdict(self.effects), "fixedWidth": self.fixed_width,
         }
 
     @classmethod
@@ -196,6 +199,8 @@ class ScreenshotAnnotation:
                 QPoint(*value["start"]), QPoint(*value["end"]),
                 str(value["color"]), int(value["strokeWidth"]),
                 str(value["text"]), int(value["fontSize"]),
+                TextEffects.read(value["textEffects"]) if "textEffects" in value else TextEffects(False, False, False),
+                value.get("fixedWidth") is True,
             )
         except (KeyError, TypeError, ValueError, OverflowError):
             return None
@@ -262,6 +267,7 @@ class ScreenshotSettings:
     shortcut: str = DEFAULT_SCREENSHOT_SHORTCUT
     clipboard_shortcut: str = DEFAULT_CLIPBOARD_PIN_SHORTCUT
     auto_copy: bool = True
+    text_defaults: TextDefaults = TextDefaults()
 
 
 @dataclass(frozen=True)
@@ -989,6 +995,7 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         pin_shortcut: str = DEFAULT_CLIPBOARD_PIN_SHORTCUT,
         append_to_draft: bool = False,
         history_provider: Callable[[], ScreenshotHistory] | None = None,
+        text_defaults: TextDefaults = TextDefaults(),
     ) -> None:
         super().__init__()
         self._history = history
@@ -1008,7 +1015,12 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         self._selection_resize_start = QRect()
         self._annotation_tool = ScreenshotAnnotationTool.SELECTION
         self._annotation_color = _ANNOTATION_DEFAULT_COLOR
-        self._annotation_font_size = _ANNOTATION_DEFAULT_FONT_SIZE
+        self._annotation_font_size = text_defaults.size
+        self._text_color = text_defaults.color
+        self._defaults = text_defaults
+        self._text_effects = text_defaults.effects
+        self._annotation_undo = []
+        self._drag_snapshot = None
         self._annotations: list[ScreenshotAnnotation] = []
         self._active_annotation: ScreenshotAnnotation | None = None
         self._selected_text_annotation: ScreenshotAnnotation | None = None
@@ -1017,7 +1029,22 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         self._text_edit_on_release = False
         self._text_resize_handle = ScreenshotSelectionHandle.NONE
         self._text_resize_start = QRect()
-        self._text_editor: QPlainTextEdit | None = None
+        self._text_editor: AnnotationEditor | None = None
+        self._editor_drag = None
+        self._editor_move = QPushButton("✥", self)
+        self._editor_width = QPushButton("↔", self)
+        for handle, label, cursor in (
+            (self._editor_move, "移动文字", Qt.CursorShape.SizeAllCursor),
+            (self._editor_width, "调整文字宽度", Qt.CursorShape.SizeHorCursor),
+        ):
+            handle.setFixedSize(21, 21)
+            handle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            handle.setAccessibleName(label)
+            handle.setToolTip(label)
+            handle.setCursor(cursor)
+            handle.setStyleSheet("QPushButton {background: palette(highlight); color: palette(highlighted-text); border-radius: 5px; font: 15px 'Segoe UI Symbol';}")
+            handle.hide()
+            handle.installEventFilter(self)
         self._text_editor_source_bounds: QRect | None = None
         self._text_editing_annotation: ScreenshotAnnotation | None = None
         self._window_candidates: tuple[ScreenshotWindowCandidate, ...] = ()
@@ -1133,9 +1160,23 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         properties_layout.addWidget(self._text_smaller_button)
         properties_layout.addWidget(self._text_font_size_label)
         properties_layout.addWidget(self._text_larger_button)
+        self._effects_buttons = {}
+        for key, glyph, label in (("bold", "𝐁", "加粗"), ("outline", "𝔸", "对比色描边"), ("shadow", "◐", "投影")):
+            button = QPushButton(glyph, self._text_properties_bar)
+            button.setFont(QFont("Segoe UI Symbol", 12))
+            button.setFixedSize(32, 34)
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+            button.setCheckable(True)
+            button.clicked.connect(lambda checked, k=key: self._change_text_effect(k, checked))
+            self._effects_buttons[key] = button
+            properties_layout.addWidget(button)
+        for button in (*self._toolbar.findChildren(QPushButton), *self._text_properties_bar.findChildren(QPushButton)):
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._toolbar.hide()
         self._text_properties_bar.hide()
         for widget in (
+            *self._effects_buttons.values(),
             self._history_label,
             self._toolbar,
             self._text_properties_bar,
@@ -1187,51 +1228,82 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         self._text_smaller_button.setEnabled(text_controls_visible and self._annotation_font_size > _TEXT_ANNOTATION_MINIMUM_FONT_SIZE)
         self._text_larger_button.setEnabled(text_controls_visible and self._annotation_font_size < _TEXT_ANNOTATION_MAXIMUM_FONT_SIZE)
         self._text_font_size_label.setText(str(self._annotation_font_size))
+        for key, button in self._effects_buttons.items():
+            button.setChecked(getattr(self._text_effects, key))
         self._text_font_size_label.setStyleSheet(f"color: {colors['text']}; font-weight: 700;")
         for color, button in self._annotation_color_buttons.items():
-            selected = color == self._annotation_color
+            active_color = self._text_color if text_controls_visible else self._annotation_color
+            if color == _ANNOTATION_DEFAULT_COLOR:
+                swatch = self._defaults.color if text_controls_visible else color
+            else:
+                swatch = color
+            selected = swatch.lower() == active_color.lower()
             button.setProperty("selected", selected)
-            button.setIcon(_toolbar_icon("color", color, 24))
+            button.setIcon(_toolbar_icon("color", swatch, 24))
+            button.setToolTip(f"标注颜色 {swatch}")
+            button.setAccessibleName(button.toolTip())
             button.style().unpolish(button)
             button.style().polish(button)
             button.update()
 
     def _set_annotation_tool(self, tool: ScreenshotAnnotationTool) -> None:
-        self._commit_text_annotation()
+        if not self._commit_text_annotation():
+            return
         self._annotation_tool = tool
+        self._selected_text_annotation = None
+        self.update()
         self._refresh_annotation_controls()
         if not self._selection.isEmpty():
             self._position_text_properties_bar()
             self.update(self._selection_paint_bounds(self._selection))
 
     def _set_annotation_color(self, color: str) -> None:
-        self._annotation_color = color
-        self._refresh_annotation_controls()
+        if self._annotation_tool == ScreenshotAnnotationTool.TEXT or self._selected_text_annotation is not None:
+            self._text_color = self._defaults.color if color == _ANNOTATION_DEFAULT_COLOR else color
+            self._apply_text_style()
+        else:
+            self._annotation_color = color
+            self._refresh_annotation_controls()
+
+    def _change_text_effect(self, name: str, enabled: bool) -> None:
+        self._text_effects = replace(self._text_effects, **{name: enabled})
+        self._apply_text_style()
 
     def _adjust_annotation_font_size(self, delta: int) -> None:
-        target = max(_TEXT_ANNOTATION_MINIMUM_FONT_SIZE, min(_TEXT_ANNOTATION_MAXIMUM_FONT_SIZE, self._annotation_font_size + delta))
-        if target == self._annotation_font_size:
-            return
-        self._annotation_font_size = target
-        annotation = self._selected_text_annotation
-        if annotation is not None:
-            updated = ScreenshotAnnotation(
-                annotation.tool,
-                annotation.start,
-                annotation.end,
-                annotation.color,
-                annotation.stroke_width,
-                annotation.text,
-                target,
-            )
-            self._replace_annotation(annotation, updated)
-            self._selected_text_annotation = updated
+        self._annotation_font_size = max(_TEXT_ANNOTATION_MINIMUM_FONT_SIZE,
+            min(_TEXT_ANNOTATION_MAXIMUM_FONT_SIZE, self._annotation_font_size + delta))
+        self._apply_text_style()
+
+    def _apply_text_style(self) -> None:
+        editor = self._text_editor
+        old = self._selected_text_annotation
+        if editor is not None:
+            editor.apply_style(self._annotation_font_size, self._text_color, self._text_effects)
+            self._resize_text_editor_to_content()
+            editor.setFocus()
+        elif old is not None:
+            new = replace(old, color=self._text_color, font_size=self._annotation_source_font_size(), effects=self._text_effects)
+            bounds = self._text_annotation_display_rect(old)
+            width = bounds.width() if old.fixed_width else self._selection.right() - bounds.left() + 1
+            doc = text_document(old.text, self._annotation_font_size, width, new.effects)
+            bounds.setWidth(width if old.fixed_width else min(width, math.ceil(doc.idealWidth()) + 3))
+            bounds.setHeight(math.ceil(doc.size().height()))
+            if self._selection.contains(bounds):
+                source = self._source_rect(bounds)
+                self._annotation_undo.append(self._annotations.copy())
+                new = replace(new, end=source.bottomRight())
+                self._replace_annotation(old, new)
+                self._selected_text_annotation = new
+            else:
+                self._select_text_annotation(old)
+                self._warn_text_overflow()
         self._refresh_annotation_controls()
         self._position_toolbar()
 
     def _clear_annotations(self) -> None:
         self._cancel_text_annotation()
         self._annotations.clear()
+        self._annotation_undo.clear()
         self._active_annotation = None
         self._selected_text_annotation = None
         self._text_move_offset = None
@@ -1242,11 +1314,12 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
 
     def _undo_annotation(self) -> None:
         self._cancel_text_annotation()
-        if not self._annotations:
-            return
-        annotation = self._annotations.pop()
-        self._update_annotation_region(annotation, None)
-        self._refresh_annotation_controls()
+        if self._annotation_undo:
+            self._annotations = self._annotation_undo.pop()
+        elif self._annotations:
+            self._annotations.pop()
+        self._select_text_annotation(None)
+        self.update()
 
     def _source_point(self, point: QPoint) -> QPoint:
         if self._image.isNull() or self.width() <= 0 or self.height() <= 0:
@@ -1318,8 +1391,9 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         previous = self._selected_text_annotation
         self._selected_text_annotation = annotation
         if annotation is not None:
-            self._annotation_font_size = annotation.font_size
-            self._annotation_color = annotation.color
+            self._annotation_font_size = round(annotation.font_size * self._annotation_display_scale())
+            self._text_color = annotation.color
+            self._text_effects = annotation.effects
         self._refresh_annotation_controls()
         self._update_annotation_region(previous, annotation)
         if not self._selection.isEmpty():
@@ -1376,15 +1450,16 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         if previous is None:
             return
         source_bounds = self._source_rect(display_bounds.intersected(self._selection))
-        current = ScreenshotAnnotation(
-            ScreenshotAnnotationTool.TEXT,
-            source_bounds.topLeft(),
-            source_bounds.bottomRight(),
-            previous.color,
-            previous.stroke_width,
-            previous.text,
-            previous.font_size,
-        )
+        current = replace(previous, start=source_bounds.topLeft(), end=source_bounds.bottomRight(),
+                          fixed_width=previous.fixed_width or self._text_resize_handle != ScreenshotSelectionHandle.NONE)
+        if self._text_resize_handle != ScreenshotSelectionHandle.NONE:
+            font_size = round(previous.font_size * self._annotation_display_scale())
+            doc = text_document(previous.text, font_size, display_bounds.width(), previous.effects)
+            if doc.size().height() > display_bounds.height():
+                display_bounds.setHeight(math.ceil(doc.size().height()))
+                if not self._selection.contains(display_bounds):
+                    return
+                current = replace(current, end=self._source_rect(display_bounds).bottomRight())
         if self._replace_annotation(previous, current):
             self._selected_text_annotation = current
 
@@ -1466,12 +1541,9 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
                         painter.drawLine(end, point)
                 return
             if annotation.tool == ScreenshotAnnotationTool.TEXT and annotation.text:
-                font = QFont(_ANNOTATION_FONT_FAMILY)
-                font.setPixelSize(font_size)
-                painter.setFont(font)
                 bounds = self._text_annotation_source_bounds(annotation)
-                text_bounds = QRect(bounds.topLeft() - source_origin, bounds.size()) if source_origin is not None else self._text_annotation_display_rect(annotation)
-                painter.drawText(text_bounds, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, annotation.text)
+                target = QRect(bounds.topLeft() - source_origin, bounds.size()) if source_origin is not None else self._text_annotation_display_rect(annotation)
+                draw_text(painter, target, annotation.text, font_size, color, annotation.effects)
         finally:
             painter.restore()
 
@@ -1610,6 +1682,7 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         annotation = self._active_annotation
         self._active_annotation = None
         if annotation.start != annotation.end:
+            self._annotation_undo.append(self._annotations.copy())
             self._annotations.append(annotation)
             self._refresh_annotation_controls()
         else:
@@ -1617,118 +1690,131 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         self._position_toolbar()
 
     def _start_text_annotation(self, point: QPoint, annotation: ScreenshotAnnotation | None = None) -> None:
-        self._commit_text_annotation()
+        if not self._commit_text_annotation():
+            return
+        self._select_text_annotation(annotation)
         point = self._clamp_point_to_selection(point)
-        if annotation is not None:
-            display_bounds = self._text_annotation_display_rect(annotation)
-            source_bounds = self._text_annotation_source_bounds(annotation)
-            self._select_text_annotation(annotation)
-        else:
-            right = min(self._selection.right(), point.x() + _TEXT_ANNOTATION_DEFAULT_SIZE.width() - 1)
-            bottom = min(self._selection.bottom(), point.y() + _TEXT_ANNOTATION_DEFAULT_SIZE.height() - 1)
-            display_bounds = QRect(point, QPoint(max(point.x() + _TEXT_ANNOTATION_MINIMUM_SIZE.width() - 1, right), max(point.y() + _TEXT_ANNOTATION_MINIMUM_SIZE.height() - 1, bottom))).intersected(self._selection)
-            source_bounds = self._source_rect(display_bounds)
-        editor = QPlainTextEdit(self)
-        # Keep a real text editor for keyboard input and selection, but remove the
-        # visible input-box chrome so text is edited directly on the screenshot.
-        editor.setContentsMargins(0, 0, 0, 0)
-        editor.setViewportMargins(0, 0, 0, 0)
-        editor.document().setDocumentMargin(0.0)
-        editor.setPlaceholderText("")
+        origin = self._text_annotation_display_rect(annotation).topLeft() if annotation else QPoint(point)
+        if annotation is None:
+            origin.setX(max(self._selection.left(), min(origin.x(), self._selection.right() - self._annotation_font_size - 4)))
+            origin.setY(max(self._selection.top(), min(origin.y(), self._selection.bottom() - math.ceil(self._annotation_font_size * 1.4))))
+        space = QRect(origin, self._selection.bottomRight())
+        editor = AnnotationEditor(self)
+        if annotation and annotation.fixed_width:
+            editor.fixed_width = True
+            space.setWidth(min(space.width(), self._text_annotation_display_rect(annotation).width()))
+        editor.setGeometry(space)
+        editor.apply_style(self._annotation_font_size, self._text_color, self._text_effects)
         editor.setPlainText(annotation.text if annotation is not None else "")
-        editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        editor.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        editor.setFrameStyle(QFrame.Shape.NoFrame)
-        editor.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        editor.setStyleSheet(
-            f"background: transparent; color: {annotation.color if annotation is not None else self._annotation_color}; border: none; padding: 0; selection-background-color: rgba(20, 184, 166, 0.28);"
-        )
-        font = QFont(_ANNOTATION_FONT_FAMILY)
-        font.setPixelSize(max(_TEXT_ANNOTATION_MINIMUM_FONT_SIZE, round((annotation.font_size if annotation is not None else self._annotation_font_size) * self._annotation_display_scale())))
-        editor.setFont(font)
-        editor.setGeometry(display_bounds)
         editor.installEventFilter(self)
         self._text_editor = editor
-        self._text_editor_source_bounds = source_bounds
         self._text_editing_annotation = annotation
         editor.textChanged.connect(self._resize_text_editor_to_content)
         self._undo_shortcut.setEnabled(False)
-        self._toolbar.hide()
-        self._text_properties_bar.hide()
-        self.update(self._annotation_display_bounds(annotation) if annotation is not None else display_bounds)
         editor.show()
         editor.raise_()
-        if annotation is None:
-            self._resize_text_editor_to_content()
+        self._resize_text_editor_to_content()
+        if annotation is not None:
+            editor.setTextCursor(editor.cursorForPosition(point - origin))
         editor.setFocus()
+        self._position_toolbar()
+        self.update()
 
     def _resize_text_editor_to_content(self) -> None:
         editor = self._text_editor
-        if editor is None or self._selection.isEmpty():
-            return
-        text = editor.toPlainText()
-        lines = text.split("\n") or [""]
-        metrics = editor.fontMetrics()
-        width = max((metrics.horizontalAdvance(line) for line in lines), default=0) + 4
-        height = metrics.lineSpacing() * max(1, len(lines)) + 4
-        origin = editor.geometry().topLeft()
-        max_width = max(2, self._selection.right() - origin.x() + 1)
-        max_height = max(2, self._selection.bottom() - origin.y() + 1)
-        next_geometry = QRect(
-            origin,
-            QSize(
-                max(2, min(max_width, width)),
-                max(2, min(max_height, height)),
-            ),
-        )
-        previous_geometry = QRect(editor.geometry())
-        if next_geometry != previous_geometry:
-            editor.setGeometry(next_geometry)
-            self.update(previous_geometry.united(next_geometry))
-        self._text_editor_source_bounds = self._source_rect(next_geometry)
-
-    def _commit_text_annotation(self) -> None:
-        editor = self._text_editor
-        source_bounds = self._text_editor_source_bounds
-        previous = self._text_editing_annotation
         if editor is None:
             return
+        # Give Qt the entire remaining line for IME, but let clicks outside the
+        # visible text pass through to the next annotation on the overlay.
+        bounds = editor.content_bounds()
+        if not editor.composing:
+            editor.setMask(QRegion(QRect(QPoint(), bounds.size())))
+        else:
+            editor.clearMask()
+        self._text_editor_source_bounds = self._source_rect(bounds.intersected(self._selection))
+        bottom = min(bounds.bottom(), self._selection.bottom())
+        for handle, x in ((self._editor_move, bounds.left() - 25), (self._editor_width, bounds.right() + 4)):
+            handle.move(max(0, min(self.width()-handle.width(), x)),
+                        max(0, min(self.height()-handle.height(), (bounds.top() + bottom - handle.height()) // 2)))
+            handle.setVisible(bool(editor.toPlainText()) and not editor.composing)
+            handle.raise_()
+
+    def _editor_handle_event(self, handle: QPushButton, event: QMouseEvent) -> bool:
+        editor = self._text_editor
+        if editor is None:
+            return False
+        point = event.globalPosition().toPoint()
+        if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._editor_drag = (point, editor.content_bounds())
+        elif event.type() == QEvent.Type.MouseMove and self._editor_drag:
+            start, bounds = self._editor_drag
+            delta = point - start
+            if handle is self._editor_move:
+                origin = bounds.topLeft() + delta
+                origin.setX(max(self._selection.left(), min(origin.x(), self._selection.right()-bounds.width()+1)))
+                origin.setY(max(self._selection.top(), min(origin.y(), self._selection.bottom()-bounds.height()+1)))
+                space = QRect(origin, self._selection.bottomRight())
+                if editor.fixed_width:
+                    space.setWidth(bounds.width())
+                editor.setGeometry(space)
+            else:
+                editor.fixed_width = True
+                maximum = self._selection.right() - bounds.left() + 1
+                editor.resize(min(maximum, max(self._annotation_font_size + 4, bounds.width() + delta.x())), editor.height())
+            self._resize_text_editor_to_content()
+        elif event.type() == QEvent.Type.MouseButtonRelease and self._editor_drag:
+            self._editor_drag = None
+            editor.setFocus()
+        else:
+            return False
+        return True
+
+    def _warn_text_overflow(self) -> None:
+        QToolTip.showText(self.mapToGlobal(self._selection.bottomLeft()), "文字超出选区，请减小字号或减少行数", self)
+
+    def _commit_text_annotation(self) -> bool:
+        editor = self._text_editor
+        if editor is None:
+            return True
+        if editor.composing:
+            QApplication.inputMethod().commit()
+            if editor.composing:
+                return False
+        text = editor.toPlainText()
+        bounds = editor.content_bounds()
+        previous = self._text_editing_annotation
+        if text.strip() and (not self._selection.contains(bounds) or editor.document().idealWidth() > editor.width() + 1):
+            self._warn_text_overflow()
+            editor.setFocus()
+            return False
+        source = self._source_rect(bounds)
         self._text_editor = None
         self._text_editor_source_bounds = None
         self._text_editing_annotation = None
         self._undo_shortcut.setEnabled(True)
-        text = editor.toPlainText().strip()
-        color = previous.color if previous is not None else self._annotation_color
-        font_size = previous.font_size if previous is not None else self._annotation_source_font_size()
-        current = None
-        if text and source_bounds is not None:
-            current = ScreenshotAnnotation(
-                ScreenshotAnnotationTool.TEXT,
-                source_bounds.topLeft(),
-                source_bounds.bottomRight(),
-                color,
-                previous.stroke_width if previous is not None else self._annotation_source_stroke_width(),
-                text,
-                font_size,
-            )
+        self._editor_drag = None
+        self._editor_move.hide()
+        self._editor_width.hide()
         editor.hide()
         editor.deleteLater()
-        if previous is not None:
-            if current is None:
-                if previous in self._annotations:
+        current = None
+        if text.strip():
+            current = ScreenshotAnnotation(ScreenshotAnnotationTool.TEXT, source.topLeft(), source.bottomRight(),
+                self._text_color, text=text, font_size=self._annotation_source_font_size(),
+                effects=self._text_effects, fixed_width=editor.fixed_width)
+        if current != previous:
+            self._annotation_undo.append(self._annotations.copy())
+            if previous is not None:
+                if current is not None:
+                    self._replace_annotation(previous, current)
+                else:
                     self._annotations.remove(previous)
-                    self._update_annotation_region(previous, None)
-                self._select_text_annotation(None)
-            elif self._replace_annotation(previous, current):
-                self._select_text_annotation(current)
-        elif current is not None:
-            self._annotations.append(current)
-            self._select_text_annotation(current)
-            self._update_annotation_region(None, current)
-        self._refresh_annotation_controls()
-        if not self._selection.isEmpty():
-            self._position_toolbar()
+            elif current is not None:
+                self._annotations.append(current)
+        self._select_text_annotation(current)
+        self._position_toolbar()
+        self.update()
+        return True
 
     def _cancel_text_annotation(self) -> None:
         if self._text_editor is None:
@@ -1739,6 +1825,9 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         self._text_editor_source_bounds = None
         self._text_editing_annotation = None
         self._undo_shortcut.setEnabled(True)
+        self._editor_drag = None
+        self._editor_move.hide()
+        self._editor_width.hide()
         editor.hide()
         editor.deleteLater()
         self._select_text_annotation(previous)
@@ -1974,7 +2063,10 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         x = self._clamp_floating_axis(self._toolbar.x(), width, bounds.left(), bounds.right(), padding)
         below = self._toolbar.y() + self._toolbar.height() + 4
         above = self._toolbar.y() - height - 4
-        y = below if below + height <= bounds.bottom() + 1 - padding else above
+        fits_above = above >= bounds.top() + padding
+        fits_below = below + height <= bounds.bottom() + 1 - padding
+        prefer_above = self._toolbar.y() < self._selection.top()
+        y = above if (fits_above and prefer_above) or not fits_below else below
         y = self._clamp_floating_axis(y, height, bounds.top(), bounds.bottom(), padding)
         self._text_properties_bar.move(x, y)
         self._text_properties_bar.raise_()
@@ -1991,7 +2083,10 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         x = self._clamp_floating_axis(self._selection.right() + 1 - width, width, bounds.left(), bounds.right(), padding)
         below = self._selection.bottom() + gap
         above = self._selection.top() - height - gap
-        y = below if below + height <= bounds.bottom() + 1 - padding else above
+        fits_above = above >= bounds.top() + padding
+        fits_below = below + height <= bounds.bottom() + 1 - padding
+        prefer_above = self._toolbar.y() < self._selection.top()
+        y = above if (fits_above and prefer_above) or not fits_below else below
         y = self._clamp_floating_axis(y, height, bounds.top(), bounds.bottom(), padding)
         self._toolbar.move(x, y)
         self._toolbar.show()
@@ -2215,7 +2310,8 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
     def _run_selection_action(self, action: str) -> bool:
         if self._image.isNull():
             return False
-        self._commit_text_annotation()
+        if not self._commit_text_annotation():
+            return False
         if self._selection.isEmpty() and not self._focus_hovered_window_candidate():
             return False
         self._execute_selection_action(action)
@@ -2324,18 +2420,41 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         ).intersected(self.rect())
 
     def eventFilter(self, watched: QObject, event) -> bool:
+        if isinstance(event, QMouseEvent) and watched in (self._editor_move, self._editor_width):
+            if self._editor_handle_event(watched, event):
+                return True
         if watched is self._text_editor and event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+            if self._text_editor.composing:
+                return False
             if event.key() == Qt.Key.Key_Escape:
-                self._cancel_text_annotation()
-                self._position_toolbar()
-                self.setFocus()
+                self._set_annotation_tool(ScreenshotAnnotationTool.SELECTION)
+                if self._text_editor is None:
+                    self.setFocus()
+                return True
+            if event.key() == Qt.Key.Key_Tab:
+                if not self._text_editor.toPlainText().strip():
+                    return True
+                bounds = self._text_editor.content_bounds()
+                target = bounds.bottomLeft() + QPoint(0, 10)
+                while True:
+                    existing = self._text_annotation_at(target)
+                    if existing is None:
+                        break
+                    target.setY(self._text_annotation_display_rect(existing).bottom() + 10)
+                if target.y() + math.ceil(self._annotation_font_size * 1.4) <= self._selection.bottom() + 1:
+                    self._start_text_annotation(target)
+                else:
+                    self._warn_text_overflow()
                 return True
         if watched is not self._text_editor and event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if event.key() == Qt.Key.Key_Z and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
                 self._undo_annotation()
                 return True
             if event.key() == Qt.Key.Key_Escape:
-                self.close()
+                if self._annotation_tool == ScreenshotAnnotationTool.TEXT:
+                    self._set_annotation_tool(ScreenshotAnnotationTool.SELECTION)
+                else:
+                    self.close()
                 return True
         if event.type() == QEvent.Type.MouseButtonPress and isinstance(event, QMouseEvent) and event.button() == Qt.MouseButton.RightButton:
             self.close()
@@ -2351,11 +2470,16 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             point = event.position().toPoint()
             self._pointer_position = point
-            if self._text_editor is not None and not self._text_editor.geometry().contains(point):
-                self._commit_text_annotation()
-                self.setFocus()
-                event.accept()
-                return
+            if self._text_editor is not None:
+                if not self._commit_text_annotation() or not self._selection.contains(point):
+                    event.accept()
+                    return
+            if self._annotation_tool == ScreenshotAnnotationTool.TEXT and self._selection.contains(point):
+                if self._selection_handle_at(point) == ScreenshotSelectionHandle.NONE:
+                    self._start_text_annotation(point, self._text_annotation_at(point))
+                    event.accept()
+                    return
+            self._drag_snapshot = self._annotations.copy()
             if self._selection.isEmpty() and self._hover_window_candidate is not None:
                 selection = self._selection_from_window_candidate(self._hover_window_candidate)
                 if not selection.isEmpty():
@@ -2501,6 +2625,10 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._drag_snapshot is not None:
+            if self._drag_snapshot != self._annotations:
+                self._annotation_undo.append(self._drag_snapshot)
+            self._drag_snapshot = None
         if event.button() == Qt.MouseButton.LeftButton and self._text_resize_handle != ScreenshotSelectionHandle.NONE:
             self._text_resize_handle = ScreenshotSelectionHandle.NONE
             self._position_toolbar()
@@ -2515,6 +2643,7 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
             self._position_toolbar()
             self.setCursor(Qt.CursorShape.ArrowCursor)
             if open_editor and annotation is not None:
+                self._annotation_tool = ScreenshotAnnotationTool.TEXT
                 self._start_text_annotation(event.position().toPoint(), annotation)
             event.accept()
             return
@@ -2549,6 +2678,7 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
         if event.button() == Qt.MouseButton.LeftButton and self._selection.contains(event.position().toPoint()):
             annotation = self._text_annotation_at(event.position().toPoint())
             if annotation is not None:
+                self._annotation_tool = ScreenshotAnnotationTool.TEXT
                 self._start_text_annotation(event.position().toPoint(), annotation)
                 event.accept()
                 return
@@ -2562,7 +2692,16 @@ class ScreenshotCaptureOverlay(_ScreenshotTheme, QWidget):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Escape:
-            self.close()
+            if self._annotation_tool == ScreenshotAnnotationTool.TEXT:
+                self._set_annotation_tool(ScreenshotAnnotationTool.SELECTION)
+            else:
+                self.close()
+            return
+        if event.key() == Qt.Key.Key_Delete and self._selected_text_annotation is not None:
+            self._annotation_undo.append(self._annotations.copy())
+            self._annotations.remove(self._selected_text_annotation)
+            self._select_text_annotation(None)
+            self.update()
             return
         if event.key() == Qt.Key.Key_Z and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self._undo_annotation()
@@ -2981,6 +3120,7 @@ class SystemScreenshotController(QObject):
                 result.screenshot_shortcut,
                 result.screenshot_clipboard_shortcut,
                 result.screenshot_auto_copy,
+                TextDefaults.read(result.screenshot_text_style),
             )
             self._apply_hotkey_configuration()
             if previous != self._settings:
@@ -3012,6 +3152,7 @@ class SystemScreenshotController(QObject):
             ScreenshotHistory(()),
             region_store=self._region_store,
             auto_copy_on_confirm=self._settings.auto_copy,
+            text_defaults=self._settings.text_defaults,
             pin_shortcut=self._settings.clipboard_shortcut,
             append_to_draft=append_to_draft,
             history_provider=lambda: screenshot_history(screenshot_directory(self._project_root)),

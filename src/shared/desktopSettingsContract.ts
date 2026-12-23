@@ -11,7 +11,25 @@ import {
   type InterfaceThemeId
 } from "./interfaceThemeContract.js";
 
+export const DEFAULT_SCREENSHOT_TEXT_STYLE = {
+  fontSize: 20, color: "#D92035", bold: true, outline: true, shadow: false
+};
+export type ScreenshotTextStyle = typeof DEFAULT_SCREENSHOT_TEXT_STYLE;
+
+export function normalizeScreenshotTextStyle(value: unknown): ScreenshotTextStyle {
+  const input = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const defaults = DEFAULT_SCREENSHOT_TEXT_STYLE;
+  return {
+    fontSize: Math.round(boundedNumber(input.fontSize, defaults.fontSize, 14, 28)),
+    color: typeof input.color === "string" && /^#[0-9a-f]{6}$/i.test(input.color) ? input.color.toUpperCase() : defaults.color,
+    bold: input.bold !== false,
+    outline: input.outline !== false,
+    shadow: input.shadow === true
+  };
+}
+
 export type DesktopScreenshotSettings = {
+  textStyle?: ScreenshotTextStyle;
   enabled: boolean;
   shortcut: string;
   clipboardShortcut: string;
@@ -201,7 +219,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
     enabled: false,
     shortcut: DEFAULT_SCREENSHOT_SHORTCUT,
     clipboardShortcut: DEFAULT_SCREENSHOT_CLIPBOARD_SHORTCUT,
-    autoCopy: true
+    autoCopy: true,
+    textStyle: { ...DEFAULT_SCREENSHOT_TEXT_STYLE }
   },
   autostart: false,
   theme: "system",
@@ -376,7 +395,8 @@ export function normalizeDesktopSettings(value: unknown): DesktopSettings {
       enabled: screenshot.enabled === true,
       shortcut: text(screenshot.shortcut) || DEFAULT_SCREENSHOT_SHORTCUT,
       clipboardShortcut: text(screenshot.clipboardShortcut) || DEFAULT_SCREENSHOT_CLIPBOARD_SHORTCUT,
-      autoCopy: screenshot.autoCopy !== false
+      autoCopy: screenshot.autoCopy !== false,
+      textStyle: normalizeScreenshotTextStyle(screenshot.textStyle)
     },
     autostart: row.autostart === true,
     theme,

@@ -2,6 +2,7 @@
 import MessageEndpointIcon from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { napcatInstanceLabel } from '../persona/napcatInstanceLabel';
 import MessageServicesOverview from '../components/MessageServicesOverview.vue';
 import { messageInstanceKey as keyOf, resolveHistoryTarget, type MessageServiceInstance as Instance } from '../persona/messageServiceSelection';
 import MessageEndpointEditor from '../components/MessageEndpointEditor.vue';
@@ -38,8 +39,14 @@ const installed = computed(() => {
     .map(type => ({ type, title: metadata.get(type)?.title ?? type, icon: metadata.get(type)?.icon ?? 'mdi-puzzle-outline',
       layout: metadata.get(type)?.historyLayout ?? (type === 'napcat' ? 'group-chat' : 'conversations') }));
 });
-const activeInstances = computed(() => instances.value.filter(item => item.adapter === selectedAdapter.value));
-const selected = computed(() => activeInstances.value.find(item => keyOf(item) === selectedKey.value));
+const displayInstances = computed(() => instances.value.map(item =>
+  item.adapter === 'napcat' ? { ...item, name: napcatInstanceLabel(item, store.runtimeFor(item.gatewayId)) } : item
+));
+const activeInstances = computed(() => displayInstances.value.filter(item => item.adapter === selectedAdapter.value));
+// A refreshed account label does not change the underlying conversation.
+const selected = computed(() => instances.value.find(item =>
+  item.adapter === selectedAdapter.value && keyOf(item) === selectedKey.value
+));
 const activeType = computed(() => installed.value.find(item => item.type === selectedAdapter.value));
 const historyScope = computed(() => selected.value ? {
   gatewayId: selected.value.gatewayId, adapter: selected.value.adapter, instanceId: selected.value.instanceId
@@ -180,14 +187,14 @@ async function focusCreatedEndpoint(routeId: string) {
 <template>
   <div class="page-shell message-services-shell">
     <v-alert v-if="missing" type="warning" variant="tonal" closable @click:close="backToServices">{{ t('消息端实例已不可用') }}</v-alert>
-    <MessageServicesOverview v-show="!detail" v-model="query" :instances="instances" :catalog="catalog" :ready="!loading && !error"
+    <MessageServicesOverview v-show="!detail" v-model="query" :instances="displayInstances" :catalog="catalog" :ready="!loading && !error"
       @history="showAccount" @configure="editor?.openSettings($event)" @add="editor?.openAdd()" />
     <div v-if="detail" ref="heading" class="message-services-heading">
       <v-btn variant="text" icon="mdi-arrow-left" :title="t('返回消息服务')" :aria-label="t('返回消息服务')" @click="backToServices" />
       <v-tabs v-if="installed.length" :model-value="selectedAdapter" show-arrows center-active color="secondary"
         :aria-label="t('消息端')" @update:model-value="selectAdapter">
         <v-tab v-for="item in installed" :key="item.type" :value="item.type">
-          <MessageEndpointIcon :endpoint="item.type" :fallback="item.icon" :size="18" class="me-2" />{{ t(item.title) }}
+          <MessageEndpointIcon :endpoint="item.type" :fallback="item.icon" :size="item.type === 'napcat' ? 26 : 18" class="message-service-icon me-2" />{{ t(item.title) }}
         </v-tab>
       </v-tabs>
       <v-btn color="secondary" variant="tonal" prepend-icon="mdi-plus" :disabled="!editor?.available"
@@ -218,6 +225,8 @@ async function focusCreatedEndpoint(routeId: string) {
 </template>
 
 <style scoped>
+.message-service-icon { flex: none; aspect-ratio: 1; }
+.message-service-icon :deep(img) { width: 100%; height: 100%; object-fit: contain; }
 .message-services-shell { container: message-services / inline-size; display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; height: var(--rr-content-height, calc(100dvh - 64px)); padding-bottom: 16px; }
 .message-services-heading, .message-instance-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .message-services-heading > .v-tabs, .message-instance-tabs { flex: 1; min-width: 0; }

@@ -24,6 +24,8 @@ type ConnectionEntry = {
   status: PeerConnectionStatus;
   session?: TunnelSession;
   flight?: Promise<TunnelSession>;
+  measurement?: { session: TunnelSession; task: Promise<void> };
+  pendingLan?: TunnelCandidate;
   retryDirectAt?: number;
   retryDirectTimer?: ReturnType<typeof setTimeout>;
 };
@@ -119,6 +121,7 @@ export class PeerConnections extends EventEmitter {
     this.closePeerSessions(entry);
   }
   private closePeerSessions(entry: ConnectionEntry) {
+    entry.pendingLan = undefined;
     void entry.session?.close();
     for (const [session, owner] of this.retired) {
       if (owner === entry.peer.id) void session.close();
@@ -132,6 +135,10 @@ export class PeerConnections extends EventEmitter {
     if (entry.session && !entry.session.closed) {
       if (probe && (!entry.status.measuredAt || Date.now() - entry.status.measuredAt > 5_000)) {
         try { await this.measure(entry, entry.session); } catch { /* Only the connectivity probe is retried below. */ }
+        // A failed ping wakes every waiter. Only the first may start a reconnect.
+        this.controller.signal.throwIfAborted();
+        this.assertTrusted(entry);
+        if (entry.flight) return entry.flight;
       }
       if (entry.session && !entry.session.closed) {
         this.retryDirect(entry);
@@ -163,31 +170,39 @@ export class PeerConnections extends EventEmitter {
     entry.retryDirectTimer.unref();
   }
   private async measure(entry: ConnectionEntry, session: TunnelSession) {
-    const latency = await session.ping();
-    if (entry.session !== session || session.closed) return;
-    entry.status.latencyMs = Math.round(latency * 10) / 10;
-    entry.status.measuredAt = Date.now(); this.publish(entry.status);
+    if (entry.measurement?.session === session) return entry.measurement.task;
+    const task = session.ping().then(latency => {
+      if (entry.session !== session || session.closed) return;
+      entry.status.latencyMs = Math.round(latency * 10) / 10;
+      entry.status.measuredAt = Date.now(); this.publish(entry.status);
+    });
+    entry.measurement = { session, task };
+    try { await task; }
+    finally { if (entry.measurement?.task === task) entry.measurement = undefined; }
   }
   private newLanCandidate(previous: TunnelCandidate, current: TunnelCandidate): TunnelCandidate | undefined {
     const peerUrls = current.peerUrls.filter(url => !previous.peerUrls.includes(url));
     const reverseLan = current.reverseLan && !previous.reverseLan;
     if (peerUrls.length || reverseLan) return { ...current, peerUrls, reverseLan };
   }
-  private *connectionAttempts(entry: ConnectionEntry): Iterable<{ transport: TunnelTransport; target: TunnelCandidate }> {
+  private *connectionAttempts(entry: ConnectionEntry) {
     let attemptedLan: TunnelCandidate | undefined;
     for (const transport of PEER_TRANSPORT_PRIORITY) {
-      const target = entry.peer;
+      const target = entry.pendingLan ?? entry.peer;
       if (transport === "lan") {
         attemptedLan = target;
         if (!target.peerUrls.length && !target.reverseLan) continue;
+      } else if (attemptedLan) {
+        // A new address can arrive during any dial. Count only LAN routes
+        // we actually tried, even if the directory subsequently changes.
+        const discovered = this.newLanCandidate(attemptedLan, target);
+        if (discovered) {
+          attemptedLan = { ...target, peerUrls: [...attemptedLan.peerUrls, ...discovered.peerUrls],
+            reverseLan: attemptedLan.reverseLan || discovered.reverseLan };
+          yield { transport: "lan" as const, target: discovered, attemptedLan };
+        }
       }
-      const previousLan = attemptedLan;
-      if (transport === "relay" && previousLan) {
-        // Discovery may deliver a new address while public P2P is negotiating.
-        const discovered = this.newLanCandidate(previousLan, target);
-        if (discovered) yield { transport: "lan", target: discovered };
-      }
-      yield { transport, target: entry.peer };
+      yield { transport, target, attemptedLan };
     }
   }
   private assertTrusted(entry: ConnectionEntry) {
@@ -214,12 +229,12 @@ export class PeerConnections extends EventEmitter {
       throw error;
     } finally { clearTimeout(timer); }
   }
-  private async resolveConnectionAttempt(entry: ConnectionEntry, target: TunnelCandidate, transport: TunnelTransport) {
+  private async resolveConnectionAttempt(entry: ConnectionEntry, target: TunnelCandidate, transport: TunnelTransport, attemptedLan?: TunnelCandidate) {
     const connected = await this.connectVerified(entry, target, transport);
-    if (transport !== "relay") return connected;
-    // Signaling can run over Relay while discovery learns of a direct route.
-    // Keep the verified fallback until the new LAN route has been checked.
-    const discovered = this.newLanCandidate(target, entry.peer);
+    if (transport === "lan") return connected;
+    // Discovery can finish while either P2P or Relay is connecting. Keep
+    // the verified fallback until the new LAN route has been checked.
+    const discovered = this.newLanCandidate(attemptedLan ?? target, entry.pendingLan ?? entry.peer);
     if (!discovered) return connected;
     let direct;
     try {
@@ -229,19 +244,22 @@ export class PeerConnections extends EventEmitter {
       await connected.session.close();
       throw error;
     }
+    if (direct.session.closed) return connected;
     this.ownedSessions.add(connected.session);
     void connected.session.close().then(() => this.ownedSessions.delete(connected.session), () => undefined);
     return direct;
   }
   private async establish(entry: ConnectionEntry) {
-    if (this.active >= 2) await new Promise<void>(resolve => entry.peer.id === this.selected ? this.queue.unshift(resolve) : this.queue.push(resolve));
+    while (this.active >= 2 && !this.controller.signal.aborted) {
+      await new Promise<void>(resolve => entry.peer.id === this.selected ? this.queue.unshift(resolve) : this.queue.push(resolve));
+    }
     if (this.controller.signal.aborted) throw new Error("Tunnel manager stopped.");
     this.active++;
     Object.assign(entry.status, { state: "connecting", latencyMs: null, measuredAt: null, transport: null, error: undefined }); this.publish(entry.status);
     try {
-      for (const { transport: candidateTransport, target } of this.connectionAttempts(entry)) {
+      for (const { transport: candidateTransport, target, attemptedLan } of this.connectionAttempts(entry)) {
         try {
-          const { session, transport, latency } = await this.resolveConnectionAttempt(entry, target, candidateTransport);
+          const { session, transport, latency } = await this.resolveConnectionAttempt(entry, target, candidateTransport, attemptedLan);
           if (this.controller.signal.aborted || !entry.status.trusted || !entry.status.supported || session.closed) {
             await session.close();
             this.controller.signal.throwIfAborted();
@@ -264,7 +282,7 @@ export class PeerConnections extends EventEmitter {
       throw new Error("peer_connection_failed");
     } catch (error) {
       Object.assign(entry.status, { state: "failed", transport: null, latencyMs: null, measuredAt: null, error: error instanceof TunnelDenied ? error.message : "peer_connection_failed" }); this.publish(entry.status); throw error;
-    } finally { this.active--; this.queue.shift()?.(); }
+    } finally { entry.pendingLan = undefined; this.active--; this.queue.shift()?.(); }
   }
   reconsider(peer: TunnelCandidate): Promise<void> {
     if (this.controller.signal.aborted) return Promise.resolve();
@@ -280,11 +298,27 @@ export class PeerConnections extends EventEmitter {
   }
   private async reconsiderCurrent(peer: TunnelCandidate) {
     const entry = this.entry(peer), previous = entry.session;
-    if (!peer.trusted || !peer.supported || !previous || previous.closed || entry.status.transport === "lan" || this.upgrading.has(peer.id) || this.active >= 2) return;
-    this.upgrading.add(peer.id); this.active++;
-    entry.retryDirectAt = Date.now() + directRetryIntervalMs;
-    const superseded = () => this.controller.signal.aborted || entry.session !== previous || !entry.status.trusted || !entry.status.supported;
+    if (!peer.trusted || !peer.supported || entry.status.transport === "lan") return;
+    if (!previous || previous.closed || this.upgrading.has(peer.id)) {
+      // A later directory snapshot may omit this mDNS announcement.
+      if ((entry.flight || this.upgrading.has(peer.id)) && (peer.peerUrls.length || peer.reverseLan)) entry.pendingLan = peer;
+      return;
+    }
+    // A LAN announcement may be the only one. Coalesce it before waiting for a dial slot.
+    this.upgrading.add(peer.id);
+    while (this.active >= 2 && !this.controller.signal.aborted) {
+      await new Promise<void>(resolve => this.queue.push(resolve));
+    }
+    this.active++;
+    let expected = previous;
+    const superseded = () => this.controller.signal.aborted || entry.session !== expected || expected.closed || !entry.status.trusted || !entry.status.supported;
+    let retry: TunnelCandidate | undefined;
     try {
+      if (superseded()) return;
+      // A directory read while waiting can omit the announced LAN address.
+      const latest = entry.pendingLan ?? entry.peer;
+      if (this.newLanCandidate(peer, latest)) peer = latest;
+      entry.retryDirectAt = Date.now() + directRetryIntervalMs;
       const transports = entry.status.transport === "p2p" ? ["lan"] as const : ["lan", "p2p"] as const;
       for (const transport of transports) {
         if (transport === "lan" && !peer.peerUrls.length && !peer.reverseLan) continue;
@@ -292,11 +326,11 @@ export class PeerConnections extends EventEmitter {
         try {
           const session = await this.connect(peer, transport, AbortSignal.any([controller.signal, this.controller.signal]));
           if (superseded()) { await session.close(); return; }
-          if (controller.signal.aborted) { await session.close(); continue; }
+          if (controller.signal.aborted || session.closed) { await session.close(); continue; }
           let latency: number;
           try { latency = await session.ping(); } catch (error) { await session.close(); throw error; }
           if (superseded()) { await session.close(); return; }
-          if (controller.signal.aborted) { await session.close(); continue; }
+          if (controller.signal.aborted || session.closed) { await session.close(); continue; }
           entry.session = session; this.own(session, peer.id, transport); entry.status.transport = transport; entry.status.latencyMs = Math.round(latency * 10) / 10; entry.status.measuredAt = Date.now();
           this.publish(entry.status);
           session.once("close", () => { if (entry.session === session) { entry.session = undefined; Object.assign(entry.status, { state: "idle", transport: null, latencyMs: null, measuredAt: null }); this.publish(entry.status); } });
@@ -310,11 +344,20 @@ export class PeerConnections extends EventEmitter {
             for (const stream of previous.streams.values()) stream.once("close", finish);
             finish();
           });
-          return;
+          if (transport === "lan") return;
+          expected = session;
+          break;
         } catch (error) { if (superseded() || error instanceof TunnelDenied) return; }
         finally { clearTimeout(timer); }
       }
-    } finally { this.active--; this.upgrading.delete(peer.id); this.queue.shift()?.(); }
+      // A failed upgrade or a successful P2P upgrade may have raced a LAN announcement.
+      // Release the slot before checking that route. Never retry a denial.
+      if (entry.pendingLan) retry = this.newLanCandidate(peer, entry.pendingLan);
+    } finally {
+      entry.pendingLan = undefined;
+      this.active--; this.upgrading.delete(peer.id); this.queue.shift()?.();
+    }
+    if (retry && !superseded()) await this.reconsider(retry);
   }
   async refreshLatency(ids: string[]) {
     await Promise.all(ids.map(async id => { const entry = this.entries.get(id); if (entry?.session && !entry.session.closed) {

@@ -196,9 +196,10 @@
         "0.1.70",
         "0.1.71",
         "0.1.72",
-        "0.1.73"
+        "0.1.73",
+        "0.1.74"
       ],
-      "toVersion": "0.1.74"
+      "toVersion": "0.1.75"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -845,9 +846,10 @@
         "0.1.21",
         "0.1.22",
         "0.1.23",
-        "0.1.24"
+        "0.1.24",
+        "0.1.25"
       ],
-      "toVersion": "0.1.25"
+      "toVersion": "0.1.26"
     },
     {
       "packageId": "io.rabiroute.manager.desktop-pet",
@@ -1205,9 +1207,10 @@
         "0.1.193",
         "0.1.194",
         "0.1.195",
-        "0.1.196"
+        "0.1.196",
+        "0.1.197"
       ],
-      "toVersion": "0.1.197"
+      "toVersion": "0.1.198"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { readCodexRolloutActivity } from "./codexRolloutActivity.js";
 import { promisify } from "node:util";
 
 const execute = promisify(execFile);
@@ -43,4 +44,35 @@ export function createCodexDesktopActivityOwner() {
       }).finally(() => { pending = undefined; });
     return pending;
   };
+}
+
+export type ObservedCodexTurn = { turnId: string; observedAtMs: number };
+
+/** Reconcile only formerly observed turns. A new Desktop process can exclude
+ * older rows from the candidate query even when their final record exists. */
+export async function confirmedCodexEnds(
+  pending: ReadonlyMap<string, ObservedCodexTurn>,
+  lookup: (ids: string[]) => { id: string; rolloutPath: string }[],
+  activeSince: (id: string) => number | null,
+  signal?: AbortSignal
+): Promise<string[]> {
+  if (!pending.size) return [];
+  const ids = [...pending.keys()];
+  const ended: string[] = [];
+  for (let offset = 0; offset < ids.length; offset += 8) {
+    signal?.throwIfAborted();
+    let batch: ReturnType<typeof lookup>;
+    try { batch = lookup(ids.slice(offset, offset + 8)); }
+    catch { continue; } // No owner evidence from a locked or unavailable index.
+    const matches = await Promise.all(batch.map(async ({ id, rolloutPath }) => {
+      const turn = pending.get(id);
+      if (!turn || !rolloutPath) return;
+      const latest = await readCodexRolloutActivity(rolloutPath, { threadId: id, includeTurnId: true });
+      if (latest.state !== "inactive" || latest.turnId !== turn.turnId ||
+          latest.observedAtMs < turn.observedAtMs || (activeSince(id) ?? 0) >= latest.observedAtMs) return;
+      return id;
+    }));
+    for (const id of matches) if (id) ended.push(id);
+  }
+  return ended;
 }

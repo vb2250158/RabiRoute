@@ -1143,6 +1143,75 @@ class SystemScreenshotTest(unittest.TestCase):
             self.assertEqual(overlay._annotations[0].tool, ScreenshotAnnotationTool.TEXT)
             overlay.close()
 
+    def test_text_defaults_ime_continuation_and_style_history(self) -> None:
+        from PySide6.QtGui import QInputMethodEvent
+        from rabiroute_tray.screenshot_text import TextDefaults, TextEffects, ink_color
+        self.assertEqual(ink_color(QColor("#D92035")).name(), "#ffffff")
+        self.assertEqual(ink_color(QColor("#eeeeee")).name(), "#000000")
+        self.assertEqual(TextDefaults.read({"color": "bad"}), TextDefaults())
+        for scale in (1, 1.5):
+            image = QImage(int(900 * scale), int(500 * scale), QImage.Format.Format_ARGB32)
+            image.fill(QColor("#142637"))
+            overlay = ScreenshotCaptureOverlay(ScreenshotHistory(()), QRect(0, 0, 900, 500))
+            overlay.set_capture_image(image)
+            overlay.show()
+            overlay._set_selection(QRect(30, 30, 810, 330))
+            overlay._complete_selection()
+            overlay._set_annotation_tool(ScreenshotAnnotationTool.TEXT)
+            QApplication.processEvents()
+            QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=QPoint(690, 80))
+            editor = overlay._text_editor
+            self.assertEqual(editor.font().pixelSize(), 20)
+            self.assertTrue(editor.font().bold())
+            for char in "这里需要检查登录按钮的位置":
+                QApplication.sendEvent(editor, QInputMethodEvent("zhong", []))
+                event = QInputMethodEvent()
+                event.setCommitString(char)
+                QApplication.sendEvent(editor, event)
+                self.assertEqual(editor.pos(), QPoint(690, 80))
+                self.assertEqual(editor.horizontalScrollBar().value(), 0)
+                self.assertEqual(editor.verticalScrollBar().value(), 0)
+            self.assertGreater(editor.content_bounds().height(), 35)
+            QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=QPoint(100, 140))
+            self.assertIsNot(overlay._text_editor, editor)
+            self.assertEqual(len(overlay._annotations), 1)
+            annotation = overlay._annotations[0]
+            self.assertEqual(annotation.color, "#D92035")
+            self.assertEqual(annotation.font_size, 20 * scale)
+            self.assertEqual(annotation.effects, TextEffects(True, True, False))
+            self.assertEqual(ScreenshotAnnotation.from_payload(annotation.to_payload()), annotation)
+            legacy = annotation.to_payload()
+            del legacy["textEffects"]
+            self.assertEqual(ScreenshotAnnotation.from_payload(legacy).effects, TextEffects(False, False, False))
+            overlay._text_editor.setPlainText("  第二处")
+            overlay._effects_buttons["shadow"].click()
+            QTest.keyClick(overlay._text_editor, Qt.Key.Key_Tab)
+            self.assertEqual(len(overlay._annotations), 2)
+            self.assertEqual(overlay._annotations[-1].text, "  第二处")
+            self.assertTrue(overlay._annotations[-1].effects.shadow)
+            self.assertEqual(overlay._text_editor.x(), 100)
+            overlay._text_editor.setPlainText("临时")
+            self.assertTrue(overlay._editor_move.isVisible())
+            for handle in (overlay._editor_move, overlay._editor_width):
+                QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+                QTest.mouseMove(handle, QPoint(42, 10))
+                QTest.mouseRelease(handle, Qt.MouseButton.LeftButton)
+            self.assertEqual(overlay._text_editor.x(), 132)
+            self.assertTrue(overlay._text_editor.fixed_width)
+            overlay._text_editor.clear()
+            QTest.keyClick(overlay._text_editor, Qt.Key.Key_Escape)
+            self.assertIsNone(overlay._text_editor)
+            self.assertTrue(overlay.isVisible())
+            overlay._select_text_annotation(annotation)
+            overlay._adjust_annotation_font_size(2)
+            overlay._undo_annotation()
+            self.assertEqual(overlay._annotations[0], annotation)
+            self.assertEqual(len(overlay._annotations), 2)
+            result = overlay._image_selection()
+            crop = result.copy(annotation.start.x()-int(30*scale), annotation.start.y()-int(30*scale), int(148*scale),int(60*scale))
+            self.assertTrue(any(crop.pixelColor(x,y).green() > 225 for y in range(crop.height()) for x in range(crop.width())))
+            overlay.close()
+
     def test_text_editor_range_grows_with_the_text_content(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "screen.png"
@@ -1155,20 +1224,22 @@ class SystemScreenshotTest(unittest.TestCase):
             overlay._start_text_annotation(QPoint(20, 20))
             editor = overlay._text_editor
             self.assertIsNotNone(editor)
-            empty_size = editor.size()  # type: ignore[union-attr]
+            overlay.show()
+            QApplication.processEvents()
+            empty_size = editor.content_bounds().size()  # type: ignore[union-attr]
 
             editor.setPlainText("XXXX")  # type: ignore[union-attr]
-            one_line_size = editor.size()  # type: ignore[union-attr]
+            one_line_size = editor.content_bounds().size()  # type: ignore[union-attr]
             self.assertGreater(one_line_size.width(), empty_size.width())
 
             editor.setPlainText("XXXX\nXXXXXXX\nXX")  # type: ignore[union-attr]
-            multiline_size = editor.size()  # type: ignore[union-attr]
+            multiline_size = editor.content_bounds().size()  # type: ignore[union-attr]
             self.assertGreater(multiline_size.width(), one_line_size.width())
             self.assertGreater(multiline_size.height(), one_line_size.height())
-            self.assertEqual(overlay._text_editor_source_bounds, overlay._source_rect(editor.geometry()))  # type: ignore[union-attr]
+            self.assertEqual(overlay._text_editor_source_bounds, overlay._source_rect(editor.content_bounds()))  # type: ignore[union-attr]
             overlay.close()
 
-    def test_text_annotation_clicking_blank_commits_multiline_content(self) -> None:
+    def test_text_overflow_keeps_the_editor_open_and_blocks_truncated_copy(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "screen.png"
             image = QImage(180, 120, QImage.Format.Format_ARGB32)
@@ -1178,6 +1249,8 @@ class SystemScreenshotTest(unittest.TestCase):
             overlay._selection = QRect(10, 8, 160, 100)
             overlay._set_annotation_tool(ScreenshotAnnotationTool.TEXT)
             overlay._start_text_annotation(QPoint(20, 20))
+            overlay.show()
+            QApplication.processEvents()
             overlay._text_editor.setPlainText("第一行\n第二行" * 80)  # type: ignore[union-attr]
 
             QApplication.sendEvent(
@@ -1185,9 +1258,12 @@ class SystemScreenshotTest(unittest.TestCase):
                 QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(170, 100), QPointF(170, 100), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier),
             )
 
-            self.assertIsNone(overlay._text_editor)
-            self.assertEqual(len(overlay._annotations), 1)
-            self.assertEqual(overlay._annotations[0].text, "第一行\n第二行" * 80)
+            self.assertIsNotNone(overlay._text_editor)
+            self.assertFalse(overlay._run_selection_action("copy"))
+            self.assertEqual(overlay._text_editor.toPlainText(), "第一行\n第二行" * 80)
+            overlay._text_editor.setPlainText("第一行\n第二行")
+            self.assertTrue(overlay._commit_text_annotation())
+            self.assertEqual(overlay._annotations[0].text, "第一行\n第二行")
             overlay.close()
 
     def test_selected_text_can_reopen_move_resize_and_change_font_size(self) -> None:

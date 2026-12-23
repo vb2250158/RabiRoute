@@ -90,9 +90,12 @@ export function writeDesktopSettingsPayload(
 ): { code: 0; data: DesktopSettings & { autostartConfigured: true } } {
   const current = store.read();
   const row = body as Partial<DesktopSettings> | null | undefined;
-  const screenshot = row && typeof row.screenshot === "object" && !Array.isArray(row.screenshot) ? row.screenshot : {};
+  const screenshot = row?.screenshot && typeof row.screenshot === "object" && !Array.isArray(row.screenshot) ? row.screenshot : undefined;
+  const style = screenshot?.textStyle;
+  const textStyle = style && typeof style === "object" && !Array.isArray(style)
+    ? { ...current.screenshot.textStyle, ...style } : current.screenshot.textStyle;
   const composer = row && typeof row.screenshotComposer === "object" && !Array.isArray(row.screenshotComposer) ? row.screenshotComposer : {};
-  const data = store.write({ ...current, ...row, screenshot: { ...current.screenshot, ...screenshot },
+  const data = store.write({ ...current, ...row, screenshot: { ...current.screenshot, ...screenshot, textStyle },
     screenshotComposer: { ...current.screenshotComposer, ...composer } });
   changed(data);
   return { code: 0, data: { ...data, autostartConfigured: true } };

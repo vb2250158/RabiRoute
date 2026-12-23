@@ -120,7 +120,11 @@ const settingsSchema = { type: "object", required: [...Object.keys(DEFAULT_DESKT
       kind: { enum: ["role", "agent"] }, gatewayId: { type: "string" }, provider: { type: "string" }, threadId: { type: "string" }, cwd: { type: "string" }
     }, additionalProperties: false }] }
   } },
-  screenshot: { type: "object", required: Object.keys(DEFAULT_DESKTOP_SETTINGS.screenshot), additionalProperties: false, properties: { enabled: { type: "boolean" }, shortcut: { type: "string" }, clipboardShortcut: { type: "string" }, autoCopy: { type: "boolean" } } },
+  screenshot: { type: "object", required: Object.keys(DEFAULT_DESKTOP_SETTINGS.screenshot), additionalProperties: false, properties: { enabled: { type: "boolean" }, shortcut: { type: "string" }, clipboardShortcut: { type: "string" }, autoCopy: { type: "boolean" },
+    textStyle: { type: "object", required: ["fontSize", "color", "bold", "outline", "shadow"], additionalProperties: false,
+      properties: { fontSize: { type: "integer", minimum: 14, maximum: 28 }, color: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
+        bold: { type: "boolean" }, outline: { type: "boolean" }, shadow: { type: "boolean" } } }
+  } },
   lastRoleSelection: { anyOf: [{ type: "null" }, { type: "object", required: ["roleId", "sourceDeviceId"], additionalProperties: false, properties: { roleId: { type: "string" }, sourceDeviceId: { type: "string" } } }] },
   autostart: { type: "boolean" }, autostartConfigured: { type: "boolean" }, theme: { type: "string" }, webTheme: { type: "string" }, customThemes: { type: "array", items: { type: "object" }, description: "Normalized by the existing shared interface-theme owner." }, pets: { type: "object", description: "Persona bindings normalized by the existing desktop settings owner; no separate pet behavior is implemented here." }
 } } as const;

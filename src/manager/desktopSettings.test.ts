@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   normalizeDesktopPetBubbleStyle,
+  DEFAULT_SCREENSHOT_TEXT_STYLE,
   DEFAULT_SCREENSHOT_CLIPBOARD_SHORTCUT,
   DEFAULT_SCREENSHOT_SHORTCUT,
   normalizeDesktopSettings
@@ -60,7 +61,7 @@ test("desktop settings keep the safe default while preserving an explicit F3 bin
   }, autostart: true }), {
     screenshotComposer: { voiceInputEnabled: false, lastTarget: null },
     lastRoleSelection: null,
-    screenshot: { enabled: true, shortcut: "Ctrl+Alt+S", clipboardShortcut: "F3", autoCopy: false },
+    screenshot: { enabled: true, shortcut: "Ctrl+Alt+S", clipboardShortcut: "F3", autoCopy: false, textStyle: DEFAULT_SCREENSHOT_TEXT_STYLE },
     autostart: true,
     theme: "system",
     webTheme: "system",
@@ -115,7 +116,7 @@ test("desktop settings store writes and reads the single host settings file", ()
     assert.deepEqual(store.read(), {
       screenshotComposer: { voiceInputEnabled: false, lastTarget: null },
       lastRoleSelection: null,
-      screenshot: { enabled: true, shortcut: "Ctrl+Shift+S", clipboardShortcut: "F3", autoCopy: false },
+      screenshot: { enabled: true, shortcut: "Ctrl+Shift+S", clipboardShortcut: "F3", autoCopy: false, textStyle: DEFAULT_SCREENSHOT_TEXT_STYLE },
       autostart: true,
       theme: "system",
       webTheme: "system",
@@ -273,5 +274,23 @@ test("last role selection is persisted by the desktop settings owner", () => {
     assert.equal(restored.theme, "dark");
     assert.equal(normalizeDesktopSettings({ lastRoleSelection: { roleId: "../bad", sourceDeviceId: "" } }).lastRoleSelection, null);
     assert.equal(normalizeDesktopSettings({ lastRoleSelection: { roleId: "Valid", sourceDeviceId: "bad\u0000id" } }).lastRoleSelection, null);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("screenshot text defaults, validation and cold read after a shortcut change", () => {
+  const original = normalizeDesktopSettings({}).screenshot.textStyle;
+  assert.deepEqual(original, { fontSize: 20, color: "#D92035", bold: true, outline: true, shadow: false });
+  const textStyle = { fontSize: 24, color: "#FFEE00", bold: false, outline: true, shadow: true };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "screenshot-text-"));
+  try {
+    const file = path.join(root, "settings.json");
+    const store = new DesktopSettingsStore(file);
+    writeDesktopSettingsPayload(store, { screenshot: { textStyle } }, () => {});
+    writeDesktopSettingsPayload(store, { screenshot: { enabled: true } }, () => {});
+    assert.deepEqual(new DesktopSettingsStore(file).read().screenshot.textStyle, textStyle);
+    writeDesktopSettingsPayload(store, { screenshot: { textStyle: { outline: false } } }, () => {});
+    assert.deepEqual(new DesktopSettingsStore(file).read().screenshot.textStyle, { ...textStyle, outline: false });
+    assert.deepEqual(normalizeDesktopSettings({ screenshot: { textStyle: { fontSize: 999, color: "bad" } } }).screenshot.textStyle,
+      { ...original, fontSize: 28 });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

@@ -505,7 +505,10 @@ export class PeerTunnelRuntime {
     if (!peer.online) throw new Error("peer_device_offline");
     const fields = { source: this.identity.deviceId, publicKey: this.identity.publicKey, target: id, expiresAt: Date.now() + 30_000 };
     const input = { ...fields, kind: "bootstrap-application", signature: sign(null, Buffer.from(APPLICATION_BOOTSTRAP_DOMAIN + JSON.stringify(fields)), this.identity.privateKey).toString("base64") };
-    const reply = await this.options.signal({ targetDeviceId: id, capability: "transport", operation: "tunnel", input }, AbortSignal.any([this.controller.signal, AbortSignal.timeout(getTimeoutMs("peer.signal", 20_000))])) as { deviceId?: string; publicKey?: string; generation?: string };
+    // One bootstrap gates every transport for this peer. A stalled response body
+    // must release the shared flight even if the provider ignores cancellation.
+    const deadline = AbortSignal.any([this.controller.signal, AbortSignal.timeout(getTimeoutMs("peer.signal", 20_000))]);
+    const reply = await waitForPeer(this.options.signal({ targetDeviceId: id, capability: "transport", operation: "tunnel", input }, deadline), deadline) as { deviceId?: string; publicKey?: string; generation?: string };
     if (!this.applicationConnectionAllowed() || this.bootstrapScope() !== scope) throw new TunnelDenied("peer_service_denied");
     if (reply?.deviceId !== id || typeof reply.generation !== "string" || !reply.generation.trim() || reply.generation.length > 128
       || !isTunnelPublicKey(reply.publicKey)) throw new TunnelDenied("peer_identity_denied");
@@ -965,7 +968,8 @@ export class PeerTunnelRuntime {
         attempt => this.requestReverseLan(peer, establish, attempt)
       ], signal);
     }
-    const signalRemote = (input: unknown) => this.options.signal({ targetDeviceId: peer.id, capability: "transport", operation: "tunnel", input }, signal);
+    const signalRemote = (input: unknown) => waitForPeer(
+      this.options.signal({ targetDeviceId: peer.id, capability: "transport", operation: "tunnel", input }, signal), signal);
     if (transport === "p2p") {
       const channel = await this.rtc.connect(async offer => await signalRemote({ ...offer, source: this.identity.deviceId, kind: "p2p" }) as { sdp: string }, signal);
       return establish(channel);

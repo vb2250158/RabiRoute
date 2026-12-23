@@ -32,6 +32,26 @@ import {
   type WebThemeId
 } from "../../../../../../ribiwebgui/src/pluginThemes";
 
+import { DEFAULT_SCREENSHOT_TEXT_STYLE, normalizeScreenshotTextStyle } from "@shared/desktopSettingsContract";
+
+const screenshotText = ref({ ...DEFAULT_SCREENSHOT_TEXT_STYLE });
+// These are sample screenshot pixels, independent of the application palette.
+const screenshotSamples = [
+  { kind: "light", background: "#ffffff", color: "#142637" },
+  { kind: "dark", background: "#142637", color: "#ffffff" },
+  { kind: "busy", background: "#edf1f5", color: "#476176" }
+] as const;
+const textFlags = [{ id: "bold", label: "加粗" }, { id: "outline", label: "对比色描边" }, { id: "shadow", label: "投影" }] as const;
+const textPreview = computed(() => {
+  const { fontSize, color, bold, outline, shadow } = screenshotText.value;
+  const edge = readableInterfaceThemeForeground(color);
+  return {
+    color, fontSize: String(fontSize) + "px", fontWeight: bold ? 700 : 400,
+    WebkitTextStroke: outline ? String(Math.min(4, fontSize * .15)) + "px " + edge : "0 transparent",
+    paintOrder: "stroke fill", textShadow: shadow ? "0 1px 2px #08141c99" : "none"
+  };
+});
+
 type SettingsContext = {
   view: string;
   open: (tab: "appearance" | "workshop") => void;
@@ -166,6 +186,7 @@ async function loadDesktopSettings(): Promise<void> {
     desktopScreenshotShortcut.value = settings.screenshot.shortcut;
     desktopScreenshotClipboardShortcut.value = settings.screenshot.clipboardShortcut;
     desktopScreenshotAutoCopy.value = settings.screenshot.autoCopy;
+    screenshotText.value = normalizeScreenshotTextStyle(settings.screenshot.textStyle);
     desktopAutostart.value = settings.autostart;
     persistedDesktopTheme.value = settings.theme;
     persistedWebTheme.value = settings.webTheme;
@@ -191,7 +212,7 @@ async function load(): Promise<void> {
 
 const desktopChanges = computed(() => JSON.stringify([
   desktopScreenshotEnabled.value, desktopScreenshotShortcut.value, desktopScreenshotClipboardShortcut.value,
-  desktopScreenshotAutoCopy.value, desktopAutostart.value, desktopTheme.value
+  desktopScreenshotAutoCopy.value, screenshotText.value, desktopAutostart.value, desktopTheme.value
 ]));
 const settingsChanges = desktopChanges;
 
@@ -205,7 +226,8 @@ async function saveDesktopSettings(): Promise<void> {
         enabled: desktopScreenshotEnabled.value,
         shortcut: desktopScreenshotShortcut.value,
         clipboardShortcut: desktopScreenshotClipboardShortcut.value,
-        autoCopy: desktopScreenshotAutoCopy.value
+        autoCopy: desktopScreenshotAutoCopy.value,
+        textStyle: { ...screenshotText.value }
       },
       autostart: desktopAutostart.value,
       theme: nextDesktopTheme,
@@ -221,6 +243,7 @@ async function saveDesktopSettings(): Promise<void> {
         desktopScreenshotShortcut.value = settings.screenshot.shortcut;
         desktopScreenshotClipboardShortcut.value = settings.screenshot.clipboardShortcut;
         desktopScreenshotAutoCopy.value = settings.screenshot.autoCopy;
+        screenshotText.value = normalizeScreenshotTextStyle(settings.screenshot.textStyle);
         desktopAutostart.value = settings.autostart;
         customThemes.value = [...replaceCustomWebThemeResources(settings.customThemes)];
         desktopTheme.value = resolveWebThemeResource(pluginCatalogStore.themes.value, settings.webTheme).themeId;
@@ -498,6 +521,25 @@ onBeforeUnmount(() => {
               <small>{{ translateText('确认选区时自动复制到剪贴板；关闭后可按 Ctrl+C 或点击“复制”。') }}</small>
             </div>
             <v-switch v-model="desktopScreenshotAutoCopy" :aria-label="translateText('自动复制')" color="primary" density="compact" inset hide-details :disabled="!loaded || !desktopScreenshotEnabled" />
+          </div>
+          <div class="section-title-row compact-row">
+            <div class="section-title small-title">{{ translateText("文字标注") }}</div>
+            <v-btn variant="text" size="small" :disabled="!loaded" @click="screenshotText = { ...DEFAULT_SCREENSHOT_TEXT_STYLE }">{{ translateText("恢复推荐") }}</v-btn>
+          </div>
+          <div class="d-flex align-center flex-wrap ga-4 mb-2">
+            <label class="d-flex align-center ga-2">{{ translateText("文字颜色") }}
+              <input v-model="screenshotText.color" type="color" :disabled="!loaded" />
+            </label>
+            <v-slider v-model="screenshotText.fontSize" class="text-default-size" color="accent" track-color="primary" :min="14" :max="28" :step="1"
+              :label="translateText('字号') + ' ' + screenshotText.fontSize + ' px'" :disabled="!loaded" density="compact" hide-details />
+            <v-checkbox v-for="key in textFlags" :key="key.id" v-model="screenshotText[key.id]" :label="translateText(key.label)"
+              color="primary" :disabled="!loaded" density="compact" hide-details />
+          </div>
+          <div class="annotation-previews mb-4">
+            <span v-for="sample in screenshotSamples" :key="sample.kind" :class="sample.kind"
+              :style="{ backgroundColor: sample.background, color: sample.color }">
+              <strong :style="textPreview">{{ translateText("检查签名失败原因") }}</strong>
+            </span>
           </div>
           <v-text-field
             v-model="desktopScreenshotClipboardShortcut"
@@ -782,4 +824,12 @@ onBeforeUnmount(() => {
     grid-template-columns: 1fr;
   }
 }
+</style>
+
+<style scoped>
+.text-default-size { flex: 1 1 210px; }
+.annotation-previews { display: flex; flex-wrap: wrap; overflow: hidden; border: 1px solid var(--rr-border); border-radius: var(--rr-radius, 8px); }
+.annotation-previews span { flex: 1 1 220px; min-width: 0; min-height: 72px; display: grid; place-items: center; isolation: isolate; position: relative; overflow: hidden; font-family: "Microsoft YaHei UI", sans-serif; }
+.annotation-previews strong { text-align: center; text-wrap: balance; }
+.annotation-previews .busy::before { content: "13:49  ERROR   release / Android   13:50  build / retry   13:51  signing / retry"; position: absolute; inset: 4px; color: inherit; font: 14px/21px monospace; z-index: -1; }
 </style>

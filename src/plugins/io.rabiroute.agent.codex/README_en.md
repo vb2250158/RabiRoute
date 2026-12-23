@@ -25,3 +25,7 @@ History defaults to 50 native records and 262144 native-event bytes per page, ad
 Use `view=roots` for main sessions or `parentSessionId` for working descendants in the native parent-child graph. Each view retains its own pagination. Set `previews=1` for the latest user input or final reply in `preview/lastMessageTime`. JSONL reads seek backwards asynchronously and reuse a bounded file-revision cache. Members also expose available `parentThreadId/agentNickname/agentRole` metadata. General task selection and exact-ID reads continue through their existing entry points.
 
 History with `view=messages` counts user inputs and final replies against the page size and byte budget, retaining native physical-record cursors.
+
+### 0.1.75 Session status
+
+After a Desktop restart or archival, a running session may drop out of the activity scan. Rabi checks the recorded session and turn before reporting it idle. A matching end event clears the status only if no newer activity supersedes it. A disconnect or a temporary read failure preserves the previous status.

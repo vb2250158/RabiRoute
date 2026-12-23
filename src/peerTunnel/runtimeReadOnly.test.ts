@@ -4,7 +4,8 @@ import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { PeerRequestNotDispatchedError, PeerTunnelRuntime } from "./runtime.js";
+import { APPLICATION_ACCESS_CAPABILITY, PeerRequestNotDispatchedError, PeerTunnelRuntime } from "./runtime.js";
+import { configureTimeouts, readTimeoutOverrides } from "../shared/timeoutSettings.js";
 import { createPeerProxyHttpOperations } from "./apiProxyHttpOperations.js";
 import { createPeerControlOperations } from "./apiControlOperations.js";
 import { isTunnelPublicKey, loadTunnelIdentity } from "./security.js";
@@ -53,6 +54,40 @@ test("a peer request can time out during discovery without cancelling other call
   await verifiedUnsent;
   finishDiscovery([]);
   assert.deepEqual((await shared).peers, []);
+});
+
+test("an unresponsive bootstrap releases all waiters and cannot pin a late identity", { timeout: 5_000 }, async t => {
+  const previous = readTimeoutOverrides();
+  t.after(() => configureTimeouts(previous));
+  configureTimeouts({ ...previous, "peer.signal": 50 });
+  const root = fixture(t);
+  const remote = new PeerTunnelRuntime({ ...options(path.join(root, "remote"), false), deviceId: "peer" });
+  let calls = 0, release!: (value: unknown) => void;
+  const stalled = new Promise<unknown>(resolve => { release = resolve; });
+  const runtime = new PeerTunnelRuntime({
+    ...options(path.join(root, "local"), false),
+    discover: async () => [{ id: "peer", name: "peer", deviceKind: "pc", online: true,
+      capabilities: ["peer-tunnel-v1", APPLICATION_ACCESS_CAPABILITY], peerUrls: [] }],
+    signal: async call => ++calls === 1 ? stalled : remote.offer(call.input)
+  });
+  t.after(async () => { release(null); await Promise.allSettled([runtime.stop(), remote.stop()]); });
+  const waiting = Promise.allSettled([runtime.ensureApplicationConnection("peer"), runtime.ensureApplicationConnection("peer")]);
+  const guard = setTimeout(() => release(null), 1_500);
+  const results = await waiting;
+  clearTimeout(guard);
+  assert.equal(calls, 1);
+  for (const result of results) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason.name, "TimeoutError");
+  }
+  // A reply arriving after the deadline must never complete the original registration.
+  release({ deviceId: "peer", generation: "old", publicKey: runtime.identity.publicKey });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  await runtime.ensureApplicationConnection("peer");
+  await runtime.ensureApplicationConnection("peer");
+  assert.equal(calls, 2);
+  const config = JSON.parse(readFileSync(path.join(root, "local", "tunnel.json"), "utf8"));
+  assert.equal(config.trustedDevices[0].publicKey, remote.identity.publicKey);
 });
 
 function request(runtime: PeerTunnelRuntime, action: string, method = "GET") {

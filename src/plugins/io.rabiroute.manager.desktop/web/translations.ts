@@ -1,5 +1,13 @@
 export const pluginTranslations = {
   "en": {
+    "检查签名失败原因": "Check the signing failure",
+    "投影": "Shadow",
+    "对比色描边": "Contrast outline",
+    "加粗": "Bold",
+    "字号": "Font size",
+    "文字颜色": "Text color",
+    "恢复推荐": "Reset to recommended",
+    "文字标注": "Text annotations",
     "已安装主题": "Installed",
     "添加自定义主题": "Add custom theme",
     "侧栏": "Sidebar",
@@ -371,6 +379,14 @@ export const pluginTranslations = {
     "编辑当前自定义主题": "Edit current custom theme"
   },
   "ja": {
+    "检查签名失败原因": "署名失敗の原因を確認",
+    "投影": "影",
+    "对比色描边": "縁取り",
+    "加粗": "太字",
+    "字号": "文字サイズ",
+    "文字颜色": "文字色",
+    "恢复推荐": "推奨値に戻す",
+    "文字标注": "テキスト注釈",
     "已安装主题": "導入済み",
     "添加自定义主题": "カスタムテーマを追加",
     "侧栏": "サイドバー",

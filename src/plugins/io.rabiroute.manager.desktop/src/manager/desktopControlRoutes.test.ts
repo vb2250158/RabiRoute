@@ -146,9 +146,11 @@ test("Desktop operations share the native persistent settings owner", async t =>
     "manager.desktop.theme-packages.apply", "manager.desktop.theme-packages.remove",
     "manager.desktop.widgets.read", "manager.desktop.widgets.write"]);
   const initial = await f.send(); assert.equal(initial.status, 200); assert.equal(initial.body.data.autostartConfigured, false);
-  const patch = await f.send(undefined, "PATCH", { screenshot: { enabled: true, shortcut: " F3 ", autoCopy: false }, autostart: true, theme: "dark" });
+  const textStyle = { fontSize: 22, color: "#3890EF", bold: true, outline: false, shadow: true };
+  const patch = await f.send(undefined, "PATCH", { screenshot: { enabled: true, shortcut: " F3 ", autoCopy: false, textStyle }, autostart: true, theme: "dark" });
   assert.equal(patch.status, 200); assert.equal(patch.body.data.autostartConfigured, true); assert.equal(patch.body.data.screenshot.shortcut, "F3"); assert.deepEqual(f.events, ["system"]);
   const put = await f.send(undefined, "PUT", { screenshot: { clipboardShortcut: " F4 " }, unknown: "discard" });
+  assert.deepEqual(put.body.data.screenshot.textStyle, textStyle);
   assert.equal(put.status, 200); assert.equal(put.body.data.screenshot.enabled, true); assert.equal(put.body.data.screenshot.shortcut, "F3"); assert.equal(put.body.data.screenshot.autoCopy, false); assert.equal(put.body.data.screenshot.clipboardShortcut, "F4"); assert.equal(put.body.data.autostart, true);
   assert.deepEqual(new DesktopSettingsStore(f.file).read(), f.settings.read()); assert.deepEqual((await f.send()).body.data, put.body.data);
   assert.equal((await f.send(undefined, "PATCH", "null")).status, 200); assert.equal((await f.send(undefined, "PUT", "")).status, 200);

@@ -12,33 +12,39 @@ const includes = (source, values, label) => {
 
 export function auditMobileEndpoint(readSource = read) {
 const read = readSource;
-const manifest = read("apps/rabi-mobile-android/app/src/main/AndroidManifest.xml");
-const activity = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/MainActivity.kt");
-const chatStore = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/RabiChatStore.java");
-const service = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/RabiConversationService.java");
-const serviceState = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/RabiConversationServiceState.java");
-const hub = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/recording/RabiRecordingHubActivity.kt");
-const recordingSettings = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/recording/AllDayRecordingSettings.java");
-const healthController = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/wearable/WearableHealthController.kt");
-const healthCollector = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/wearable/WearableHealthCollector.kt");
-const bootReceiver = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/RabiConversationBootReceiver.java");
-const phoneCapture = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/conversation/RabiPhoneAudioCapture.java");
-const audioCache = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/conversation/RabiBoundedAudioCache.java");
-const speechArchive = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/conversation/RabiMobileSpeechArchive.java");
-const speechRecords = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/conversation/RabiMobileSpeechRecordStore.java");
-const settings = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/RabiConversationSettings.java");
-const backend = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/rokid/RabiGlassPcBackend.java");
-const reliableQueueFiles = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/rokid/RabiReliableQueueFiles.java");
-const networkWakeGate = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/rokid/RabiNetworkWakeGate.java");
-const audioSpool = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/rokid/RabiDurableAudioSpool.java");
-const glassBridge = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/modules/rokid/RokidNativeVoiceBridge.kt");
-const conversationRules = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/RabiConversationRules.kt");
+const phoneSource = "apps/rabi-mobile/android/app/src/main/java/com/rabi/link/";
+const recordingDialog = read(phoneSource + "recording/RecordingSettingsDialog.kt");
+const widgets = read("apps/rabi-mobile/android/glass-app/src/main/java/com/rabi/link/glass/WidgetView.java");
+const webRtc = read(phoneSource + "transport/ProcessWebRtc.kt");
+const tunnel = read(phoneSource + "transport/TunnelChannel.kt");
+const directVideo = read(phoneSource + "modules/rokid/RabiDirectVideoSender.kt");
+const manifest = read("apps/rabi-mobile/android/app/src/main/AndroidManifest.xml");
+const activity = read(phoneSource + "MainActivity.kt");
+const chatStore = read(phoneSource + "RabiChatStore.java");
+const service = read(phoneSource + "RabiConversationService.java");
+const serviceState = read(phoneSource + "RabiConversationServiceState.java");
+const hub = read(phoneSource + "recording/RabiRecordingHubActivity.kt");
+const recordingSettings = read(phoneSource + "recording/AllDayRecordingSettings.java");
+const healthController = read(phoneSource + "modules/wearable/WearableHealthController.kt");
+const healthCollector = read(phoneSource + "modules/wearable/WearableHealthCollector.kt");
+const bootReceiver = read(phoneSource + "RabiConversationBootReceiver.java");
+const phoneCapture = read(phoneSource + "modules/conversation/RabiPhoneAudioCapture.java");
+const audioCache = read(phoneSource + "modules/conversation/RabiBoundedAudioCache.java");
+const speechArchive = read(phoneSource + "modules/conversation/RabiMobileSpeechArchive.java");
+const speechRecords = read(phoneSource + "modules/conversation/RabiMobileSpeechRecordStore.java");
+const settings = read(phoneSource + "RabiConversationSettings.java");
+const backend = read(phoneSource + "modules/rokid/RabiGlassPcBackend.java");
+const reliableQueueFiles = read(phoneSource + "modules/rokid/RabiReliableQueueFiles.java");
+const networkWakeGate = read(phoneSource + "modules/rokid/RabiNetworkWakeGate.java");
+const audioSpool = read(phoneSource + "modules/rokid/RabiDurableAudioSpool.java");
+const glassBridge = read(phoneSource + "modules/rokid/RokidNativeVoiceBridge.kt");
+const conversationRules = read(phoneSource + "RabiConversationRules.kt");
 const sdk = read("packages/android-sdk/rabiroute-sdk/src/main/java/com/rabiroute/sdk/RabiRouteSdk.kt");
-const glass = read("apps/rabi-mobile-android/glass-app/src/main/java/com/rabi/link/glass/GlassAudioClientActivity.java");
-const glassProtocol = read("apps/rabi-mobile-android/shared/src/main/java/com/rabi/link/protocol/RabiGlassAudioProtocol.java");
-const glassPlaybackSession = read("apps/rabi-mobile-android/shared/src/main/java/com/rabi/link/protocol/RabiGlassPlaybackSession.java");
-const phoneGradle = read("apps/rabi-mobile-android/app/build.gradle");
-const glassGradle = read("apps/rabi-mobile-android/glass-app/build.gradle");
+const glass = read("apps/rabi-mobile/android/glass-app/src/main/java/com/rabi/link/glass/GlassAudioClientActivity.java");
+const glassProtocol = read("apps/rabi-mobile/android/shared/src/main/java/com/rabi/link/protocol/RabiGlassAudioProtocol.java");
+const glassPlaybackSession = read("apps/rabi-mobile/android/shared/src/main/java/com/rabi/link/protocol/RabiGlassPlaybackSession.java");
+const phoneGradle = read("apps/rabi-mobile/android/app/build.gradle");
+const glassGradle = read("apps/rabi-mobile/android/glass-app/build.gradle");
 const packet = read("src/routing/agentPacket.ts");
 const relay = read("scripts/rabilink-relay-server.mjs");
 
@@ -54,18 +60,20 @@ includes(activity, [
   "showConversationList()",
   "showConversationDetail(routeProfileId",
   "RabiConversationRules.isChatCapable",
-  "store.unreadCount",
-  "store.markRead(activeRouteId)",
+  "RabiChatStore(this).summaries()",
+  "workspaceNavigation.unread(rows.sumOf { it.unread })",
+  "RabiChatStore(this).markRead(activeRouteId)",
   "saveDraft(activeRouteId",
   "showConfigurationAssistant()",
   "独立于普通聊天",
   "RabiConversationService.sendText(this, text, activeRouteId)",
-  "pickPhoneMedia()",
+  '"chooseImage" -> pickPhoneMedia("image/*")',
+  '"chooseAttachment" -> pickPhoneMedia("*/*")',
   '"image" ->',
   '"video" ->',
   '"audio-file" ->',
   '"file" ->',
-  "getMobileRoutes",
+  "sdk.getMobileRouteCatalog(relay.baseUrl, relay.token, worker).routes",
   "route_profile_id",
   "RabiConversationServiceState.shouldRestore(this)",
   "RabiConversationService.start(this)"
@@ -76,9 +84,10 @@ includes(activity, [
   "ContextCompat.registerReceiver",
   "RUNTIME_UPDATED",
   "AllDayRecordingSettings.load(this)",
-  "openAllDayRecording()",
+  'openRecordingPage("records")',
+  "RabiRecordingHubActivity::class.java",
   "恢复消息连接（不开启采集）",
-  "由 Agent 人格综合决定",
+  'ProactivityPreference.AGENT_DECIDES -> "由角色决定"',
   "最近错误："
 ], "event-driven mode and runtime UI");
 assert(!activity.includes("runtimeTick"), "runtime UI must react to service events instead of one-second polling");
@@ -102,7 +111,9 @@ for (const hostOwnedSetting of ["asrModel", "asrLanguage", "vadThreshold", "sile
 
 includes(chatStore, [
   "AtomicFile", "startWrite()", "finishWrite(output)", "failWrite(output)",
-  "conversation-state.json", "unreadCount", "markRead", "saveDraft", "migrateLegacyMessages",
+  "conversation-state.json", "unreadCount", "markRead", "saveDraft", "summary.unread++",
+  "normalizedId(entry.message.routeProfileId)", "normalizedId(message.routeProfileId)",
+  "return value.isEmpty() ? RabiConversationRules.LEGACY_CONVERSATION_ID : value;",
   "deliveryState", "updateDelivery"
 ], "durable conversation ledger");
 
@@ -122,24 +133,49 @@ includes(chatNotification, ['"rabi_chat_messages"', 'manager.notify("chat:" + co
 assert.doesNotMatch(chatNotification, /REVIEW_NOTIFICATION_ID|setOngoing\(true\)|setContentText\(text\)|bigText\(text\)/, "ordinary messages must not overwrite foreground state or expose text on lockscreen");
 const serviceTags = [...manifest.matchAll(/<service\b[\s\S]*?\/>/g)].map(match => match[0]);
 const declared = serviceTags.map(tag => tag.match(/android:name="([^"]+)"/)[1]).sort();
-assert.deepEqual(declared, [".RabiConversationService", ".modules.xiaomi.MiHealthCloudProbeService"].sort(),
-  "only the unified foreground owner and explicit temporary Xiaomi cloud diagnostic service may be registered");
-assert.match(serviceTags.find(tag => tag.includes('".RabiConversationService"')), /android:exported="false"/, "capture owner must not be externally callable");
+assert.deepEqual(declared, [
+  ".RabiConversationService", ".modules.xiaomi.MiHealthCloudProbeService",
+  ".phonecontrol.PhoneScreenShareService", "com.amap.api.location.APSService"
+].sort(), "unexpected service in the phone manifest");
+for (const tag of serviceTags) {
+  if (tag.includes('".modules.xiaomi.MiHealthCloudProbeService"')) {
+    assert.match(tag, /android:foregroundServiceType="dataSync"/, "the external diagnostic is data sync only");
+  } else {
+    assert.match(tag, /android:exported="false"/, "internal services must be private");
+  }
+  if (!tag.includes('".RabiConversationService"')) {
+    assert.doesNotMatch(tag, /microphone/, "only the conversation service may own microphone capture");
+  }
+}
+assert.match(serviceTags.find(tag => tag.includes('".phonecontrol.PhoneScreenShareService"')),
+  /android:foregroundServiceType="mediaProjection"/, "screen sharing is projection-only");
+assert.match(serviceTags.find(tag => tag.includes('".RabiConversationService"')),
+  /android:foregroundServiceType="microphone[|]/, "capture owner must declare microphone use");
 assert.doesNotMatch(manifest, /RabiLocalAudioService|RabiLiveRecordingService|WearableHealthSyncService|RokidDeviceStatusSyncService/, "retired independent services must not remain registered");
 for (const relative of ["modules/rokid/RabiLiveRecordingController.kt", "modules/wearable/WearableHealthController.kt", "modules/rokid/RabiGlassStatusPublisher.kt"]) {
-  const controller = read("apps/rabi-mobile-android/app/src/main/java/com/rabi/link/" + relative);
+  const controller = read(phoneSource + relative);
   assert.doesNotMatch(controller, /:\s*Service\s*\(|extends\s+Service\b|startForeground\s*\(|NotificationChannel\s*\(/, `${relative} must not own another foreground service/notification`);
 }
 const startTransport = body(service, "private void startConversation()", "private void captureReceived(");
 assert.doesNotMatch(startTransport, /applyRecording|startPhoneCapture|startGlassesBackend|withRunning\(true/, "message start is transport-only");
 assert.match(service, /if \(ACTION_RECORD.equals\(action\)\) \{\s*applyRecording\(\);/, "explicit recording action is the capture entry");
 const startCapture = body(service, "public static void startRecording(", "public static void pauseRecording(");
-includes(startCapture, ["withEnabled(true, System.currentTimeMillis()).save(context)", "setAction(ACTION_RECORD)", "withRunning(false, System.currentTimeMillis()).save(context)"], "durable explicit start request with failure rollback");
+const remember = body(service, "public static void rememberRecordingRequest(", "public static void startRecording(");
+includes(remember, ["withEnabled(true, System.currentTimeMillis()).save(context)"], "durable recording request");
+assert.match(startCapture, /rememberRecordingRequest\(context\);[\s\S]*context\.startForegroundService/, "persist explicit consent before starting capture");
+includes(startCapture, ["rememberRecordingRequest(context)", "setAction(ACTION_RECORD)", "withRunning(false, System.currentTimeMillis()).save(context)"], "durable explicit start request with failure rollback");
 const restore = body(service, "if (ACTION_RESTORE.equals(action))", "if (ACTION_PREFERENCE.equals(action))");
 assert.doesNotMatch(restore, /applyRecording|startPhoneCapture|startGlassesBackend|withRunning\(true/, "boot restore must not acquire capture consent");
 const hubCreation = body(hub, "override fun onCreate(", "override fun onSaveInstanceState(");
 assert.doesNotMatch(hubCreation, /startRecording\(|withRunning\(true|auto_video/, "opening Hub or legacy intent must not start recording");
-includes(hub, ["RabiConversationService.startRecording(this)", "Manifest.permission.RECORD_AUDIO", "PackageManager.PERMISSION_GRANTED", "EventSplitSettings.save(this,", "EventSplitSettings.saveTranscribeLine(this,", "RabiConversationService.pauseRecording", "transitionPending()"], "explicit Hub capture controls");
+includes(hub, ["RabiConversationService.startRecording(this)", "Manifest.permission.RECORD_AUDIO", "PackageManager.PERMISSION_GRANTED", "showRecordingSettings()", "RabiConversationService.pauseRecording", "transitionPending()"], "explicit Hub capture controls");
+includes(recordingDialog, ["EventSplitSettings.save(this@showRecordingSettings,", "EventSplitSettings.saveTranscribeLine(this@showRecordingSettings,"], "recording settings persistence");
+assert.match(webRtc, /@Synchronized fun ensureInitialized[\s\S]*?if \(ready\) return\s+initialize\(context\)\s+ready = true/, "native initialization must succeed exactly once");
+assert.match(webRtc, /processWebRtc\.ensureInitialized\(context\.applicationContext\)\s+return PeerConnectionFactory\.builder/, "factory creation must follow process initialization");
+for (const caller of [tunnel, directVideo]) {
+  assert.match(caller, /newPeerFactory\(/, "each transport must use the shared initializer");
+  assert.doesNotMatch(caller, /PeerConnectionFactory\.(initialize|builder)\(/, "a transport must not initialize WebRTC independently");
+}
 includes(recordingSettings, ['p.getBoolean("running", false)', 'p.getBoolean("autoResume", false)', 'value && !running ? now : windowStartedAt', '.commit()'], "capture consent and fresh resume window");
 assert.doesNotMatch(recordingSettings, /getBoolean\("autoStartVoiceService"|getBoolean\("continuousListening"/, "upgrades must not import legacy automatic microphone consent");
 const pauseCapture = body(service, "private void pauseRecordingInternal(", "private void finishCaptureTransition(");
@@ -306,15 +342,15 @@ includes(backend, [
   "networkWakeGate.awaitAvailable()",
   "networkWakeGate.awaitRetry(delayMs)",
   "eventReconnectDelayMs",
-  "EVENT_STREAM_READ_TIMEOUT_MS = 45_000",
-  "connection.setReadTimeout(EVENT_STREAM_READ_TIMEOUT_MS)",
+  'connection.setReadTimeout((int)timeoutSetting("android.relay.eventIdle",45000))',
   "page.optBoolean(\"cursorReset\", false)",
   "RabiLink 下行游标已重建",
   '"&chunkId=" + encode(pending.id)',
   "normalizedSourceKind"
 ], "phone-owned backend");
-assert(!backend.includes("ArrayBlockingQueue"),
-  "phone-owned backend must coalesce PCM wakeups instead of queueing one task per chunk");
+const drain = body(backend, "private void requestAudioWriteDrain()", "private void drainAudioWritesNow()");
+assert.match(drain, /!audioWriteDrainActive\.compareAndSet\(false, true\)\) return;[\s\S]*audioWriteExecutor\.execute/, "PCM wakeups must coalesce before scheduling a drain");
+includes(drain, ["drainAudioWritesNow()", "audioWriteDrainActive.set(false)", "if (audioWriteQueue.hasWork()) requestAudioWriteDrain()"], "lossless PCM wakeup recheck");
 includes(backend, [
   "submitProactivityPreference",
   'put("proactivityPreference", settings.proactivityPreference.wireValue)',
@@ -435,13 +471,12 @@ includes(glassGradle, ['java.srcDir("$rootDir/shared/src/main/java")'], "glasses
 assert(!glass.includes('private static final String START = "RABI_GLASS_AUDIO_START"'), "glasses protocol literals must not be duplicated in the glasses activity");
 assert(!glassBridge.includes('const val GLASS_AUDIO_START_CMD = "RABI_GLASS_AUDIO_START"'), "glasses protocol literals must not be duplicated in the phone bridge");
 
+// Phone controls capture. The glasses render the widget feed and handle playback interrupts.
+includes(widgets, ["WidgetBattery.read(getContext())", "clockDue", "clockText", 'send("interrupt")', "interruptPlayback()"], "glasses widgets");
+assert.doesNotMatch(glass, /startCapture\(true\)|new AudioRecord\(/, "opening glasses must not start a second capture owner");
 includes(glass, [
-  "startCapture(true)",
-  "持续聆听中 · 单击可提示 Rabi",
-  '"立即推送"',
-  "versionName()",
-  "clockTick",
-  "battery",
+  "widgets = new WidgetView(this)",
+  "widgets.tap()",
   "scheduleReconnect()",
   "自动重连中",
   "RabiGlassPlaybackSession",
@@ -459,17 +494,18 @@ assert.match(glass, /onMarkerReached\(AudioTrack track\)[\s\S]*playbackSession\.
 assert.match(glass, /if \(!pauseCaptureForPlaybackAndWait\(\)\)[\s\S]*replacePlaybackTrack\(markerFrames\)/,
   "glasses must confirm capture pause before accepting framed playback PCM");
 
-assert.equal(voiceCommandSamples().length, 84, "the migrated configuration surface must retain all 84 AIUI allowlisted actions");
 assert.equal(voiceCommandSamples().length, 84, "mobile endpoint retains migrated allowlisted actions; legacy parity is covered by source command inventory");
 includes(packet, ["移动端配置助手", "现有动作安全门和审批", "复核读回结果"], "PC configuration assistant gate");
 includes(relay, [
-  "attachments.length === 0",
+  "filter(({ text, attachments }) => text || attachments.length > 0)",
   "routeProfileId",
   "targetDeviceKinds",
   "inputFormat: 'opaque-v1'",
   "Transport input must be a JSON object.",
   "    raw,",
-  "ingressPath: new URL(req.url"
+  "const ingressPath = new URL(req.url",
+  "isTrackedMobileChat(raw, ingressPath)",
+  "    ingressPath,"
 ], "portable opaque Relay envelope");
 
 console.log("Rabi mobile endpoint audit passed: unified all-day recording owner, explicit capture consent, independent chat notifications, route isolation, attachments, receipts, reliable queues, host ASR and 84 configuration actions are wired.");

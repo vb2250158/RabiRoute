@@ -145,15 +145,70 @@ function finiteRequestSignal(signal: AbortSignal | null | undefined, timeoutMs: 
   return signal ? AbortSignal.any([signal, deadline]) : deadline;
 }
 
+// A half-open transport can ignore fetch cancellation. Detach the wait at the
+// original deadline and dispose of any response that arrives after it.
+async function openRelayResponse(url: string, init: RequestInit): Promise<Response> {
+  const signal = init.signal;
+  if (!signal) return fetch(url, init);
+  signal.throwIfAborted();
+  const pending = fetch(url, init);
+  let abort!: () => void;
+  const stopped = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  });
+  try {
+    const response = await Promise.race([pending, stopped]);
+    signal.throwIfAborted();
+    return response;
+  } catch (error) {
+    if (signal.aborted) void pending.then(response => response.body?.cancel()).catch(() => {});
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+async function readRelayBody(response: Response, signal: AbortSignal | undefined, accept: (chunk: Uint8Array) => void) {
+  if (signal?.aborted) {
+    void response.body?.cancel().catch(() => {});
+    signal.throwIfAborted();
+  }
+  if (!response.body) return;
+  const reader = response.body.getReader();
+  // Cancelling the reader releases a pending read even when the underlying
+  // source never settles its own cancellation promise.
+  const cancel = () => { void reader.cancel(signal?.reason).catch(() => {}); };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      signal?.throwIfAborted();
+      if (done) return;
+      accept(value);
+    }
+  } catch (error) {
+    if (!signal?.aborted) cancel();
+    throw error;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    reader.releaseLock();
+  }
+}
+
 async function relayJson(
   config: RabiLinkRelayRuntimeConfig,
   pathname: string,
   init: RequestInit = {},
   timeoutMs = 0
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(`${config.url}${pathname}`, { ...init, signal: finiteRequestSignal(init.signal, timeoutMs) });
-  // The deadline and runtime cancellation must also stop a half-open body.
-  const text = await response.text();
+  const signal = finiteRequestSignal(init.signal, timeoutMs);
+  const response = await openRelayResponse(`${config.url}${pathname}`, { ...init, signal });
+  const decoder = new TextDecoder();
+  let text = "";
+  await readRelayBody(response, signal, chunk => { text += decoder.decode(chunk, { stream: true }); });
+  text += decoder.decode();
   let body: Record<string, unknown> = {};
   if (text.trim()) {
     try {
@@ -187,28 +242,27 @@ async function consumeRelayEvents(
   });
   appendWorkerDiscovery(params, config);
   resetHeartbeatDeadline();
-  const response = await fetch(`${config.url}/api/rabilink/events?${params}`, {
+  const streamSignal = AbortSignal.any([signal, silence.signal]);
+  const response = await openRelayResponse(`${config.url}/api/rabilink/events?${params}`, {
     method: "GET",
     headers: { ...relayHeaders(config), accept: "text/event-stream" },
-    signal: AbortSignal.any([signal, silence.signal])
+    signal: streamSignal
   }).catch(error => { clearTimeout(heartbeatTimeout); throw silence.signal.reason ?? error; });
   if (!response.ok || !response.body) {
     clearTimeout(heartbeatTimeout);
+    void response.body?.cancel().catch(() => {});
     throw new Error(`RabiLink Relay event stream failed: ${response.status} ${response.statusText}`);
   }
-  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let eventType = "message";
   let dataLines: string[] = [];
   let hasEventFields = false;
   try {
-    while (!signal.aborted) {
-      const { done, value } = await reader.read();
-      if (done) return;
+    await readRelayBody(response, streamSignal, value => {
       resetHeartbeatDeadline();
       buffer += decoder.decode(value, { stream: true });
-      while (true) {
+      while (!streamSignal.aborted) {
         const newline = buffer.indexOf("\n");
         if (newline < 0) break;
         const line = buffer.slice(0, newline).replace(/\r$/, "");
@@ -226,16 +280,11 @@ async function consumeRelayEvents(
           hasEventFields = true;
         }
       }
-    }
+    });
   } catch (error) {
     throw silence.signal.reason ?? error;
   } finally {
     clearTimeout(heartbeatTimeout);
-    try {
-      await reader.cancel();
-    } catch {
-      // The fetch signal may already have closed the Relay stream.
-    }
   }
 }
 

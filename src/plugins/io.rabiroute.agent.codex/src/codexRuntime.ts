@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { currentEnvelopeDeliveryId, withoutLegacyTransportSuffix } from "@rabiroute/host-api/shared/deliveryIdentity";
 import fs from "node:fs";
 import path from "node:path";
-import { createCodexDesktopActivityOwner } from "./codexDesktopActivity.js";
+import { confirmedCodexEnds, createCodexDesktopActivityOwner, type ObservedCodexTurn } from "./codexDesktopActivity.js";
 import { config, runtimeLayout } from "@rabiroute/host-api/config";
 import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporter";
 import { appendAdapterLog } from "@rabiroute/host-api/history";
@@ -18,6 +18,7 @@ import {
   listCodexDesktopThreads,
   readCodexDesktopDeliveryThread,
   readCodexDesktopOwnerThread,
+  readCodexDesktopStateThreadsByIds,
   readCodexDesktopThread,
   type CodexDesktopDelivery,
   type CodexDesktopDeliveryEvent,
@@ -597,20 +598,23 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     const repairedStatus = await repairedDesktop.readThreadActivity(thread.id);
     if (repairedStatus) return repairedStatus;
     const desktopReady = await desktopBridge.isReady();
-    return classifyCodexDesktopThread(thread, desktopReady);
+    return (await classifyCodexDesktopThread(thread, desktopReady)).status;
   }
 
   async function classifyCodexDesktopThread(
     thread: CodexDesktopThread, desktopReady: boolean, sinceMs = 0
-  ): Promise<CodexThreadRuntimeStatus> {
-    const rollout = thread.rolloutPath
-      ? await readCodexRolloutActivity(thread.rolloutPath, { threadId: thread.id })
-      : { state: "unknown", observedAtMs: 0 } satisfies CodexRolloutActivity;
+  ) {
+    const rollout: CodexRolloutActivity = thread.rolloutPath
+      ? await readCodexRolloutActivity(thread.rolloutPath, { threadId: thread.id, includeTurnId: true })
+      : { state: "unknown", observedAtMs: 0 };
     const activeSince = desktopReady ? desktopBridge.threadActiveSince(thread.id) : null;
-    return codexThreadRuntimeStatusFromSourcesForTest(desktopReady, activeSince, rollout, sinceMs);
+    return { status: codexThreadRuntimeStatusFromSourcesForTest(desktopReady, activeSince, rollout, sinceMs), rollout };
   }
 
+  // Evidence is local to this observer and never sent in the activity response.
+  const observedTurns = new Map<string, ObservedCodexTurn>();
   async function scanDesktopActivity(signal?: AbortSignal) {
+    const scanRevision = revision;
     const owners = await readActivityOwners();
     signal?.throwIfAborted();
     if (!owners.length) throw new Error("Codex Desktop activity is unavailable.");
@@ -618,16 +622,38 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     signal?.throwIfAborted();
     const sinceMs = Math.min(...owners.map(owner => owner.startedMs));
     const candidates = listCodexDesktopActivityCandidates(sinceMs);
+    const pending = new Map(observedTurns);
     const activeSessions: { id: string; title: string }[] = [];
     const idleSessionIds: string[] = [];
     for (let offset = 0; offset < candidates.length; offset += 8) {
       signal?.throwIfAborted();
       const batch = candidates.slice(offset, offset + 8);
       const statuses = await Promise.all(batch.map(thread => classifyCodexDesktopThread(thread, desktopReady, sinceMs)));
-      for (const [index, status] of statuses.entries()) {
-        if (status === "active") activeSessions.push({ id: batch[index].id, title: batch[index].title });
-        else if (status === "idle") idleSessionIds.push(batch[index].id);
+      for (const [index, { status, rollout }] of statuses.entries()) {
+        const { id, title } = batch[index];
+        if (status === "active") {
+          activeSessions.push({ id, title });
+          pending.delete(id);
+          if (rollout.state === "active" && rollout.turnId && rollout.observedAtMs >= sinceMs &&
+              (transitions.get(id)?.revision ?? 0) <= scanRevision) {
+            observedTurns.set(id, { turnId: rollout.turnId, observedAtMs: rollout.observedAtMs });
+          }
+        } else if (status === "idle") {
+          idleSessionIds.push(id);
+          pending.delete(id);
+          observedTurns.delete(id);
+        }
       }
+    }
+    const ended = await confirmedCodexEnds(pending, readCodexDesktopStateThreadsByIds,
+      id => desktopBridge.threadActiveSince(id), signal);
+    signal?.throwIfAborted();
+    for (const id of ended) {
+      if (pending.get(id) !== observedTurns.get(id)) continue;
+      // Keep this result like an IPC transition until a newer owner observation.
+      // A delayed directory refresh can otherwise miss the only idle snapshot.
+      activityEvent(id, false);
+      idleSessionIds.push(id);
     }
     return { activeCount: activeSessions.length, activeSessions, idleSessionIds, source: desktopReady ? "desktop-ipc-and-rollout" as const : "desktop-rollout" as const };
   }
@@ -638,6 +664,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
   const transitions = new Map<string, { active: boolean; revision: number }>();
   function activityEvent(id: string | null, active: boolean) {
     if (!id) return; // IPC loss has no turn-level meaning.
+    observedTurns.delete(id);
     transitions.set(id, { active, revision: ++revision });
   }
 

@@ -85,6 +85,7 @@ class DesktopSettings:
     autostart_configured: bool = False
     theme: str = "system"
     custom_theme: dict[str, Any] | None = None
+    screenshot_text_style: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -657,6 +658,7 @@ class ManagerClient:
             screenshot_shortcut=str(screenshot.get("shortcut") or "Ctrl+Shift+S").strip()[:80],
             screenshot_clipboard_shortcut=str(screenshot.get("clipboardShortcut") or "Ctrl+Alt+V").strip()[:80],
             screenshot_auto_copy=screenshot.get("autoCopy", True) is not False,
+            screenshot_text_style=screenshot.get("textStyle"),
             autostart=row.get("autostart") is True,
             autostart_configured=row.get("autostartConfigured") is True,
             theme=theme,

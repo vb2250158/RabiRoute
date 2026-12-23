@@ -665,7 +665,7 @@ export function readCodexDesktopThreadsByIds(
   return threads.length ? applyCodexSidebarTaskNames(threads, sessionIndexPath) : threads;
 }
 
-function readCodexDesktopStateThreadsByIds(threadIds: string[], databasePath: string | null): CodexDesktopThread[] {
+export function readCodexDesktopStateThreadsByIds(threadIds: string[], databasePath = findCodexDesktopStateDatabase()): CodexDesktopThread[] {
   if (!databasePath || !threadIds.length) return [];
   const database = new DatabaseSync(databasePath, { readOnly: true });
   try {
