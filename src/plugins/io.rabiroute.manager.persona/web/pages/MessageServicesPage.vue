@@ -6,6 +6,9 @@ import { napcatInstanceLabel } from '../persona/napcatInstanceLabel';
 import MessageServicesOverview from '../components/MessageServicesOverview.vue';
 import { messageInstanceKey as keyOf, resolveHistoryTarget, type MessageServiceInstance as Instance } from '../persona/messageServiceSelection';
 import MessageEndpointEditor from '../components/MessageEndpointEditor.vue';
+import SocialPlatformDialog from '../components/SocialPlatformDialog.vue';
+import { readSocialPlatforms, socialChoices, type Platform } from '../persona/socialPlatforms';
+import { isWebPageRouteActive } from '../../../../../ribiwebgui/src/pluginPages';
 import EndpointConversationHistory from '../components/EndpointConversationHistory.vue';
 import NapcatConversationHistory from '../components/NapcatConversationHistory.vue';
 import { providePersonaService } from '../persona/personaServiceClient';
@@ -31,6 +34,39 @@ const selectedAdapter = ref('');
 const selectedKey = ref('');
 const perAdapter = new Map<string, string>();
 const catalog = computed(() => messageEndpointCatalog(pluginCatalogStore.settingsRenderers.value));
+const platforms = ref<Platform[]>([]);
+const social = computed(() => socialChoices(platforms.value, catalog.value, t));
+const platformId = ref('');
+const currentPlatform = computed(() => social.value.find(item => item.platform.id === platformId.value));
+const fromPicker = ref(false);
+const socialFailed = ref(false);
+const socialEnabled = computed(() => isWebPageRouteActive(pluginCatalogStore.pages.value, 'global.social-publish'));
+const reload = ref(0);
+watch([socialEnabled, reload], async ([enabled], _, onCleanup) => {
+  platforms.value = [];
+  socialFailed.value = false;
+  if (!enabled) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  try {
+    const response = await service.fetch('/api/social-media/capabilities', { signal: controller.signal, redirect: 'error' });
+    const body = await response.json();
+    if (!response.ok || body?.code !== 0) throw new Error();
+    if (!controller.signal.aborted) platforms.value = readSocialPlatforms(body.platforms);
+  } catch {
+    if (!controller.signal.aborted) socialFailed.value = true;
+  }
+}, { immediate: true });
+function showPlatform(id: string, back = false) {
+  fromPicker.value = back;
+  platformId.value = id;
+}
+watch([() => route.query.social, social], ([id, items]) => {
+  if (typeof id !== 'string' || !items.some(item => item.platform.id === id)) return;
+  showPlatform(id);
+  const { social: _social, ...query } = route.query;
+  void router.replace({ query });
+}, { immediate: true });
 const installed = computed(() => {
   const metadata = new Map(catalog.value.map(item => [String(item.type), item]));
   const types = new Set(instances.value.map(item => item.adapter));
@@ -174,6 +210,15 @@ onMounted(() => {
 onBeforeUnmount(() => { events?.close(); request?.abort(); });
 
 const editor = ref<InstanceType<typeof MessageEndpointEditor>>();
+function configurePlatform(type: string, instance?: Instance) {
+  if (!currentPlatform.value?.endpoints.some(endpoint => endpoint.type === type)) return;
+  platformId.value = '';
+  void editor.value?.openSettings(instance, type);
+}
+function backToPicker() {
+  platformId.value = '';
+  editor.value?.openAdd('social');
+}
 watch([() => route.query.add, () => editor.value?.available], ([add, available]) => {
   if (add !== '1' || !available) return;
   editor.value?.openAdd();
@@ -193,7 +238,12 @@ async function focusCreatedEndpoint(routeId: string) {
 <template>
   <div class="page-shell message-services-shell">
     <v-alert v-if="missing" type="warning" variant="tonal" closable @click:close="backToServices">{{ t('消息端实例已不可用') }}</v-alert>
+    <v-alert v-if="socialFailed && !detail" type="warning" variant="tonal" density="compact">
+      {{ t('暂时无法读取社媒投稿平台，已安装的消息端仍可使用。') }}
+      <v-btn variant="text" @click="reload++">{{ t('重试') }}</v-btn>
+    </v-alert>
     <MessageServicesOverview v-show="!detail" v-model="query" :instances="displayInstances" :catalog="catalog" :ready="!loading && !error"
+      :social="social" @platform="showPlatform" @browse="editor?.openAdd('social')"
       @history="showAccount" @configure="editor?.openSettings($event)" @add="editor?.openAdd()" />
     <div v-if="detail" ref="heading" class="message-services-heading">
       <v-btn variant="text" icon="mdi-arrow-left" :title="t('返回消息服务')" :aria-label="t('返回消息服务')" @click="backToServices" />
@@ -230,7 +280,9 @@ async function focusCreatedEndpoint(routeId: string) {
       <EndpointConversationHistory v-else role-id="" :history-scope="historyScope" :adapter="selected.adapter"
         :title="selected.name" :version="version" :message-version="messageVersion" active />
     </div>
-    <MessageEndpointEditor :instances="instances" ref="editor" @saved="focusCreatedEndpoint"
+    <SocialPlatformDialog v-if="currentPlatform" :choice="currentPlatform" :instances="instances" :from-picker="fromPicker"
+      @close="platformId = ''" @back="backToPicker" @configure="configurePlatform" />
+    <MessageEndpointEditor :instances="instances" :social="social" ref="editor" @saved="focusCreatedEndpoint" @platform="showPlatform($event, true)"
       @login-closed="gatewayConnectionChange = { gatewayId: $event }" />
   </div>
 </template>

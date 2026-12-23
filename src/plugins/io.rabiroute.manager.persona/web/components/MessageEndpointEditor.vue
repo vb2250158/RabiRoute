@@ -8,14 +8,17 @@ import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogS
 import { useGatewayStore } from '../../../../../ribiwebgui/src/stores/gatewayStore';
 import MessageLoginCard from './MessageLoginCard.vue';
 import type { LoginInstance } from '../persona/messageLogins';
+import { platformPickerEntries, type SocialChoice } from '../persona/socialPlatforms';
 import { messageInstanceKey as keyOf, resolveHistoryTarget } from '../persona/messageServiceSelection';
 
-const props = defineProps<{ instances?: LoginInstance[] }>();
-const emit = defineEmits<{ saved: [routeId: string]; loginClosed: [gatewayId: string] }>();
+const props = defineProps<{ instances?: LoginInstance[]; social?: SocialChoice[] }>();
+const emit = defineEmits<{ saved: [routeId: string]; loginClosed: [gatewayId: string]; platform: [id: string] }>();
 const store = useGatewayStore();
 const { t } = useI18n();
 const catalog = computed(() => messageEndpointCatalog(pluginCatalogStore.settingsRenderers.value));
 const adding = ref(false);
+const initialGroup = ref('');
+const choices = computed(() => platformPickerEntries(catalog.value, props.social ?? []));
 const editorOpen = ref(false);
 const loginOnly = ref(false);
 const preparing = ref(false);
@@ -91,13 +94,22 @@ async function open(instance?: LoginInstance, type = instance?.adapter, signIn =
     error.value = t('暂时无法读取账号，请重试。');
   } finally { adding.value = false; preparing.value = false; }
 }
-function openAdd() { error.value = ''; adding.value = true; }
+function openAdd(group = '') { error.value = ''; initialGroup.value = group; adding.value = true; }
+function choose(type: string) {
+  const choice = props.social?.find(item => item.type === type);
+  if (choice) {
+    adding.value = false;
+    emit('platform', choice.platform.id);
+  } else if (catalog.value.some(item => item.type === type)) {
+    void open(undefined, type);
+  }
+}
 function openLogin(instance: LoginInstance) { return open(instance, instance.adapter, true); }
-defineExpose({ openAdd, openSettings: open, openLogin, available: computed(() => catalog.value.length > 0) });
+defineExpose({ openAdd, openSettings: open, openLogin, available: computed(() => choices.value.length > 0) });
 </script>
 
 <template>
-  <MessageEndpointPicker v-model="adding" :endpoints="catalog" :loading="preparing" :title="t('添加消息端')" @choose="open(undefined, $event)" />
+  <MessageEndpointPicker v-model="adding" :endpoints="choices" :initial-group="initialGroup" :loading="preparing" :title="t('添加消息端')" @choose="choose" />
   <v-dialog v-model="editorOpen" :width="loginOnly ? 548 : 1080" height="min(548px, calc(100dvh - 48px))" :persistent="busy" @after-leave="release">
     <v-card rounded="xl" class="endpoint-login">
       <v-card-title class="d-flex align-center account-editor-title">

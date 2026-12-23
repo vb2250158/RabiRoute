@@ -10,13 +10,15 @@ import { isAdapterDisabled } from '../../../../../ribiwebgui/src/utils/gatewayHe
 import { useGatewayStore } from '../../../../../ribiwebgui/src/stores/gatewayStore';
 import { useRoleStore } from '../../../../../ribiwebgui/src/stores/roleStore';
 import { messageInstanceKey, messageInstanceState, type MessageServiceInstance } from '../persona/messageServiceSelection';
+import { matchingPlatforms, type SocialChoice } from '../persona/socialPlatforms';
 
 const props = defineProps<{
   instances: MessageServiceInstance[];
   catalog: readonly MessageEndpointCatalogEntry[];
+  social: readonly SocialChoice[];
   ready: boolean;
 }>();
-const emit = defineEmits<{ history: [item: MessageServiceInstance]; configure: [item: MessageServiceInstance]; add: [] }>();
+const emit = defineEmits<{ history: [item: MessageServiceInstance]; configure: [item: MessageServiceInstance]; add: []; browse: []; platform: [id: string] }>();
 const query = defineModel<string>({ required: true });
 const { t } = useI18n();
 const store = useGatewayStore();
@@ -26,6 +28,7 @@ const roleHistory = computed(() => ({
   query: roles.sourceDeviceId ? { source: roles.sourceDeviceId } : {}
 }));
 const deliveries = computed(() => isWebPageRouteActive(pluginCatalogStore.pages.value, 'global.deliveries'));
+const platforms = computed(() => matchingPlatforms(props.social, query.value));
 const rows = computed(() => {
   const metadata = new Map<string, MessageEndpointCatalogEntry>(props.catalog.map(entry => [entry.type, entry]));
   const runtime = new Map(store.managerRows.map(row => [row.id, row]));
@@ -42,7 +45,8 @@ const rows = computed(() => {
     const state = route && endpoint && isAdapterDisabled(route, endpoint.type) ? '已停用' : messageInstanceState(item, route);
     const connected = state === '已连接' || state === '已登录';
     const detail = (counts.get(item.name) || 0) > 1 ? [platform, item.gatewayId, item.instanceId].filter(Boolean).join(' · ') : platform;
-    return { item, endpoint, platform, detail, role, state, connected,
+    const socialId = props.social.find(choice => choice.endpoints.some(entry => entry.type === item.adapter))?.platform.id;
+    return { item, endpoint, platform, detail, role, state, connected, socialId,
       search: [detail, item.name, item.adapter, id, role, t(state)].join(' ').toLowerCase() };
   });
 });
@@ -60,7 +64,8 @@ const filtered = computed(() => {
       <div class="service-actions">
         <v-btn v-if="roles.selectedRoleId" variant="text" :to="roleHistory">{{ t('角色消息记录') }}</v-btn>
         <v-btn v-if="deliveries" variant="text" to="/deliveries">{{ t('投递记录') }}</v-btn>
-        <v-btn variant="flat" color="secondary" prepend-icon="mdi-plus" :disabled="!catalog.length" @click="emit('add')">{{ t('添加消息端') }}</v-btn>
+        <v-btn v-if="social.length" variant="tonal" color="secondary" prepend-icon="mdi-share-variant" @click="emit('browse')">{{ t('社媒平台') }}</v-btn>
+        <v-btn variant="flat" color="secondary" prepend-icon="mdi-plus" :disabled="!catalog.length && !social.length" @click="emit('add')">{{ t('添加消息端') }}</v-btn>
       </div>
     </div>
     <div class="service-grid" v-if="filtered.length">
@@ -78,12 +83,25 @@ const filtered = computed(() => {
           <strong data-no-i18n>{{ row.role }}</strong>
         </div>
         <div class="service-actions">
+          <v-btn v-if="row.socialId" variant="text" @click="emit('platform', row.socialId)">{{ t('平台功能') }}</v-btn>
           <v-btn variant="text" :disabled="!row.endpoint" @click="emit('configure', row.item)">{{ t('实例配置') }}</v-btn>
           <v-btn variant="tonal" color="secondary" @click="emit('history', row.item)">{{ t('查看记录') }}</v-btn>
         </div>
       </article>
     </div>
-    <p v-else-if="ready" class="service-empty" role="status">{{ instances.length ? t('没有匹配的消息端') : t('尚未添加消息端') }}</p>
+    <p v-else-if="ready && !platforms.length" class="service-empty" role="status">{{ instances.length ? t('没有匹配的消息端') : t('尚未添加消息端') }}</p>
+    <section v-if="platforms.length" class="social-matches">
+      <h3 class="text-subtitle-1 font-weight-medium mb-2">{{ query.trim() ? t('社媒平台') : t('投稿账号') }}</h3>
+      <div class="service-grid">
+        <button v-for="choice in platforms" :key="choice.type" type="button" class="social-match" @click="emit('platform', choice.platform.id)">
+          <MessageEndpointIcon :endpoint="choice.brand" :fallback="choice.icon" :size="30" />
+          <span class="text-truncate"><strong>{{ t(choice.title) }}</strong>
+            <span class="service-detail d-block text-truncate" data-no-i18n>{{ choice.platform.accounts.join(' · ') || choice.note }}</span>
+          </span>
+          <v-icon icon="mdi-chevron-right" class="ms-auto" size="20" />
+        </button>
+      </div>
+    </section>
   </section>
 </template>
 
@@ -110,4 +128,7 @@ const filtered = computed(() => {
 .service-role strong { color: var(--rr-text); font-weight: 500; }
 .service-item .service-actions { margin-top: 14px; border-top: 1px solid var(--rr-border); padding-top: 12px; }
 .service-empty { text-align: center; padding: 40px 0; }
+.social-matches { margin-top: 16px; }
+.social-match { min-width: 0; display: flex; align-items: center; text-align: start; gap: 12px; padding: 14px 16px; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l); background: var(--rr-surface); }
+.social-match:hover, .social-match:focus-visible { border-color: rgb(var(--v-theme-secondary)); }
 </style>

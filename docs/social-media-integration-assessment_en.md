@@ -2,7 +2,7 @@ English | [简体中文](social-media-integration-assessment.md)
 
 # Social platform messaging, publishing, and data
 
-Open **Message services → Add message endpoint → Social platforms** to configure a supported inbox, then link it to a role. Each endpoint owns its account grants, incoming events, and replies. Rabi records and routes the messages using the same role and delivery controls as other message endpoints.
+Open **Message services → Social platforms** or **Add message endpoint**. Of 17 platforms, 15 support publishing and six provide eight messaging options. Available actions depend on the active plugins. Messaging and publishing use separate permissions. Search for Hupu to post a video, Zhihu to post articles or videos, or “油管” to find YouTube. See [accounts and publishing](../src/plugins/io.rabiroute.manager.social-media/README_en.md).
 
 `GET /api/social-media/capabilities` lists the implemented publication kinds, public data methods, inbox endpoint types, and local readiness. A platform may require an approved application and account authorization before those operations work.
 
@@ -13,7 +13,7 @@ Open **Message services → Add message endpoint → Social platforms** to confi
 | Douyin | Enterprise inbox requires `enterprise.im`. Video comment reads and replies require `video.comment`. | The open platform provides video publishing and scoped account and video data. The installed integration and current authorization determine which calls are available. |
 | WeChat Official Accounts | Secure callbacks receive follower messages. Customer service replies require the corresponding account permission. | The existing publishing integration supports articles. |
 | Xiaohongshu | Mini Program customer service is a dedicated inbox with its own callback and reply window. The professional-account inbox has a separate partner approval path. | The existing publishing integration supports video and image posts. |
-| Facebook Page | Messenger Page events and replies require an authorized Page and a reviewed Messenger app. | The existing publishing integration supports video and image posts. Page data and insights have their own permissions. |
+| Facebook Page | Messenger Page events and replies require an authorized Page and a reviewed Messenger app. | Publishing is unavailable. Page data and insights have their own permissions. |
 | TikTok | Business messaging is restricted to eligible authorized accounts. Region-specific metadata events can arrive without message content. | The official Display API reads an authorized account's public profile, videos and metrics. Direct Post requires a separate grant and review. |
 | YouTube | The Data API reads published video comments. Live chat uses its own API. | The Data API reads public videos and channels. The existing publishing integration supports video. |
 | Bilibili | [Bilibili](../src/plugins/io.rabiroute.endpoint.bilibili/README_en.md) receives new direct messages, likes, replies and mentions via the experimental read-only web protocol. The same endpoint receives danmaku, gifts, likes and stream state. | Authorized [creator API](../src/plugins/io.rabiroute.manager.bilibili/README_en.md) for profile, articles, video upload and submission, categories, drafts and statistics. |
