@@ -15,6 +15,7 @@ import { createBilibiliInventory, hasBilibiliCredential, locateInventoryPython, 
 import { createLoginBridge } from "./sauLogin.mjs";
 import { createBilibiliQrLogin } from "./bilibiliQrLogin.mjs";
 import { createBilibiliSubmission } from "./bilibiliSubmission.mjs";
+import { createBilibiliRemoval, createVerifiedDeletion } from "./bilibiliDeletion.mjs";
 import { createYoutubeProfiles, savedYoutubeAccounts } from "./youtubeProfiles.mjs";
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -157,6 +158,10 @@ export function createSocialMediaOperations(options = {}) {
     env: options.env, dataRoot: options.dataRoot ?? process.cwd(),
     runScript: (file, args, input) => runBilibiliSdk(file, args, input, 30 * 60_000)
   });
+  const deleteBilibili = createVerifiedDeletion({
+    inventory: readBilibiliInventory,
+    remove: options.bilibiliRemoval ?? createBilibiliRemoval({ env: options.env, dataRoot: options.dataRoot ?? process.cwd() })
+  });
   // All three callers share one publisher. Claim the title before checking inventory so two
   // distinct delivery IDs cannot both pass a check while the first upload is in flight.
   const pendingTitles = new Set();
@@ -291,7 +296,8 @@ export function createSocialMediaOperations(options = {}) {
       }),
     definition("publish", "POST", "publish",
       "Publish one item to one documented platform through the external CLI. This is a real, irreversible account action.",
-      { "200": json(object({ code: { const: 0 }, platform: string, command: string, output: string, channelId: string },
+      { "200": json(object({ code: { const: 0 }, platform: string, command: string, output: string, channelId: string,
+        bvid: string, aid: { type: ["integer", "null"] }, title: string },
         ["code", "platform", "command", "output"])) },
       async input => {
         const body = input?.body ?? {};
@@ -324,7 +330,8 @@ export function createSocialMediaOperations(options = {}) {
             delayTime: body.delayTime
           });
           return result.submitted
-            ? { code: 0, platform, command: "bilibili sdk submit", output: `已提交，BV 号：${result.bvid ?? ""}` }
+            ? { code: 0, platform, command: "bilibili sdk submit", output: `已提交，BV 号：${result.bvid ?? ""}`,
+                bvid: result.bvid, aid: result.aid ?? null, title: result.title ?? String(body.title ?? "").trim() }
             : { code: -1, platform, command: "bilibili sdk submit", output: "",
                 error: `${String(result.error ?? "B 站投稿未完成。")}${result.uncertain ? "（结果未知，请到创作中心核对）" : ""}` };
         }
@@ -767,10 +774,29 @@ export function createSocialMediaOperations(options = {}) {
       },
       // Query-string values arrive as text, so these are declared as strings with a numeric
       // pattern rather than `integer`: an `integer` here rejects every real `size=30` call.
-      { query: object({ status: string, keyword: string,
+      { effects: "Read the signed-in creator's own Bilibili submissions and verify account identity.",
+        query: object({ status: string, keyword: string,
         page: { type: "string", pattern: "^[1-9][0-9]{0,5}$" },
         size: { type: "string", pattern: "^[1-9][0-9]{0,2}$" },
         exhaustive: { type: "string", pattern: "^(?:true|false)$" } }, []) }),
+    definition("bilibili.video.delete", "POST", "bilibili/videos/delete",
+      "删除一条已确认的本人 B 站视频稿件。Delete an owned Bilibili submission after matching the account, both IDs and title.",
+      { "200": json(object({ code: { const: 0 }, deleted: { const: true }, bvid: string, aid: integer,
+          uncertain: bool, verificationRequired: bool, platformCode: integer })),
+        "400": json(object({ code: { const: -1 }, deleted: bool, uncertain: bool, verificationRequired: bool,
+          error: string, platformCode: { type: "integer" } }, ["code", "deleted", "uncertain", "verificationRequired", "error"])) },
+      input => deleteBilibili(input?.body ?? {}),
+      {
+        write: true,
+        effects: "Permanently delete one confirmed Bilibili video and check the creator inventory again.",
+        recovery: "Read bilibili/inventory for the original UID, aid and BV number. Never retry an uncertain deletion automatically.",
+        body: { kind: "json", maxBytes: 4096, schema: {
+          ...object({ expectedUid: { type: "string", pattern: "^[1-9][0-9]{0,15}$" },
+            aid: { type: "integer", minimum: 1 }, bvid: { type: "string", pattern: "^BV[a-zA-Z0-9]{10}$" },
+            title: { type: "string", minLength: 1, maxLength: 200 } }),
+          additionalProperties: false
+        } }
+      }),
     /**
      * The publishing CLI cannot express the fields this project requires for Bilibili (two-ratio
      * cover, AI declaration, originality/source, no-reprint), so this submits through the SDK
@@ -787,8 +813,9 @@ export function createSocialMediaOperations(options = {}) {
         const result = await submitBilibili({
           file: body.file, title: body.title, desc: body.desc, tid: body.tid, tags: body.tags,
           cover: body.cover, cover43: body.cover43, original: body.original, source: body.source,
-          noReprint: body.noReprint, neutralMark: body.neutralMark, delayTime: body.delayTime
-        });
+          noReprint: body.noReprint, neutralMark: body.neutralMark, delayTime: body.delayTime,
+          expectedUid: body.expectedUid
+        }, body.expectedUid !== undefined);
         if (result.submitted) {
           return { code: 0, submitted: true, uncertain: false, bvid: result.bvid, aid: result.aid ?? null,
             title: result.title ?? "", tags: result.tags ?? [], error: "", detail: "", hint: "" };
@@ -806,7 +833,8 @@ export function createSocialMediaOperations(options = {}) {
           schema: object({
             file: string, title: string, desc: string, tid: integer, cover: string, cover43: string,
             tags: { type: "array", items: string }, original: bool, source: string,
-            noReprint: bool, neutralMark: string, delayTime: integer
+            noReprint: bool, neutralMark: string, delayTime: integer,
+            expectedUid: { type: "string", pattern: "^[1-9][0-9]{0,15}$", description: "Pin the posting account and check the full inventory for duplicates." }
           }, ["file", "title", "tid", "cover", "tags"]),
           emptyValue: { file: "", title: "", tid: 0, cover: "", tags: [] },
           allowAnyContentType: true

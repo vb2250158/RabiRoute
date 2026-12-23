@@ -115,8 +115,13 @@ B 站是唯一一个字段表达力不足的平台：`sau` 转发给 `biliup`，
 
 [B 站消息端的 Agent Send](../io.rabiroute.endpoint.bilibili/README.md#agent-send) 复用同一个投稿服务。它会先核实 UID 并检查全部稿件，清单不完整或命中标题时停止。两张封面分别上传，AI 合成声明写入结构化字段。未标记 AI 时不会自动添加声明。
 
-投稿**不可撤销**。超时、进程异常或返回没有可用 BV 号时一律回 `uncertain: true` 并提示去创作中心
-核对；该接口不会重试，因为稿件可能已经生成。投前应先查 `bilibili/inventory`。
+投稿会真实送审。超时、进程异常或没有可用 BV 号时，先用 `bilibili/inventory` 核对原稿件，避免重复投稿。`bilibili/videos` 可传 `expectedUid`，上传前核对账号和全部稿件，已有匹配标题时停止。
+
+## 删除本次 B 站稿件
+
+在社媒投稿页收到完整回执后，点「删除这条稿件」。核对投稿账号、标题和 BV 号后再确认。**删除不可恢复**。需要本人验证时，在 B 站创作中心完成验证，再回到此页重新核对。
+
+调用 `manager.social-media.bilibili.video.delete` 时，用原投稿回执和创作中心清单填写 `expectedUid`、`aid`、`bvid`、`title`。只有平台返回成功且复查同一账号的完整清单已无此稿件，才返回 `deleted: true`。结果待确认时只重新查稿。
 
 其余 13 个平台仍走 `publish`（`sau`）。
 
@@ -161,6 +166,7 @@ B 站是唯一一个字段表达力不足的平台：`sau` 转发给 `biliup`，
 | GET | `/api/social-media/check?platform=&account=` | 查询某账号的会话是否仍有效 |
 | GET | `/api/social-media/bilibili/inventory` | 只读列出本账号 B 站稿件，用于投稿前查重 |
 | POST | `/api/social-media/bilibili/videos` | 提交一条视频稿件（完整字段：双封面、AI 声明、原创/来源、禁转、定时） |
+| POST | `/api/social-media/bilibili/videos/delete` | 核对投稿账号与编号，删除一条已确认的稿件并复查清单 |
 | GET | `/api/social-media/youtube/video/:id` | 读取公开视频与可用统计 |
 | GET | `/api/social-media/youtube/channel/:id` | 读取公开频道与可用统计 |
 | GET | `/api/social-media/youtube/video/:id/comments` | 分页读取公开发布的视频评论 |

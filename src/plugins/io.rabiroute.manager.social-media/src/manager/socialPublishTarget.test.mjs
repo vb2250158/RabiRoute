@@ -41,38 +41,47 @@ test("publishing aliases are validated as one exact name for login, check and po
   }
 });
 
-test("deep links reject mixed identities and discard stale checks, QR codes and drafts", async t => {
+async function mountPage(t, query, handle) {
   const view = new URL("../../web/pages/SocialPublishPage.vue", import.meta.url);
   const { descriptor } = parse(fs.readFileSync(view, "utf8"));
   const id = "social-target";
   assert.deepEqual(compileTemplate({ id, filename: view.pathname, source: descriptor.template.content }).errors, []);
   const code = transformSync(compileScript(descriptor, { id }).content, { format: "cjs", loader: "ts" }).code;
   const vue = createRequire(import.meta.url)("vue");
-  const route = vue.reactive({ query: { platform: "xiaohongshu", account: "本人_1" } });
+  const route = vue.reactive({ query });
   const platforms = ["bilibili", "douyin", "xiaohongshu", "youtube", "zhihu", "hupu", "x"].map(id => ({
     id, title: id, aliases: id === "youtube" ? ["油管"] : [], kinds: ["video"],
     publishing: { kinds: id === "zhihu" ? ["video", "article"] : ["video"], toolAvailable: true,
       ...(id === "zhihu" ? { accounts: ["writer"], requiredFields: { video: ["originality"], article: [] } } : {}),
       ...(id === "youtube" ? { loginMethod: "chrome-profile" } : {}) }
   }));
-  const check = Promise.withResolvers(), login = Promise.withResolvers();
   let mounted;
   const module = { exports: {} };
   vm.runInNewContext(code, {
     module, AbortController,
     require: name => name === "vue" ? { ...vue, onMounted: callback => { mounted = callback; } }
       : name === "vue-router" ? { useRoute: () => route } : { useI18n: () => ({ t: text => text }) },
-    async fetch(path) {
-      if (path.startsWith("/api/social-media/check?")) return (await check.promise).clone();
-      if (path === "/api/social-media/login") return login.promise;
-      assert.ok(["/api/social-media/status", "/api/social-media/capabilities"].includes(path));
-      return Response.json({ code: 0, platforms, installed: true });
+    async fetch(path, init) {
+      if (["/api/social-media/status", "/api/social-media/capabilities"].includes(path)) {
+        return Response.json({ code: 0, platforms, installed: true });
+      }
+      return handle(path, init);
     }
   });
   const scope = vue.effectScope();
   t.after(() => scope.stop());
   const state = scope.run(() => module.exports.default.setup({}, { expose() {} }));
   await mounted();
+  return { state, route, vue };
+}
+
+test("deep links reject mixed identities and discard stale checks, QR codes and drafts", async t => {
+  const check = Promise.withResolvers(), login = Promise.withResolvers();
+  const { state, route, vue } = await mountPage(t, { platform: "xiaohongshu", account: "本人_1" }, async path => {
+    if (path.startsWith("/api/social-media/check?")) return (await check.promise).clone();
+    if (path === "/api/social-media/login") return login.promise;
+    assert.fail(path);
+  });
   assert.equal(state.selected.value, "xiaohongshu");
   assert.equal(state.account.value, "本人_1");
   state.publish.value.title = "private draft";
@@ -132,6 +141,101 @@ test("deep links reject mixed identities and discard stale checks, QR codes and 
     assert.equal(state.selected.value, "");
     assert.equal(state.account.value, "");
     assert.equal(state.canAct.value, false);
+  }
+});
+
+const archive = { aid: 1234, bvid: "BV1234567890", title: "Test upload" };
+const inventory = { code: 0, available: true, exhaustive: true, scanned: 1, total: 1, accountId: "101",
+  account: "Example", archives: [archive] };
+async function uploadPage(t) {
+  const intercepted = {
+    posted: { code: 0, ...archive },
+    inventory,
+    deleted: () => Response.json({ code: 0, deleted: true, uncertain: false, ...archive }),
+    writes: []
+  };
+  const { state } = await mountPage(t, { platform: "bilibili" }, async (path, init) => {
+    if (path === "/api/social-media/publish") return Response.json(intercepted.posted);
+    if (path === "/api/social-media/bilibili/inventory?status=all&size=50&exhaustive=true") {
+      assert.equal(init.method, undefined);
+      return Response.json(await intercepted.inventory);
+    }
+    assert.equal(path, "/api/social-media/bilibili/videos/delete");
+    assert.equal(init.method, "POST");
+    intercepted.writes.push(JSON.parse(init.body));
+    return intercepted.deleted();
+  });
+  state.publish.value.title = archive.title;
+  return { state, intercepted };
+}
+
+test("delete requires a new verified confirmation and uses the submitted identifiers even after editing the form", async t => {
+  const { state, intercepted } = await uploadPage(t);
+  await state.submit();
+  state.publish.value.title = "another title";
+  await state.confirmRemoval();
+  await state.inspectRemoval();
+  assert.equal(state.removal.value.stage, "confirm");
+  assert.equal(state.removal.value.name, "Example");
+  state.removal.value.stage = "ready"; // cancel
+  await state.confirmRemoval();
+  assert.equal(intercepted.writes.length, 0);
+  await state.inspectRemoval();
+  await Promise.all([state.confirmRemoval(), state.confirmRemoval()]);
+  assert.deepEqual(intercepted.writes, [{ expectedUid: "101", ...archive }]);
+  assert.equal(state.removal.value, undefined);
+  assert.match(state.publishResult.value.text, /稿件已删除/);
+});
+
+test("mismatched, incomplete and stale Bilibili receipts cannot open deletion", async t => {
+  const { state, intercepted } = await uploadPage(t);
+  for (const change of [{ aid: null }, { title: "wrong" }, { bvid: "wrong" }, { uncertain: true }]) {
+    intercepted.posted = { code: 0, ...archive, ...change };
+    await state.submit();
+    assert.equal(state.removal.value, undefined);
+  }
+  intercepted.posted = { code: 0, ...archive };
+  await state.submit();
+  for (const change of [{ scanned: 0 }, { exhaustive: false }, { accountId: "" },
+    { archives: [{ ...archive, title: "other" }] }, { archives: [{ ...archive, bvid: "BV1111111111" }] },
+    { archives: [archive, archive], scanned: 2, total: 2 }]) {
+    intercepted.inventory = { ...inventory, ...change };
+    await state.inspectRemoval();
+    assert.equal(state.removal.value.stage, "ready");
+  }
+  const stale = Promise.withResolvers();
+  intercepted.inventory = stale.promise;
+  const reading = state.inspectRemoval();
+  state.selected.value = "youtube";
+  stale.resolve(inventory);
+  await reading;
+  assert.equal(state.removal.value, undefined);
+  assert.equal(intercepted.writes.length, 0);
+});
+
+test("verification, lost responses and mismatched receipts allow only a read-only account-specific recheck", async t => {
+  for (const [expected, deleted] of [
+    ["verification", () => Response.json({ code: -1, verificationRequired: true }, { status: 400 })],
+    ["uncertain", () => { throw new Error("lost"); }],
+    ["uncertain", () => Response.json({ code: -1, uncertain: true }, { status: 400 })],
+    ["uncertain", () => Response.json({ code: 0, deleted: true, uncertain: false, ...archive, aid: 88 })]
+  ]) {
+    const { state, intercepted } = await uploadPage(t);
+    intercepted.deleted = deleted;
+    await state.submit();
+    await state.inspectRemoval();
+    await state.confirmRemoval();
+    assert.equal(state.removal.value.stage, expected);
+    await state.inspectRemoval();
+    await state.confirmRemoval();
+    assert.equal(intercepted.writes.length, 1);
+    intercepted.inventory = { ...inventory, accountId: "102", archives: [], total: 0, scanned: 0 };
+    await state.inspectRemoval();
+    assert.equal(state.removal.value.stage, expected);
+    intercepted.inventory.accountId = "101";
+    await state.inspectRemoval();
+    assert.equal(state.removal.value, undefined);
+    assert.match(state.publishResult.value.text, /已不在/);
   }
 });
 

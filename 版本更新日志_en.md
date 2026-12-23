@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Social publishing (io.rabiroute.manager.social-media 0.1.31) lets you delete a Bilibili video from its submission receipt. Rabi checks the account, title, AV ID and BV ID before deletion and checks the full inventory afterward. If Bilibili requests verification, open Creator Center and return to Rabi to check again.
+
 - **Model services (Core 0.1.211, Voice Assistant 1.1.117)** Open ChatGPT sign-in from the Codex row to add an account automatically after approval. Use a device code on other devices. Search platforms and accounts in the panel, with separate views on small screens.
 
 - Email (io.rabiroute.endpoint.email 0.1.5) adds multiple accounts, read-only shared inboxes, folder browsing, message previews, inbox rules and mail search. Agents can browse and send from a selected account. Message services (io.rabiroute.manager.persona 0.1.202) refreshes account cards after removal.

@@ -78,6 +78,14 @@ Chrome manages the local session. Rabi records the verified channel ID next to t
 
 ## Bilibili submissions via Agent Send
 
+The video submission API also accepts `expectedUid` to check the creator account and look for duplicate titles before upload.
+
+### Delete the submitted video
+
+After the form receives a complete Bilibili receipt, choose **Delete this submission** and check the creator account, title and BV number before confirming. **Deletion is permanent.** If Bilibili requires identity verification, complete it in Creator Center and check the submission again.
+
+For `manager.social-media.bilibili.video.delete`, provide the creator UID as `expectedUid` together with the original `aid`, `bvid` and `title`. The operation returns `deleted: true` only after a successful platform response and a complete inventory showing the video is gone. Recheck unclear results without repeating the deletion.
+
 The [Bilibili endpoint](../io.rabiroute.endpoint.bilibili/README_en.md#agent-send) shares this plugin's publisher. It checks the account UID and all archive pages before uploading. An unverified inventory or a matching title stops the submission. The publisher uploads `cover` (16:9) and optional `cover43` (4:3) separately. The two AI labels `含AI生成内容` and `作者声明：该视频使用人工智能合成技术` select the structured AI declaration. A BV ID confirms submission, not approval. On timeout check the original delivery receipt and creator inventory; do not resubmit.
 
 ## Risk
@@ -101,6 +109,7 @@ The [Bilibili endpoint](../io.rabiroute.endpoint.bilibili/README_en.md#agent-sen
 | GET | `/api/social-media/check?platform=&account=` | Report whether a saved session is still valid |
 | GET | `/api/social-media/bilibili/inventory` | Read this account's Bilibili submissions for duplicate checks |
 | POST | `/api/social-media/bilibili/videos` | Submit one Bilibili video with the full field set (two covers, AI declaration, originality/source, no-reprint, schedule) |
+| POST | `/api/social-media/bilibili/videos/delete` | Verify the creator and video, delete one confirmed submission and check the account inventory again |
 | GET | `/api/social-media/youtube/video/:id` | Read a public video and available statistics |
 | GET | `/api/social-media/youtube/channel/:id` | Read a public channel and available statistics |
 | GET | `/api/social-media/youtube/video/:id/comments` | Page through published comments on a public video |

@@ -41,6 +41,16 @@ const emptyPost = () => ({
 const publish = ref(emptyPost());
 const publishing = ref(false);
 const publishResult = ref<{ ok: boolean; text: string }>();
+type Archive = { aid: number; bvid: string; title: string };
+type Removal = Archive & {
+  stage: "ready" | "confirm" | "uncertain" | "verification";
+  busy: boolean;
+  notice?: string;
+  uid?: string;
+  name?: string;
+};
+// Retain only the receipt from this form. Never build a delete target from editable fields or a URL.
+const removal = ref<Removal>();
 
 const capabilitiesById = computed(() => new Map(capabilities.value.map(item => [item.id, item])));
 const current = computed(() => platforms.value.find(item => item.id === selected.value));
@@ -110,7 +120,8 @@ const validAlias = (value: unknown): value is string =>
 const studio = computed(() => selected.value === "youtube" && capability.value?.publishing.loginMethod === "chrome-profile");
 const validAccount = computed(() => singleSession.value || (requiresStrictAlias(selected.value) ? validAlias(account.value) : !!account.value.trim()));
 const toolAvailable = computed(() => !!current.value && !loading.value && (capability.value?.publishing.toolAvailable ?? installed.value));
-const ready = computed(() => !!current.value && !loading.value && validAccount.value && !publishing.value && !loggingIn.value && !checking.value);
+const ready = computed(() => !!current.value && !loading.value && validAccount.value && !publishing.value && !loggingIn.value && !checking.value &&
+  !removal.value?.busy && removal.value?.stage !== "confirm");
 const canAct = computed(() => ready.value && toolAvailable.value);
 const canLogin = computed(() => ready.value && (capability.value?.publishing.loginAvailable ?? toolAvailable.value));
 const endpoints = computed(() => capability.value?.messageEndpoints ?? []);
@@ -128,6 +139,7 @@ function clearTarget() {
   closeStream();
   error.value = "";
   loginView.value = checkResult.value = publishResult.value = undefined;
+  removal.value = undefined;
   loggingIn.value = checking.value = false;
   publish.value = emptyPost();
   if (kinds.value.length) publish.value.kind = kinds.value[0];
@@ -233,6 +245,7 @@ async function pollLogin(sessionId: string, signal: AbortSignal) {
 
 async function startLogin() {
   if (!canLogin.value) return;
+  removal.value = undefined;
   checkResult.value = undefined;
   stopPolling();
   closeStream();
@@ -285,6 +298,7 @@ async function submit() {
   publishing.value = true;
   error.value = "";
   publishResult.value = undefined;
+  removal.value = undefined;
   try {
     const body: Record<string, unknown> = {
       platform: selected.value, kind: publish.value.kind, account: account.value.trim(), title: publish.value.title
@@ -302,11 +316,84 @@ async function submit() {
     if (takes("tags") && tags.length) body.tags = tags;
     const result = await request("/api/social-media/publish", { method: "POST",
       headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    if (revision === targetRevision) publishResult.value = { ok: true, text: result.output || t("已提交。") };
+    if (revision !== targetRevision) return;
+    publishResult.value = { ok: true, text: result.output || t("已提交。") };
+    const { aid, bvid, title } = result;
+    if (body.platform === "bilibili" && body.kind === "video" && !result.uncertain &&
+        Number.isSafeInteger(aid) && aid > 0 && typeof bvid === "string" && /^BV[0-9A-Za-z]{10}$/.test(bvid) &&
+        typeof title === "string" && title && title === String(body.title).trim()) {
+      removal.value = { aid, bvid, title, stage: "ready", busy: false };
+    }
   } catch (problem) {
     const message = problem instanceof Error ? problem.message : t("投稿未完成。");
     if (revision === targetRevision) publishResult.value = { ok: false, text: message };
   } finally { publishing.value = false; }
+}
+
+async function inspectRemoval() {
+  const item = removal.value;
+  if (!item || !ready.value) return;
+  item.busy = true;
+  item.notice = "";
+  const mismatch = t("无法核对本次稿件，请检查当前账号和稿件信息。");
+  try {
+    const result = await request("/api/social-media/bilibili/inventory?status=all&size=50&exhaustive=true");
+    if (item !== removal.value) return;
+    const { accountId, archives } = result;
+    if (!result.available || !result.exhaustive || result.scanned !== result.total ||
+        !Array.isArray(archives) || archives.length !== result.total || typeof accountId !== "string" ||
+        !/^[1-9][0-9]{0,15}$/.test(accountId) || (item.uid && item.uid !== accountId)) {
+      item.notice = mismatch;
+      return;
+    }
+    const rows = archives.filter((a: Archive) => a.aid === item.aid || a.bvid === item.bvid);
+    if (item.stage !== "ready" && !rows.length) {
+      publishResult.value = { ok: true, text: t("已核对，该稿件已不在此账号的稿件列表中。") + " " + item.bvid };
+      removal.value = undefined;
+      return;
+    }
+    if (rows.length !== 1 || rows[0].aid !== item.aid || rows[0].bvid !== item.bvid || rows[0].title !== item.title) {
+      item.notice = mismatch;
+      return;
+    }
+    if (item.stage === "ready") {
+      item.uid = accountId;
+      item.name = result.account;
+      item.stage = "confirm";
+    } else {
+      item.notice = t("该稿件仍在列表中，请到创作中心核对。");
+    }
+  } catch {
+    item.notice = mismatch;
+  } finally { item.busy = false; }
+}
+
+async function confirmRemoval() {
+  const item = removal.value;
+  if (item?.stage !== "confirm" || item.busy || !item.uid) return;
+  item.busy = true;
+  try {
+    const response = await fetch("/api/social-media/bilibili/videos/delete", {
+      method: "POST", redirect: "error", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedUid: item.uid, aid: item.aid, bvid: item.bvid, title: item.title })
+    });
+    const result = await response.json();
+    if (item !== removal.value) return;
+    if (response.ok && result.code === 0 && result.deleted === true && result.uncertain === false &&
+        result.aid === item.aid && result.bvid === item.bvid) {
+      publishResult.value = { ok: true, text: t("稿件已删除。") + " " + item.bvid };
+      removal.value = undefined;
+    } else if (result.code === -1 && result.verificationRequired === true) {
+      item.stage = "verification";
+    } else if (result.code === -1 && result.uncertain === false) {
+      item.notice = result.error || t("删除未完成。");
+      item.stage = "ready";
+    } else {
+      item.stage = "uncertain";
+    }
+  } catch {
+    item.stage = "uncertain";
+  } finally { item.busy = false; }
 }
 
 onMounted(load);
@@ -328,7 +415,7 @@ onMounted(load);
     </v-alert>
 
     <div class="grid">
-      <v-autocomplete v-model="selected" :disabled="publishing" :items="platformItems" :custom-filter="matchesPlatform"
+      <v-autocomplete v-model="selected" :disabled="publishing || removal?.busy" :items="platformItems" :custom-filter="matchesPlatform"
         :label="t('平台')" density="compact" hide-details :loading="loading" />
 
       <p v-if="singleSession" class="text-body-2 text-medium-emphasis">{{ t('使用本机最近登录的账号，投稿前请检查登录态。') }}</p>
@@ -428,6 +515,35 @@ onMounted(load);
     <v-alert v-if="publishResult" :type="publishResult.ok ? 'success' : 'error'" variant="tonal" density="compact" class="mt-3">
       {{ publishResult.text }}
     </v-alert>
+    <div v-if="removal" class="mt-2">
+      <p v-if="removal.stage === 'verification'" class="text-body-2">{{ t("请到 B 站创作中心完成本人验证，再核对稿件。") }}</p>
+      <p v-if="removal.stage === 'uncertain'" class="text-body-2">{{ t("删除结果待确认，请核对稿件，避免重复操作。") }}</p>
+      <p v-if="removal.notice" role="status" class="text-body-2">{{ removal.notice }}</p>
+      <div class="actions">
+        <v-btn v-if="removal.stage === 'uncertain' || removal.stage === 'verification'" variant="tonal"
+          :loading="removal.busy" :disabled="!ready" @click="inspectRemoval">{{ t("重新核对稿件") }}</v-btn>
+        <v-btn v-else color="error" variant="text" :loading="removal.busy && removal.stage === 'ready'"
+          :disabled="!ready" @click="inspectRemoval">{{ t("删除这条稿件") }}</v-btn>
+        <v-btn variant="text" href="https://member.bilibili.com/platform/upload-manager/article"
+          target="_blank" rel="noopener noreferrer">{{ t("打开创作中心") }}</v-btn>
+      </div>
+      <v-dialog v-if="removal.stage === 'confirm'" :model-value="true" max-width="480" :persistent="removal.busy"
+        :aria-label="t('删除这条稿件')" @update:model-value="!$event && !removal.busy && (removal.stage = 'ready')">
+        <v-card>
+          <v-card-title>{{ t("删除这条稿件") }}</v-card-title>
+          <v-card-text class="archive-confirm">
+            <p data-no-i18n>{{ removal.name }} (UID {{ removal.uid }})</p>
+            <strong data-no-i18n>{{ removal.title }}</strong>
+            <p data-no-i18n>{{ removal.bvid }}</p>
+            <p class="text-error mt-3">{{ t("删除后无法恢复。") }}</p>
+          </v-card-text>
+          <v-card-actions>
+            <v-btn :disabled="removal.busy" @click="removal.stage = 'ready'">{{ t("取消") }}</v-btn>
+            <v-btn color="error" variant="flat" :loading="removal.busy" @click="confirmRemoval">{{ t("确认删除") }}</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+    </div>
   </div>
 </template>
 
@@ -442,6 +558,7 @@ onMounted(load);
 .login { display: grid; justify-items: center; gap: 8px; margin: 12px 0; }
 .login img { border-radius: var(--rr-radius-m); background: var(--rr-surface); }
 .channel { overflow-wrap: anywhere; }
+.archive-confirm { overflow-wrap: anywhere; }
 .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; }
 @media (max-width: 580px) {
   .grid, .form { grid-template-columns: minmax(0, 1fr); }
