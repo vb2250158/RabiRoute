@@ -15,7 +15,7 @@ export const DEFAULT_EMAIL_SMTP_PORT = 465;
 export const DEFAULT_EMAIL_IMAP_PORT = 993;
 export const DEFAULT_EMAIL_TIMEOUT_MS = 30_000;
 export const DEFAULT_EMAIL_IMAP_MAILBOX = "INBOX";
-/** 首次连接只取最近一封，避免把整个邮箱历史一次性灌进消息流。 */
+/** 监听器保留最近的去重键。 */
 export const DEFAULT_EMAIL_DEDUPE_LIMIT = 500;
 
 const CRLF = "\r\n";
@@ -99,8 +99,7 @@ export function defaultEmailSocketFactory(target: EmailSocketTarget): EmailSocke
 }
 
 let connections = new AbortController();
-async function mailSocket(target: EmailSocketTarget): Promise<EmailSocketLike> {
-  const signal = connections.signal;
+async function mailSocket(target: EmailSocketTarget, signal = connections.signal): Promise<EmailSocketLike> {
   const proxy = target.secure ? await gmailProxy(target.host) : undefined;
   signal.throwIfAborted();
   if (!proxy) return connectEmailSocket(defaultEmailSocketFactory, target);
@@ -143,8 +142,10 @@ export type EmailLineReader = {
  * 行读取器：SMTP 与 IMAP 都按 CRLF 分帧，IMAP 的字面量再按精确字节数读取。
  * 超时按「单次等待」计算，避免长时间轮询把一次连接拖成永不结束。
  */
-export function createEmailLineReader(socket: EmailSocketLike, timeoutMs = DEFAULT_EMAIL_TIMEOUT_MS): EmailLineReader {
+export function createEmailLineReader(socket: EmailSocketLike, timeoutMs = DEFAULT_EMAIL_TIMEOUT_MS,
+  maxBytes = Infinity): EmailLineReader {
   const budget = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.trunc(timeoutMs) : DEFAULT_EMAIL_TIMEOUT_MS;
+  let remaining = maxBytes;
   let buffer = Buffer.alloc(0);
   let failure: Error | undefined;
   let closed = false;
@@ -157,7 +158,14 @@ export function createEmailLineReader(socket: EmailSocketLike, timeoutMs = DEFAU
 
   const onData = (chunk: unknown): void => {
     if (chunk === undefined || chunk === null) return;
-    buffer = Buffer.concat([buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8")]);
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+    remaining -= bytes.length;
+    if (remaining < 0) {
+      failure = new EmailProtocolError("邮件服务器响应过大。");
+      notify();
+      return;
+    }
+    buffer = Buffer.concat([buffer, bytes]);
     notify();
   };
   const onError = (error: unknown): void => {
@@ -211,6 +219,7 @@ export function createEmailLineReader(socket: EmailSocketLike, timeoutMs = DEFAU
   }
 
   async function readBytes(length: number): Promise<string> {
+    if (length > maxBytes) throw new EmailProtocolError("邮件服务器响应过大。");
     const want = Number.isFinite(length) ? Math.max(0, Math.trunc(length)) : 0;
     const deadline = Date.now() + budget;
     for (;;) {
@@ -724,7 +733,8 @@ export type FetchedEmailMessage = {
   body: string;
 };
 
-function quoteImapString(value: string): string {
+export function quoteImapString(value: string): string {
+  if (/[\0\r\n]/.test(value)) throw new EmailProtocolError("IMAP 参数不能包含换行符或空字符。");
   return `"${String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
@@ -737,16 +747,19 @@ function isImapTaggedLine(line: string, tag: string): boolean {
 }
 
 /** 读一个以指定 tag 结束的 IMAP 响应，字面量按 `{n}` 精确取字节。 */
-export async function readImapResponse(reader: EmailLineReader, tag: string): Promise<string> {
+export async function readImapResponse(reader: EmailLineReader, tag: string,
+  replaceLiteral?: (value: string) => string): Promise<string> {
   let text = "";
   for (;;) {
     const line = await reader.readLine();
-    text += `${line}${CRLF}`;
-    const literal = /\{(\d+)\}\s*$/.exec(line);
+    const literal = /\{(\d+)\+?\}\s*$/.exec(line);
     if (literal) {
-      text += await reader.readBytes(Number(literal[1]));
+      const chunk = await reader.readBytes(Number(literal[1]));
+      // 浏览时将正文单独保存，字面量中的 UID、标记行和换行均不参与协议解析。
+      text += replaceLiteral ? line.slice(0, literal.index) + replaceLiteral(chunk) : line + CRLF + chunk;
       continue;
     }
+    text += line + CRLF;
     if (isImapTaggedLine(line, tag)) return text;
   }
 }
@@ -852,11 +865,16 @@ export function parseImapFetchResponse(text: string): FetchedEmailMessage[] {
   return messages;
 }
 
-export type EmailImapPollOptions = {
-  endpoint: EmailEndpoint;
-  lastUid?: number;
+export type ImapConnectionOptions = {
   socketFactory?: EmailSocketFactory;
   timeoutMs?: number;
+  signal?: AbortSignal;
+};
+
+export type EmailImapPollOptions = ImapConnectionOptions & {
+  endpoint: EmailEndpoint;
+  lastUid?: number;
+  initialized?: boolean;
   mailbox?: string;
 };
 
@@ -865,22 +883,26 @@ export type EmailImapPollResult = {
   lastUid: number;
 };
 
-/**
- * 一次 IMAP 轮询：连接 → LOGIN → SELECT → UID SEARCH → 逐个 UID FETCH → LOGOUT。
- * 用 `BODY.PEEK[TEXT]` 取正文，不把邮件标记成已读。
- */
-export async function runImapPoll(options: EmailImapPollOptions): Promise<EmailImapPollResult> {
-  const endpoint = options.endpoint;
-  assertEmailEndpoint(endpoint);
-  const auth = endpoint.oauthRef ? await resolveOAuth(endpoint) : undefined;
-  const mailbox = cleanText(options.mailbox) || DEFAULT_EMAIL_IMAP_MAILBOX;
-  const lastUid = Number.isFinite(options.lastUid) && Number(options.lastUid) > 0 ? Math.trunc(Number(options.lastUid)) : 0;
+export type ImapCommand = (text: string, replaceLiteral?: (value: string) => string) => Promise<string>;
 
+/** 浏览和轮询共用登录、供应商要求及连接清理。浏览额外限制整次会话的时间和字节数。 */
+export async function withImapSession<T>(
+  endpoint: EmailEndpoint, options: ImapConnectionOptions & { maxBytes?: number }, run: (execute: ImapCommand) => Promise<T>
+): Promise<T> {
+  assertEmailEndpoint(endpoint);
+  const signal = options.signal ? AbortSignal.any([options.signal, connections.signal]) : connections.signal;
+  signal.throwIfAborted();
+  const auth = endpoint.oauthRef ? await resolveOAuth(endpoint) : undefined;
+  signal.throwIfAborted();
   const target = { host: endpoint.imapHost, port: endpoint.imapPort, secure: true };
-  const socket = options.socketFactory ? connectEmailSocket(options.socketFactory, target) : await mailSocket(target);
-  const reader = createEmailLineReader(socket, options.timeoutMs);
+  const socket = options.socketFactory ? connectEmailSocket(options.socketFactory, target) : await mailSocket(target, signal);
+  const reader = createEmailLineReader(socket, options.timeoutMs, options.maxBytes);
+  const abort = () => socket.destroy();
+  signal.addEventListener("abort", abort, { once: true });
   let counter = 0;
   const command = (text: string): string => {
+    signal.throwIfAborted();
+    if (/[\0\r\n]/.test(text)) throw new EmailProtocolError("IMAP 命令包含非法字符。");
     counter += 1;
     const tag = `a${counter}`;
     socket.write(`${tag} ${text}${CRLF}`);
@@ -888,12 +910,14 @@ export async function runImapPoll(options: EmailImapPollOptions): Promise<EmailI
   };
 
   try {
+    signal.throwIfAborted();
     const greeting = await reader.readLine();
     if (!/^\*\s+(OK|PREAUTH)\b/i.test(greeting)) {
       throw new EmailProtocolError(`IMAP 欢迎响应异常：${greeting}`);
     }
 
-    if (auth) {
+    const preauthenticated = /^\*\s+PREAUTH\b/i.test(greeting);
+    if (!preauthenticated && auth) {
       const tag = command("AUTHENTICATE XOAUTH2");
       if (!(await reader.readLine()).startsWith("+")) throw new EmailAuthError("IMAP 不支持 OAuth 登录。");
       socket.write(auth + CRLF);
@@ -904,7 +928,7 @@ export async function runImapPoll(options: EmailImapPollOptions): Promise<EmailI
         if (imapResponseStatus(line, tag) !== "OK") throw new EmailAuthError("IMAP OAuth 授权失败。");
         break;
       }
-    } else {
+    } else if (!preauthenticated) {
       const loginTag = command("LOGIN " + quoteImapString(endpoint.username) + " " + quoteImapString(endpoint.password));
       assertImapOk(await readImapResponse(reader, loginTag), loginTag, "LOGIN", true);
     }
@@ -913,33 +937,21 @@ export async function runImapPoll(options: EmailImapPollOptions): Promise<EmailI
       await readImapResponse(reader, id);
     }
 
-    const selectTag = command(`SELECT ${mailbox}`);
-    assertImapOk(await readImapResponse(reader, selectTag), selectTag, "SELECT");
-
-    const searchTag = command(`UID SEARCH UID ${lastUid + 1}:*`);
-    const searchText = await readImapResponse(reader, searchTag);
-    assertImapOk(searchText, searchTag, "UID SEARCH");
-    const uids = selectEmailUidsToFetch(parseImapSearchUids(searchText), lastUid);
-
-    const messages: FetchedEmailMessage[] = [];
-    for (const uid of uids) {
-      const fetchTag = command(`UID FETCH ${uid} (UID RFC822.HEADER BODY.PEEK[TEXT])`);
-      const fetchText = await readImapResponse(reader, fetchTag);
-      assertImapOk(fetchText, fetchTag, `UID FETCH ${uid}`);
-      for (const item of parseImapFetchResponse(fetchText)) {
-        messages.push({ ...item, uid: item.uid ?? uid });
-      }
-    }
-
-    const logoutTag = command("LOGOUT");
+    const result = await run(async (text, replaceLiteral) => {
+      const tag = command(text);
+      const response = await readImapResponse(reader, tag, replaceLiteral);
+      assertImapOk(response, tag, text.split(" ")[0]);
+      return response;
+    });
     try {
-      await readImapResponse(reader, logoutTag);
+      await readImapResponse(reader, command("LOGOUT"));
     } catch {
       // 服务器可能在返回 BYE 后立刻断开，轮询结果已经拿到。
     }
 
-    return { messages, lastUid: uids.length > 0 ? Math.max(lastUid, uids[uids.length - 1]) : lastUid };
+    return result;
   } finally {
+    signal.removeEventListener("abort", abort);
     reader.dispose();
     try {
       socket.end?.();
@@ -952,6 +964,39 @@ export async function runImapPoll(options: EmailImapPollOptions): Promise<EmailI
       // 忽略销毁阶段的错误。
     }
   }
+}
+
+/** 已启动的监听器以最近 UID 为基线。未指定 initialized 的旧调用仍返回最近一封。 */
+export async function runImapPoll(options: EmailImapPollOptions): Promise<EmailImapPollResult> {
+  const mailbox = cleanText(options.mailbox) || DEFAULT_EMAIL_IMAP_MAILBOX;
+  const lastUid = Number.isFinite(options.lastUid) && Number(options.lastUid) > 0 ? Math.trunc(Number(options.lastUid)) : 0;
+  return withImapSession(options.endpoint, options, async execute => {
+    const selected = await execute(`SELECT ${mailbox}`);
+    if (options.initialized === false && !lastUid) {
+      // 以 SELECT 响应为界，避免连接之后到达的第一封被下一条 SEARCH 计入历史。
+      const next = Number(/\[UIDNEXT\s+(\d+)\]/i.exec(selected)?.[1]);
+      if (Number.isInteger(next) && next > 0 && next <= 0xffffffff) return { messages: [], lastUid: next - 1 };
+      const total = /^\* (\d+) EXISTS\b/im.exec(selected)?.[1];
+      if (total === "0") return { messages: [], lastUid: 0 };
+      const latest = await execute("UID SEARCH UID *");
+      const uids = parseImapSearchUids(latest);
+      if (total && !uids.length) throw new EmailProtocolError("未能确定邮箱初始 UID。");
+      return { messages: [], lastUid: uids.at(-1) ?? 0 };
+    }
+    const searchText = await execute(`UID SEARCH UID ${lastUid + 1}:*`);
+    const found = parseImapSearchUids(searchText);
+    const uids = options.initialized && !lastUid
+      ? [...new Set(found)].sort((a, b) => a - b)
+      : selectEmailUidsToFetch(found, lastUid);
+    const messages: FetchedEmailMessage[] = [];
+    for (const uid of uids) {
+      const fetchText = await execute(`UID FETCH ${uid} (UID RFC822.HEADER BODY.PEEK[TEXT])`);
+      for (const item of parseImapFetchResponse(fetchText)) {
+        messages.push({ ...item, uid: item.uid ?? uid });
+      }
+    }
+    return { messages, lastUid: uids.at(-1) ?? lastUid };
+  });
 }
 
 /* ------------------------------------------------------------------ *
@@ -1252,7 +1297,11 @@ export function createEmailTextVariantSender(dependencies: {
     if (!text.trim()) {
       throw new Error("Missing email message text.");
     }
-    const result = await dependencies.send(dependencies.endpoint(), { to: recipient, text });
+    const subject = input.data?.subject;
+    if (subject !== undefined && (typeof subject !== "string" || !subject.trim() || /[\0\r\n]/.test(subject))) {
+      throw new Error("Invalid email subject.");
+    }
+    const result = await dependencies.send(dependencies.endpoint(), { to: recipient, text, ...(subject && { subject: subject.trim() }) });
     const messageId = String(result.messageId ?? "").trim();
     if (!messageId) {
       throw new Error("email returned no message ID.");

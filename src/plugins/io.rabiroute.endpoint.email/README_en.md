@@ -6,14 +6,14 @@ Sends mail through SMTP and receives it through IMAP, so a mailbox can join Rabi
 
 Maturity: `experimental`. The minimal SMTP and IMAP protocols are implemented and covered by offline unit tests, but they have not been verified against a real mailbox yet.
 
-## 0.1.4 · Connect a mailbox
+## 0.1.5 · Connect a mailbox
 
 Open Message services → Email → Instance settings. Enter an email address or use the arrow in the address field to search domains. Rabi selects the sign-in method for that address. Each account is saved separately. Signed in confirms IMAP access. SMTP authentication takes place on send.
 
 **QQ Mail** accepts a QQ number and adds `@qq.com`.
 
 - **Use an existing account.** Choose Password → Sign in to QQ Mail on the web. Enter your password or scan the QR code on Tencent’s site. If another mailbox opens, select the avatar → Add account. This signs you in only in your browser. Rabi does not start syncing mail.
-- **Sync with Rabi.** Choose App code. In [QQ Mail on the web](https://mail.qq.com/), open Settings → Account and security → Security settings. Enable IMAP/SMTP and select Generate code. After verification, paste the 16-character code into Rabi. On sign-in, Rabi applies active rules to the latest email and new arrivals. Generate a new code after changing your QQ password. [Tencent instructions](https://help.mail.qq.com/detail/106/985)
+- **Sync with Rabi.** Choose App code. In [QQ Mail on the web](https://mail.qq.com/), open Settings → Account and security → Security settings. Enable IMAP/SMTP and select Generate code. After verification, paste the 16-character code into Rabi. Generate a new code after changing your QQ password. [Tencent instructions](https://help.mail.qq.com/detail/106/985)
 
 - **Password** works with providers that allow third-party apps to use account passwords. For a custom domain, open Manual server settings.
 - **App code** accepts client codes and app passwords. For NetEase, enable IMAP/SMTP and generate a code in settings. Gmail users with 2-Step Verification can use an [app password](https://myaccount.google.com/apppasswords) where available. Follow your provider's app password instructions for iCloud and Yahoo.
@@ -63,11 +63,25 @@ Restrict access to the current user. Browser sign-in expires after five minutes.
 - Loop protection: a sender equal to `emailFrom` or `emailUsername` is marked `isSelf` and is only recorded as conversation evidence.
 - Deduplication: keyed by `Message-ID` in a 500-entry in-memory table that drops the oldest key first; without a `Message-ID` it falls back to sender + time + subject.
 
-## Agent-initiated sending
+## Manage accounts and mail
+
+Choose **Add account** in instance settings to connect another mailbox. Confirm **Remove account** to remove a dedicated local connection and its route settings. A route shared with other endpoints keeps those connections and clears only the mail settings. Mail stays on the provider. Revoke grants with the provider if needed.
+
+For **Shared inbox**, paste an [icloud.mida.vip](https://icloud.mida.vip/docs) share link here or in the email field. Verify the address before connecting. First access starts the sharing period. The token is protected locally. These inboxes are read-only and an expired link shows only history the service still provides.
+
+**View mail** lists the folders exposed by the provider. Read earlier messages as text without marking them read or triggering rules. The IMAP reader shows 20 messages per page by default and indicates truncation after the first 512 KiB of a raw message. The sharing service returns all available messages in one response, limited to 16 MiB and 65,536 displayed characters per message.
+
+**Inbox rules** apply to a dedicated local mailbox. Associate a role and match sender addresses, subjects, text or attachment placeholders with a regular expression. Record the message, run a role script or notify an available Agent. Verify the source before acting on mail from unknown senders.
+
+**Rabi search** supports `scope=email`. It refreshes the 50 newest inbox headers at most once per minute on search. The plugin keeps up to 2,000 loaded headers per account in memory, plus the first 4,096 characters of opened messages. Use folder pagination to browse the rest. Search terms stay in Rabi.
+
+## Agent mail access and sending
+
+Use `manager.email.mailbox` (`POST /api/message/email/mailbox`). Start with `{"action":"accounts"}`, select one returned `routeId` and `account`, and pass both on subsequent requests. Use `folders` to discover folders and `list` to page through one (default INBOX). Pass the same `folder` and `uidValidity` with `nextBeforeUid` as `beforeUid` for older messages. Use `read` with the same folder, `uidValidity` and `uid`, or follow a search result’s `detailUrl`.
 
 - Send variant `email.text` with operation `sendEmailTextVariant`, declared through `sendVariants` on the egress service. Without it an Agent can neither send a message nor reply.
 - Parameters: `target` is `private` or `group`, and `conversationId` is the recipient address. The inbound `mail:<address>` form is accepted too and normalized to the address.
-- The data payload is just `text`; the subject defaults to `RabiRoute`. The result is `{ messageId, conversationKey }` where `messageId` is the generated `Message-ID`.
+- Use `agent.send` on an authorized route with `channel=email` and the address of the user or another recipient. Supply `data.text` and an optional single-line `subject` (default `RabiRoute`). Shared inboxes cannot send. Check receipts by `deliveryId`. A returned `messageId` confirms SMTP acceptance. The provider handles delivery.
 - Endpoint settings come from the same reader as the inbound adapter, so the account and servers never exist twice.
 
 ## Protocol choices
@@ -78,8 +92,7 @@ Restrict access to the current user. Browser sign-in expires after five minutes.
 
 ## Limitations
 
-- The `lastUid` cursor is process memory only. After a restart the adapter rescans the newest message once and relies on `Message-ID` deduplication, so nothing is delivered twice.
-- The first connection only takes the highest UID in the mailbox to avoid flooding the message stream with the whole history.
+- The listener takes the newest message as its starting point. Mail received during downtime remains available in the list and does not trigger events when the listener restarts.
 - Attachments are not downloaded; they become `[image]` / `[file]` placeholders.
 - Mail threads are not merged; one sender address is one conversation.
 - MIME parsing handles up to four nested `multipart/*` levels and does not unwrap `message/rfc822`.

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import MessageEndpointIcon from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue';
-import { computed, ref, nextTick, onScopeDispose } from 'vue';
+import { computed, ref, nextTick, onScopeDispose, watch } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { messageEndpointCatalog } from '../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog';
 import MessageEndpointPicker from '../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointPicker.vue';
@@ -38,6 +38,16 @@ const labels = computed(() => {
 });
 const pending = ref('');
 const busy = computed(() => preparing.value || store.saving);
+// The editor holds its own list to keep unfinished accounts in place. Drop a removed
+// connection only after the store has finished reconciling its mutation receipt.
+watch(() => editorOpen.value && !busy.value && !store.error
+  ? store.gateways.map(item => item.id) : undefined, ids => {
+  if (!ids || !rows.value.length) return;
+  const active = new Set(ids);
+  const remaining = rows.value.filter(item => item.gatewayId === pending.value || active.has(item.gatewayId));
+  if (!remaining.length) editorOpen.value = false;
+  else if (remaining.length !== rows.value.length) rows.value = remaining;
+});
 let disposed = false;
 function release() {
   if (loginOnly.value && !disposed) emit('loginClosed', rows.value[0].gatewayId);

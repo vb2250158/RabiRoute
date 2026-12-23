@@ -1,6 +1,7 @@
 {
   "endpointType": "email",
   "routeKeys": [
+    "emailLinkRef",
     "emailOAuthRef",
     "emailSmtpHost",
     "emailSmtpPort",
@@ -13,6 +14,7 @@
     "emailDisplayName"
   ],
   "runtimeFields": {
+    "emailLinkRef": { "paths": ["emailLinkRef"], "default": "", "trim": true },
     "emailOAuthRef": { "paths": ["emailOAuthRef"], "default": "", "trim": true, "emptyDefault": true },
     "emailSmtpHost": {
       "paths": [

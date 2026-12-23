@@ -7,6 +7,7 @@ import { normalizeEmailEndpoint, type EmailEndpoint } from "./email.js";
  * 这里只描述本端用到的字段，不扩充宿主的配置类型声明。
  */
 type EmailRouteSettings = {
+  emailLinkRef?: unknown;
   emailSmtpHost?: unknown;
   emailSmtpPort?: unknown;
   emailSmtpSecure?: unknown;
@@ -34,7 +35,17 @@ function textSetting(value: unknown): string {
  * 保证「同一个邮箱实例」在各条路径上读到同一份账号与服务器设置。
  */
 export function emailEndpointFromConfig(): EmailEndpoint {
-  const settings = emailRouteSettings();
+  return emailEndpointFromSettings(emailRouteSettings());
+}
+
+export function sharedMailReference(): string {
+  return textSetting(emailRouteSettings().emailLinkRef);
+}
+
+export function emailEndpointFromSettings(settings: EmailRouteSettings): EmailEndpoint {
+  if (textSetting(settings.emailLinkRef)) {
+    return normalizeEmailEndpoint({ username: textSetting(settings.emailUsername) });
+  }
   return normalizeEmailEndpoint({
     smtpHost: textSetting(settings.emailSmtpHost),
     smtpPort: settings.emailSmtpPort as number | undefined,

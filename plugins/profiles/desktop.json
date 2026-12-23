@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.201",
+      "version": "0.1.202",
       "enabled": true,
       "config": {},
       "grants": []
@@ -785,7 +785,7 @@
     {
       "id": "endpoint:email",
       "package": "io.rabiroute.endpoint.email",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "enabled": true,
       "config": {},
       "grants": []

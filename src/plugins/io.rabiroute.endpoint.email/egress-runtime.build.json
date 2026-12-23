@@ -1,6 +1,14 @@
 {
   "exports": [
     {
+      "source": "src/plugins/io.rabiroute.endpoint.email/src/mailOperations.ts",
+      "name": "createMailboxOperations"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.endpoint.email/src/emailVariant.ts",
+      "name": "createManagerEmailSender"
+    },
+    {
       "source": "src/plugins/io.rabiroute.endpoint.email/src/authorization.ts",
       "name": "createMailAuthorization"
     },

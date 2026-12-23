@@ -4,16 +4,18 @@ export const activate = definePlugin({ async activate(context) {
   const host = context.services.require("host.message-endpoints@1");
   await host.prepareModules(egressModules);
   const egress = createEgress(host);
-  ownMessageEndpointEgress(context, { type: "email", operations: egress, sendVariants: [egress.emailTextVariant], dispose: () => egress.disposeEmailClients() });
+  const sendEmailTextVariant = egress.createManagerEmailSender(id => host.manager.readOnly ? undefined : host.manager.readRoute(id));
+  ownMessageEndpointEgress(context, { type: "email", operations: { ...egress, sendEmailTextVariant }, sendVariants: [egress.emailTextVariant], dispose: () => egress.disposeEmailClients() });
   context.effects.add(async () => {
     const registration = await host.manager.routes.registerOperationsAsync(context.identity.instanceId,
-      egress.createMailAuthorization(host.manager, context.lifecycle.signal), context.lifecycle.signal);
+      [...egress.createMailAuthorization(host.manager, context.lifecycle.signal),
+        ...egress.createMailboxOperations(host.manager, context.lifecycle.signal, () => host.routeSnapshots("email"))], context.lifecycle.signal);
     return () => registration.dispose();
-  }, "Mail OAuth");
+  }, "Mail accounts and folders");
   ownMessageEndpointScan(context, { type: "email", label: "邮件", maturity: "experimental", mode: "immediate", async scan() {
     const routes = host.routeSnapshots("email");
     const current = routes.map(route => route.status.messageAdapters?.["email"]);
-    const ready = current.some(status => status && ["running", "ready"].includes(status.status));
+    const ready = current.some(status => status?.authenticated && status.connected);
     return { type: "email", label: "邮件", maturity: "experimental", installed: routes.length > 0, endpoints: routes.map(route => route.callback).filter(Boolean), requirements: [{ id: "route", label: "已配置消息端", required: true, ok: routes.length > 0 }, { id: "runtime", label: "入口运行状态", required: true, ok: ready, detail: current.map(status => status?.message).filter(Boolean).join("；") }], warnings: [] };
   } });
   context.services.provide("endpoint.email@1", Object.freeze({ type: "email", instanceId: context.identity.instanceId }));

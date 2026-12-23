@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Email (io.rabiroute.endpoint.email 0.1.5) adds multiple accounts, read-only shared inboxes, folder browsing, message previews, inbox rules and mail search. Agents can browse and send from a selected account. Message services (io.rabiroute.manager.persona 0.1.202) refreshes account cards after removal.
+
 - Message services (io.rabiroute.manager.persona 0.1.201) groups social accounts by platform. Search for Hupu, Zhihu or YouTube, manage an inbox or start a post. Each messaging account keeps its own settings.
 
 - Social publishing (io.rabiroute.manager.social-media 0.1.30) lists messaging, publishing and data features for 17 platforms. Search for “油管” to find YouTube and select saved publishing aliases. The directory includes Bilibili and Facebook inboxes. The form now includes the Zhihu originality declaration and Bilibili cover field.

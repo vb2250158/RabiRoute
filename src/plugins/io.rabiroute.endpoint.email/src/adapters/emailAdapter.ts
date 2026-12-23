@@ -23,7 +23,8 @@ import {
   type EmailEndpoint,
   type NormalizedEmail
 } from "../email.js";
-import { emailEndpointFromConfig, emailInstanceIdFromConfig } from "../emailEndpoint.js";
+import { emailEndpointFromConfig, emailInstanceIdFromConfig, sharedMailReference } from "../emailEndpoint.js";
+import { createSharedPoll } from "../sharedAccess.js";
 
 type GatewayStatus = {
   messageAdapters?: Record<string, Record<string, unknown>>;
@@ -169,13 +170,14 @@ export function createEmailAdapter(
     type: "email",
     start(startup) {
       const endpoint = dependencies.endpoint?.() ?? emailEndpointFromConfig();
+      const ref = dependencies.endpoint ? "" : sharedMailReference();
       const lifecycle: EmailLifecycle = {
         active: true,
         dataDir: dependencies.dataDir ?? (() => config.dataDir),
         now: dependencies.now ?? (() => new Date()),
         instanceId: dependencies.instanceId ?? emailInstanceIdFromConfig
       };
-      const missing = describeMissingEmailConfig(endpoint);
+      const missing = ref && endpoint.username ? "" : describeMissingEmailConfig(endpoint);
       if (missing) {
         lifecycle.active = false;
         patchEmailStatus({ status: "error", connected: false, authenticated: false, message: missing, lastError: missing }, lifecycle.dataDir(), lifecycle.now());
@@ -186,7 +188,7 @@ export function createEmailAdapter(
 
       // 启动前先校验一次，避免协议层抛出未归一的英文错误。
       try {
-        assertEmailEndpoint(endpoint);
+        if (!ref) assertEmailEndpoint(endpoint);
       } catch (error) {
         lifecycle.active = false;
         const message = normalizeEmailError(error);
@@ -197,6 +199,7 @@ export function createEmailAdapter(
       }
 
       const controller = new AbortController();
+      const share = ref ? createSharedPoll(endpoint.username, ref, controller.signal) : undefined;
       const dedupe = createEmailDedupe(500);
       const pending = new Set<Promise<EmailRecordDisposition>>();
       const pollInterval = Number.isFinite(dependencies.pollIntervalMs) && (dependencies.pollIntervalMs ?? 0) > 0
@@ -207,6 +210,7 @@ export function createEmailAdapter(
       // 服务器偶尔会回显认证原文，进入状态文件前先抹掉口令。
       const safeError = (error: unknown): string => redactEmailSecret(normalizeEmailError(error), endpoint.password);
       let lastUid = 0;
+      let initialized = false;
       let connected = false;
       let closing: Promise<void> | undefined;
 
@@ -222,7 +226,7 @@ export function createEmailAdapter(
         if (!address) return null;
         const conversationId = emailConversationId(address);
         if (!conversationId) return null;
-        const rawMessage = textFromEmailEvent(message);
+        const rawMessage = [address, message.subject, textFromEmailEvent(message)].filter(Boolean).join("\n");
         const senderName = emailSenderName(message.from);
         const fallbackId = emailDedupeKey(message);
         const messageId = message.messageId || fallbackId || `email-${lifecycle.now().getTime()}`;
@@ -254,9 +258,8 @@ export function createEmailAdapter(
         };
       };
 
-      const handleMessage = (raw: { headers: string; body: string }): void => {
+      const handleMessage = (message: NormalizedEmail): void => {
         if (!lifecycle.active) return;
-        const message = normalizeEmailMessage(raw);
         const key = emailDedupeKey(message);
         if (!dedupe.admit(key)) {
           appendEmailRuntimeLog(lifecycle, { level: "warning", event: "duplicate_message", message: key });
@@ -269,11 +272,10 @@ export function createEmailAdapter(
         }
         appendEmailRuntimeLog(lifecycle, {
           event: "inbound_message",
-          message: record.rawMessage.slice(0, 500),
+          message: "收到新邮件。",
           data: {
             messageId: record.messageId,
             conversationId: record.conversationId,
-            subject: message.subject,
             isSelf: record.isSelf
           }
         });
@@ -309,24 +311,28 @@ export function createEmailAdapter(
         // 先探一次连接，确认账号可用后再进入轮询，状态语义才准确。
         while (lifecycle.active) {
           try {
-            const result = await poll({ endpoint, lastUid });
+            const result = share ? await share() : await poll({ endpoint, lastUid, initialized, signal: controller.signal });
             if (!lifecycle.active) return;
-            lastUid = result.lastUid;
-            if (!connected) {
+            if ("lastUid" in result) lastUid = result.lastUid;
+            initialized = true;
+            const expired = "expired" in result && result.expired;
+            if (!connected || expired) {
               connected = true;
               patchEmailStatus({
                 status: "ready",
                 connected: true,
                 authenticated: true,
                 lastError: "",
-                message: `邮件消息端已连接：${endpoint.username}`
+                account: endpoint.username, readOnly: Boolean(share), expired,
+                message: expired ? "分享已过期，仅可查看历史邮件。" : `邮件消息端已连接：${endpoint.username}`
               }, lifecycle.dataDir(), lifecycle.now());
-              appendEmailRuntimeLog(lifecycle, { event: "ready", message: "IMAP account authenticated" });
+              appendEmailRuntimeLog(lifecycle, { event: "ready", message: "Mailbox authenticated" });
             }
             for (const message of result.messages) {
               if (!lifecycle.active) return;
-              handleMessage(message);
+              handleMessage("headers" in message ? normalizeEmailMessage(message) : message);
             }
+            if (expired) return;
           } catch (error) {
             if (!lifecycle.active || controller.signal.aborted) return;
             const message = safeError(error);

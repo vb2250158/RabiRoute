@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
+import MailboxView from './MailboxView.vue';
+import MailEventRules from './MailEventRules.vue';
+import { parseSharedInbox } from '../../src/sharedInboxLink';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { useGatewayStore } from '../../../../../ribiwebgui/src/stores/gatewayStore';
 import type { MessageEndpointCardContext } from '../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCardContext';
@@ -10,9 +13,18 @@ const props = defineProps<{ context: MessageEndpointCardContext }>();
 const { t } = useI18n();
 const store = useGatewayStore();
 const route = computed(() => store.gateways.find(item => item.id === props.context.routeId));
-const saved = (route.value ?? {}) as Partial<MailServers> & { emailUsername?: string; emailOAuthRef?: string };
+type AccountFields = Partial<MailServers> & { emailUsername?: string; emailOAuthRef?: string; emailLinkRef?: string };
+const saved = (route.value ?? {}) as AccountFields;
+const registered = computed(() => (route.value as AccountFields | undefined)?.emailUsername ?? '');
+const shared = computed(() => !!(route.value as AccountFields | undefined)?.emailLinkRef);
+const panel = ref<'account' | 'mail' | 'rules' | 'link' | 'remove' | 'removed'>('account');
+const link = ref('');
+const parsed = computed(() => parseSharedInbox(link.value));
+const standalone = computed(() => !!route.value?.messageServiceConnection && !route.value.roleConnection &&
+  route.value.messageAdapters?.length === 1 && route.value.messageAdapters[0] === 'email');
+const removable = computed(() => !!registered.value && store.isSavedGateway(props.context.routeId));
 const state = computed(() => store.runtimeFor(props.context.routeId).gatewayStatus?.messageAdapters?.email as
-  { updatedAt?: string; authenticated?: boolean; lastError?: string } | undefined);
+  { updatedAt?: string; authenticated?: boolean; lastError?: string; account?: string; expired?: boolean } | undefined);
 const account = ref(saved.emailUsername || '');
 const address = computed(() => mailbox(account.value));
 const complete = computed(() => validAddress(address.value));
@@ -69,7 +81,15 @@ const previous = ref<string>();
 const submitted = ref(false);
 const stale = computed(() => submitted.value && previous.value === state.value?.updatedAt);
 const failed = computed(() => !stale.value && state.value?.lastError && !/emailSmtpHost|emailImapHost/.test(state.value.lastError));
-const authenticated = computed(() => !stale.value && state.value?.authenticated);
+const authenticated = computed(() => !stale.value && state.value?.authenticated && state.value.account === registered.value);
+watch(panel, value => {
+  feedback.value = '';
+  if (value !== 'link') link.value = '';
+  secret.value = '';
+});
+watch(() => [props.context.routeId, registered.value], () => {
+  if (panel.value === 'mail' || panel.value === 'rules') panel.value = 'account';
+});
 watch(authenticated, value => { if (value && submitted.value) editing.value = false; });
 watch(address, (next, before) => {
   if (mailProfile(next) !== mailProfile(before) || (validAddress(before) && next.split('@')[1] !== before.split('@')[1])) {
@@ -106,7 +126,7 @@ async function apply(fields: Record<string, unknown>) {
   previous.value = state.value?.updatedAt;
   submitted.value = true;
   if (saved.emailUsername !== fields.emailUsername) Object.assign(target, { emailFrom: '', emailDisplayName: '' });
-  Object.assign(target, fields);
+  Object.assign(target, { emailLinkRef: '' }, fields);
   await props.context.connectionReady();
   secret.value = '';
   await store.refreshGatewayRuntimeStates();
@@ -116,6 +136,62 @@ async function login() {
   if (lock.value || !settings.value) return;
   busy.value = true;
   try { await apply(settings.value); }
+  finally { busy.value = false; }
+}
+
+function pasteAccount(event: ClipboardEvent) {
+  const value = event.clipboardData?.getData('text/plain')?.trim() || '';
+  if (!/^https?:\/\//i.test(value)) return;
+  event.preventDefault();
+  if (lock.value) return;
+  panel.value = 'link';
+  link.value = value;
+}
+async function connectShare() {
+  if (!parsed.value || lock.value) return;
+  const access = parsed.value;
+  busy.value = true;
+  feedback.value = '';
+  try {
+    const response = await fetch('/api/message/email/share', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(access)
+    });
+    const reply = await response.json();
+    if (disposed) return;
+    if (!response.ok || reply.code !== 0 || !reply.data?.ref || reply.data.account !== access.account) throw new Error();
+    account.value = access.account;
+    // Let the provider change clear the previous form before tracking the new sign-in.
+    await nextTick();
+    if (disposed) return;
+    await apply({ emailUsername: access.account, emailLinkRef: reply.data.ref,
+      emailPassword: '', emailOAuthRef: '', emailSmtpHost: '', emailImapHost: '', emailFrom: '', emailDisplayName: '' });
+    panel.value = 'account';
+    if (authenticated.value) editing.value = false;
+  } catch { feedback.value = t('无法连接分享邮箱，请检查链接。'); }
+  finally { busy.value = false; }
+}
+
+const removalTarget = ref('');
+function askRemove() {
+  removalTarget.value = registered.value;
+  panel.value = 'remove';
+}
+async function removeAccount() {
+  const target = route.value;
+  if (!target || !removable.value || registered.value !== removalTarget.value || lock.value) return;
+  busy.value = true;
+  feedback.value = '';
+  try {
+    if (standalone.value) await store.deleteGateway(target.id);
+    else {
+      Object.assign(target, { emailUsername: '', emailLinkRef: '', emailPassword: '', emailOAuthRef: '',
+        emailImapHost: '', emailSmtpHost: '', emailFrom: '', emailDisplayName: '' });
+      store.touch();
+      await store.save(target.id);
+    }
+    if (store.error) throw new Error();
+    panel.value = 'removed';
+  } catch { feedback.value = t('移除失败，请刷新账号后重试。'); }
   finally { busy.value = false; }
 }
 
@@ -170,14 +246,40 @@ async function authorize(provider: OAuthProvider) {
 </script>
 
 <template>
-  <div v-if="!editing && authenticated" class="d-flex flex-column align-center ga-3 py-6">
+  <MailboxView v-if="panel === 'mail' && authenticated" :route-id="context.routeId" :account="registered" @close="panel = 'account'" />
+  <MailEventRules v-else-if="panel === 'rules'" :route-id="context.routeId" :account="registered" @close="panel = 'account'" />
+  <form v-else-if="panel === 'link'" class="d-flex flex-column ga-3" @submit.prevent="connectShare">
+    <strong>{{ t('分享收件箱') }}</strong>
+    <v-text-field v-model="link" :label="t('粘贴收件箱分享链接')" type="password" autocomplete="off"
+      autocapitalize="none" spellcheck="false" :disabled="lock" hide-details density="comfortable" prepend-inner-icon="mdi-link" />
+    <span v-if="parsed" class="text-body-2 text-break" data-no-i18n>{{ parsed.account }}</span>
+    <p class="text-body-2 text-medium-emphasis">{{ t('支持 icloud.mida.vip 收件箱，仅可收信。首次连接会开始计算分享有效期。') }}</p>
+    <p v-if="feedback" class="text-error text-body-2" role="alert">{{ feedback }}</p>
+    <v-btn color="primary" type="submit" :disabled="lock || !parsed" :loading="busy">{{ t('连接收件箱') }}</v-btn>
+    <v-btn type="button" variant="text" :disabled="lock" @click="panel = 'account'">{{ t('返回') }}</v-btn>
+  </form>
+  <div v-else-if="panel === 'remove'" class="d-flex flex-column ga-3">
+    <strong>{{ t('从 Rabi 移除这个账号？') }}</strong>
+    <span data-no-i18n class="text-break">{{ removalTarget }}</span>
+    <p class="text-body-2">{{ standalone ? t('将移除此账号的连接和本地路由配置。服务商的邮件会保留。') : t('只清除当前邮箱的登录配置，保留同一路由中的其他消息端。') }}</p>
+    <p v-if="feedback" class="text-error text-body-2" role="alert">{{ feedback }}</p>
+    <div class="d-flex justify-end ga-2">
+      <v-btn variant="text" :disabled="lock" @click="panel = 'account'">{{ t('取消') }}</v-btn>
+      <v-btn color="error" :disabled="lock || registered !== removalTarget" :loading="busy" @click="removeAccount">{{ t('确认移除') }}</v-btn>
+    </div>
+  </div>
+  <p v-else-if="panel === 'removed'" role="status">{{ t('已从 Rabi 移除账号。') }}</p>
+  <div v-else-if="!editing && authenticated" class="d-flex flex-column align-center ga-3 py-4">
     <v-icon icon="mdi-email-check-outline" color="success" size="44" />
     <strong>{{ route && 'emailUsername' in route ? route.emailUsername : address }}</strong>
-    <span class="text-success">{{ t('已登录') }}</span>
+    <span class="text-success">{{ state?.expired ? t('分享已过期，仅可查看历史邮件。') : shared ? t('只读收件箱') : t('已登录') }}</span>
+    <v-btn block color="primary" prepend-icon="mdi-inbox-outline" @click="panel = 'mail'">{{ t('查看邮件') }}</v-btn>
+    <v-btn block variant="outlined" prepend-icon="mdi-bell-outline" @click="panel = 'rules'">{{ t('收信规则') }}</v-btn>
     <v-btn variant="text" color="primary" @click="editing = true">{{ t('切换账号') }}</v-btn>
+    <v-btn v-if="removable" variant="text" color="error" size="small" @click="askRemove">{{ t('移除账号') }}</v-btn>
   </div>
   <form v-else class="mail-login d-flex flex-column ga-3" @submit.prevent="login">
-    <v-text-field ref="addressField" v-model.trim="account" :label="t('邮箱地址或 QQ 号')" autocomplete="username"
+    <v-text-field ref="addressField" v-model.trim="account" :label="t('邮箱地址或 QQ 号')" autocomplete="username" @paste.capture="pasteAccount"
       inputmode="email" autocapitalize="none" spellcheck="false" :suffix="address !== account.trim() ? '@qq.com' : undefined"
       density="comfortable" hide-details :disabled="lock" prepend-inner-icon="mdi-email-outline">
       <template #append-inner>
@@ -199,14 +301,17 @@ async function authorize(provider: OAuthProvider) {
         append-icon="mdi-open-in-new" :disabled="lock || !complete">{{ t('登录 QQ 邮箱网页版') }}</v-btn>
       <p class="text-body-2 text-medium-emphasis">{{ t('如果打开了其他邮箱，点击头像 → 添加账号。') }}</p>
       <p class="text-body-2 text-medium-emphasis">{{ t('网页登录只在浏览器中生效。如需在 Rabi 收发邮件，请选择「客户端授权码」。') }}</p>
+      <v-btn type="button" variant="outlined" color="primary" :disabled="lock || !complete" @click="choice = 'code'">{{ t('用授权码连接 Rabi') }}</v-btn>
     </template>
     <template v-else-if="mode !== 'oauth'">
       <v-text-field :key="mode" v-model="secret" :label="label" type="password" prepend-inner-icon="mdi-lock-outline"
         :autocomplete="mode === 'password' ? 'current-password' : 'new-password'" density="comfortable" hide-details
         :disabled="lock || !complete" />
       <div class="text-body-2 text-medium-emphasis" role="status">
-        <template v-if="kind === 'qq'">{{ t('登录后，Rabi 按现有规则处理最近一封邮件和新来信。') }}</template>
-        <template v-else-if="kind === 'netease'">{{ t('在网易邮箱的设置中打开 POP3/SMTP/IMAP，开启 IMAP/SMTP 后生成授权码。') }}</template>
+        <template v-if="kind === 'qq'">{{ t('连接后可浏览历史邮件。收信规则只处理新来信。') }}</template>
+        <template v-else-if="kind === 'netease'">{{ t('在网易邮箱的设置中打开 POP3/SMTP/IMAP，开启 IMAP/SMTP 后生成授权码。') }}
+          <a :href="'https://mail.' + profile?.domains[0] + '/'" target="_blank" rel="noopener noreferrer">{{ t('打开网易邮箱') }}</a>
+        </template>
         <template v-else-if="kind === 'google'">{{ t('开启两步验证后，使用 16 位应用专用密码。') }}
           <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">{{ t('获取应用专用密码') }}</a>
         </template>
@@ -257,6 +362,12 @@ async function authorize(provider: OAuthProvider) {
     </template>
     <p v-if="mode !== 'web' && failed && (submitted || address === saved.emailUsername)" class="text-error text-body-2" role="alert">{{ state?.lastError }}</p>
     <p v-else-if="submitted && !authenticated" role="status" class="text-body-2">{{ t('正在等待邮箱服务器确认登录。') }}</p>
+    <div class="d-flex flex-wrap align-center justify-center ga-1">
+      <v-btn v-if="authenticated" type="button" size="small" variant="text" :disabled="lock" @click="editing = false">{{ t('返回') }}</v-btn>
+      <v-btn type="button" size="small" color="primary" variant="text" prepend-icon="mdi-link" :disabled="lock" @click="panel = 'link'">{{ t('分享收件箱') }}</v-btn>
+      <v-btn v-if="removable" type="button" size="small" variant="text" :disabled="lock" @click="panel = 'rules'">{{ t('收信规则') }}</v-btn>
+      <v-btn v-if="removable" type="button" size="small" color="error" variant="text" :disabled="lock" @click="askRemove">{{ t('移除账号') }}</v-btn>
+    </div>
   </form>
 </template>
 <style scoped>

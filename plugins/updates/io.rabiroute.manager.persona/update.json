@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "pluginId": "io.rabiroute.manager.persona",
-  "version": "0.1.201",
+  "version": "0.1.202",
   "host": ">=0.15.254 <0.16.0"
 }
