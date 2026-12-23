@@ -1,13 +1,22 @@
+import { createHash } from 'node:crypto';
 import type { SearchLane } from '@rabiroute/host-api/manager/apiOperationContract';
 import type { MailAccount, MailHeader, MailResult, SearchPages } from './mailReader.js';
 import { validMailTerm } from './mailbox.js';
 
 type Entry = MailHeader & { folder: string; uidValidity: number; body?: string };
-type Index = { entries: Map<string, Entry>; updated: number; complete: boolean; pending?: Promise<void> };
+type Index = { entries: Map<string, Entry>; hits: Map<string, Set<string>>; updated: number; complete: boolean; pending?: Promise<void> };
 type ReadPage = (owner: MailAccount, folder: string, signal: AbortSignal) => Promise<MailResult>;
 type SearchFolders = (owner: MailAccount, terms: string[], match: 'all' | 'any', signal: AbortSignal) => Promise<SearchPages>;
 
 export const detailPath = '/api/message/email/item';
+const mailKey = (row: Pick<Entry, 'folder' | 'uidValidity' | 'uid'>) => JSON.stringify([row.folder, row.uidValidity, row.uid]);
+
+// A provider can match an address or body not shown in the preview. Keep only a query
+// fingerprint and row keys for the last few searches, scoped to this authenticated account.
+function searchKey(q: string, match: 'all' | 'any') {
+  const terms = [...new Set(q.toLowerCase().split(/[\s,，、]+/).filter(Boolean))].sort();
+  return createHash('sha256').update(JSON.stringify([terms.length > 1 ? match : 'any', terms])).digest('hex');
+}
 
 // Keep the index in this plugin activation. Never send a general Rabi query to a mail provider.
 export function createMailSearch(signal: AbortSignal, readPage: ReadPage, searchFolders: SearchFolders) {
@@ -16,7 +25,7 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage, search
   const indexFor = (owner: MailAccount): Index => {
     let index = indexes.get(owner.binding);
     if (!index) {
-      index = { entries: new Map(), updated: 0, complete: false };
+      index = { entries: new Map(), hits: new Map(), updated: 0, complete: false };
       indexes.set(owner.binding, index);
     }
     return index;
@@ -31,7 +40,7 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage, search
     }
     const rows = 'items' in result ? result.items : [result.message];
     for (const row of rows) {
-      const key = JSON.stringify([folder, uidValidity, row.uid]);
+      const key = mailKey({ folder, uidValidity, uid: row.uid });
       const body = 'text' in row && typeof row.text === 'string' ? row.text.slice(0, 4096) : index.entries.get(key)?.body;
       index.entries.delete(key);
       index.entries.set(key, { folder, uidValidity, uid: row.uid, date: row.date, unread: row.unread,
@@ -55,9 +64,10 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage, search
           || query.kinds.length && !query.kinds.includes('email-message') || !current(owner)) return empty;
         const index = indexFor(owner);
         const provider = mailOnly && query.scopes?.length === 1 && query.scopes[0] === 'email' && !!query.q;
+        const key = validMailTerm(query.q) ? searchKey(query.q, query.match) : undefined;
         let matches: Entry[] | undefined;
         let complete = false;
-        if (provider && validMailTerm(query.q)) {
+        if (provider && key) {
           const terms = [...new Set(query.q.split(/[\s,，、]+/).filter(Boolean))];
           if (terms.length && terms.length <= 12) {
             try {
@@ -69,6 +79,11 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage, search
                 remember(owner, page, true);
                 return page.items.map(row => ({ ...row, folder: page.folder, uidValidity: page.uidValidity }));
               });
+              index.hits.delete(key);
+              if (complete && matches.length && matches.length <= 2000) {
+                index.hits.set(key, new Set(matches.map(mailKey)));
+                while (index.hits.size > 8) index.hits.delete(index.hits.keys().next().value!);
+              }
             } catch {
               // Report a provider gap. A disconnected browser never falls back to old previews.
             }
@@ -87,6 +102,7 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage, search
           indexes.delete(owner.binding);
           return { ...empty, complete: false, gaps: [{ code: 'MAIL_WEB_OFFLINE', message: '请重新登录 QQ 邮箱。' }] };
         }
+        const confirmed = !provider && key ? index.hits.get(key) : undefined;
         const items = Array.from(matches ?? (provider && owner.source ? [] : index.entries.values()), (row: Entry) => {
           const origin = { routeId: owner.routeId, binding: owner.binding, folder: row.folder, uid: row.uid, uidValidity: row.uidValidity };
           const params = new URLSearchParams(Object.entries(origin).map(([k, v]) => [k, String(v)]));
@@ -97,7 +113,7 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage, search
             label: row.subject || '（无主题）', excerpt: [row.from, row.to].filter(Boolean).join(' → '),
             origin, detailUrl, updatedAt: observedAt, ...(observedAt && { evidence: { observedAt } }),
             handle: { detailUrl, operationId: 'manager.email.item', query: Object.fromEntries(params) },
-            ...(matches && { searchScore: 1 }),
+            ...((matches || confirmed?.has(mailKey(row))) && { searchScore: 1 }),
             searchText: [owner.account, row.folder, row.subject, row.from, row.to, row.body].join(' ') };
         });
         if (!provider) complete = !owner.source && index.complete && owner.readOnly && !query.q;

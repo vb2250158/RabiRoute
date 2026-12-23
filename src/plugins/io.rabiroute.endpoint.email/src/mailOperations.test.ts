@@ -81,7 +81,13 @@ test('仅单选邮件时请求邮箱全文检索，正文命中可打开，失�
   assert.deepEqual(data.items.map(hit => hit.origin.folder).sort(), ['INBOX', 'Sent']);
   assert.equal(data.items.every(hit => hit.detailUrl.startsWith('/api/message/email/item?')), true);
   assert.doesNotMatch(JSON.stringify(data), /MAIL_SEARCH_PARTIAL/);
+  const mixed = await lookup('scope=all&q=NEEDLE');
+  assert.deepEqual(mixed.items.map(hit => hit.origin.folder).sort(), ['INBOX', 'Sent']);
+  assert.equal(mixed.coverage.state, 'partial');
+  assert.equal((await lookup('scope=all&q=need')).items.length, 0);
+  assert.equal(requests, 1);
   assert.match(JSON.stringify(await lookup('scope=email&q=needle')), /MAIL_SEARCH_PARTIAL/);
+  assert.equal((await lookup('scope=all&q=needle')).items.length, 0);
   assert.equal((await f.run('search', { q: 'needle', folder: 'Sent' })).status, 200);
 });
 

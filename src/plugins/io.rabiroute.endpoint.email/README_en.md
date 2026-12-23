@@ -6,7 +6,7 @@ Sends mail through SMTP and receives it through IMAP, so a mailbox can join Rabi
 
 This endpoint is `experimental`. A real QQ Mail account has been used to verify web pagination and cross-folder search. SMTP and IMAP have offline tests. Live sending and receiving remain unverified.
 
-## 0.1.6 · Connect a mailbox
+## 0.1.7 · Connect a mailbox
 
 Open Message services → Email → Instance settings. Enter an email address or use the arrow in the address field to search domains. Rabi selects the sign-in method for that address. Each account is saved separately. Signed in confirms IMAP access. SMTP authentication takes place on send.
 
@@ -76,7 +76,7 @@ For **Shared inbox**, paste an [icloud.mida.vip](https://icloud.mida.vip/docs) s
 
 **Search history.** Select the magnifying glass in View mail to search the current folder. In Rabi search, select Email alone and enter keywords to query the connected providers. QQ Mail uses Tencent’s advanced search. IMAP searches headers and bodies in each accessible folder. Shared inboxes search available content locally. Coverage reflects the provider’s index and visible folders. Incomplete searches report partial coverage.
 
-Cross-source queries stay local. Rabi indexes recent and viewed messages in memory, with up to 2,000 headers per account and the first 4,096 characters of opened messages. It refreshes the 50 newest IMAP inbox headers at most once a minute. Browser accounts use previously loaded content.
+Cross-source queries stay local. Rabi indexes recent and viewed messages in memory, with up to 2,000 headers per account and the first 4,096 characters of opened messages. It refreshes the 50 newest IMAP inbox headers at most once a minute. Browser accounts use previously loaded content. Cross-source queries also reuse matches from the last eight complete mail searches for the same keywords, including matches in addresses or bodies missing from the preview. Select Email alone to refresh the results.
 
 ## Agent mail access and sending
 

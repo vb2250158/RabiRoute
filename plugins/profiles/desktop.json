@@ -785,7 +785,7 @@
     {
       "id": "endpoint:email",
       "package": "io.rabiroute.endpoint.email",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "enabled": true,
       "config": {},
       "grants": []
