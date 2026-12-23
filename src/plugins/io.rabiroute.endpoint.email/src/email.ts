@@ -883,7 +883,7 @@ export type EmailImapPollResult = {
   lastUid: number;
 };
 
-export type ImapCommand = (text: string, replaceLiteral?: (value: string) => string) => Promise<string>;
+export type ImapCommand = (text: string, replaceLiteral?: (value: string) => string, literal?: string) => Promise<string>;
 
 /** 浏览和轮询共用登录、供应商要求及连接清理。浏览额外限制整次会话的时间和字节数。 */
 export async function withImapSession<T>(
@@ -937,8 +937,18 @@ export async function withImapSession<T>(
       await readImapResponse(reader, id);
     }
 
-    const result = await run(async (text, replaceLiteral) => {
-      const tag = command(text);
+    const result = await run(async (text, replaceLiteral, literal) => {
+      // IMAP4rev1 quoted strings are ASCII. UTF-8 searches use a synchronizing literal.
+      const tag = command(literal === undefined ? text : text + ' {' + Buffer.byteLength(literal) + '}');
+      if (literal !== undefined) {
+        for (;;) {
+          const line = await reader.readLine();
+          if (line.startsWith('+')) break;
+          if (!line.startsWith('* ') || /^\* BYE\b/i.test(line)) throw new EmailProtocolError('IMAP 拒绝搜索参数。');
+        }
+        signal.throwIfAborted();
+        socket.write(literal + CRLF);
+      }
       const response = await readImapResponse(reader, tag, replaceLiteral);
       assertImapOk(response, tag, text.split(" ")[0]);
       return response;

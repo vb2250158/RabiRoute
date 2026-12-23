@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { disposeEmailClients, runImapPoll, type EmailEndpoint, type EmailSocketFactory } from './email.js';
-import { browseMailbox, type MailQuery } from './mailbox.js';
+import { browseMailbox, searchImapFolders, type MailQuery } from './mailbox.js';
 
 const endpoint: EmailEndpoint = {
   username: 'tester@example.invalid', password: crypto.randomUUID().replaceAll('-', '').slice(0, 16), from: 'tester@example.invalid',
@@ -37,13 +37,18 @@ function server(respond: (command: string) => string | undefined) {
         const line = chunk.slice(0, -2);
         if (authTag) {
           commands.push(line);
-          send(authTag + ' OK accepted\r\n');
+          send((commands.at(-2)?.startsWith('UID SEARCH ') ? respond(line) ?? '' : '') + authTag + ' OK accepted\r\n');
           authTag = '';
           return;
         }
         const tag = line.slice(0, line.indexOf(' '));
         const command = line.slice(tag.length + 1);
         commands.push(command);
+        if (/^UID SEARCH CHARSET UTF-8 TEXT \{\d+\}$/.test(command)) {
+          authTag = tag;
+          send('+ continue\r\n');
+          return;
+        }
         if (command === 'AUTHENTICATE XOAUTH2') {
           authTag = tag;
           send('+ \r\n');
@@ -157,12 +162,77 @@ test('read is bounded, reports partial content and does not substitute a differe
 test('malformed or incomplete requests never log in', async () => {
   const fixture = server(() => '');
   const bad: MailQuery[] = [
+    { action: 'search', q: 'safe\r\nA3 NOOP' }, { action: 'search', q: ' ' }, { action: 'search' },
+    { action: 'search', q: 'a'.repeat(257) }, { action: 'list', q: 'word' }, { action: 'search', q: 'ok', beforeUid: 3 },
     { action: 'list', folder: 'A\r\na2 STORE 1' }, { action: 'list', folder: '\0' }, { action: 'list', folder: '中文' },
     { action: 'list', limit: 0 }, { action: 'list', limit: 51 }, { action: 'list', beforeUid: 3 },
     { action: 'read', uid: 7 }, { ...read, uid: 0 }, { ...read, uid: 1.2 }, { ...read, uidValidity: 2 ** 32 }
   ];
   for (const query of bad) await assert.rejects(browseMailbox(endpoint, query, fixture), /MAIL_INVALID_QUERY/);
   assert.deepEqual(fixture.commands, []);
+});
+
+test('中文检索按 UTF-8 字节数发送字面量，收到服务端许可后再发搜索词', async () => {
+  const fixture = server(cmd => cmd.startsWith('EXAMINE') ? selected(20) : cmd === '邮件' ? '* SEARCH\r\n' : '');
+  const page = await browseMailbox(endpoint, { action: 'search', q: '邮件' }, fixture);
+  assert.deepEqual(page, { folder: 'INBOX', uidValidity: 42, total: 0, items: [] });
+  assert.deepEqual(fixture.commands.slice(2), ['UID SEARCH CHARSET UTF-8 TEXT {6}', '邮件', 'LOGOUT']);
+});
+
+test('只读历史检索跨过最新 50 封，按 UID 去重翻页，保留同名邮件', async () => {
+  function searchServer() {
+    return server(command => {
+      if (command.startsWith('EXAMINE')) return selected(1200);
+      if (command.startsWith('UID SEARCH TEXT ')) return '* SEARCH 10 12 10 997\r\n';
+      if (command.startsWith('UID FETCH 997,12 ')) return row(6, 12) + row(998, 997) + row(1, 2);
+      if (command.startsWith('UID FETCH 10 ')) return row(5, 10);
+      return '';
+    });
+  }
+  const fixture = searchServer();
+  const query = { action: 'search', q: 'a "b"\\c', limit: 2 } as const;
+  const page = await browseMailbox(endpoint, query, fixture);
+  assert.ok('items' in page);
+  assert.equal(page.total, 3);
+  assert.deepEqual(page.items.map(row => row.uid), [997, 12]);
+  assert.equal(page.nextBeforeUid, 12);
+  assert.equal(fixture.commands[2], String.raw`UID SEARCH TEXT "a \"b\"\\c"`);
+  const second = await browseMailbox(endpoint, { ...query, beforeUid: page.nextBeforeUid, uidValidity: page.uidValidity }, searchServer());
+  assert.ok('items' in second);
+  assert.deepEqual(second.items.map(row => row.uid), [10]);
+  assert.equal(second.nextBeforeUid, undefined);
+  assert.equal(fixture.commands.some(s => /SELECT|STORE|BODY\[/.test(s)), false);
+});
+
+test('跨文件夹检索用同一次登录，交集和并集保留文件夹内的 UID，空文件夹无需请求内容', async () => {
+  for (const match of ['all', 'any'] as const) {
+    const fixture = server(command => {
+      if (command.startsWith('LIST')) return '* LIST () "/" INBOX\r\n* LIST (\\Sent) "/" "Sent"\r\n* LIST () "/" Empty\r\n';
+      if (command.startsWith('EXAMINE')) return selected(command.includes('Empty') ? 0 : 9700);
+      if (command.startsWith('UID SEARCH ')) return command.includes('project') ? '* SEARCH 20 40\r\n' : '* SEARCH 5 40\r\n';
+      if (command.startsWith('UID FETCH ')) return row(5, 5) + row(20, 20) + row(40, 40);
+      return '';
+    });
+    const result = await searchImapFolders(endpoint, ['demo', 'project'], match, fixture);
+    assert.equal(result.complete, true);
+    assert.deepEqual(result.pages.map(page => page.folder), ['INBOX', 'Sent']);
+    for (const page of result.pages) assert.deepEqual(page.items.map(hit => hit.uid), match === 'all' ? [40] : [40, 20, 5]);
+    assert.equal(fixture.commands.filter(command => command.startsWith('LOGIN')).length, 1);
+    assert.equal(fixture.commands.filter(command => command.startsWith('UID SEARCH')).length, 4);
+  }
+});
+
+test('搜索、分页和文件夹发现缺失时不会伪造完整结果', async () => {
+  const missing = server(cmd => cmd.startsWith('EXAMINE') ? selected(1200) : row(1200, 2300));
+  await assert.rejects(browseMailbox(endpoint, { action: 'list', limit: 50 }, missing), /MAILBOX_CHANGED/);
+  const noSearch = server(cmd => cmd.startsWith('EXAMINE') ? selected(1200) : '');
+  await assert.rejects(browseMailbox(endpoint, { action: 'search', q: 'term' }, noSearch), /MAIL_READ_FAILED/);
+  const gap = server(cmd => cmd.startsWith('LIST') ? '* LIST () "/" INBOX\r\n* LIST () "/" Sent\r\n'
+    : cmd.includes('Sent') ? '' : cmd.startsWith('EXAMINE') ? selected(1) : cmd.includes('SEARCH') ? '* SEARCH 3\r\n' : row(1, 3));
+  const partial = await searchImapFolders(endpoint, ['term'], 'all', gap);
+  assert.equal(partial.complete, false);
+  assert.equal(partial.pages.length, 1);
+  assert.equal(partial.pages[0]?.items[0]?.uid, 3);
 });
 
 test('timeout, cancellation, endpoint disposal and transport errors release sockets without leaking details', async () => {

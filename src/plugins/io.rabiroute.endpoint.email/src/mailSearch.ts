@@ -1,14 +1,16 @@
 import type { SearchLane } from '@rabiroute/host-api/manager/apiOperationContract';
-import type { MailAccount, MailHeader, MailResult } from './mailReader.js';
+import type { MailAccount, MailHeader, MailResult, SearchPages } from './mailReader.js';
+import { validMailTerm } from './mailbox.js';
 
 type Entry = MailHeader & { folder: string; uidValidity: number; body?: string };
 type Index = { entries: Map<string, Entry>; updated: number; complete: boolean; pending?: Promise<void> };
 type ReadPage = (owner: MailAccount, folder: string, signal: AbortSignal) => Promise<MailResult>;
+type SearchFolders = (owner: MailAccount, terms: string[], match: 'all' | 'any', signal: AbortSignal) => Promise<SearchPages>;
 
 export const detailPath = '/api/message/email/item';
 
 // Keep the index in this plugin activation. Never send a general Rabi query to a mail provider.
-export function createMailSearch(signal: AbortSignal, readPage: ReadPage) {
+export function createMailSearch(signal: AbortSignal, readPage: ReadPage, searchFolders: SearchFolders) {
   const indexes = new Map<string, Index>();
   signal.addEventListener('abort', () => indexes.clear(), { once: true });
   const indexFor = (owner: MailAccount): Index => {
@@ -20,7 +22,7 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage) {
     return index;
   };
 
-  function remember(owner: MailAccount, result: MailResult) {
+  function remember(owner: MailAccount, result: MailResult, fromSearch = false) {
     if (signal.aborted || 'folders' in result) return;
     const index = indexFor(owner);
     const { folder, uidValidity } = result;
@@ -36,12 +38,13 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage) {
         subject: row.subject.slice(0, 512), from: row.from.slice(0, 512), to: row.to.slice(0, 512), body });
     }
     while (index.entries.size > 2000) index.entries.delete(index.entries.keys().next().value!);
-    if (folder === 'INBOX' && 'items' in result) {
+    if (!fromSearch && folder === 'INBOX' && 'items' in result) {
       index.complete = result.total === Array.from(index.entries.values()).filter(item => item.folder === folder).length;
     }
   }
 
-  function lanes(owners: MailAccount[], current: (owner: MailAccount) => boolean): SearchLane[] {
+  function lanes(owners: MailAccount[], current: (owner: MailAccount) => boolean, mailOnly: boolean,
+    validate: (owner: MailAccount) => Promise<boolean>): SearchLane[] {
     const active = new Set(owners.map(item => item.binding));
     for (const key of indexes.keys()) if (!active.has(key)) indexes.delete(key);
     return owners.map(owner => ({
@@ -51,7 +54,26 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage) {
         if (signal.aborted || query.adapter && query.adapter !== 'email' || query.agent && query.agent !== owner.role
           || query.kinds.length && !query.kinds.includes('email-message') || !current(owner)) return empty;
         const index = indexFor(owner);
-        if (!query.cursor && Date.now() - index.updated >= 60000) {
+        const provider = mailOnly && query.scopes?.length === 1 && query.scopes[0] === 'email' && !!query.q;
+        let matches: Entry[] | undefined;
+        let complete = false;
+        if (provider && validMailTerm(query.q)) {
+          const terms = [...new Set(query.q.split(/[\s,，、]+/).filter(Boolean))];
+          if (terms.length && terms.length <= 12) {
+            try {
+              const result = await searchFolders(owner, terms, query.match, AbortSignal.any([signal, requestSignal]));
+              requestSignal.throwIfAborted();
+              if (signal.aborted || !current(owner)) return empty;
+              complete = result.complete;
+              matches = result.pages.flatMap(page => {
+                remember(owner, page, true);
+                return page.items.map(row => ({ ...row, folder: page.folder, uidValidity: page.uidValidity }));
+              });
+            } catch {
+              // Report a provider gap. A disconnected browser never falls back to old previews.
+            }
+          }
+        } else if (!provider && !owner.source && !query.cursor && Date.now() - index.updated >= 60000) {
           index.pending ??= readPage(owner, 'INBOX', AbortSignal.any([signal, requestSignal])).then(page => {
             if (signal.aborted || !current(owner)) return;
             remember(owner, page);
@@ -61,7 +83,11 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage) {
         }
         requestSignal.throwIfAborted();
         if (signal.aborted || !current(owner)) return empty;
-        const items = Array.from(index.entries.values(), row => {
+        if (owner.source && (!await validate(owner) || !current(owner))) {
+          indexes.delete(owner.binding);
+          return { ...empty, complete: false, gaps: [{ code: 'MAIL_WEB_OFFLINE', message: '请重新登录 QQ 邮箱。' }] };
+        }
+        const items = Array.from(matches ?? (provider && owner.source ? [] : index.entries.values()), (row: Entry) => {
           const origin = { routeId: owner.routeId, binding: owner.binding, folder: row.folder, uid: row.uid, uidValidity: row.uidValidity };
           const params = new URLSearchParams(Object.entries(origin).map(([k, v]) => [k, String(v)]));
           const detailUrl = detailPath + '?' + params;
@@ -71,11 +97,14 @@ export function createMailSearch(signal: AbortSignal, readPage: ReadPage) {
             label: row.subject || '（无主题）', excerpt: [row.from, row.to].filter(Boolean).join(' → '),
             origin, detailUrl, updatedAt: observedAt, ...(observedAt && { evidence: { observedAt } }),
             handle: { detailUrl, operationId: 'manager.email.item', query: Object.fromEntries(params) },
+            ...(matches && { searchScore: 1 }),
             searchText: [owner.account, row.folder, row.subject, row.from, row.to, row.body].join(' ') };
         });
-        return { items, version: owner.binding, complete: index.complete && owner.readOnly,
-          ...(!index.complete || !owner.readOnly ? { gaps: [{ code: 'MAIL_INDEX_PARTIAL',
-            message: '包含最近的收件箱、已浏览的邮件列表和已打开的正文片段。请在邮箱中翻阅其余邮件。' }] } : {}) };
+        if (!provider) complete = !owner.source && index.complete && owner.readOnly && !query.q;
+        return { items, version: owner.binding, complete,
+          ...(!complete ? { gaps: [provider
+            ? { code: 'MAIL_SEARCH_PARTIAL', message: '部分文件夹或邮件未能查完。可在邮箱内按文件夹继续搜索。' }
+            : { code: 'MAIL_INDEX_PARTIAL', message: '当前只查最近和已浏览的邮件。单选「邮件」并输入关键词可向邮箱服务商查询历史邮件。' }] } : {}) };
       }
     }));
   }

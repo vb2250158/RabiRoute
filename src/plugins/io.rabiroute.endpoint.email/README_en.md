@@ -4,15 +4,16 @@
 
 Sends mail through SMTP and receives it through IMAP, so a mailbox can join RabiRoute message routing. This package owns the settings card, the Gateway entry, the protocol slice, message handling, and the runtime lifecycle; the host only supplies routing, history, configuration, and egress ports.
 
-Maturity: `experimental`. The minimal SMTP and IMAP protocols are implemented and covered by offline unit tests, but they have not been verified against a real mailbox yet.
+This endpoint is `experimental`. A real QQ Mail account has been used to verify web pagination and cross-folder search. SMTP and IMAP have offline tests. Live sending and receiving remain unverified.
 
-## 0.1.5 · Connect a mailbox
+## 0.1.6 · Connect a mailbox
 
 Open Message services → Email → Instance settings. Enter an email address or use the arrow in the address field to search domains. Rabi selects the sign-in method for that address. Each account is saved separately. Signed in confirms IMAP access. SMTP authentication takes place on send.
 
 **QQ Mail** accepts a QQ number and adds `@qq.com`.
 
-- **Use an existing account.** Choose Password → Sign in to QQ Mail on the web. Enter your password or scan the QR code on Tencent’s site. If another mailbox opens, select the avatar → Add account. This signs you in only in your browser. Rabi does not start syncing mail.
+- **Browse using a QR code.** Enter a numeric QQ account, choose QR or password and open QQ Mail. On the computer running Rabi, use mobile QQ to scan the code in the dedicated window or enter your password on Tencent’s page. When the address matches, select View mail. Keep the window open to browse, preview and search messages. Read full messages in the Tencent window. This connection has no sending or inbound rules.
+- Each account uses a separate Chrome or Edge profile. The browser manages sign-in. Close the window or select Disconnect and close window to stop Rabi access. To sign out of Tencent, sign out inside the window first. After a restart, reopen the window. Scan again if the session has expired.
 - **Sync with Rabi.** Choose App code. In [QQ Mail on the web](https://mail.qq.com/), open Settings → Account and security → Security settings. Enable IMAP/SMTP and select Generate code. After verification, paste the 16-character code into Rabi. Generate a new code after changing your QQ password. [Tencent instructions](https://help.mail.qq.com/detail/106/985)
 
 - **Password** works with providers that allow third-party apps to use account passwords. For a custom domain, open Manual server settings.
@@ -73,11 +74,15 @@ For **Shared inbox**, paste an [icloud.mida.vip](https://icloud.mida.vip/docs) s
 
 **Inbox rules** apply to a dedicated local mailbox. Associate a role and match sender addresses, subjects, text or attachment placeholders with a regular expression. Record the message, run a role script or notify an available Agent. Verify the source before acting on mail from unknown senders.
 
-**Rabi search** supports `scope=email`. It refreshes the 50 newest inbox headers at most once per minute on search. The plugin keeps up to 2,000 loaded headers per account in memory, plus the first 4,096 characters of opened messages. Use folder pagination to browse the rest. Search terms stay in Rabi.
+**Search history.** Select the magnifying glass in View mail to search the current folder. In Rabi search, select Email alone and enter keywords to query the connected providers. QQ Mail uses Tencent’s advanced search. IMAP searches headers and bodies in each accessible folder. Shared inboxes search available content locally. Coverage reflects the provider’s index and visible folders. Incomplete searches report partial coverage.
+
+Cross-source queries stay local. Rabi indexes recent and viewed messages in memory, with up to 2,000 headers per account and the first 4,096 characters of opened messages. It refreshes the 50 newest IMAP inbox headers at most once a minute. Browser accounts use previously loaded content.
 
 ## Agent mail access and sending
 
-Use `manager.email.mailbox` (`POST /api/message/email/mailbox`). Start with `{"action":"accounts"}`, select one returned `routeId` and `account`, and pass both on subsequent requests. Use `folders` to discover folders and `list` to page through one (default INBOX). Pass the same `folder` and `uidValidity` with `nextBeforeUid` as `beforeUid` for older messages. Use `read` with the same folder, `uidValidity` and `uid`, or follow a search result’s `detailUrl`.
+Use `manager.email.mailbox` (`POST /api/message/email/mailbox`). Start with `{"action":"accounts"}`, select one returned `routeId` and `account`, and pass both on subsequent requests. Use `folders` to discover folders, `list` to browse one (default INBOX) and `search` with `q` to search it. Each page has up to 50 messages. Keep the same query, `folder` and `uidValidity` with `nextBeforeUid` as `beforeUid` for older messages. Use `read` with the same folder, `uidValidity` and `uid`, or follow a search result’s `detailUrl`. A response with `previewOnly` is a web preview.
+
+To search across folders, use `GET /api/search?scope=email&q=project&budgetMs=60000`. Check `coverage` and `nextCursor`. Search supports up to 12 terms. Unified search and web queries read up to 2,000 matches per account per term and report limited coverage when truncated. For QQ web login, use `POST /api/message/email/webmail` with `account` and `action` (`start`, `status`, `close`). Start only on the user’s request. Use the returned `routeId` when the state is `ready`.
 
 - Send variant `email.text` with operation `sendEmailTextVariant`, declared through `sendVariants` on the egress service. Without it an Agent can neither send a message nor reply.
 - Parameters: `target` is `private` or `group`, and `conversationId` is the recipient address. The inbound `mail:<address>` form is accepted too and normalized to the address.

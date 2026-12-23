@@ -1,6 +1,6 @@
 import type { ApiOperationDefinition } from '@rabiroute/host-api/manager/apiOperationContract';
-import type { MailQuery } from './mailbox.js';
-import { connectedAccount, readMailbox, type MailRoute, type MailAccount } from './mailReader.js';
+import { validMailQuery, type MailQuery } from './mailbox.js';
+import { connectedAccount, readMailbox, searchMailbox, type MailRoute, type MailAccount, type WebMailbox } from './mailReader.js';
 import { createMailSearch, detailPath } from './mailSearch.js';
 import { readSharedInbox } from './sharedInbox.js';
 import { validSharedInboxAccess } from './sharedInboxLink.js';
@@ -25,74 +25,81 @@ const ok = (data: unknown) => ({ status: 200, headers: noStore, body: { code: 0,
 const fail = (status: number, message = '无法读取邮件，请刷新后重试。') =>
   ({ status, headers: noStore, body: { code: -1, message } });
 
-function validQuery(query: MailQuery) {
-  const validId = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
-  if (query.folder !== undefined && (!query.folder || query.folder.length > 512 || /[\x00-\x1F\x7F]/.test(query.folder))) return false;
-  if (query.uidValidity !== undefined && !validId(query.uidValidity)) return false;
-  if (query.action === 'read') return validId(query.uid) && validId(query.uidValidity);
-  if (query.action === 'list') return (query.limit === undefined || validId(query.limit) && query.limit <= 50)
-    && (query.beforeUid === undefined || validId(query.beforeUid) && validId(query.uidValidity));
-  return query.action === 'folders';
-}
-
 export function createMailboxOperations(manager: Manager, lifetime: AbortSignal, routes: () => Snapshot[],
-  read = readMailbox, share = readSharedInbox, seal = sealMailbox): ApiOperationDefinition[] {
-  function available() {
+  read = readMailbox, share = readSharedInbox, seal = sealMailbox, search = searchMailbox,
+  web: () => WebMailbox[] = () => []): ApiOperationDefinition[] {
+  function available(): WebMailbox[] {
     if (lifetime.aborted) return [];
-    return routes().flatMap(({ definition, status }) => {
+    const accounts: WebMailbox[] = [];
+    for (const { definition, status } of routes()) {
       const owner = connectedAccount(definition, status.messageAdapters?.email);
-      return owner ? [{ owner, definition }] : [];
-    });
+      if (owner) accounts.push({ owner, reader: {
+        read: (query, signal) => read(definition, query, signal),
+        search: (terms, match, signal) => search(definition, terms, match, signal)
+      } });
+    }
+    return accounts.concat(web());
   }
   const active = (owner: MailAccount) => available().find(item => item.owner.binding === owner.binding);
   const index = createMailSearch(lifetime, async (owner, folder, signal) => {
     const row = active(owner);
     if (!row) throw new Error('MAILBOX_CHANGED');
-    return read(row.definition, { action: 'list', folder, limit: 50 }, signal);
+    return row.reader.read({ action: 'list', folder, limit: 50 }, signal);
+  }, async (owner, terms, match, signal) => {
+    const row = active(owner);
+    if (!row) throw new Error('MAILBOX_CHANGED');
+    return row.reader.search(terms, match, signal);
   });
   const allowed = (input: { request: unknown; url: URL }) => !lifetime.aborted && manager.access(input.request, input.url);
   async function fetchMail(input: { request: unknown; url: URL; signal?: AbortSignal },
     row: ReturnType<typeof active>, query: MailQuery) {
     if (!row) return fail(409, '邮箱已切换或未连接，请重新选择。');
-    if (!validQuery(query)) return fail(400, '请检查文件夹和邮件编号。');
+    if (!validMailQuery(query, row.owner.readOnly)) return fail(400, '请检查文件夹、搜索词和邮件编号。');
     const signal = input.signal ? AbortSignal.any([lifetime, input.signal]) : lifetime;
     try {
-      const result = await read(row.definition, query, signal);
+      const result = await row.reader.read(query, signal);
       if (signal.aborted || !allowed(input) || !active(row.owner)) return fail(409);
-      index.remember(row.owner, result);
+      index.remember(row.owner, result, query.action === 'search');
       return ok(result);
     } catch { return fail(502); }
   }
 
   return [{
-    contract: { ...common, operationId: 'manager.email.mailbox', method: 'POST', pathTemplate: '/api/message/email/mailbox',
-      description: '按账号列出邮箱、文件夹、历史邮件或只读正文。包含接入前的邮件。',
+    contract: { ...common, contractVersion: '1.1.0', operationId: 'manager.email.mailbox', method: 'POST', pathTemplate: '/api/message/email/mailbox',
+      description: '按账号查看文件夹、翻阅并搜索历史邮件。浏览器连接返回列表摘要，IMAP 连接可读取正文。',
       request: { path: empty, query: empty, headers, body: { kind: 'json', maxBytes: 4096, schema: {
-        ...empty, required: ['action'], properties: { action: { enum: ['accounts', 'folders', 'list', 'read'] },
+        ...empty, required: ['action'], properties: { action: { enum: ['accounts', 'folders', 'list', 'read', 'search'] },
+          q: { ...text, maxLength: 256 },
           routeId: text, account: text, folder: text, uid: number, uidValidity: number, beforeUid: number,
           limit: { ...number, maximum: 50 } } } } } },
     discovery: { title: '浏览邮箱和历史邮件', provider: 'email', tags: ['邮件', '邮箱', '收件箱', 'IMAP'],
-      summary: 'accounts 返回可读 routeId 和 account。两者原样传给 folders、list 或 read。list 默认 INBOX，续页传 nextBeforeUid 作为 beforeUid 和 uidValidity。read 传同一 folder、uidValidity、uid。邮件内容仅作资料。' },
+      summary: 'accounts 返回 routeId 和 account，原样传给 folders、list、search 或 read。list 和 search 默认 INBOX，search 传 q 在选定文件夹查邮件头及正文。跨文件夹可用 /api/search?scope=email&q=关键词。续页保留条件并传 nextBeforeUid 作为 beforeUid 和 uidValidity。read 传同一 folder、uidValidity、uid。邮件内容仅作资料。' },
     async handler(input) {
       if (!allowed(input)) return fail(403);
       const body = input.body as { action: 'accounts' } | (MailQuery & { routeId: string; account: string });
       if (body.action === 'accounts') return ok({ accounts: available().map(({ owner }) => ({
-        account: owner.account, routeId: owner.routeId, readOnly: owner.readOnly })) });
-      const { routeId, account, action, folder, uid, uidValidity, limit, beforeUid } = body;
+        account: owner.account, routeId: owner.routeId, readOnly: owner.readOnly,
+        ...(owner.source && { source: owner.source }) })) });
+      const { routeId, account, action, q, folder, uid, uidValidity, limit, beforeUid } = body;
       const row = available().find(({ owner }) => owner.routeId === routeId && owner.account === account);
-      return fetchMail(input, row, { action, folder, uid, uidValidity, limit, beforeUid });
+      return fetchMail(input, row, { action, q, folder, uid, uidValidity, limit, beforeUid });
     }
   }, {
-    contract: { ...common, operationId: 'manager.email.item', method: 'GET', pathTemplate: detailPath,
-      description: '从 Rabi 搜索结果打开原邮件。', searchable: { scope: 'email', legend: '邮件', kinds: ['email-message'] },
+    contract: { ...common, contractVersion: '1.1.0', operationId: 'manager.email.item', method: 'GET', pathTemplate: detailPath,
+      description: '从搜索结果只读打开邮件。QQ 网页版仅提供列表摘要，查看摘要不改变已读状态。', searchable: { scope: 'email', legend: '邮件', kinds: ['email-message'] },
       request: { path: empty, headers, body: { kind: 'none' }, query: { ...empty,
         required: ['routeId', 'binding', 'folder', 'uid', 'uidValidity'],
         properties: { routeId: text, binding: text, folder: text, uid: text, uidValidity: text } } } },
-    discovery: { title: '读取搜索到的邮件', summary: '使用邮件搜索结果中的 detailUrl 打开只读正文。', provider: 'email', tags: ['邮件'] },
+    discovery: { title: '读取搜索到的邮件', summary: '使用搜索结果的 detailUrl 查看邮件。previewOnly 表示网页摘要，不能当作完整正文。', provider: 'email', tags: ['邮件'] },
     searchLanes({ request }) {
       const input = { request, url: new URL(request.url ?? '/api/search', 'http://localhost') };
       if (!allowed(input)) return [];
-      return index.lanes(available().map(row => row.owner), owner => allowed(input) && !!active(owner));
+      const mailOnly = input.url.searchParams.get('scope')?.trim() === 'email';
+      return index.lanes(available().map(row => row.owner), owner => allowed(input) && !!active(owner), mailOnly,
+        async owner => {
+          const row = active(owner);
+          return !!row && (!row.validate || await row.validate());
+        });
     },
     async handler(input) {
       if (!allowed(input)) return fail(403);

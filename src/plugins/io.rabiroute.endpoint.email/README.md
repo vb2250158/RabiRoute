@@ -4,15 +4,16 @@
 
 用邮箱的 SMTP 发信、IMAP 收信，把邮件接进 RabiRoute 的消息路由。本包拥有配置卡片、Gateway 入口、协议、消息处理和运行生命周期；宿主只提供路由、历史、配置及外发端口。
 
-成熟度：`experimental`。SMTP 与 IMAP 的最小协议已完整实现并通过离线单测，但尚未用真实邮箱账号做收发验收。
+当前为 `experimental`。QQ 邮箱网页版已用真实账号验收翻页和跨文件夹搜索。SMTP 和 IMAP 有离线测试，尚未用真实账号验收收发。
 
-## 0.1.5 · 登录邮箱
+## 0.1.6 · 登录邮箱
 
 打开「消息服务 → 邮件 → 实例配置」。输入邮箱地址，或点输入框右侧的箭头搜索邮箱后缀。Rabi 会按地址选择登录方式。每个账号单独保存。「已登录」表示 IMAP 已连接，SMTP 在发信时验证。
 
 **QQ 邮箱**可以直接输入 QQ 号。Rabi 会补上 `@qq.com`。
 
-- **登录原账号**。选择「邮箱密码 → 登录 QQ 邮箱网页版」，在腾讯页面输入密码或扫码。如果打开了其他邮箱，点击头像 → 添加账号。网页登录只在当前浏览器生效，Rabi 不会因此开始收信。
+- **扫码查看邮件**。输入数字 QQ 号，选择「扫码或密码 → 扫码或密码登录 QQ 邮箱」。在运行 Rabi 的电脑上，用手机 QQ 扫描独立窗口中的二维码，或直接在腾讯页面输入密码。地址一致后点「查看邮件」。保持窗口打开，可翻阅列表、查看摘要和搜索。全文可在腾讯窗口查看。此连接不启动收信规则，也不能发信。
+- 每个账号使用单独的 Chrome 或 Edge 配置目录。浏览器自行管理登录状态。关闭窗口或点「断开并关闭邮箱窗口」可让 Rabi 停止访问；要退出腾讯登录，请先在该窗口退出。Rabi 重启后可从同一入口重新打开。若登录过期，请重新扫码。
 - **同步到 Rabi**。选择「客户端授权码」。在 [QQ 邮箱网页版](https://mail.qq.com/) 打开「设置 → 账号与安全 → 安全设置」，开启 IMAP/SMTP，点「生成授权码」。验证后把 16 位授权码填入 Rabi。更改 QQ 密码后请重新生成授权码。[腾讯图解](https://help.mail.qq.com/detail/106/985)
 
 - **邮箱密码**适用于允许第三方客户端使用密码的邮箱。自定义域名可展开「手动设置服务器」。
@@ -33,7 +34,9 @@ Gmail 支持 HTTPS_PROXY 或 Windows 系统设置中的本机免密 HTTP 代理�
 
 **收信规则**适用于独立的本机邮箱。关联角色后，可用正则表达式匹配发件地址、主题、正文或附件占位符，选择记录、运行角色脚本或通知可用的 Agent。邮件内容可能来自陌生人，执行前请核对来源。
 
-**Rabi 搜索**可选「邮件」或 `scope=email`。搜索时读取收件箱最近 50 封的邮件头，最多每分钟更新一次。每个账号在当前插件运行期间最多保留 2,000 条已加载的邮件头，以及已打开正文的前 4,096 个字符。其余邮件通过「查看邮件」按页读取。搜索词保留在 Rabi。
+**搜索历史邮件**。在「查看邮件」点放大镜，输入关键词搜索当前文件夹。Rabi 搜索单选「邮件」并输入关键词时，Rabi 会用这些词向已连接的邮箱查询历史邮件。QQ 网页版使用腾讯高级搜索，IMAP 查询各可访问文件夹的邮件头与正文，分享收件箱只在本地查可见内容。服务商索引和可见文件夹决定搜索范围。未查完时结果标明部分覆盖。
+
+普通跨来源搜索不会把查询词发给服务商。Rabi 在本机检索近期和已浏览的邮件，每个账号最多缓存 2,000 条邮件头和已打开正文的前 4,096 个字符。IMAP 收件箱每分钟至多刷新一次最近 50 封，网页版只用已加载内容。
 
 ### 配置官方授权
 
@@ -77,7 +80,9 @@ Gmail 支持 HTTPS_PROXY 或 Windows 系统设置中的本机免密 HTTP 代理�
 
 ## Agent 查信和发信
 
-通过 `manager.email.mailbox`（`POST /api/message/email/mailbox`）调用。先传 `{"action":"accounts"}`，选择返回的 `routeId` 与 `account`，后续请求都带上这两个字段。`folders` 列出文件夹，`list` 默认打开 INBOX，续页传同一 `folder`、`uidValidity` 和上一页的 `nextBeforeUid` 作为 `beforeUid`。`read` 需同一文件夹、`uidValidity` 和 `uid`。搜索结果的 `detailUrl` 也能读取原信。
+通过 `manager.email.mailbox`（`POST /api/message/email/mailbox`）调用。先传 `{"action":"accounts"}`，选择返回的 `routeId` 与 `account`，后续请求都带上这两个字段。`folders` 列出文件夹，`list` 默认打开 INBOX，`search` 用 `q` 在指定文件夹搜索。每页最多 50 封，续页保留搜索条件、`folder`、`uidValidity`，把上一页的 `nextBeforeUid` 原样作为 `beforeUid`。用同一文件夹、`uidValidity` 和 `uid` 调用 `read`，或访问搜索结果的 `detailUrl`。`previewOnly` 表示网页摘要。
+
+跨文件夹使用 `GET /api/search?scope=email&q=project&budgetMs=60000`。检查 `coverage` 和 `nextCursor`。单次检索最多处理 12 个关键词，统一搜索和网页查询每个账号每个关键词最多读取 2,000 条匹配项。超限或未能完成时应检查覆盖状态。QQ 网页连接用 `POST /api/message/email/webmail`，传 `account` 和 `action`（`start`、`status`、`close`）。只有用户要求登录时才启动，返回 `ready` 后使用该次的 `routeId`。
 
 - 发送形态 `email.text`，操作名 `sendEmailTextVariant`，已在 egress 服务里通过 `sendVariants` 声明；没有它 Agent 既不能主动发消息也不能回复邮件。
 - 参数：`target` 为 `private` 或 `group`，`conversationId` 就是收件人邮箱地址；也接受入站记录里的 `mail:<地址>` 写法，两种都会归一成地址。

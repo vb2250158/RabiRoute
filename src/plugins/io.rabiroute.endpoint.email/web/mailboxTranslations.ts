@@ -1,5 +1,10 @@
 export const mailboxTranslations = {
   en: {
+    '搜索此文件夹': 'Search this folder',
+    '退出搜索': 'Close search',
+    '搜索': 'Search',
+    '没有匹配的邮件': 'No matching messages',
+    '部分正文未能完整搜索': 'Some messages could only be searched in part.',
     '返回邮箱账号': 'Back to account',
     '返回邮件列表': 'Back to messages',
     '刷新邮件': 'Refresh mail',
@@ -28,6 +33,11 @@ export const mailboxTranslations = {
     '文件夹已更改，请刷新邮件列表。': 'The folder has changed. Refresh the message list.'
   },
   ja: {
+    '搜索此文件夹': 'このフォルダーを検索',
+    '退出搜索': '検索を閉じる',
+    '搜索': '検索',
+    '没有匹配的邮件': '一致するメールがありません',
+    '部分正文未能完整搜索': '一部のメールは本文全体を検索できませんでした。',
     '返回邮箱账号': 'アカウントに戻る',
     '返回邮件列表': 'メール一覧に戻る',
     '刷新邮件': 'メールを更新',

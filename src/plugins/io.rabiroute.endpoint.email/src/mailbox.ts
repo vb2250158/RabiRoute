@@ -1,12 +1,13 @@
 import {
   DEFAULT_EMAIL_IMAP_MAILBOX, DEFAULT_EMAIL_TIMEOUT_MS, EmailAuthError, decodeRfc2047,
-  normalizeEmailMessage, parseEmailHeaders, quoteImapString, withImapSession,
+  normalizeEmailMessage, parseEmailHeaders, parseImapSearchUids, quoteImapString, withImapSession,
   type EmailEndpoint, type ImapCommand, type ImapConnectionOptions
 } from './email.js';
-import type { MailHeader, MailResult } from './mailReader.js';
+import type { MailHeader, MailPage, MailResult, SearchPages } from './mailReader.js';
 
 export type MailQuery = {
-  action: 'folders' | 'list' | 'read';
+  action: 'folders' | 'list' | 'read' | 'search';
+  q?: string;
   folder?: string;
   beforeUid?: number;
   limit?: number;
@@ -21,15 +22,20 @@ const validFolder = (id: string) => typeof id === 'string' && /^[\x20-\x7e]{1,51
 const validUid = (id: number | undefined): id is number =>
   typeof id === 'number' && Number.isInteger(id) && id > 0 && id <= 0xffffffff;
 
-function validQuery(query: MailQuery) {
+export const validMailTerm = (q: unknown): q is string =>
+  typeof q === 'string' && q.length <= 256 && !!q.trim() && !/[\x00-\x1f\x7f]/.test(q);
+
+export function validMailQuery(query: MailQuery, shared = false) {
   if (!query || (query.folder !== undefined && !validFolder(query.folder))) return false;
   const { action, uid, uidValidity, limit, beforeUid } = query;
+  const validId = shared ? (n: unknown) => Number.isSafeInteger(n) && Number(n) > 0 : validUid;
+  if (action === 'search' ? !validMailTerm(query.q) : query.q !== undefined) return false;
   if (uidValidity !== undefined && !validUid(uidValidity)) return false;
-  if (action === 'read') return validUid(uid) && validUid(uidValidity) && beforeUid === undefined && limit === undefined;
+  if (action === 'read') return validId(uid) && validUid(uidValidity) && beforeUid === undefined && limit === undefined;
   if (uid !== undefined) return false;
   if (action === 'folders') return beforeUid === undefined && limit === undefined && uidValidity === undefined;
-  return action === 'list' && (limit === undefined || validUid(limit) && limit <= 50)
-    && (beforeUid === undefined || validUid(beforeUid) && validUid(uidValidity));
+  return (action === 'list' || action === 'search') && (limit === undefined || validUid(limit) && limit <= 50)
+    && (beforeUid === undefined || validId(beforeUid) && validUid(uidValidity));
 }
 
 // RFC 3501 modified UTF-7 仅用于显示，后续命令使用服务器返回的原始名称。
@@ -113,14 +119,63 @@ function header(row: FetchRecord): MailHeader {
     to: decodeRfc2047(fields.to), unread: row.unread, ...(Number.isFinite(date) && { date: Math.floor(date / 1000) }) };
 }
 
-async function browse(execute: ImapCommand, query: MailQuery): Promise<MailResult> {
-  if (query.action === 'folders') return folders(execute);
-  const folder = query.folder ?? DEFAULT_EMAIL_IMAP_MAILBOX;
+const headerFetch = '(UID FLAGS BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE)]<0.' + headerBytes + '>)';
+
+async function examine(execute: ImapCommand, folder: string) {
   const selected = await execute('EXAMINE ' + quoteImapString(folder));
   const total = Number(/^\*\s+(\d+)\s+EXISTS\b/im.exec(selected)?.[1]);
   const uidValidity = Number(/\[UIDVALIDITY\s+(\d+)\]/i.exec(selected)?.[1]);
   if (!validUid(uidValidity) || (total !== 0 && !validUid(total))) throw new Error('MAIL_INVALID_RESPONSE');
+  return { total, uidValidity, folder };
+}
+
+async function matchingUids(execute: ImapCommand, terms: string[], match: 'any' | 'all') {
+  let found: number[] = [];
+  for (const term of terms) {
+    const reply = /^[\x20-\x7e]+$/.test(term)
+      ? await execute('UID SEARCH TEXT ' + quoteImapString(term))
+      : await execute('UID SEARCH CHARSET UTF-8 TEXT', undefined, term);
+    const lines = reply.split(/\r?\n/).filter(line => /^\* SEARCH\b/i.test(line));
+    if (!lines.length || lines.some(line => !/^\* SEARCH(?: +[1-9][0-9]*)* *$/i.test(line))
+      || /^\* \d+ EXPUNGE\b/im.test(reply)) throw new Error('MAIL_INVALID_RESPONSE');
+    const ids = new Set(parseImapSearchUids(reply));
+    if (Array.from(ids).some(id => !validUid(id))) throw new Error('MAIL_INVALID_RESPONSE');
+    if (match === 'any') found = [...new Set([...found, ...ids])];
+    else {
+      found = found.length ? found.filter(id => ids.has(id)) : Array.from(ids);
+      if (!found.length) break;
+    }
+  }
+  return found.sort((a, b) => b - a);
+}
+
+async function searchPage(execute: ImapCommand, box: Awaited<ReturnType<typeof examine>>,
+  uids: number[], start: number, limit: number): Promise<MailPage> {
+  const selected = uids.slice(start, start + limit);
+  const items: MailHeader[] = [];
+  if (selected.length) {
+    const rows = await fetchRows(execute, 'UID FETCH ' + selected.join(',') + ' ' + headerFetch);
+    const byUid = new Map(rows.filter(row => row.raw !== undefined).map(row => [row.uid, row]));
+    for (const uid of selected) {
+      const row = byUid.get(uid);
+      if (!row) throw new Error('MAILBOX_CHANGED');
+      items.push(header(row));
+    }
+  }
+  return { ...box, total: uids.length, items, ...(start + items.length < uids.length && { nextBeforeUid: items.at(-1)!.uid }) };
+}
+
+async function browse(execute: ImapCommand, query: MailQuery): Promise<MailResult> {
+  if (query.action === 'folders') return folders(execute);
+  const folder = query.folder ?? DEFAULT_EMAIL_IMAP_MAILBOX;
+  const box = await examine(execute, folder);
+  const { total, uidValidity } = box;
   if (query.uidValidity !== undefined && query.uidValidity !== uidValidity) throw new Error('MAILBOX_CHANGED');
+  if (query.action === 'search') {
+    const uids = total ? await matchingUids(execute, [query.q!.trim()], 'all') : [];
+    const start = query.beforeUid ? uids.findIndex(uid => uid < query.beforeUid!) : 0;
+    return searchPage(execute, box, uids, start < 0 ? uids.length : start, query.limit ?? 20);
+  }
 
   if (query.action === 'read') {
     const rows = await fetchRows(execute, `UID FETCH ${query.uid} (UID FLAGS RFC822.SIZE BODY.PEEK[]<0.${messageBytes}>)`);
@@ -136,11 +191,11 @@ async function browse(execute: ImapCommand, query: MailQuery): Promise<MailResul
   const end = await lastSequence(execute, total, query.beforeUid);
   const start = Math.max(1, end - (query.limit ?? 20) + 1);
   if (!end) return { folder, uidValidity, total, items: [] };
-  const rows = await fetchRows(execute,
-    `FETCH ${start}:${end} (UID FLAGS BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO DATE)]<0.${headerBytes}>)`);
+  const rows = await fetchRows(execute, `FETCH ${start}:${end} ${headerFetch}`);
   const page = rows.filter(row => row.raw !== undefined && row.sequence >= start && row.sequence <= end
     && (!query.beforeUid || row.uid < query.beforeUid)).sort((a, b) => b.uid - a.uid);
-  if (!page.length) throw new Error('MAILBOX_CHANGED');
+  if (page.length !== end - start + 1 || new Set(page.map(row => row.uid)).size !== page.length
+    || new Set(page.map(row => row.sequence)).size !== page.length) throw new Error('MAILBOX_CHANGED');
   const items = page.map(header);
   return { folder, uidValidity, total, items, ...(start > 1 && { nextBeforeUid: items.at(-1)!.uid }) };
 }
@@ -148,7 +203,41 @@ async function browse(execute: ImapCommand, query: MailQuery): Promise<MailResul
 /** 仅打开临时只读会话，不改变轮询游标，不给调用方返回服务器原始错误或邮件内容片段。 */
 export async function browseMailbox(endpoint: EmailEndpoint, query: MailQuery,
   options: ImapConnectionOptions = {}): Promise<MailResult> {
-  if (!validQuery(query)) throw new Error('MAIL_INVALID_QUERY');
+  if (!validMailQuery(query)) throw new Error('MAIL_INVALID_QUERY');
+  return withReadSession(endpoint, options, execute => browse(execute, query));
+}
+
+// The Manager only uses provider search for a deliberate mail-only query. Reuse one TLS login across folders.
+export async function searchImapFolders(endpoint: EmailEndpoint, terms: string[], match: 'any' | 'all',
+  options: ImapConnectionOptions = {}): Promise<SearchPages> {
+  if (!terms.length || terms.length > 12 || !terms.every(validMailTerm)) throw new Error('MAIL_INVALID_QUERY');
+  return withReadSession(endpoint, options, async execute => {
+    const { folders: names } = await folders(execute);
+    const pages: MailPage[] = [];
+    let complete = names.some(row => row.id.toUpperCase() === 'INBOX');
+    let remaining = 2000;
+    for (const { id } of names) {
+      try {
+        const box = await examine(execute, id);
+        if (!box.total) continue;
+        const uids = await matchingUids(execute, terms, match);
+        for (let start = 0; start < uids.length; start += 50) {
+          if (!remaining) return { pages, complete: false };
+          const page = await searchPage(execute, box, uids, start, Math.min(remaining, 50));
+          pages.push(page);
+          remaining -= page.items.length;
+        }
+      } catch {
+        options.signal?.throwIfAborted();
+        complete = false;
+      }
+    }
+    return { pages, complete };
+  });
+}
+
+async function withReadSession<T>(endpoint: EmailEndpoint, options: ImapConnectionOptions,
+  run: (execute: ImapCommand) => Promise<T>) {
   const timeoutMs = options.timeoutMs ?? DEFAULT_EMAIL_TIMEOUT_MS;
   const deadline = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
@@ -158,8 +247,7 @@ export async function browseMailbox(endpoint: EmailEndpoint, query: MailQuery,
     signal.addEventListener('abort', abort, { once: true });
   });
   try {
-    return await Promise.race([aborted, withImapSession(endpoint, { ...options, signal, maxBytes: sessionBytes },
-      execute => browse(execute, query))]);
+    return await Promise.race([aborted, withImapSession(endpoint, { ...options, signal, maxBytes: sessionBytes }, run)]);
   } catch (error) {
     if (signal.aborted) throw new Error(deadline.aborted ? 'MAIL_TIMEOUT' : 'MAIL_ABORTED');
     if (error instanceof EmailAuthError) throw new Error('MAIL_AUTH_FAILED');

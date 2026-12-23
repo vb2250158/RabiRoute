@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
 import MailboxView from './MailboxView.vue';
+import QqWebLogin from './QqWebLogin.vue';
 import MailEventRules from './MailEventRules.vue';
 import { parseSharedInbox } from '../../src/sharedInboxLink';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
@@ -26,6 +27,22 @@ const removable = computed(() => !!registered.value && store.isSavedGateway(prop
 const state = computed(() => store.runtimeFor(props.context.routeId).gatewayStatus?.messageAdapters?.email as
   { updatedAt?: string; authenticated?: boolean; lastError?: string; account?: string; expired?: boolean } | undefined);
 const account = ref(saved.emailUsername || '');
+const webRoute = ref('');
+const browserAccounts = ref<string[]>([]);
+let listing = 0;
+async function loadWebAccounts() {
+  const id = ++listing;
+  try {
+    const res = await fetch('/api/message/email/mailbox', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'accounts' }) });
+    const body = await res.json();
+    if (res.ok && listing === id && body.code === 0 && Array.isArray(body.data.accounts)) {
+      browserAccounts.value = body.data.accounts.flatMap((item: { source?: string; account: string }) =>
+        item.source === 'qq-web' ? [item.account] : []);
+    }
+  } catch { if (listing === id) browserAccounts.value = []; }
+}
+void loadWebAccounts();
 const address = computed(() => mailbox(account.value));
 const complete = computed(() => validAddress(address.value));
 const profile = computed(() => mailProfile(address.value));
@@ -88,6 +105,7 @@ watch(panel, value => {
   secret.value = '';
 });
 watch(() => [props.context.routeId, registered.value], () => {
+  webRoute.value = '';
   if (panel.value === 'mail' || panel.value === 'rules') panel.value = 'account';
 });
 watch(authenticated, value => { if (value && submitted.value) editing.value = false; });
@@ -99,6 +117,7 @@ watch(address, (next, before) => {
   }
 });
 watch([address, mode, manual], () => {
+  webRoute.value = '';
   secret.value = '';
   feedback.value = '';
   submitted.value = false;
@@ -182,6 +201,12 @@ async function removeAccount() {
   busy.value = true;
   feedback.value = '';
   try {
+    if (browserAccounts.value.includes(removalTarget.value)) {
+      const response = await fetch('/api/message/email/webmail', { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'close', account: removalTarget.value }) });
+      if (!(response.ok && (await response.json()).data?.state === 'closed')) throw new Error();
+      void loadWebAccounts();
+    }
     if (standalone.value) await store.deleteGateway(target.id);
     else {
       Object.assign(target, { emailUsername: '', emailLinkRef: '', emailPassword: '', emailOAuthRef: '',
@@ -246,7 +271,8 @@ async function authorize(provider: OAuthProvider) {
 </script>
 
 <template>
-  <MailboxView v-if="panel === 'mail' && authenticated" :route-id="context.routeId" :account="registered" @close="panel = 'account'" />
+  <MailboxView v-if="webRoute" :route-id="webRoute" :account="address" @close="webRoute = ''" />
+  <MailboxView v-else-if="panel === 'mail' && authenticated" :route-id="context.routeId" :account="registered" @close="panel = 'account'" />
   <MailEventRules v-else-if="panel === 'rules'" :route-id="context.routeId" :account="registered" @close="panel = 'account'" />
   <form v-else-if="panel === 'link'" class="d-flex flex-column ga-3" @submit.prevent="connectShare">
     <strong>{{ t('分享收件箱') }}</strong>
@@ -261,6 +287,7 @@ async function authorize(provider: OAuthProvider) {
   <div v-else-if="panel === 'remove'" class="d-flex flex-column ga-3">
     <strong>{{ t('从 Rabi 移除这个账号？') }}</strong>
     <span data-no-i18n class="text-break">{{ removalTarget }}</span>
+    <p v-if="browserAccounts.includes(removalTarget)" class="text-body-2">{{ t('同时关闭此账号的独立窗口。腾讯登录状态由浏览器保留。') }}</p>
     <p class="text-body-2">{{ standalone ? t('将移除此账号的连接和本地路由配置。服务商的邮件会保留。') : t('只清除当前邮箱的登录配置，保留同一路由中的其他消息端。') }}</p>
     <p v-if="feedback" class="text-error text-body-2" role="alert">{{ feedback }}</p>
     <div class="d-flex justify-end ga-2">
@@ -287,21 +314,19 @@ async function authorize(provider: OAuthProvider) {
           :aria-label="t('选择邮箱后缀')" :aria-expanded="picker" :disabled="lock" @click.stop="picker = !picker" />
       </template>
     </v-text-field>
+    <v-autocomplete v-if="browserAccounts.some(item => item !== address)" :items="browserAccounts" :label="t('已连接的网页邮箱')"
+      density="compact" hide-details :disabled="lock" :model-value="browserAccounts.includes(address) ? address : undefined"
+      @update:model-value="value => { if (value) { account = value; choice = undefined; } }" />
     <v-autocomplete v-if="picker" :items="domains" :label="t('搜索邮箱服务商或后缀')" autofocus
       density="compact" hide-details :disabled="lock" @update:model-value="chooseDomain" @keydown.esc.stop="picker = false" />
     <v-tabs :model-value="selected" :mandatory="false" grow height="38" color="primary" :disabled="lock" @update:model-value="choice = $event as LoginMethod">
-      <v-tab v-if="kind === 'qq'" value="web">{{ t('邮箱密码') }}</v-tab>
+      <v-tab v-if="kind === 'qq'" value="web">{{ t('扫码或密码') }}</v-tab>
       <v-tab v-else value="password" :disabled="!methods.includes('password')">{{ t('邮箱密码') }}</v-tab>
       <v-tab value="code" :disabled="!methods.includes('code')">{{ t('客户端授权码') }}</v-tab>
       <v-tab value="oauth" :disabled="!methods.includes('oauth')">{{ t('官方授权') }}</v-tab>
     </v-tabs>
     <template v-if="mode === 'web'">
-      <p class="text-body-2">{{ t('在腾讯页面用 QQ 账号和密码登录，或用手机 QQ 扫码。') }}</p>
-      <v-btn color="primary" height="40" href="https://mail.qq.com/" target="_blank" rel="noopener noreferrer"
-        append-icon="mdi-open-in-new" :disabled="lock || !complete">{{ t('登录 QQ 邮箱网页版') }}</v-btn>
-      <p class="text-body-2 text-medium-emphasis">{{ t('如果打开了其他邮箱，点击头像 → 添加账号。') }}</p>
-      <p class="text-body-2 text-medium-emphasis">{{ t('网页登录只在浏览器中生效。如需在 Rabi 收发邮件，请选择「客户端授权码」。') }}</p>
-      <v-btn type="button" variant="outlined" color="primary" :disabled="lock || !complete" @click="choice = 'code'">{{ t('用授权码连接 Rabi') }}</v-btn>
+      <QqWebLogin :address="address" :disabled="lock" @open="webRoute = $event" @change="loadWebAccounts" />
     </template>
     <template v-else-if="mode !== 'oauth'">
       <v-text-field :key="mode" v-model="secret" :label="label" type="password" prepend-inner-icon="mdi-lock-outline"
@@ -365,8 +390,8 @@ async function authorize(provider: OAuthProvider) {
     <div class="d-flex flex-wrap align-center justify-center ga-1">
       <v-btn v-if="authenticated" type="button" size="small" variant="text" :disabled="lock" @click="editing = false">{{ t('返回') }}</v-btn>
       <v-btn type="button" size="small" color="primary" variant="text" prepend-icon="mdi-link" :disabled="lock" @click="panel = 'link'">{{ t('分享收件箱') }}</v-btn>
-      <v-btn v-if="removable" type="button" size="small" variant="text" :disabled="lock" @click="panel = 'rules'">{{ t('收信规则') }}</v-btn>
-      <v-btn v-if="removable" type="button" size="small" color="error" variant="text" :disabled="lock" @click="askRemove">{{ t('移除账号') }}</v-btn>
+      <v-btn v-if="removable && address === registered && mode !== 'web'" type="button" size="small" variant="text" :disabled="lock" @click="panel = 'rules'">{{ t('收信规则') }}</v-btn>
+      <v-btn v-if="removable && address === registered" type="button" size="small" color="error" variant="text" :disabled="lock" @click="askRemove">{{ t('移除账号') }}</v-btn>
     </div>
   </form>
 </template>

@@ -3,15 +3,18 @@ import { computed, reactive, ref, watch } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 
 type Folder = { id: string; name: string };
-type Header = { uid: number; subject: string; from: string; to: string; date?: number; unread: boolean };
-type Message = Header & { text: string; truncated?: boolean };
-type Page = { folder: string; uidValidity: number; total: number; items: Header[]; nextBeforeUid?: number };
+type Header = { uid: number; subject: string; from: string; to: string; date?: number; dateLabel?: string; unread: boolean };
+type Message = Header & { text: string; truncated?: boolean; previewOnly?: boolean };
+type Page = { folder: string; uidValidity: number; total: number; items: Header[]; nextBeforeUid?: number; partial?: boolean };
 
 const props = defineProps<{ routeId: string; account: string }>();
 const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
 const folders = ref<Folder[]>([]);
 const folder = ref('INBOX');
+const showSearch = ref(false);
+const draft = ref('');
+const keyword = ref('');
 const page = ref<Page>();
 const cursors = ref<number[]>([]);
 let requestedCursors: number[] = [];
@@ -84,7 +87,8 @@ function loadPage(trail: number[] = []) {
   requestedCursors = trail;
   const beforeUid = trail.at(-1);
   const uidValidity = beforeUid == null ? undefined : page.value?.uidValidity;
-  void content.load<Page>({ action: 'list', folder: folder.value, beforeUid, uidValidity, limit: 20 },
+  const mode = keyword.value ? { action: 'search', q: keyword.value } : { action: 'list' };
+  void content.load<Page>({ ...mode, folder: folder.value, beforeUid, uidValidity, limit: 20 },
     t('无法加载邮件列表'), result => {
       if (result.folder !== folder.value || (uidValidity != null && uidValidity !== result.uidValidity)) {
         content.state.error = t('文件夹已更改，请刷新邮件列表。');
@@ -94,6 +98,22 @@ function loadPage(trail: number[] = []) {
       cursors.value = trail;
       if (list.value) list.value.scrollTop = 0;
     });
+}
+function submitSearch() {
+  const term = draft.value.trim();
+  if (term !== keyword.value) {
+    page.value = undefined;
+    cursors.value = [];
+    keyword.value = term;
+  }
+  loadPage();
+}
+function toggleSearch() {
+  showSearch.value = !showSearch.value;
+  if (!showSearch.value) {
+    draft.value = '';
+    if (keyword.value) submitSearch();
+  }
 }
 function nextPage() {
   if (page.value?.nextBeforeUid) loadPage([...cursors.value, page.value.nextBeforeUid]);
@@ -139,6 +159,8 @@ watch([() => props.routeId, () => props.account], (_, __, cleanup) => {
   page.value = undefined;
   cursors.value = [];
   folders.value = [];
+  showSearch.value = false;
+  draft.value = keyword.value = '';
   folder.value = 'INBOX';
   refresh();
 }, { immediate: true });
@@ -154,10 +176,21 @@ watch([() => props.routeId, () => props.account], (_, __, cleanup) => {
         <v-autocomplete class="folder" :model-value="folder" :items="options" :label="t('邮件文件夹')"
           density="compact" hide-details :loading="directory.state.busy" :no-data-text="t('没有匹配的文件夹')"
           @update:model-value="chooseFolder" />
-        <v-btn icon="mdi-refresh" variant="text" size="small" :title="t('刷新邮件')" :aria-label="t('刷新邮件')"
+        <v-btn :icon="showSearch ? 'mdi-close' : 'mdi-magnify'" variant="text" size="small"
+          :title="t(showSearch ? '退出搜索' : '搜索此文件夹')" :aria-label="t(showSearch ? '退出搜索' : '搜索此文件夹')"
+          :aria-expanded="showSearch" @click="toggleSearch" />
+        <v-btn v-if="!showSearch" icon="mdi-refresh" variant="text" size="small" :title="t('刷新邮件')" :aria-label="t('刷新邮件')"
           :disabled="content.state.busy" @click="refresh" />
       </template>
     </div>
+    <form v-if="!current && showSearch" class="d-flex align-center ga-2" role="search" @submit.prevent="submitSearch">
+      <v-text-field v-model="draft" :label="t('搜索此文件夹')" density="compact" hide-details autofocus
+        maxlength="256" autocomplete="off" @keydown.esc.prevent="toggleSearch" />
+      <v-btn type="submit" variant="tonal" color="primary" :disabled="!draft.trim() || content.state.busy">
+        {{ t('搜索') }}
+      </v-btn>
+    </form>
+    <span v-if="!current && page?.partial" class="text-caption" role="status">{{ t('部分正文未能完整搜索') }}</span>
     <div v-if="!current && directory.state.error && directory.state.error !== content.state.error"
       class="notice text-caption" role="alert">
       <span>{{ directory.state.error }}</span>
@@ -173,14 +206,17 @@ watch([() => props.routeId, () => props.account], (_, __, cleanup) => {
       <h4 class="text-subtitle-1 font-weight-bold" dir="auto">{{ current.subject || t('无主题') }}</h4>
       <dl class="metadata text-caption">
         <dt>{{ t('发件人') }}</dt><dd dir="auto">{{ current.from || t('未知发件人') }}</dd>
-        <dt>{{ t('收件人') }}</dt><dd dir="auto">{{ current.to || t('没有可显示的收件人') }}</dd>
-        <template v-if="formatTime(current.date)">
-          <dt>{{ t('时间') }}</dt><dd>{{ formatTime(current.date) }}</dd>
+        <template v-if="current.to">
+          <dt>{{ t('收件人') }}</dt><dd dir="auto">{{ current.to }}</dd>
+        </template>
+        <template v-if="current.dateLabel || formatTime(current.date)">
+          <dt>{{ t('时间') }}</dt><dd>{{ current.dateLabel || formatTime(current.date) }}</dd>
         </template>
       </dl>
       <template v-if="message">
-        <p class="body" dir="auto">{{ message.text || t('没有可显示的正文') }}</p>
-        <p v-if="message.truncated" class="text-caption text-medium-emphasis mt-3">{{ t('仅显示部分正文，请在邮箱中查看全文。') }}</p>
+        <p v-if="message.previewOnly" class="text-caption text-medium-emphasis mb-2">{{ t('网页摘要，全文可在 QQ 邮箱窗口查看。') }}</p>
+        <p class="body" dir="auto">{{ message.text || t(message.previewOnly ? '没有可显示的摘要' : '没有可显示的正文') }}</p>
+        <p v-if="!message.previewOnly && message.truncated" class="text-caption text-medium-emphasis mt-3">{{ t('仅显示部分正文，请在邮箱中查看全文。') }}</p>
       </template>
     </article>
     <div v-show="!current" ref="list" class="messages" :aria-label="t('邮件列表')">
@@ -190,11 +226,11 @@ watch([() => props.routeId, () => props.account], (_, __, cleanup) => {
         </span>
         <span class="text-truncate text-body-2" :class="{ 'font-weight-bold': item.unread }" dir="auto">{{ item.subject || t('无主题') }}</span>
         <span class="sender text-truncate text-caption" dir="auto">{{ item.from || t('未知发件人') }}</span>
-        <time class="text-caption">{{ formatTime(item.date) }}</time>
+        <time class="text-caption">{{ item.dateLabel || formatTime(item.date) }}</time>
       </button>
       <div v-if="page && !page.items.length" class="empty text-body-2" role="status">
         <v-icon icon="mdi-email-outline" size="32" />
-        <span>{{ t(page.total ? '本页暂无邮件' : '此文件夹暂无邮件') }}</span>
+        <span>{{ t(page.total ? '本页暂无邮件' : keyword ? '没有匹配的邮件' : '此文件夹暂无邮件') }}</span>
       </div>
     </div>
     <footer v-if="!current && page" class="d-flex align-center justify-space-between ga-1">
