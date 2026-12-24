@@ -119,7 +119,8 @@ struct MobileBundledView: UIViewRepresentable {
 }
 
 @MainActor
-struct PhoneAgentServicesWebView: UIViewRepresentable {
+/// Only instantiated after the user explicitly asks for the full desktop management UI.
+struct PhoneAdvancedAgentWebView: UIViewRepresentable {
     let session: PhoneAgentWebSession
     let failed: (String) -> Void
 

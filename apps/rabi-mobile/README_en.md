@@ -4,7 +4,9 @@
 
 ## Opening screens on a slow connection
 
-Home, the inbox, phone Agent and model services ship with the app. Android loads persona avatars when conversations approach the viewport. PC Agent conversations, installed Agents, usage and persona settings open as native screens. The interface appears before the requested data arrives. Advanced web settings are marked as requiring a connection.
+Android and iOS use native screens for PC Agent conversations, the Agent list and usage. The interface appears first, then requests data from the selected PC as needed. Android also has native persona settings and loads persona avatars as conversations approach the viewport.
+
+Shared screens such as the inbox, persona chat and model services ship with the app. Opening them requires no page download. For advanced tasks such as managing plugins or configuring multiple PCs, you can explicitly open a web view marked as requiring a connection.
 
 ## Manage API connections and use models on your phone
 

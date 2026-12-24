@@ -14,7 +14,17 @@ Android 和 iOS 从同一份源码打包会话列表、聊天正文、时间分�
 
 使用支持回执事件的 Relay 时，发送状态随回执变化更新。重连后会补查仍待确认的消息。在升级前发送的消息，可在「消息」页点「刷新会话」核对。
 
-从底部「Agent 服务」选择在线电脑，可查看该电脑的 Agent 会话和用量。缓存目录先显示电脑名称，打开前核对当前连接及电脑实例。切换连接后，返回电脑列表重新选择。此入口需要支持设备 ID 与 GUID 核对的 RabiLink Relay。
+## 在手机上使用电脑 Agent
+
+从底部「Agent 服务」选择在线电脑。缓存目录先显示电脑名称，打开前核对当前连接及电脑实例。切换连接后，返回电脑列表重新选择。此入口需要支持设备 ID 与 GUID 核对的 RabiLink Relay。
+
+会话、Agent 列表和用量都在原生界面打开，只请求当前电脑的数据。可在已加载的会话里搜索标题、Agent 或项目，点「加载更多会话」继续查找。用量按今天、近 7 天或近 30 天查看。切换范围时，30 秒内可复用同一电脑、日期和时区的统计，点刷新可立即更新。管理插件或跨电脑配置时，手动打开「高级网页版」才会下载网页。
+
+打开会话可直接阅读 Markdown。点「查看过程」展开支持该功能的会话进展。代码块和宽表格可左右滑动。查看更早的消息时按页读取。前台等待回复时，支持倒序读取的电脑优先返回最近几条记录。
+
+选择「新建会话」后，可使用默认工作区或从已加载的会话中选择工作区。Codex 和 DSH 新建后进入会话，写好内容再发送。WorkBuddy 在点「新建并发送」时发送第一条消息。支持附件的电脑 Agent 可添加一个不超过 10 MiB 的文件。发送结果待确认时点「核对回执」，手机会核对原消息，不会自动重发。
+
+## 在「消息」中发送文件和录音
 
 在会话输入框旁点「附件」，从系统文件选择器添加一个不超过 64 MiB 的文件，选填说明后点「发送」。文件和原会话一起进入待发队列。重连后会继续上传，上传成功后沿原消息 ID 核对送达。收到的文件可用系统预览打开。[Apple 文件预览接口](https://developer.apple.com/documentation/swiftui/view/quicklookpreview(_:))
 
@@ -33,6 +43,17 @@ open RabiLinkPhone.xcodeproj
 
 首条命令验证真机 SDK 的 Release 编译。需要签名归档时，在 Xcode 选择 `RabiLinkPhone` target，在 **Signing & Capabilities** 选用 RabiLink 的 Apple Developer Team 并核对 Bundle ID `com.rabiroute.ios.phone`。选择 `RabiLinkPhone` Scheme 和通用 iOS 真机目标，再执行 **Product → Archive**。使用打包机上的签名身份。[Apple 打包指引](https://developer.apple.com/documentation/xcode/preparing-your-app-for-distribution)
 
+在同一目录运行以下命令，可单独验证请求、分页、Markdown 分块、进展、用量和回执。测试使用本地样例，不连接电脑服务。
+
+```sh
+swiftc -D PHONE_AGENT_CONTRACT_TEST RabiLinkPhone/RelayPhoneContract.swift \
+  RabiLinkPhone/PhoneAgent{API,History,Delivery,Markdown,Tools}.swift \
+  tests/phone-agent.swift -o /tmp/rabilink-phone-agent-tests
+/tmp/rabilink-phone-agent-tests
+```
+
 ## 真机检查
+
+用测试电脑在慢网下打开 Agent 会话、列表和用量，检查默认路径只请求数据，手动打开「高级网页版」才下载页面。验证窄屏、两种外观、Markdown 表格与代码、进展折叠、上翻时收到新消息、切后台、恢复连接和切换电脑。模拟发送后断网，核对原 ID 且只收到一条消息。
 
 在「设置 → 连接与电脑」用测试 Relay 账号登录。验证角色目录和同名跨电脑会话，再打开一个没有历史记录的会话发送文字。断网录入草稿并发送文件，恢复网络后核对每条原消息只入队一次，且文件可在原电脑读取。检查附件取消、无说明发送、文件过大与系统预览。录音需覆盖权限拒绝、停止、取消、锁屏或来电中断、返回会话后预览、离线发送和删除。检查 Agent 提问的选项、自填和跳过。切换清透青和夜幕青检查聊天与提问卡。授予定位权限后，在应用前台核对定位结果。

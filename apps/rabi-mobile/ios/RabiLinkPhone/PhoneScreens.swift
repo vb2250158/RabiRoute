@@ -85,7 +85,7 @@ private enum PhoneAppearance: String, CaseIterable, Identifiable {
     }
 }
 
-private enum PhoneTheme {
+enum PhoneTheme {
     static let accent = Color("MobileAccent")
     static let canvas = Color("MobileCanvas")
     static let surface = Color("MobileSurface")
@@ -111,7 +111,7 @@ private enum PhoneTheme {
 }
 
 @MainActor
-private struct PhoneAgentServicesScreen: View {
+struct PhoneAdvancedAgentScreen: View {
     @ObservedObject var model: PhoneConnectionModel
     let workerId: String
     let workerGuid: String
@@ -122,12 +122,12 @@ private struct PhoneAgentServicesScreen: View {
 
     var body: some View {
         Group {
-            if model.connectionId != connectionId || !model.connected {
+            if !model.canAccessAgent(workerId: workerId, workerGuid: workerGuid, connection: connectionId) {
                 Text("连接已变化，请返回电脑列表重新打开。")
                     .multilineTextAlignment(.center)
                     .padding()
             } else if let session {
-                PhoneAgentServicesWebView(session: session) { message in
+                PhoneAdvancedAgentWebView(session: session) { message in
                     self.session = nil
                     failure = message
                 }
@@ -140,13 +140,13 @@ private struct PhoneAgentServicesScreen: View {
                 .padding()
                 .transition(.opacity.combined(with: .offset(y: PhoneMotion.distanceEnter)))
             } else {
-                ProgressView("正在打开 Agent 服务…")
+                ProgressView("正在打开高级网页版…")
                     .transition(.opacity)
             }
         }
         .animation(PhoneMotion.easeEnter, value: session?.url)
         .animation(PhoneMotion.easeEnter, value: failure)
-        .navigationTitle("Agent 服务")
+        .navigationTitle("高级网页版")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: attempt) {
             do {

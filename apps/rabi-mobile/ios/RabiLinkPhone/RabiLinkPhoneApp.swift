@@ -161,12 +161,19 @@ final class PhoneConnectionModel: ObservableObject {
         }
     }
 
+    func canAccessAgent(workerId: String, workerGuid: String, connection: UUID) -> Bool {
+        connected && agentDirectoryVerified && connectionId == connection && !workerGuid.isEmpty &&
+            agentComputers.contains { $0.id == workerId && $0.guid == workerGuid && $0.online }
+    }
+
+    var agentInboxStore: PhoneInboxStore? { inboxStore }
+
     func openAgentServices(workerId: String, workerGuid: String, originalConnectionId: UUID) async throws -> PhoneAgentWebSession {
-        guard connected, agentDirectoryVerified, connectionId == originalConnectionId, let worker,
-              !workerGuid.isEmpty, agentComputers.contains(where: { $0.id == workerId && $0.guid == workerGuid && $0.online })
-        else { throw RelayPhoneError.disconnected }
+        guard canAccessAgent(workerId: workerId, workerGuid: workerGuid, connection: originalConnectionId),
+              let worker else { throw RelayPhoneError.disconnected }
         let session = try await worker.openAgentServices(workerId: workerId, workerGuid: workerGuid)
-        guard connected, connectionId == originalConnectionId, !Task.isCancelled else { throw RelayPhoneError.disconnected }
+        guard !Task.isCancelled, canAccessAgent(workerId: workerId, workerGuid: workerGuid, connection: originalConnectionId)
+        else { throw RelayPhoneError.disconnected }
         return session
     }
 

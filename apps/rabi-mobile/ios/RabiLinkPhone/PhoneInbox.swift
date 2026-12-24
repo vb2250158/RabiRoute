@@ -160,7 +160,8 @@ struct PhoneInboxStore: Sendable {
         return url.deletingPathExtension().appendingPathExtension("recordings").appendingPathComponent(key, isDirectory: true)
     }
 
-    func stageAttachment(_ source: PhoneAttachmentSource, id: String) throws -> PhoneStagedAttachment {
+    func stageAttachment(_ source: PhoneAttachmentSource, id: String,
+                         maxBytes: Int = PhoneStagedAttachment.maxBytes) throws -> PhoneStagedAttachment {
         let selected = source.url
         let granted: Bool
         if case .imported = source {
@@ -187,7 +188,7 @@ struct PhoneInboxStore: Sendable {
                 guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize else {
                     throw RelayPhoneError.attachmentUnavailable
                 }
-                guard size > 0, size <= PhoneStagedAttachment.maxBytes else { throw RelayPhoneError.attachmentSize }
+                guard size > 0, size <= min(maxBytes, PhoneStagedAttachment.maxBytes) else { throw RelayPhoneError.attachmentSize }
                 try manager.copyItem(at: readable, to: target)
                 try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: target.path)
                 guard try target.resourceValues(forKeys: [.fileSizeKey]).fileSize == size else {
