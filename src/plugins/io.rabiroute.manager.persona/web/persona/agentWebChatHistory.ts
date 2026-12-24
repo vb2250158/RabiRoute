@@ -94,7 +94,21 @@ export function dshWebChatEvents(page: Record<string, any>): QueueEvent[] {
   return events;
 }
 
+// Polls normally repeat the same short tail. Compare just that page, including edits
+// to the last record. Most fields are primitives; only attachments and queue items nest.
+function sameRecord<T extends { sequence: number }>(before: T, after: T) {
+  if (before === after) return true;
+  if (before.sequence !== after.sequence) return false;
+  const keys = Object.keys(after) as (keyof T)[];
+  return keys.length === Object.keys(before).length && keys.every(key => {
+    const a = before[key], b = after[key];
+    return a === b || (typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
+  });
+}
+
 export function mergeBySequence<T extends { sequence: number }>(previous: T[], incoming: T[]) {
+  const offset = previous.length - incoming.length;
+  if (offset >= 0 && incoming.every((event, index) => sameRecord(previous[offset + index]!, event))) return previous;
   const merged = new Map(previous.map(event => [event.sequence, event]));
   for (const event of incoming) merged.set(event.sequence, event);
   return [...merged.values()].sort((a, b) => a.sequence - b.sequence);

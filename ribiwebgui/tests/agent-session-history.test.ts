@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import fs from 'node:fs';
 import ts from 'typescript';
 import { parse } from '@vue/compiler-sfc';
@@ -12,7 +12,7 @@ import { createAgentSessionClient, personaSessionAgents, agentSessionProject, ag
 import { deviceSystemIcon } from '../src/deviceSystem';
 import type { GatewayDefinition } from '../../src/shared/gatewayConfigModel';
 import { remoteAgentTargetKey } from '../../src/shared/routeAgentTargets';
-import { readAgentSessionSelection, writeAgentSessionSelection, readSessionProgress, writeSessionProgress } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache';
+import { readAgentSessionSelection, writeAgentSessionSelection, readSessionProgress, writeSessionProgress, sessionProgressKey } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache';
 import { WEBGUI_TOKEN_SESSION_KEY } from '../src/webguiAccessToken';
 
 const native = (sequence: number, type: string, payload: Record<string, unknown>) => ({ sequence, record: { type, payload } });
@@ -368,11 +368,16 @@ test('flat Agent selection uses the source and task while grouped histories reta
   assert.match(presentation, /`project:\$\{device\.key\}/);
 });
 
-test('the last selection survives independently of session pages and stays scoped to the role and computer', t => {
+function sessionBrowser(t: TestContext) {
   const storage = () => {
     const entries = new Map<string, string>();
-    return { getItem: (key: string) => entries.get(key) ?? null, setItem: (key: string, value: string) => entries.set(key, value),
-      removeItem: (key: string) => entries.delete(key) };
+    return {
+      get length() { return entries.size; },
+      key: (index: number) => [...entries.keys()][index] ?? null,
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => { entries.set(key, value); },
+      removeItem: (key: string) => { entries.delete(key); }
+    };
   };
   const browser = { localStorage: storage(), sessionStorage: storage(), __RABI_MANAGER_API_BASE__: '/manager/one' };
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -381,26 +386,70 @@ test('the last selection survives independently of session pages and stays scope
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
     else Reflect.deleteProperty(globalThis, 'window');
   });
+  return browser;
+}
+
+test('progress uses one browser preference across managers and token-scoped sessions', t => {
+  const browser = sessionBrowser(t);
+  assert.equal(readSessionProgress(), false);
+  writeSessionProgress(true);
+  assert.equal(browser.localStorage.length, 1);
+  assert.equal(browser.localStorage.key(0), sessionProgressKey);
+  browser.__RABI_MANAGER_API_BASE__ = '/manager/two';
+  browser.sessionStorage.setItem(WEBGUI_TOKEN_SESSION_KEY, 'session token fixture');
+  assert.equal(readSessionProgress(), true);
+  writeSessionProgress(false);
+  assert.equal(browser.sessionStorage.getItem(sessionProgressKey), null);
+  browser.__RABI_MANAGER_API_BASE__ = '/manager/one';
+  browser.sessionStorage.removeItem(WEBGUI_TOKEN_SESSION_KEY);
+  assert.equal(readSessionProgress(), false);
+});
+
+for (const area of ['localStorage', 'sessionStorage'] as const) {
+  test(`progress migrates an enabled conversation from ${area} and stops scanning after a global choice`, t => {
+    const browser = sessionBrowser(t);
+    const legacy = (id: string) => 'rabiroute:agent-session-progress:v1:' + JSON.stringify([browser.__RABI_MANAGER_API_BASE__, id]);
+    browser[area].setItem(legacy('parent'), '0');
+    browser[area].setItem(legacy('child'), '1');
+    assert.equal(readSessionProgress(), true);
+    assert.equal(browser.localStorage.getItem(sessionProgressKey), '1');
+    writeSessionProgress(false);
+    assert.equal(browser.localStorage.getItem(sessionProgressKey), '0');
+    browser[area].setItem(legacy('other'), '1');
+    const localKeys = t.mock.method(browser.localStorage, 'key');
+    const tabKeys = t.mock.method(browser.sessionStorage, 'key');
+    assert.equal(readSessionProgress(), false);
+    assert.equal(localKeys.mock.callCount() + tabKeys.mock.callCount(), 0);
+  });
+}
+
+test('progress ignores unrelated preferences and legacy choices for another manager', t => {
+  const browser = sessionBrowser(t);
+  browser.localStorage.setItem('unrelated', '1');
+  browser.localStorage.setItem('rabiroute:agent-session-progress:v1:' + JSON.stringify(['/manager/two', 'parent']), '1');
+  assert.equal(readSessionProgress(), false);
+  assert.equal(browser.localStorage.getItem(sessionProgressKey), '0');
+});
+
+test('progress tolerates unavailable browser storage', t => {
+  const browser = sessionBrowser(t);
+  Object.defineProperty(browser, 'localStorage', { get() { throw new Error('Storage unavailable'); } });
+  assert.doesNotThrow(() => writeSessionProgress(true));
+  assert.equal(readSessionProgress(), false);
+});
+
+test('the last selection survives independently of session pages and stays scoped to the role and computer', t => {
+  const browser = sessionBrowser(t);
   const selected = { entry: 'peer:one\u0000provider', taskId: 'opaque-older-session' };
-  assert.equal(readSessionProgress('parent'), false);
-  writeSessionProgress('parent', true);
-  assert.equal(readSessionProgress('parent'), true);
-  assert.equal(readSessionProgress('child'), false);
-  writeSessionProgress('child', true);
-  writeSessionProgress('parent', false);
-  assert.equal(readSessionProgress('parent'), false);
-  assert.equal(readSessionProgress('child'), true);
   assert.deepEqual(readAgentSessionSelection('', 'Role', selected), selected);
   writeAgentSessionSelection('', 'Role', selected);
   assert.deepEqual(readAgentSessionSelection('', 'Role'), selected);
   assert.equal(readAgentSessionSelection('other', 'Role'), undefined);
   assert.equal(readAgentSessionSelection('', 'OtherRole'), undefined);
   browser.__RABI_MANAGER_API_BASE__ = '/manager/two';
-  assert.equal(readSessionProgress('child'), false);
   assert.equal(readAgentSessionSelection('', 'Role'), undefined);
   browser.__RABI_MANAGER_API_BASE__ = '/manager/one';
   browser.sessionStorage.setItem(WEBGUI_TOKEN_SESSION_KEY, 'session token fixture');
-  assert.equal(readSessionProgress('child'), false);
   assert.equal(readAgentSessionSelection('', 'Role'), undefined);
   writeAgentSessionSelection('', 'Role', null);
   assert.equal(readAgentSessionSelection('', 'Role', selected), undefined);

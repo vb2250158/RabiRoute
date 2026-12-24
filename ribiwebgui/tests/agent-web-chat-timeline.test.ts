@@ -6,6 +6,26 @@ import { webChatEnvelope, dshWebChatEvents, mergeBySequence, webChatHistory, web
 import { renderRabiDelivery } from '../../src/shared/rabiMessage';
 import { clearReadPreviews } from '../src/readPreviewCache';
 
+test('unchanged polls only compare the visible tail and preserve the history reference', () => {
+  const history = Array.from({ length: 5000 }, (_, sequence) => ({ sequence, text: 'update', attachments: [{ name: 'file' }] }));
+  const tail = structuredClone(history.slice(-40));
+  const untouched = new Proxy(history, {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) assert.ok(Number(key) >= 4960);
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  assert.equal(mergeBySequence(untouched, tail), untouched);
+  assert.equal(mergeBySequence(untouched, []), untouched);
+  tail[0]!.attachments[0]!.name = 'edited';
+  const edited = mergeBySequence(history, tail);
+  assert.equal(edited[4960]?.attachments[0]?.name, 'edited');
+  assert.equal(history[4960]?.attachments[0]?.name, 'file');
+  const changed = structuredClone(tail);
+  changed[1]!.text = 'final';
+  assert.equal(mergeBySequence(edited, changed)[4961]?.text, 'final');
+});
+
 const key = 'webchat-' + 'a'.repeat(32);
 const target = { key: 'local-thread', threadId: 'original', agent: { provider: 'dsh', key: 'dsh', id: 'local:dsh', routes: [] } };
 const item = (id = key, text = 'hello') => ({ role: 'user', source: { kind: 'user', rpcId: 'agent-original' },

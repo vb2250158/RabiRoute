@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Persona 0.1.205 (`io.rabiroute.manager.persona`) shares **Show progress** across supported Agent conversations on the same site in this browser. The switch stays in the conversation header. Each turn expands independently. Toggling keeps loaded messages and your reading position, and unchanged progress triggers fewer refreshes.
+
 - Android 177 renders Markdown natively in Agent conversations, progress updates and PC chat history. Scroll code and wide tables sideways and copy code separately. Mobile role chats support expanding long replies and copying the original text. Pending and failed messages stand alone. On-device Agent questions and call handoffs retain their formatting.
 
 - Core management 0.1.212 (`io.rabiroute.manager.core`) shows plain text previews on role cards. Expand or collapse long messages in role chats and copy the original Markdown. Attachments remain visible and loading older messages keeps your place.

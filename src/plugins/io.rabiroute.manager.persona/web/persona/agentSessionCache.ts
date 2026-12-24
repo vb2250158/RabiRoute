@@ -13,20 +13,32 @@ const selectionKey = (source: string, role: string) =>
   'rabiroute:agent-session-selection:v1:' + JSON.stringify([window.__RABI_MANAGER_API_BASE__ || '', source, role]);
 const selectionStorage = () => window.sessionStorage.getItem(WEBGUI_TOKEN_SESSION_KEY) ? window.sessionStorage : window.localStorage;
 
-// One key per owner, including the native child ID. Never persist the updates themselves.
-const progressKey = (owner: string) =>
-  'rabiroute:agent-session-progress:v1:' + JSON.stringify([window.__RABI_MANAGER_API_BASE__ || '', owner]);
+// Only the display choice is shared across this origin. Never store messages or identities here.
+export const sessionProgressKey = 'rabiroute:agent-session-progress:v2';
 
-export function readSessionProgress(owner: string): boolean {
-  try { return selectionStorage().getItem(progressKey(owner)) === '1'; }
-  catch { return false; }
+function hasLegacyProgress(storage: Storage, prefix: string) {
+  for (let i = 0, size = storage.length; i < size; i++) {
+    const key = storage.key(i);
+    if (key?.startsWith(prefix) && storage.getItem(key) === '1') return true;
+  }
+  return false;
 }
 
-export function writeSessionProgress(owner: string, enabled: boolean): void {
+export function readSessionProgress(): boolean {
   try {
-    if (enabled) selectionStorage().setItem(progressKey(owner), '1');
-    else selectionStorage().removeItem(progressKey(owner));
-  } catch { /* The open view also retains its changes in memory. */ }
+    const saved = window.localStorage.getItem(sessionProgressKey);
+    if (saved !== null) return saved === '1';
+    // Migrate once. Older open pages still own their per-conversation keys.
+    const prefix = 'rabiroute:agent-session-progress:v1:[' + JSON.stringify(window.__RABI_MANAGER_API_BASE__ || '') + ',';
+    const enabled = hasLegacyProgress(window.localStorage, prefix) || hasLegacyProgress(window.sessionStorage, prefix);
+    writeSessionProgress(enabled);
+    return enabled;
+  } catch { return false; }
+}
+
+export function writeSessionProgress(enabled: boolean): void {
+  try { window.localStorage.setItem(sessionProgressKey, enabled ? '1' : '0'); }
+  catch { /* The current page still keeps its choice in memory. */ }
 }
 
 // Retain only the owner and native thread identities, never titles or history.

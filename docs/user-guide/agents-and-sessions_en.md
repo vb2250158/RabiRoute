@@ -26,7 +26,9 @@ Turn on **Show progress** in the header of a supported Codex or DSH session. Sel
 
 The final reply always appears separately. When it arrives, the list collapses by default. If you expanded it yourself, it stays open.
 
-**Show progress** is off by default. With it off, you see only user messages and final replies. Your browser remembers the setting separately for each session, including subagent sessions.
+All supported conversations on this site in the same browser share the **Show progress** switch in the header, including conversations for different roles and subagents. Changes sync across tabs. Each turn still expands or collapses independently.
+
+The switch is off by default, showing only user messages and final replies. When you upgrade, the switch starts on if the browser has a saved preference to show progress for any conversation on the current service.
 
 Codex's automatically loaded `AGENTS.md` appears in the conversation as a centered **Injected prompt** notice. Select it to expand or collapse the full text.
 

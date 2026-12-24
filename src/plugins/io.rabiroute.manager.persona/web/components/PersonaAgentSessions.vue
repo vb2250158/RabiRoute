@@ -5,7 +5,7 @@ import ChatContent from '../../../../../ribiwebgui/src/components/ChatContent.vu
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch, type VNodeRef } from 'vue';
 import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, publishedSessionManifests, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
 import { readAgentSessionOverview, readAgentSessionPins, readAgentSessionSelection, writeAgentSessionOverview, writeAgentSessionPins, writeAgentSessionSelection, type SessionSelection } from '../persona/agentSessionCache';
-import { readSessionProgress, writeSessionProgress } from '../persona/agentSessionCache';
+import { readSessionProgress, sessionProgressKey, writeSessionProgress } from '../persona/agentSessionCache';
 import { usePersonaService } from '../persona/personaServiceClient';
 import { readSessionDirectory, directoryAgent, displayTask, moreDirectoryTasks, type SessionDirectory } from '../persona/agentSessionClient';
 import { previewAccessDenied } from '../../../../../ribiwebgui/src/readPreviewCache';
@@ -253,20 +253,30 @@ const sessionOwner = computed(() => selectedEntry.value && currentSessionId.valu
   ? JSON.stringify([personaSource, props.roleId, agentSessionDraftKey(selectedEntry.value, currentSessionId.value)]) : '');
 const progressAvailable = computed(() => agent.value?.provider === 'dsh'
   || (agent.value?.provider === 'codex' && !agent.value.binding));
-const progressChoices = reactive(new Map<string, boolean>());
-const showProgress = computed(() => Boolean(sessionOwner.value && progressAvailable.value
-  && (progressChoices.get(sessionOwner.value) ?? readSessionProgress(sessionOwner.value))));
+const progressEnabled = ref(readSessionProgress());
+const showProgress = computed(() => progressEnabled.value && !!sessionOwner.value && progressAvailable.value);
 const progressUnavailable = ref(false);
 function toggleProgress(enabled: boolean | null) {
-  const key = sessionOwner.value;
-  if (!key) return;
-  progressChoices.set(key, !!enabled);
-  writeSessionProgress(key, !!enabled);
+  progressEnabled.value = !!enabled;
+  writeSessionProgress(progressEnabled.value);
 }
+// Don't rebuild a hidden tab's conversation for a preference change in another tab.
+function syncProgress() {
+  if (document.hidden) return;
+  document.removeEventListener('visibilitychange', syncProgress);
+  progressEnabled.value = readSessionProgress();
+}
+function progressChanged(event: StorageEvent) {
+  if (event.key !== sessionProgressKey && event.key !== null) return;
+  if (document.hidden) document.addEventListener('visibilitychange', syncProgress);
+  else syncProgress();
+}
+if (typeof window !== 'undefined') window.addEventListener('storage', progressChanged);
 type HistoryQueue = ReturnType<typeof dshWebChatEvents>;
 const queue = shallowRef<HistoryQueue>([]);
 const pending = computed(() => sessionOwner.value ? outbox.rows(sessionOwner.value) : []);
-const history = computed(() => webChatHistory(agent.value?.provider || '', events.value, queue.value, showProgress.value));
+const historyProvider = computed(() => agent.value?.provider || '');
+const history = computed(() => webChatHistory(historyProvider.value, events.value, queue.value, showProgress.value));
 const messages = computed(() => webChatTimeline(history.value, pending.value).messages);
 const followProgress = computed(() => showProgress.value && !progressUnavailable.value && currentSession.value
   && (taskState(currentSession.value) === 'running' || currentSession.value.active === undefined && !currentSession.value.state));
@@ -274,8 +284,8 @@ const displayRows = computed(() => sessionProgressRows(messages.value, !!followP
 // An earlier page can prepend updates, and a final reply replaces the pending row.
 // Remember an update inside the group rather than its changing position or final ID.
 function progressKey(updates: readonly { id: string }[]) {
-  const anchor = updates.find(update => expanded.value.has('progress:' + update.id)) ?? updates[0]!;
-  return 'progress:' + anchor.id;
+  const anchor = expanded.value.size ? updates.find(update => expanded.value.has('progress:' + update.id)) : undefined;
+  return 'progress:' + (anchor ?? updates[0]!).id;
 }
 function progressLabel(count: number) {
   return count === 1 ? t('1 条进展') : t('{count} 条进展').replace('{count}', String(count));
@@ -388,9 +398,12 @@ watch(followKey, (key, _, onCleanup) => {
       if (disposed || document.hidden) return;
       if (!historyRequest) {
         reading = true;
+        const previous = events.value;
         const ok = await loadHistory(false, true);
         reading = false;
-        index = progress && ok ? 0 : index + 1;
+        // Idle progress checks back off to 12 s. Directory events still refresh immediately.
+        if (progress && ok) index = previous === events.value ? Math.min(index + 1, 2) : 0;
+        else index++;
       }
       schedule();
     }, progress ? Math.min(3000 * 2 ** index, 30000) : delays[index]);
@@ -406,7 +419,8 @@ watch(() => [currentSession.value?.updatedAt, currentSession.value?.active, curr
   }, { flush: 'post' });
 
 let nodeRequest: AbortController | undefined, memberRequest: AbortController | undefined;
-let historyRequest: (AbortController & { queue: HistoryQueue }) | undefined;
+let historyRequest: (AbortController & { queue: HistoryQueue; includeProgress: boolean }) | undefined;
+let hasProgressPage = false;
 /** One continuation per Agent endpoint; a refresh or a newer page cancels the previous one. */
 const moreRequests = new Map<string, AbortController>();
 let loadedRole = '';
@@ -642,6 +656,31 @@ function toggle(id: string) {
   expanded.value = next;
 }
 
+// The final bubble stays mounted when the progress list above it changes height.
+// Ignore padding and progress rows, whose heights change with the preference.
+function captureReadingPosition(more = false) {
+  const pane = layout.value?.scrollElement;
+  if (!pane || (!more && nearBottom(pane))) return showLatest;
+  const list = listElement.value;
+  if (!list) return;
+  const top = list.parentElement?.querySelector('.session-heading')?.getBoundingClientRect().bottom
+    ?? chatHistoryViewport(pane).top;
+  const bodies = list.querySelectorAll<HTMLElement>('.session-message .bubble > .chat-message-body');
+  // Messages are in reading order. Avoid measuring the whole loaded history.
+  let low = 0, high = bodies.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (bodies[mid]!.getBoundingClientRect().bottom <= top) low = mid + 1;
+    else high = mid;
+  }
+  const body = bodies[low];
+  if (!body) return;
+  const before = body.getBoundingClientRect().top;
+  return () => {
+    if (body.isConnected) layout.value?.restoreScroll(pane.scrollTop + body.getBoundingClientRect().top - before);
+  };
+}
+
 async function loadHistory(more = false, background = false) {
   const owner = agent.value, sessionId = currentSessionId.value, loadOlder = olderHistory.value, node = selectedEntry.value?.node;
   if (!owner || !sessionId || !node || !selectedEntry.value?.live || (more && (historyRequest || !loadOlder))) return;
@@ -650,17 +689,20 @@ async function loadHistory(more = false, background = false) {
     return;
   }
   historyRequest?.abort();
-  const request = Object.assign(new AbortController(), { queue: [] as HistoryQueue }), key = sessionOwner.value;
   const includeProgress = showProgress.value;
+  const request = Object.assign(new AbortController(), { queue: [] as HistoryQueue, includeProgress }), key = sessionOwner.value;
   let unsupported = false;
   historyRequest = request;
   loadingHistory.value = !background;
-  refreshing.value = true;
+  refreshing.value = !background || !!pending.value.length;
   try {
     const client = clientFor(node);
     const page = more && loadOlder ? await loadOlder(request.signal)
       : await latestAgentConversationPage(owner.provider, async (cursor, signal) => {
-        const raw = await client.history(owner, sessionId, cursor, signal, true, background && !cursor, includeProgress);
+        // A previous page's reader can outlive a change of the global display preference.
+        signal.throwIfAborted();
+        const raw = await client.history(owner, sessionId, cursor, signal, true, background && !cursor,
+          historyRequest?.includeProgress ?? includeProgress);
         if (includeProgress && owner.provider === 'codex' && !raw.includesProgress) unsupported = true;
         // An older page uses its own signal, even though its reader was created on the first request.
         if (historyRequest?.signal === signal && !signal.aborted && owner.provider === 'dsh') {
@@ -668,39 +710,36 @@ async function loadHistory(more = false, background = false) {
         }
         return raw;
       }, request.signal);
-    if (request.signal.aborted || key !== sessionOwner.value || includeProgress !== showProgress.value) return;
-    if (!more) progressUnavailable.value = unsupported;
-    const pane = layout.value?.scrollElement;
+    if (request.signal.aborted || key !== sessionOwner.value) return;
+    const merged = mergeBySequence(events.value, page.events);
+    const nextQueue = mergeBySequence(queue.value, request.queue);
     const initial = !events.value.length && !queue.value.length;
-    const follow = !more && (!pane || initial || nearBottom(pane));
+    const progressPage = !more && includeProgress && owner.provider === 'codex';
+    const firstProgressPage = progressPage && !hasProgressPage;
+    if (progressPage) {
+      progressUnavailable.value = unsupported;
+      hasProgressPage = !unsupported;
+    } else if (!includeProgress && merged !== events.value) hasProgressPage = false;
+    const unchanged = merged === events.value && nextQueue === queue.value;
+    if (background && unchanged && !initial && !firstProgressPage && !historyError.value && !page.partial && !pending.value.length) return true;
+    const restore = initial ? showLatest : captureReadingPosition(more);
     const prior = messages.value.at(-1)?.id;
-    const viewport = pane && chatHistoryViewport(pane);
-    const findRow = (match: (row: HTMLElement) => boolean) =>
-      [...(listElement.value?.querySelectorAll<HTMLElement>('.session-message') ?? [])].find(match);
-    const anchor = !follow && viewport ? findRow(row => row.getBoundingClientRect().bottom > viewport.top) : undefined;
-    const anchorId = anchor?.dataset.messageId, anchorTop = anchor?.getBoundingClientRect().top ?? 0;
-    // Read the viewport before changing either stream. Apply the history and the receipt together.
-    if (request.queue.length) queue.value = mergeBySequence(queue.value, request.queue);
-    events.value = mergeBySequence(events.value, page.events);
-    if (initial || more) olderHistory.value = page.older;
+    queue.value = nextQueue;
+    events.value = merged;
+    if (initial || more || firstProgressPage) olderHistory.value = page.older;
     partialHistory.value = page.partial || (more || background) && partialHistory.value;
     historyError.value = '';
     outbox.reconcile(key, history.value);
     await nextTick();
-    if (request.signal.aborted || key !== sessionOwner.value || !pane) return;
-    if (follow) showLatest();
-    else {
-      if (anchorId) {
-        const restored = findRow(row => row.dataset.messageId === anchorId);
-        if (restored) layout.value?.restoreScroll(pane.scrollTop + restored.getBoundingClientRect().top - anchorTop);
-      }
-      if (!more && prior !== messages.value.at(-1)?.id) unread.value = true;
-    }
+    if (request.signal.aborted || key !== sessionOwner.value) return;
+    restore?.();
+    if (restore !== showLatest && !more && !firstProgressPage && prior !== messages.value.at(-1)?.id) unread.value = true;
     return true;
   } catch (error) {
     if (request.signal.aborted || key !== sessionOwner.value) return;
     const status = (error as { status?: number })?.status;
     if (status === 401 || status === 403) {
+      hasProgressPage = false;
       events.value = []; queue.value = []; olderHistory.value = null;
       outbox.remove(key, new Set(pending.value.map(row => row.deliveryId)));
     }
@@ -742,17 +781,39 @@ watch([() => selection.value?.entry, () => selection.value?.taskId, () => select
 watch([() => props.active, membersVisible, () => selection.value?.entry, () => selection.value?.taskId, () => selectedEntry.value?.live, membersAvailable], () => {
   if (props.active && membersVisible.value) void loadMembers();
 }, { flush: 'post' });
-watch([sessionOwner, () => selectedEntry.value?.live, showProgress], ([key, , enabled], [previous, , wasEnabled]) => {
+watch([sessionOwner, () => selectedEntry.value?.live], ([key], [previous]) => {
   historyRequest?.abort();
   progressUnavailable.value = false;
-  // A Codex page cursor belongs to its filtered view. DSH already carries the full turn.
-  if (key !== previous || (enabled !== wasEnabled && agent.value?.provider === 'codex')) {
+  if (key !== previous) {
+    hasProgressPage = false;
     events.value = []; queue.value = []; unread.value = false; olderHistory.value = null;
   }
   historyError.value = ''; partialHistory.value = false; expanded.value = new Set();
-  if (currentSessionId.value && selectedEntry.value?.live) void loadHistory();
+  if (props.active && currentSessionId.value && selectedEntry.value?.live) void loadHistory();
+});
+watch([sessionOwner, showProgress], ([key, enabled], [previous, wasEnabled], cleanup) => {
+  if (!key || key !== previous || enabled === wasEnabled || !props.active) return;
+  const restore = captureReadingPosition();
+  void nextTick(() => { if (key === sessionOwner.value && enabled === showProgress.value) restore?.(); });
+  // DSH already supplies complete turns. Hiding updates and reopening a loaded
+  // Codex page are local operations. Coalesce rapid clicks before fetching a missing page.
+  if (!enabled || historyProvider.value !== 'codex' || hasProgressPage || historyRequest?.includeProgress) return;
+  const reveal = () => {
+    if (document.hidden) {
+      document.addEventListener('visibilitychange', reveal, { once: true });
+      return;
+    }
+    if (!hasProgressPage && !historyRequest?.includeProgress && props.active && selectedEntry.value?.live) void loadHistory();
+  };
+  const timer = setTimeout(reveal, 120);
+  cleanup(() => {
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', reveal);
+  });
 });
 onBeforeUnmount(() => {
+  window.removeEventListener('storage', progressChanged);
+  document.removeEventListener('visibilitychange', syncProgress);
   wideScreen?.removeEventListener('change', updateLayout);
   closeDirectory();
   historyRequest?.abort(); memberRequest?.abort();
@@ -812,7 +873,8 @@ onBeforeUnmount(() => {
           </div>
           <div class="session-tools">
             <v-switch v-if="progressAvailable" class="session-progress" :model-value="showProgress"
-              :label="t('查看过程')" color="primary" density="compact" hide-details inset
+              :label="t('查看过程')" :title="t('适用于此浏览器中所有支持查看过程的会话')"
+              :aria-description="t('适用于此浏览器中所有支持查看过程的会话')" color="primary" density="compact" hide-details inset
               :disabled="!selectedEntry?.live || !!agent?.services && !agent.services.readMessageHistory"
               @update:model-value="toggleProgress" />
             <v-btn v-if="!selectedMember" :icon="isPinned ? 'mdi-pin' : 'mdi-pin-outline'" variant="text" size="small"
@@ -856,11 +918,11 @@ onBeforeUnmount(() => {
           {{ t('该会话位于远端节点') }} {{ agentNodeLabel(selectedEntry.node) }}，{{ t('发送会投递到远端电脑。') }}
         </v-alert>
         <v-alert v-if="historyError" type="error" variant="tonal" density="compact" class="mb-4">{{ historyError }}</v-alert>
-        <v-alert v-else-if="progressUnavailable" type="info" variant="tonal" density="compact">{{ t('这台电脑上的 Codex 插件暂不支持查看过程。') }}</v-alert>
+        <v-alert v-else-if="showProgress && progressUnavailable" type="info" variant="tonal" density="compact">{{ t('这台电脑上的 Codex 插件暂不支持查看过程。') }}</v-alert>
         <v-alert v-else-if="partialHistory" type="info" variant="tonal" density="compact" class="mb-4">{{ t('已读取最近一部分历史，可继续加载更早消息。') }}</v-alert>
         <div ref="listElement" class="session-messages">
           <v-btn v-if="olderHistory" variant="text" size="small" class="mb-4" block :loading="loadingHistory" @click="loadHistory(true)">{{ t('加载更早的消息') }}</v-btn>
-          <template v-for="(message, index) in displayRows" :key="message.updates?.[0]?.id ?? message.id">
+          <template v-for="(message, index) in displayRows" :key="message.id">
             <div v-if="dayBreak(index)" class="session-day"><span>{{ dayLabel(message.time) }}</span></div>
             <div v-if="message.instructionHeading" class="session-instruction" :style="{ '--message-index': Math.min(index, 10) }">
               <button type="button" class="session-instruction-toggle" :class="{ 'is-open': expanded.has(message.id) }" :aria-expanded="expanded.has(message.id)" @click="toggle(message.id)">
@@ -869,7 +931,7 @@ onBeforeUnmount(() => {
               </button>
               <Transition name="rr-rise"><div v-if="expanded.has(message.id)" class="session-instruction-body markdown-preview" data-no-i18n v-html="renderInstructionMarkdown(message.text)" /></Transition>
             </div>
-            <ChatRow v-else class="session-message" :class="{ 'has-receipt': message.progress, 'has-updates': message.updates }" :data-message-id="message.updates?.[0]?.id ?? message.id" :style="{ '--message-index': Math.min(index, 10) }"
+            <ChatRow v-else class="session-message" :class="{ 'has-receipt': message.progress, 'has-updates': message.updates }" :data-message-id="message.id" :style="{ '--message-index': Math.min(index, 10) }"
               :data-message-role="message.role" :data-entry-id="message.id"
               :mine="message.role === 'user'" :self="message.role === 'user'"
               :name="message.role === 'assistant' ? agent?.label || agent?.provider : t('我')"
