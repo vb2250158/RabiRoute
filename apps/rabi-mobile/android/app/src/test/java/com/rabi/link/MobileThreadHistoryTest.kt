@@ -119,6 +119,19 @@ class MobileThreadHistoryTest {
         assertNull(earlier.cursor)
     }
 
+    @Test fun completeAgentHandoffShowsOnlyTheMessageAndDoesNotImpersonateTheUser() {
+        val header = "## 消息源\n- 类型：Agent｜处理端：codex\n- 会话：任务\n- 投递时间：12:30\n\n## 消息内容\n"
+        val text = header + "手机已经接上"
+        val body = text + "\n\n[回传参数]\n" +
+            JSONObject().put("deliveryId", "agent-" + "a".repeat(64)).put("responsePolicy", "none")
+        val messages = MobileThreadHistory.load(target("codex"), null) { _, _, _ ->
+            ok(rows(response(1, "user", body), response(2, "user", text), response(3, "user", "示例\n$body")))
+        }.messages
+        assertEquals(listOf("agent", "user", "user"), messages.map { it.role })
+        assertEquals(listOf("手机已经接上", text, "示例\n$body"), messages.map { it.text })
+        assertTrue(messages.none { it.deliveryId.isNotEmpty() })
+    }
+
     @Test fun onlyTheOriginalUserEnvelopeIdentifiesTheDelivery() {
         val page = MobileThreadHistory.load(target("codex"), null) { _, _, _ ->
             ok(rows(response(1, "user", envelope.replace("\n", "\r\n")), response(2, "user", envelope),

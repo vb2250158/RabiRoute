@@ -10,13 +10,16 @@ import java.time.Instant
 internal object MobileThreadHistory {
     data class Message(
         val key: String, val role: String, val text: String, val deliveryId: String = "", val timestamp: Long = 0L,
-        val progress: List<String> = emptyList(), val running: Boolean = false
+        val progress: List<String> = emptyList(), val running: Boolean = false, val turn: String? = null
     )
-    data class Page(val messages: List<Message>, val cursor: String?)
+    data class Page(val records: List<Message>, val cursor: String?) {
+        val messages get() = groupProgress(records)
+    }
 
     private const val MOBILE_CURSOR = "mobile-history:"
     private val deliveryHeader = Regex("^- 消息 ID：(webchat-[0-9a-f]{32})$", RegexOption.MULTILINE)
     private val metadata = Regex("""\n\n\[(?:相关上下文|WebChat 附件|回传参数)](?:\n|$)""")
+    private val relayReceipt = Regex("agent-[a-f0-9]{64}")
 
     /** Cursors travel only between calls for this thread. Only native positions go on the wire. */
     fun load(target: MobileThreadTarget, cursor: String?, includeProgress: Boolean = false,
@@ -138,29 +141,38 @@ internal object MobileThreadHistory {
             else -> MOBILE_CURSOR + JSONObject().put(if (next is JSONArray) "previous" else "position", next)
                 .put("edge", boundary?.edge(otherStream = true)).toString()
         }
-        return Page(timeline(rows, newest), cursor)
+        return Page(records(rows, newest), cursor)
     }
 
-    // Preserve each public reply's identity. A user message or a change of DSH turn ends a group.
-    private fun timeline(rows: List<Row>, newest: Boolean, ended: Set<String> = emptySet()): List<Message> {
+    // Keep each source sequence until all pages and overlapping refreshes have been reconciled.
+    private fun records(rows: List<Row>, newest: Boolean, ended: Set<String> = emptySet()): List<Message> {
         val distinct = rows.distinctBy { it.message.key }
+        return distinct.mapIndexed { index, row ->
+            if (row.message.role != "progress") row.message
+            else row.message.copy(turn = row.turn,
+                running = newest && index == distinct.lastIndex && (row.turn == null || row.turn !in ended))
+        }
+    }
+
+    fun groupProgress(records: List<Message>): List<Message> {
+        if (records.none { it.role == "progress" }) return records
         val result = mutableListOf<Message>()
         var index = 0
-        while (index < distinct.size) {
-            val first = distinct[index++]
-            if (first.message.role != "progress") {
-                result.add(first.message)
+        while (index < records.size) {
+            val first = records[index++]
+            if (first.role != "progress") {
+                result.add(first)
                 continue
             }
-            val updates = mutableListOf(first.message.text)
-            while (index < distinct.size) {
-                val next = distinct[index]
-                if (next.turn != first.turn || next.message.role != "progress") break
-                updates.add(next.message.text)
+            val updates = mutableListOf(first.text)
+            while (index < records.size) {
+                val next = records[index]
+                if (next.turn != first.turn || next.role != "progress") break
+                updates.add(next.text)
                 index++
             }
-            val running = newest && index == distinct.size && (first.turn == null || first.turn !in ended)
-            result.add(first.message.copy(text = "", progress = updates, running = running))
+            val running = index == records.size && records[index - 1].running
+            result.add(first.copy(text = "", progress = updates, running = running))
         }
         return result
     }
@@ -297,7 +309,7 @@ internal object MobileThreadHistory {
             if (completed.isEmpty()) earliest.toString() else MOBILE_CURSOR + JSONObject()
                 .put("position", earliest.toString()).put("completed", JSONArray(completed)).toString()
         } else null
-        return Page(timeline(rows.asReversed(), position == null, ended), next)
+        return Page(records(rows.asReversed(), position == null, ended), next)
     }
 
     private fun text(content: Any?, record: JSONObject): String {
@@ -330,6 +342,16 @@ internal object MobileThreadHistory {
         val normalized = text.replace("\r\n", "\n")
         val separator = "\n\n## 消息内容\n"
         val header = normalized.substringBefore(separator, "")
+        if (header.startsWith("## 消息源\n- 类型：Agent｜处理端：") &&
+            header.lines().any { it.startsWith("- 会话：") } && header.lines().any { it.startsWith("- 投递时间：") }) {
+            // Only unwrap a complete internal delivery. A pasted heading or partial example is plain text.
+            val body = normalized.substringAfter(separator)
+            val boundary = "\n\n[回传参数]\n"
+            val receipt = runCatching { JSONObject(body.substringAfterLast(boundary, "")) }.getOrNull()
+            val prompt = body.substringBeforeLast(boundary, "").trim()
+            if (receipt != null && relayReceipt.matches(receipt.optString("deliveryId")) &&
+                receipt.has("responsePolicy") && prompt.isNotEmpty()) return Message(key, "agent", prompt, timestamp = timestamp)
+        }
         if (!header.startsWith("## 消息源\n") || "- 消息端：WebChat" !in header.lines() ||
             "- 会话类型：agent_session" !in header.lines()) return plain
         val id = deliveryHeader.find(header)?.groupValues?.get(1) ?: return plain

@@ -1,14 +1,13 @@
 package com.rabi.link
 
-import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.text.Editable
 import android.text.InputType
-import android.text.Layout
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
@@ -33,7 +32,7 @@ import java.time.format.DateTimeFormatter
 
 /** Native conversation for a single computer session. The Activity owns the draft and delivery state. */
 internal class MobileThreadView(
-    activity: Activity,
+    activity: Context,
     title: String,
     subtitle: String,
     onBack: () -> Unit,
@@ -326,17 +325,14 @@ internal class MobileThreadView(
 
     private fun fullText(value: String) {
         val content = ScrollView(context).apply {
-            addView(TextView(context).apply {
+            addView(MobileMarkdownView(context, fontSize, Ui.text).apply {
                 setPadding(dp(20), dp(12), dp(20), dp(16))
-                setTextColor(Ui.text)
-                textSize = fontSize
-                breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-                setLineSpacing(0f, 1.16f)
-                setTextIsSelectable(true)
-                text = value
+                bind(value)
             })
         }
-        AlertDialog.Builder(context).setView(content).setPositiveButton("关闭", null).show()
+        AlertDialog.Builder(context).setView(content)
+            .setNeutralButton("复制原文") { _, _ -> MobileMarkdownView.copy(context, value) }
+            .setPositiveButton("关闭", null).show()
     }
 
     private inner class MessageRow(role: String) : LinearLayout(this@MobileThreadView.context) {
@@ -365,23 +361,16 @@ internal class MobileThreadView(
             compoundDrawablePadding = dp(4)
         }
         private var bound: Message? = null
-        private val body = TextView(context).apply {
-            setTextColor(if (group || step) Ui.muted else Ui.text)
-            textSize = if (group || step) RabiLayoutTokens.LABEL_TEXT else fontSize
-            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
-            setLineSpacing(0f, 1.15f)
+        private val body = MobileMarkdownView(context,
+            if (group || step) RabiLayoutTokens.LABEL_TEXT else fontSize,
+            if (group || step) Ui.muted else Ui.text).apply {
             if (group || step) {
                 setPadding(dp(6), 0, 0, dp(5))
-                if (group) {
-                    maxLines = 2
-                    ellipsize = TextUtils.TruncateAt.END
-                }
             } else {
                 setPadding(dp(12), dp(9), dp(12), dp(9))
                 val surface = if (outgoing) Ui.accentSurface else Ui.surface
                 background = Ui.panel(context, surface, surface, RabiLayoutTokens.FIELD_RADIUS.toInt())
             }
-            setTextIsSelectable(true)
         }
         private val more = Ui.compactAction(context, "查看全文") { bound?.let { fullText(it.text) } }
             .apply { setTextColor(Ui.secondary) }
@@ -426,7 +415,11 @@ internal class MobileThreadView(
             meta.visibility = if (joined) GONE else VISIBLE
             if (!joined) {
                 updateAvatar()
-                val name = if (outgoing) "我" else agentName
+                val name = when {
+                    outgoing -> "我"
+                    item.role == "agent" -> "协作 Agent"
+                    else -> agentName
+                }
                 meta.text = if (item.timestamp > 0) {
                     val instant = Instant.ofEpochMilli(item.timestamp).atZone(zone)
                     val formatter = if (instant.toLocalDate() == LocalDate.now(zone)) time else dateTime
@@ -442,15 +435,13 @@ internal class MobileThreadView(
                     if (open) "  收起" else ""
                 toggle.stateDescription = if (open) "已展开" else "已折叠"
                 body.visibility = if (!open && item.running) VISIBLE else GONE
-                if (body.visibility == VISIBLE) body.text = item.progress.lastOrNull().orEmpty().take(160)
-                    .replace(Regex("\\s+"), " ").trim()
+                if (body.visibility == VISIBLE) body.bind(item.progress.lastOrNull().orEmpty(), compact = true)
                 more.visibility = GONE
                 return
             }
-            val preview = item.text.take(1400).lineSequence().take(32).joinToString("\n")
+            val preview = MobileMarkdown.preview(item.text)
             val truncated = preview.length < item.text.length
-            val content = if (truncated) preview.trimEnd() + "…" else item.text
-            if (body.text.toString() != content) body.text = content
+            body.bind(preview, truncated = truncated)
             more.visibility = if (truncated) VISIBLE else GONE
         }
     }

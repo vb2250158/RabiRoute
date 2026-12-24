@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Android 177 renders Markdown natively in Agent conversations, progress updates and PC chat history. Scroll code and wide tables sideways and copy code separately. Mobile role chats support expanding long replies and copying the original text. Pending and failed messages stand alone. On-device Agent questions and call handoffs retain their formatting.
+
 - Core management 0.1.212 (`io.rabiroute.manager.core`) shows plain text previews on role cards. Expand or collapse long messages in role chats and copy the original Markdown. Attachments remain visible and loading older messages keeps your place.
 
 - Android 176 (0.3.173-dev) opens installed Agents, usage and eight persona settings sections as native screens. Avatars load as you scroll. Skill content and call details load when opened. On a slow connection you can keep reading visible content, go back or retry. Advanced web settings remain available on request.

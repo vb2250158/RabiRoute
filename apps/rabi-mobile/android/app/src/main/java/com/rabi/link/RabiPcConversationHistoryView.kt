@@ -151,14 +151,20 @@ internal class RabiPcConversationHistoryView(
                     .apply { setTextColor(RabiMobileUi.muted) }, LinearLayout.LayoutParams(-2, -2).apply { gravity = if (event.outgoing) Gravity.END else Gravity.START })
                 val instruction = isSessions && event.outgoing && event.text.startsWith("# AGENTS.md instructions for ") &&
                     event.text.contains("<INSTRUCTIONS>") && event.text.contains("</INSTRUCTIONS>")
-                val preview = if (instruction) "已注入的指令 · " + event.text.lineSequence().first()
-                    else event.text.take(1300) + if (event.text.length > 1300 || event.fullTextId.isNotBlank()) "\n展开全文" else ""
-                val message = text(preview, 15f).apply {
-                    background = RabiMobileUi.panel(activity, if (event.outgoing) RabiMobileUi.accentSurface else RabiMobileUi.surface, RabiMobileUi.border, 14)
-                    setPadding(dp(12), dp(9), dp(12), dp(9))
-                    maxWidth = dp((activity.resources.configuration.screenWidthDp * if (wide) 0.40 else 0.86).toInt())
-                    if (instruction || event.text.length > 1300 || event.fullTextId.isNotBlank()) setOnClickListener { showFullMessage(event) }
-                    else setTextIsSelectable(true)
+                val message = messageBubble(event.outgoing).apply {
+                    if (instruction) {
+                        addView(text("已注入的指令 · " + event.text.lineSequence().first(), 15f))
+                    } else {
+                        addView(MobileMarkdownView(activity, 15f, RabiMobileUi.text).apply {
+                            bind(MobileMarkdown.preview(event.text, 1300, Int.MAX_VALUE),
+                                truncated = event.text.length > 1300 || event.fullTextId.isNotBlank())
+                        })
+                    }
+                    // Keep the action outside the markup even when the preview ends mid-code block.
+                    if (instruction || event.text.length > 1300 || event.fullTextId.isNotBlank()) {
+                        addView(action("展开全文") { showFullMessage(event) }.apply { setTextColor(RabiMobileUi.secondary) })
+                        setOnClickListener { showFullMessage(event) }
+                    }
                 }
                 addView(message, LinearLayout.LayoutParams(-2, -2).apply {
                     gravity = if (event.outgoing) Gravity.END else Gravity.START
@@ -648,14 +654,35 @@ internal class RabiPcConversationHistoryView(
         dialog.show()
     }
 
+    private fun messageBubble(outgoing: Boolean) = object : LinearLayout(activity) {
+        private val limit = dp((activity.resources.configuration.screenWidthDp * if (wide) 0.40 else 0.86).toInt())
+
+        init {
+            orientation = VERTICAL
+            background = RabiMobileUi.panel(activity, if (outgoing) RabiMobileUi.accentSurface else RabiMobileUi.surface, RabiMobileUi.border, 14)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val cap = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED || MeasureSpec.getSize(widthMeasureSpec) > limit
+            super.onMeasure(if (cap) MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST) else widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+
     private fun showFullMessage(event: Event) {
-        val textView = text(event.text, 16f).apply { setTextIsSelectable(true); setPadding(dp(18), dp(12), dp(18), dp(12)) }
+        val content = MobileMarkdownView(activity, 16f, RabiMobileUi.text).apply { bind(event.text) }
+        val body = column().apply {
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            addView(content)
+        }
         val dialog = AlertDialog.Builder(activity).setTitle(event.title)
-            .setView(ScrollView(activity).apply { addView(textView) }).setPositiveButton("关闭", null).show()
+            .setView(ScrollView(activity).apply { addView(body) }).setPositiveButton("关闭", null).show()
         val target = computer ?: return
         val role = roleId ?: return
-        if (event.fullTextId.isNotBlank()) submit({ client.messageText(target, role, event) }) {
-            if (dialog.isShowing) textView.text = it.getOrElse { event.text + "\n全文暂不可用" }
+        if (event.fullTextId.isNotBlank()) submit({ client.messageText(target, role, event) }) { result ->
+            if (!dialog.isShowing) return@submit
+            result.onSuccess { full -> content.bind(full) }
+                .onFailure { body.addView(notice().apply { text = "全文暂不可用" }) }
         }
     }
 

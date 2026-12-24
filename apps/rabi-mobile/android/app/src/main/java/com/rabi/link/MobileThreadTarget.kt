@@ -28,7 +28,7 @@ internal class MobileThreadTimeline {
         private set
     private var expanded = false
     private var includedProgress = false
-    val rows get() = history.values + sent.values
+    val rows get() = MobileThreadHistory.groupProgress(history.values + sent.values)
 
     fun accept(page: Page, earlier: Boolean, progress: Boolean = false) {
         if (progress != includedProgress) {
@@ -38,12 +38,12 @@ internal class MobileThreadTimeline {
         if (earlier) {
             val newer = history.toMap()
             history.clear()
-            page.messages.forEach { history[it.key] = it }
+            page.records.forEach { history[it.key] = it }
             history.putAll(newer)
             expanded = true
         } else if (!expanded) history.clear()
         if (earlier || !expanded) cursor = page.cursor
-        for (message in page.messages) {
+        for (message in page.records) {
             history[message.key] = message
             if (message.role == "user") sent.remove(message.deliveryId)
         }

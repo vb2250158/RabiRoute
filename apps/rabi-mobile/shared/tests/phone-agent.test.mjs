@@ -21,7 +21,7 @@ function mockPhone({entry='phoneNew',draft='',dark=false,noModels=false,failSubm
   const info={permissions,models:noModels?[]:[{id:'reason',name:'DeepSeek V3.2',service:'DeepSeek',available:true},{id:'other',name:'GPT-5 mini',service:'OpenAI',available:true}],
     sessions:[profile],services:[],directories:[{id:'docs',name:'项目资料',writable:true}]};
   const skills=[{id:'s1',name:'信息整理'},{id:'s2',name:'Markdown 编辑'}];
-  const messages=[{id:'u1',role:'user',text:'整理一下本周的工作记录。',status:'completed'},
+  const messages=[{id:'u1',role:'user',text:'整理一下**本周**的工作记录。\n\n`工作记录` [链接](https://example.org)',status:'completed'},
     {id:'a1',role:'assistant',text:'**本周进展**\n\n- 完成移动端交互验收\n- 更新会话说明',status:'completed'}];
   window.sent=[];
   window.phoneAgent={postMessage(json) {
@@ -57,7 +57,7 @@ function mockPhone({entry='phoneNew',draft='',dark=false,noModels=false,failSubm
       case 'models':info.models.push({id:'added',name:'新模型',service:'服务',available:true});return window.phoneResume();
       case 'call':messages.push({id:'call-1',role:'user',source:'call',text:'来自通话',status:'completed'},
         {id:'reply-call-1',role:'assistant',source:'callAgent',text:'已发给当前会话',status:'completed'},
-        {id:'forward',role:'user',source:'callAgent',text:'用户要求整理，我建议先看目录。',status:'completed'},
+        {id:'forward',role:'user',source:'callAgent',text:'用户要求整理，我建议先看**目录**。',status:'completed'},
         {id:'reply-forward',role:'assistant',source:'phoneAgent',text:'已整理',status:'completed'});return;
       case 'close':case 'control':return;
       default:throw new Error(req.action);
@@ -191,6 +191,10 @@ test('phone task WebView', {skip:executablePath?false:'Set CHROME_PATH or instal
     await contains('messages','来自通话');
     await contains('messages','通话 Agent 转达');
     await contains('messages','已整理');
+    assert.equal(await page.locator('#messages .mine strong').first().textContent(),'本周');
+    assert.equal(await page.locator('#messages .mine code').first().textContent(),'工作记录');
+    assert.equal(await page.locator('#messages .response strong').filter({hasText:'目录'}).count(),1);
+    assert.equal(await page.locator('#messages article :is(a,img)').count(),0);
     assert.equal(await page.locator('#messages .mine').filter({hasText:'我建议'}).count(),0);
     if (process.env.PHONE_CALL_PREVIEW) await page.screenshot({path:process.env.PHONE_CALL_PREVIEW});
     await contains('messages','更早的任务');

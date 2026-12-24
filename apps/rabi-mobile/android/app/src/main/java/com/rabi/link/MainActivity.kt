@@ -2960,7 +2960,8 @@ class MainActivity : Activity() {
 }
 
 /** Only the one-line list preview is bounded. The thread retains the full message. */
-internal fun conversationListPreview(text: String): String {
+internal fun conversationListPreview(source: String): String {
+    val text = MobileMarkdown.inboxText(source)
     val limit = 160
     var end = 0
     while (end < text.length && end < limit) {

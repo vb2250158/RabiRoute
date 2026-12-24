@@ -441,16 +441,13 @@
     ui.submit.setAttribute('aria-busy',String(sending));
   }
   function message(row) {
-    if (row.role==='user' && row.source!=='callAgent') return el('article','mine',row.text);
     const failed=['failed','interrupted'].includes(row.status);
     const fromCall=row.source==='callAgent';
+    const mine=row.role==='user' && !fromCall;
     const label=fromCall ? (row.role==='user'?'通话 Agent 转达':'通话 Agent') :
       failed ? (row.status==='failed'?'任务失败':'任务中断') : (profile.role?profile.name:'本机 Agent');
-    const result=el('article','response',el('div',failed?'hint danger':'hint',icon(fromCall?'call':'agent'),label));
-    if (row.role==='user') {
-      result.append(el('p','',row.text));
-      return result;
-    }
+    const result=el('article',mine?'mine':'response');
+    if (!mine) result.append(el('div',failed?'hint danger':'hint',icon(fromCall?'call':'agent'),label));
     if (!row.text) return result;
     const template=document.createElement('template');
     template.innerHTML=RabiChat.chatMarkdown(row.text);

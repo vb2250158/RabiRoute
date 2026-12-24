@@ -39,4 +39,28 @@ class MobileThreadTimelineTest {
             MobileThreadTarget.from(owner.copy(live = false), "thread", "title")
         }
     }
+
+    @Test fun joinsOneTurnAcrossPagesAndRefreshesWithoutDuplicatingRepeatedText() {
+        val timeline = MobileThreadTimeline()
+        fun step(id: Int) = Message("codex:$id", "progress", "检查", running = id == 9)
+        timeline.accept(Page((5..9).map(::step), "preceding"), false, true)
+        timeline.accept(Page((1..4).map(::step), "prior"), true, true)
+        assertEquals(9, timeline.rows.single().progress.size)
+        assertTrue(timeline.rows.single().running)
+        val done = Message("codex:10", "assistant", "已完成")
+        timeline.accept(Page((6..9).map(::step) + done, "other"), false, true)
+        assertEquals(9, timeline.rows.first().progress.size)
+        assertFalse(timeline.rows.first().running)
+        assertEquals(done, timeline.rows.last())
+        assertEquals("prior", timeline.cursor)
+        timeline.accept(Page(listOf(done), null), false, false)
+        assertEquals(listOf(done), timeline.rows)
+    }
+
+    @Test fun adjacentDshTurnsStaySeparateAcrossPages() {
+        val timeline = MobileThreadTimeline()
+        timeline.accept(Page(listOf(Message("dsh:2", "progress", "后", turn = "two")), "2"), false, true)
+        timeline.accept(Page(listOf(Message("dsh:1", "progress", "前", turn = "one")), null), true, true)
+        assertEquals(listOf(listOf("前"), listOf("后")), timeline.rows.map { it.progress })
+    }
 }

@@ -74,6 +74,19 @@
     .bubble .file { display:block; max-width:100%; overflow-wrap:anywhere; padding:6px; background:var(--input); color:var(--accent); border-radius:8px; margin-top:4px; }
     .content { font-size: var(--chat-font-size, 1.0625rem); line-height: 1.6; }
     .content a { color: var(--accent); }
+    .content.folded {
+      max-height: 12.8em; overflow: hidden;
+      -webkit-mask-image: linear-gradient(black 85%, transparent);
+      mask-image: linear-gradient(black 85%, transparent);
+    }
+    .content.folded .copy-code { display: none; }
+    .text-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+    .text-actions button, .content .copy-code {
+      background: transparent; border: 0; padding: 0 var(--layout-space-snug);
+      min-height: var(--layout-target-min); font-size: var(--layout-text-label); color: var(--accent);
+    }
+    .content .copy-code { display: block; margin-inline-start: auto; margin-block-end: 0; }
+    .content .copy-code + pre { margin-block-start: 0; }
     .separator, .status, .kind { color: var(--muted); font-size: var(--layout-text-caption); }
     .separator { text-align: center; margin-block: var(--layout-space-base) var(--layout-space-tight); }
     .status { margin-block: var(--layout-space-tight) 0; display: flex; align-items: center; justify-content: flex-start; gap: var(--layout-space-tight); min-height: 1.25rem; }
@@ -252,9 +265,9 @@
     const fileDraft = get("file-draft");
     const voiceMemos = get("voice-memos");
     const min = 60000;
-    const standalone = new Set(["queued", "sending", "failed"]);
     const attention = new Set(["failed", "desktop_unavailable", "agent_unavailable", "route_unavailable"]);
     const pending = new Set(["queued", "sending", "waiting_connection", "confirming_delivery"]);
+    const standalone = new Set([...attention, ...pending]);
     const labels = {
       queued: "发送中", sending: "发送中", waiting_connection: "等待连接恢复", host_received: "主机已接收",
       confirming_delivery: "正在核对送达", sent: "送达待确认", unconfirmed: "送达待确认", submitted: "回答已提交",
@@ -265,6 +278,7 @@
     let lastSeen = null;
     let pinToTail = true;
     const nodes = new Map();
+    const expanded = new Set();
 
     const MOTION_PROPERTIES = ["duration", "ease", "distance"];
     // Motion values come from the shared CSS contract; a host without computed styles simply skips the animation.
@@ -341,7 +355,7 @@
 
     function content(value) {
       const block = element("div", "content");
-      if (!/[#*_`~<>|[\]!:()\\+-]|^\s*\d+[.)]\s/m.test(value)) {
+      if (!/[#*_`~<>|[\]!:()\\+=-]|^(?: {4}|\t|\s*\d+[.)]\s)|\bwww\./im.test(value)) {
         block.style.whiteSpace = "pre-wrap";
         block.textContent = value;
         return block;
@@ -356,6 +370,9 @@
         image.replaceWith(link);
       }
       block.append(template.content);
+      for (const code of block.querySelectorAll("pre > code")) {
+        code.parentElement.before(copyButton("复制代码", code.textContent, "copy-code"));
+      }
       block.addEventListener("click", event => {
         const link = event.target.closest("a");
         if (!link) return;
@@ -363,6 +380,67 @@
         emit("link", { value: link.href });
       });
       return block;
+    }
+
+    function copyButton(label, value, className = "") {
+      let reset;
+      const control = button(label, async () => {
+        let copied = false;
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(value);
+            copied = true;
+          }
+        } catch { /* Some embedded pages deny clipboard access. */ }
+        if (!copied) {
+          const field = element("textarea");
+          field.readOnly = true;
+          field.value = value;
+          field.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+          document.body.append(field);
+          try {
+            field.select();
+            field.setSelectionRange(0, value.length);
+            copied = document.execCommand("copy");
+          } catch { /* Leave native text selection available. */ }
+          finally { field.remove(); }
+        }
+        control.textContent = copied ? "已复制" : "请长按文字复制";
+        clearTimeout(reset);
+        reset = setTimeout(() => { control.textContent = label; }, 1800);
+      }, className);
+      return control;
+    }
+
+    function appendText(bubble, message) {
+      const block = content(message.text);
+      bubble.append(block);
+      // A wide line of code scrolls horizontally. Only wrapped prose and line count need folding.
+      let wrapping = block.textContent.length;
+      if (wrapping > 320) {
+        for (const code of block.querySelectorAll("pre")) wrapping -= code.textContent.length;
+      }
+      if (wrapping <= 320 && message.text.split("\n", 13).length < 13) return;
+      const actions = element("div", "text-actions");
+      const toggle = button("", () => {
+        if (expanded.has(message.id)) expanded.delete(message.id);
+        else expanded.add(message.id);
+        pinToTail = false;
+        update();
+        // Keep the beginning in view when opening a long last message or closing it from its end.
+        viewport.scrollTop += block.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 8;
+        updateTail(true);
+      });
+      function update() {
+        const open = expanded.has(message.id);
+        block.classList.toggle("folded", !open);
+        for (const link of block.querySelectorAll("a")) link.tabIndex = open ? 0 : -1;
+        toggle.textContent = open ? "收起" : "展开全文";
+        toggle.setAttribute("aria-expanded", String(open));
+      }
+      update();
+      actions.append(toggle, copyButton("复制原文", message.text));
+      bubble.append(actions);
     }
 
     function question(message) {
@@ -447,7 +525,7 @@
         group.append(sender);
       }
       if (message.label) bubble.append(element("div", "kind", message.label));
-      if (message.text) bubble.append(content(message.text));
+      if (message.text) appendText(bubble, message);
       if (message.attachment) {
         const attachment = message.attachment;
         const file = attachment.action
@@ -709,6 +787,7 @@
         if (following) leaveNode(removed);
         else { stopPreview(removed); removed.remove(); }
         nodes.delete(id);
+        expanded.delete(id);
       }
       state = next;
       if (following) { viewport.scrollTop = viewport.scrollHeight; seen(); }

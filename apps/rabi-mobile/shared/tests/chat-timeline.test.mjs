@@ -118,6 +118,14 @@ test("keeps a pending or failed outgoing message apart", () => {
   ]);
 });
 
+test("connection recovery, receipt checks and actionable failures keep their own avatars", () => {
+  for (const delivery of ["waiting_connection", "confirming_delivery", "desktop_unavailable", "agent_unavailable", "route_unavailable"]) {
+    const rows = placements(["host_received", delivery, "host_received"].map((status, index) =>
+      at("2026-11-29T01:0" + index + ":00Z", "user", status)), now);
+    assert.ok(rows.every(row => !row.joinsPrevious && !row.joinsNext), delivery);
+  }
+});
+
 test("preserves ledger order around missing or older timestamps", () => {
   const rows = placements([
     at("2026-11-29T01:02:00Z"), at(null), at("2026-11-29T01:03:00Z"), at("2026-11-29T01:01:00Z"),

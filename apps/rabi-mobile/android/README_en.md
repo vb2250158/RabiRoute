@@ -52,6 +52,10 @@ If no recognition service is online, you can type or select a configured local r
 
 Consecutive messages from the same sender within five minutes share an avatar and timestamp. In direct Codex and DSH conversations, switch on **查看过程** and tap the update count to expand or collapse progress for a turn. Switch it off to see just the questions and replies.
 
+Messages, expanded progress and PC chat history support Markdown. Scroll wide tables and code sideways, or tap **复制代码** to copy a code block. If you see a truncated preview, open **查看全文** before copying the full content. External images and web links open only when tapped. Full logs longer than 65,536 characters appear as selectable plain text.
+
+In Messages, open a role chat to expand or collapse long messages and copy the original text. Attachments stay available when the text is collapsed.
+
 Open a PC task to read its history in the Android conversation view. Scroll to the top to load earlier messages. The composer supports multiple lines and file attachments for local adapters. The phone checks the receipt against the original session. If delivery is uncertain, tap **核对回执** to check the original message. Retry manually once the phone confirms it was never sent. Opening Agent from a device filters the list to that computer.
 
 Tap **Agent** to see sessions from this phone and your computers in **Agent services**. Search by task, computer or Agent, or filter by **Running**, **Waiting for reply** or **Completed**. The chart opens usage for the selected PC. The running count only includes confirmed sessions. When the first page is incomplete, the phone checks for additional running sessions in the background. Older pages keep their original sync times.
