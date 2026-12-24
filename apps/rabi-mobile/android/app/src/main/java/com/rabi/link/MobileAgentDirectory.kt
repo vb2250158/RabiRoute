@@ -268,7 +268,7 @@ internal object MobileAgentDirectory {
     private fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
     private fun JSONObject.field(name: String) = (opt(name) as? String)?.takeIf { it.isNotBlank() }
     val SOURCE_ID = Regex("[a-f0-9]{32}")
-    private fun displayName(id: String) = when (id) {
+    fun displayName(id: String) = when (id) {
         "codex" -> "Codex"
         "dsh" -> "DeepSeek Harness"
         "workbuddy" -> "WorkBuddy"

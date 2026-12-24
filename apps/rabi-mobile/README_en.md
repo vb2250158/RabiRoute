@@ -2,6 +2,10 @@
 
 # RabiLink Mobile
 
+## Opening screens on a slow connection
+
+Home, the inbox, phone Agent and model services ship with the app. Android loads persona avatars when conversations approach the viewport. PC Agent conversations, installed Agents, usage and persona settings open as native screens. The interface appears before the requested data arrives. Advanced web settings are marked as requiring a connection.
+
 ## Manage API connections and use models on your phone
 
 Open **Settings → Model services**. Each service stores one connection and its credentials for multiple models. If you already have a service, tap **Add service**.

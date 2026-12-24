@@ -11,6 +11,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Core management 0.1.212 (`io.rabiroute.manager.core`) shows plain text previews on role cards. Expand or collapse long messages in role chats and copy the original Markdown. Attachments remain visible and loading older messages keeps your place.
 
+- Android 176 (0.3.173-dev) opens installed Agents, usage and eight persona settings sections as native screens. Avatars load as you scroll. Skill content and call details load when opened. On a slow connection you can keep reading visible content, go back or retry. Advanced web settings remain available on request.
+
 - Android 175 opens PC Agent conversations natively with grouped bubbles, avatars, progress details and earlier messages. Check the original receipt when delivery is uncertain. Confirmed unsent messages remain available for manual retry.
 
 - Persona 0.1.203 (`io.rabiroute.manager.persona`) groups progress updates by turn in Agent conversations. With **Show progress** on, select the update count to expand or collapse a turn. A collapsed turn shows the latest update while work is in progress, then the count and final reply. Turns you expand stay open when the reply arrives.

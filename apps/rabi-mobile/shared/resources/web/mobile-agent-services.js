@@ -456,7 +456,7 @@
       ui.usageNotice.textContent = computers().length ? '选择要查看用量的电脑。' : '连接电脑后可查看该电脑上各个 Agent 的用量。';
       return;
     }
-    if (pc.online) ui.moreUsage.append(link('chart','查看完整统计',()=>send('usageWeb',{device:pc.key})));
+    if (pc.online) ui.moreUsage.append(link('chart','查看完整统计',()=>send('usageDetails',{device:pc.key,days:range})));
     const note = !pc.online ? '电脑离线，请切换到在线电脑。' : data?.notice || (!data || data.loading ? '正在读取用量…':'');
     ui.usageNotice.textContent = note;
     if (!data?.totals) return;

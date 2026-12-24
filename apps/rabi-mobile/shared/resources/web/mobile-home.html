@@ -265,7 +265,36 @@
       return svg;
     }
 
-    function avatarView(title, url) {
+    // A hidden inbox is mounted under the dashboard. Only visible placeholders should
+    // ask the native cache for bytes, including when a search result scrolls into view.
+    const avatarObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+      for (const {target, isIntersecting} of entries) {
+        if (!target.isConnected) {
+          avatarObserver.unobserve(target);
+          continue;
+        }
+        if (!isIntersecting || document.hidden) continue;
+        requestAvatar(target);
+      }
+    }, {rootMargin:"64px 0px"}) : null;
+
+    function requestAvatar(target) {
+      avatarObserver?.unobserve(target);
+      emit("avatar", {id:target.dataset.route, ticket:Number(target.dataset.avatarTicket)});
+    }
+
+    function observeAvatar(target) {
+      if (avatarObserver) avatarObserver.observe(target);
+      else requestAnimationFrame(() => {
+        if (target.isConnected && target.getClientRects().length && !document.hidden) requestAvatar(target);
+      });
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) document.querySelectorAll("[data-avatar-ticket]").forEach(observeAvatar);
+    });
+
+    function avatarView(title, url, owner) {
       const image = avatarUrl(url);
       const avatar = element(image ? "img" : "span", "avatar", image ? undefined : Array.from(title ?? "")[0]);
       if (image) {
@@ -277,6 +306,11 @@
         const tones = ["teal","blue","orange","purple"];
         const seed = Array.from(title || "").reduce((sum, c) => sum + c.codePointAt(0), 0);
         avatar.classList.add("tone-" + tones[seed % tones.length]);
+        if (owner?.id && Number.isSafeInteger(owner.avatarTicket)) {
+          avatar.dataset.route = owner.id;
+          avatar.dataset.avatarTicket = String(owner.avatarTicket);
+          observeAvatar(avatar);
+        }
       }
       return avatar;
     }
@@ -385,7 +419,7 @@
       if (conversation.pinned) row.classList.add("pinned");
       const open = actionButton("", "open", { id: conversation.id });
       open.className = "open";
-      const avatar = avatarView(conversation.title, conversation.avatar);
+      const avatar = avatarView(conversation.title, conversation.avatar, conversation);
       if (avatar.tagName === "IMG") avatar.loading = "lazy";
       const copy = element("span", "copy");
       const heading = element("span", "heading");

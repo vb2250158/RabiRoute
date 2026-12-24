@@ -80,7 +80,7 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
       mark.setAttribute("aria-label",item.unread+" 条未读消息");
       tail.append(mark);
     }
-    const button=row(item.title,subtitle,()=>open(item),avatarView(item.title,item.avatar),tail);
+    const button=row(item.title,subtitle,()=>open(item),avatarView(item.title,item.avatar,item),tail);
     button.setAttribute("data-summary",item.unread>0?"badged":"plain");
     return button;
   }
@@ -197,7 +197,7 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
     start.append(icon("arrow"));
     const origin=item ? originLabel(item) : data.voice?"交代任务，或和角色聊天":"选择角色开始聊天";
     const detail=element("div","byline");
-    if(item?.avatar) detail.append(avatarView(item.title,item.avatar));
+    if(item?.avatar || item?.avatarTicket) detail.append(avatarView(item.title,item.avatar,item));
     if(origin) detail.append(element("span","origin",origin));
     if(item?.unread>0) detail.append(element("span","hero-unread",item.unread+" 条未读"));
     if(item) start.setAttribute("aria-label",[start.textContent,item.title,origin].filter(Boolean).join("，"));
@@ -442,7 +442,7 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
           for(const sibling of results.children)if(sibling.tagName==="BUTTON") {
             sibling.setAttribute("aria-pressed",String(sibling===button));
           }
-        },item.id?avatarView(item.title,item.avatar):tile("messages"),icon("check"));
+        },item.id?avatarView(item.title,item.avatar,item):tile("messages"),icon("check"));
         button.setAttribute("aria-pressed",String(draft.hero===item.id));
         results.append(button);
       }

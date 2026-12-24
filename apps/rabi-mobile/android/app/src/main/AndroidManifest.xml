@@ -224,6 +224,10 @@
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".MobileThreadActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".MobileAgentToolsActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".MobilePersonaActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".RabiPersonaWebActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
     </application>

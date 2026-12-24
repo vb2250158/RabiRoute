@@ -12,7 +12,15 @@ This directory is the RabiLink phone companion and bundled glasses frontend proj
 
 ## Persona settings in chat
 
-Tap the avatar or name at the top of a persona chat to open **Persona settings**. The home page shows the persona, its PC, and its primary Agent, with shortcuts to change the avatar or open the primary Agent settings. Brand icons identify the selected Agent and the choices in the picker. Open a section to manage the profile, message connectors, expression and voice, virtual appearance, skills, shortcuts, or automation. If prompted, sign in with the RabiLink management account for that persona. Back returns from a section to settings, then to the original chat.
+Tap the avatar or name in a persona chat to see the persona, its PC and its primary Agent. Tap the avatar to change it. The primary Agent, profile, message connectors, expression and voice, appearance, skills, shortcuts and automation sections all open as native screens. Back returns to settings and then to the original chat.
+
+Edit the persona document, wake words and style URL, adjust desktop pet display options or switch existing automations on and off. Search skills locally and tap one to read its content. Check the device and parameters before running a shortcut. You can leave while waiting for a slow PC or retry a failed read in place. To change Agent bindings, configure connectors or edit complex rules, choose advanced web settings and sign in if prompted.
+
+## Agent tools
+
+In Agent services, select a PC to see its Agents and usage. The list shows the existing session directory first, then the PC’s last installation check. Unverified entries are marked as pending. A live check runs automatically if both sources are empty. Expand an Agent to check its connection and skills or tap refresh to check installations again. Installation and update actions verify the current state before making changes.
+
+Usage details can reuse a recent summary for the same PC and date range. The phone stops polling once a result is available, even if the PC is still updating its index. With no result it retries up to twice. You can also refresh manually. Model service call records load when requested. Open the web view manually for cross-PC totals and advanced settings.
 
 ## File operations
 

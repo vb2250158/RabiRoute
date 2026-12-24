@@ -34,7 +34,7 @@ internal class MobileAgentServices(
     private val showing: () -> Boolean,
     private val openSettings: () -> Unit,
     private val openPhone: (String, String, String) -> Unit,
-    private val openTools: (RabiLinkPc, MobileAgentDestination) -> Unit,
+    private val openTools: (RabiLinkPc, MobileAgentDestination, Int) -> Unit,
     private val openThread: (MobileAgentDirectory.Endpoint, String, String) -> Unit
 ) {
     // Session state belongs to Main. Hold immutable snapshot references while formatting the list.
@@ -216,7 +216,10 @@ internal class MobileAgentServices(
         val cold = model == null || !model.receivedRelay ||
             (nodes.none { it.live || it.issue.isNotEmpty() } &&
                 (!model.readPhone || nodes.any { it.reading && it.directory == null }))
-        if (computers[usage?.optString("device")]?.denied != false) usage = null
+        if (usage != null && computers[usage?.optString("device")]?.denied != false) {
+            usage = null
+            MobileAgentToolsUsage.forget(scope)
+        }
         val issues = listOfNotNull(model?.notice, model?.phoneIssue).filter { it.isNotBlank() }.joinToString(" ")
         val value = JSONObject().put("brands", brands).put("loading", signedIn && cold)
             .put("signIn", !signedIn).put("usage", usage)
@@ -277,9 +280,10 @@ internal class MobileAgentServices(
                     openThread(owner, row.id, row.title)
                 }
             }
-            "agents", "usageWeb" -> {
-                if (worker == null) return stale()
-                openTools(worker, MobileAgentDestination(tab = if (action == "agents") "agents" else "usage"))
+            "agents", "usageDetails" -> {
+                if (worker == null || worker.guid.isBlank()) return stale()
+                val days = if (message.optInt("days") == 1) 1 else 7
+                openTools(worker, MobileAgentDestination(tab = if (action == "agents") "agents" else "usage"), days)
             }
             "pin" -> {
                 val known = phone?.rows?.any { it.key == key } == true || computers.values.any { node ->
@@ -339,9 +343,18 @@ internal class MobileAgentServices(
         val state = matching?.let { JSONObject(it.toString()) } ?: JSONObject().put("device", node.key).put("days", period.days)
         usage = state.put("loading", true).put("notice", "")
         render()
-        read({ period.project(node.key, data(pc, period.path)) }) { result ->
+        MobileAgentToolsUsage.forget(scope)
+        read({
+            val raw = data(pc, period.path)
+            period.project(node.key, raw) to raw
+        }) { result ->
             if (generation != usageRequest || computers[node.key] !== node || node.denied) return@read
-            usage = result.getOrElse { error ->
+            usage = result.map { (projected, raw) ->
+                if (node.online && node.worker?.guid == pc.guid)
+                    MobileAgentToolsUsage.remember(scope, pc.id, pc.guid, period.days, period.end, period.zone, raw)
+                if (projected.optBoolean("loading") && !projected.has("totals") && matching?.has("totals") == true)
+                    state else projected
+            }.getOrElse { error ->
                 val note = when {
                     error.denied() -> "当前连接没有读取用量的权限。"
                     error is RabiHttpException && error.statusCode == 404 -> "这台电脑暂未提供用量统计。"
@@ -351,11 +364,13 @@ internal class MobileAgentServices(
                 previous.put("loading", false).put("notice", note)
             }
             if (usage?.optBoolean("loading") == true) {
-                if (attempt < 6) main.postDelayed({
+                val hasReport = usage?.has("totals") == true
+                if (MobileAgentToolsUsage.shouldPoll(true, hasReport, attempt)) main.postDelayed({
                     if (generation == usageRequest && visible() && computers[node.key] === node)
                         loadUsage(node, period, generation, attempt + 1)
-                }, 2500)
-                else usage = usage?.let { JSONObject(it.toString()).put("loading", false).put("notice", "电脑仍在统计用量，稍后可刷新。") }
+                }, 2500L * (attempt + 1))
+                else usage?.put("loading", false)?.put("notice", if (hasReport) "已显示最近一次统计，稍后可刷新。"
+                    else "电脑仍在统计用量，稍后可刷新。")
             }
             render()
         }
@@ -411,6 +426,7 @@ internal class MobileAgentServices(
 
     fun release() {
         closed = true
+        MobileAgentToolsUsage.forget(scope)
         main.removeCallbacksAndMessages(null)
         rendering.cancel()
         io.shutdown()
