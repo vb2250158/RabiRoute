@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Android 175 opens PC Agent conversations natively with grouped bubbles, avatars, progress details and earlier messages. Check the original receipt when delivery is uncertain. Confirmed unsent messages remain available for manual retry.
+
 - Persona 0.1.203 (`io.rabiroute.manager.persona`) groups progress updates by turn in Agent conversations. With **Show progress** on, select the update count to expand or collapse a turn. A collapsed turn shows the latest update while work is in progress, then the count and final reply. Turns you expand stay open when the reply arrives.
 
 - Update Center can migrate earlier Persona versions, including 0.1.201, to 0.1.202 while preserving manual pins.

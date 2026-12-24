@@ -687,6 +687,13 @@
   window.renderAgentServices = data => {
     const prior = selected(usageKey)?.online;
     state = data;
+    if (data.selectDevice) {
+      device = data.selectDevice;
+      filter = 'all';
+      ui.query.value = '';
+      ui.feed.scrollTop = 0;
+      if (page !== 'sessions') pageTo('sessions');
+    }
     const present = new Set();
     for (const pc of state.devices) for (const row of pc.rows) {
       present.add(row.key);

@@ -42,6 +42,10 @@ If no recognition service is online, you can type or select a configured local r
 
 ## Agent services
 
+Consecutive messages from the same sender within five minutes share an avatar and timestamp. In direct Codex and DSH conversations, switch on **查看过程** and tap the update count to expand or collapse progress for a turn. Switch it off to see just the questions and replies.
+
+Open a PC task to read its history in the Android conversation view. Scroll to the top to load earlier messages. The composer supports multiple lines and file attachments for local adapters. The phone checks the receipt against the original session. If delivery is uncertain, tap **核对回执** to check the original message. Retry manually once the phone confirms it was never sent. Opening Agent from a device filters the list to that computer.
+
 Tap **Agent** to see sessions from this phone and your computers in **Agent services**. Search by task, computer or Agent, or filter by **Running**, **Waiting for reply** or **Completed**. The chart opens usage for the selected PC. The running count only includes confirmed sessions. When the first page is incomplete, the phone checks for additional running sessions in the background. Older pages keep their original sync times.
 
 Open session details to compare the last change and sync times. If a PC is unreachable, sessions synced in the past day remain available. Home shows running sessions and requests for replies verified on a PC within the last minute. Results from each PC appear as they arrive. The page identifies offline or unreachable computers and those that need an update.

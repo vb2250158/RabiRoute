@@ -64,6 +64,18 @@ test('same activity list contains phone and PC, preserves filters, and addresses
   assert.deepEqual(ids.rows.children.map(node=>node.dataset.key),['desktop']);
 });
 
+test('opening a computer from devices resets the previous search and retains that computer', () => {
+  const {ids,render,events} = workspace();
+  ids.query.input('手机');
+  ids.states.children[1].click();
+  render({selectDevice:'desk'});
+  render();
+  assert.equal(ids.query.value, '');
+  assert.deepEqual(ids.rows.children.map(node=>node.dataset.key),['desktop']);
+  ids.rows.children[0].click();
+  assert.deepEqual(events,[{action:'open',key:'desktop'}]);
+});
+
 test('live running sessions lead pins and recent history across devices on every refresh', () => {
   const {ids,phone,pc,render,events}=workspace();
   const desktop=pc.rows[0];

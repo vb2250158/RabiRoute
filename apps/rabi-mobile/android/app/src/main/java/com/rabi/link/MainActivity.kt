@@ -714,7 +714,19 @@ class MainActivity : Activity() {
                         .putExtra("phone_session_id", id)
                         .putExtra("phone_draft", draft), requestPhoneTask)
                 },
-                openPc = { pc, destination ->
+                openThread = { owner, thread, title ->
+                    if (!agentWebLaunchPending) {
+                        agentWebLaunchPending = true
+                        runCatching {
+                            startActivityForResult(MobileThreadActivity.intent(this, relay, owner, thread, title),
+                                requestAgentServices)
+                        }.onFailure {
+                            agentWebLaunchPending = false
+                            toast("暂时无法打开会话，请重试。")
+                        }
+                    }
+                },
+                openTools = { pc, destination ->
                     val origin = RabiPersonaWebTarget.relayOrigin(relay.baseUrl)
                     if (origin != null && !agentWebLaunchPending) {
                         agentWebLaunchPending = true
@@ -849,7 +861,6 @@ class MainActivity : Activity() {
     private fun openDeviceSessions(request: JSONObject) {
         if (workspacePage != "devices" || agentWebLaunchPending) return
         val relay = RabiLinkRelaySettings.load(this)
-        val origin = RabiPersonaWebTarget.relayOrigin(relay.baseUrl) ?: return showSettings()
         val computer = currentWorkers(relay)?.get(request.optString("id"))
         if (!relay.configured || RabiLinkRelaySettings.accountId(this).isBlank() ||
             computer == null || !computer.online || computer.guid.isNullOrBlank() || computer.guid != request.optString("guid")) {
@@ -857,14 +868,8 @@ class MainActivity : Activity() {
             MobileAgentSync.snapshot()?.refreshRoster(invalidated = true) ?: loadRouteTargets(force = true)
             return
         }
-        agentWebLaunchPending = true
-        runCatching {
-            RabiPersonaWebActivity.open(this, origin, relay, computer.id, "", RabiPersonaPage.AGENT_SERVICES,
-                requestAgentServices, computer.guid)
-        }.onFailure {
-            agentWebLaunchPending = false
-            toast("暂时无法打开会话，请重试。")
-        }
+        agentPage().selectComputer(computer)
+        showAgentServices()
     }
 
     private fun showConversationList() {

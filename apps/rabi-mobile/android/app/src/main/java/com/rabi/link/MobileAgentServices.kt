@@ -34,7 +34,8 @@ internal class MobileAgentServices(
     private val showing: () -> Boolean,
     private val openSettings: () -> Unit,
     private val openPhone: (String, String, String) -> Unit,
-    private val openPc: (RabiLinkPc, MobileAgentDestination) -> Unit
+    private val openTools: (RabiLinkPc, MobileAgentDestination) -> Unit,
+    private val openThread: (MobileAgentDirectory.Endpoint, String, String) -> Unit
 ) {
     // Session state belongs to Main. Hold immutable snapshot references while formatting the list.
     private class Device(node: Computer) {
@@ -98,6 +99,12 @@ internal class MobileAgentServices(
     private val rendering = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var preparing: Job? = null
     private var usage: JSONObject? = null
+    private var selectedDevice: String? = null
+
+    fun selectComputer(pc: RabiLinkPc) {
+        selectedDevice = MobileAgentDirectory.key(pc.id, pc.guid)
+        changed()
+    }
     private var usageRequest = 0
     private var creating = false
     private var receipt: MobileAgentCreation.Receipt? = null
@@ -205,6 +212,7 @@ internal class MobileAgentServices(
         val nodes = model?.computers?.values.orEmpty().map(::Device)
         val local = model?.phone
         val pins = pinned.toSet()
+        val selection = selectedDevice
         val cold = model == null || !model.receivedRelay ||
             (nodes.none { it.live || it.issue.isNotEmpty() } &&
                 (!model.readPhone || nodes.any { it.reading && it.directory == null }))
@@ -224,8 +232,10 @@ internal class MobileAgentServices(
                 }
                 nodes.forEach { devices.put(it.projection(pins)) }
                 frame.put("devices", devices)
+                selection?.let { frame.put("selectDevice", it) }
             }) { canPaint() && model === session }
             if (!visible() || model !== session) return@launch
+            if (selection == selectedDevice) selectedDevice = null
             receipt?.let { result ->
                 receipt = null
                 view.evaluateJavascript("window.agentServiceReceipt(" + JSONObject.quote(result.message) + "," +
@@ -264,12 +274,12 @@ internal class MobileAgentServices(
                     } == true } ?: return stale()
                     val owner = node.directory!!.endpoints.first { it.live && it.rows.any { row -> row.key == key } }
                     val row = owner.rows.first { it.key == key }
-                    openPc(node.worker!!, MobileAgentDestination(source = owner.source, thread = row.id))
+                    openThread(owner, row.id, row.title)
                 }
             }
             "agents", "usageWeb" -> {
                 if (worker == null) return stale()
-                openPc(worker, MobileAgentDestination(tab = if (action == "agents") "agents" else "usage"))
+                openTools(worker, MobileAgentDestination(tab = if (action == "agents") "agents" else "usage"))
             }
             "pin" -> {
                 val known = phone?.rows?.any { it.key == key } == true || computers.values.any { node ->
@@ -379,7 +389,7 @@ internal class MobileAgentServices(
             if (visible()) {
                 refresh()
                 if (outcome.sent && outcome.thread != null && computers[node.key] === node && node.online) {
-                    openPc(pc, MobileAgentDestination(source = owner.source, thread = outcome.thread))
+                    openThread(owner, outcome.thread, MobileAgentDirectory.UNTITLED)
                 }
             }
         }
