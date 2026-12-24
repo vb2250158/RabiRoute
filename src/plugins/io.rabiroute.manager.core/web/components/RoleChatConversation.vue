@@ -6,9 +6,12 @@ import { useRoute } from "vue-router";
 import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
 import { groupAdjacentMessages, sameMessageGroupTime } from "../../../../../ribiwebgui/src/historyConversationPresentation";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
+import { copyTextToClipboard } from "../../../../../ribiwebgui/src/clipboard";
+import { notify } from "../../../../../ribiwebgui/src/components/ui/toast";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import PersonaChatHistory from "../../../io.rabiroute.manager.persona/web/components/PersonaChatHistory.vue";
+import ChatMessageBody from "../../../io.rabiroute.manager.persona/web/components/ChatMessageBody.vue";
 import { providePersonaService } from "../../../io.rabiroute.manager.persona/web/persona/personaServiceClient";
 import type { RoleChatRow } from "../../../../roleChatLedger";
 import { formatRoleChatTime } from "./roleChatPreview";
@@ -31,6 +34,10 @@ const messages = shallowRef<RoleChatRow[]>([]);
 const grouping = computed(() => groupAdjacentMessages(messages.value, row => row.id, (a, b) =>
   a.direction === b.direction && sameMessageGroupTime(a.time / 1000, b.time / 1000)));
 const viewport = ref<HTMLDivElement>();
+const messageList = ref<HTMLDivElement>();
+const expanded = ref(new Set<string>());
+let followEnd = true;
+let layout: ResizeObserver | undefined;
 const filePicker = ref<HTMLInputElement>();
 const draft = ref("");
 const files = shallowRef<File[]>([]);
@@ -70,6 +77,27 @@ function nearEnd() {
   return !el || el.scrollHeight - el.clientHeight - el.scrollTop < 80;
 }
 
+function followLatest() {
+  const el = viewport.value;
+  if (followEnd && el?.clientHeight) el.scrollTop = el.scrollHeight;
+}
+
+function toggleBody(id: string) {
+  if (expanded.value.delete(id)) return;
+  // Keep the start of the newly revealed text in view, even on the last row.
+  followEnd = false;
+  expanded.value.add(id);
+}
+
+async function copyMessage(text: string) {
+  try {
+    await copyTextToClipboard(text);
+    notify(t("已复制"));
+  } catch {
+    notify(t("当前浏览器不允许自动复制，请手动选择文本复制。"), "warning");
+  }
+}
+
 async function sync() {
   if (read || !stream || disposed) return;
   const request = new AbortController();
@@ -80,14 +108,14 @@ async function sync() {
       const cursor = latestCursor.value;
       const page = await api<Page>(cursor === undefined ? "" : `?after=${cursor}`, { signal: request.signal });
       if (request.signal.aborted) return;
-      const stick = nearEnd();
+      followEnd = nearEnd();
       merge(page.messages);
       if (cursor === undefined) older.value = page.hasMore;
       else if (page.hasMore) requested = true;
       loadError.value = "";
       loading.value = false;
       await nextTick();
-      if (stick && viewport.value) viewport.value.scrollTop = viewport.value.scrollHeight;
+      followLatest();
     } while (requested && !request.signal.aborted);
   } catch (error) {
     if (!request.signal.aborted) {
@@ -165,13 +193,18 @@ async function loadOlder() {
   try {
     const result = await api<Page>(`?before=${first.cursor}`, { signal: request.signal });
     const el = viewport.value;
-    const height = el?.scrollHeight ?? 0;
-    const top = el?.scrollTop ?? 0;
+    // The first row may join the preceding sender and lose its name and avatar.
+    const anchor = messageList.value?.querySelector("[data-entry-id]");
+    const top = anchor?.getBoundingClientRect().top;
+    followEnd = false;
     merge(result.messages);
     older.value = result.hasMore;
     loadError.value = "";
     await nextTick();
-    if (el) el.scrollTop = top + el.scrollHeight - height;
+    // Measure after ChatMessageBody's first frame, when its fold controls are present.
+    if (el && anchor && top !== undefined) requestAnimationFrame(() => {
+      if (el.clientHeight && anchor.isConnected) el.scrollTop += anchor.getBoundingClientRect().top - top;
+    });
   } catch (error) {
     if (!request.signal.aborted) loadError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -237,6 +270,10 @@ onMounted(() => {
     onActiveChange();
   });
   if (panel.value) visibility.observe(panel.value);
+  // The fold toggle and lazy images can change row height after the initial render.
+  layout = new ResizeObserver(followLatest);
+  if (messageList.value) layout.observe(messageList.value);
+  if (viewport.value) layout.observe(viewport.value);
 });
 onBeforeUnmount(() => {
   disposed = true;
@@ -246,6 +283,7 @@ onBeforeUnmount(() => {
   stream?.close();
   archiveStream?.close();
   visibility?.disconnect();
+  layout?.disconnect();
   read?.abort();
   readOlder?.abort();
 });
@@ -262,7 +300,7 @@ onBeforeUnmount(() => {
     </header>
     <div v-show="tab === 'chat'" id="role-chat-current" class="role-chat-current rr-panel-enter" role="tabpanel" aria-labelledby="role-chat-current-tab"
       @dragover.prevent @drop.prevent="event => event.dataTransfer && selectFiles(event.dataTransfer.files)">
-      <div ref="viewport" class="role-chat-messages" role="log">
+      <div ref="viewport" class="role-chat-messages" role="log" @scroll="followEnd = nearEnd()">
         <v-btn v-if="older" variant="text" class="align-self-center" :loading="loadingOlder" @click="loadOlder">{{ t("加载更早的消息") }}</v-btn>
         <div v-if="loading" role="status" :aria-label="t('正在读取聊天记录…')" class="pa-2"><RrSkeleton variant="text" :lines="3" /></div>
         <div v-else-if="!messages.length && !loadError" class="text-medium-emphasis pa-4">{{ t("暂无聊天记录") }}</div>
@@ -270,18 +308,27 @@ onBeforeUnmount(() => {
           {{ loadError }}
           <v-btn variant="text" @click="sync">{{ t("重试") }}</v-btn>
         </v-alert>
-        <ChatRow v-for="message in messages" :key="message.id" :entry-id="message.id"
-          :mine="message.direction === 'user'" :self="message.direction === 'user'"
-          :name="message.direction === 'assistant' ? title : undefined"
-          :time="formatRoleChatTime(new Date(message.time).toISOString(), new Date(), t('昨天'))"
-          :previous="grouping.joinsPrevious.has(message.id)" :next="grouping.joinsNext.has(message.id)">
-          <template v-if="message.direction === 'assistant'" #avatar>
-            <PersonaAvatar :role-id="title || roleId" :avatar-url="avatarUrl" :size="36" />
-          </template>
-          <ChatContent :text="message.text" :attachments="message.attachments.map(file => ({
-            ...file, url: file.url?.startsWith('/api/') ? service.resource(file.url) : file.url
-          }))" />
-        </ChatRow>
+        <div ref="messageList">
+          <ChatRow v-for="message in messages" :key="message.id" :entry-id="message.id"
+            :mine="message.direction === 'user'" :self="message.direction === 'user'"
+            :name="message.direction === 'assistant' ? title : undefined"
+            :time="formatRoleChatTime(new Date(message.time).toISOString(), new Date(), t('昨天'))"
+            :previous="grouping.joinsPrevious.has(message.id)" :next="grouping.joinsNext.has(message.id)">
+            <template v-if="message.direction === 'assistant'" #avatar>
+              <PersonaAvatar :role-id="title || roleId" :avatar-url="avatarUrl" :size="36" />
+            </template>
+            <ChatMessageBody v-if="message.text" :expanded="expanded.has(message.id)" @toggle="toggleBody(message.id)">
+              <ChatContent :text="message.text" />
+            </ChatMessageBody>
+            <ChatContent v-if="message.attachments.length" :attachments="message.attachments.map(file => ({
+              ...file, url: file.url?.startsWith('/api/') ? service.resource(file.url) : file.url
+            }))" />
+            <template v-if="message.text" #actions>
+              <v-btn class="chat-actions" icon="mdi-content-copy" size="x-small" variant="text"
+                :aria-label="t('复制消息')" :title="t('复制消息')" @click="copyMessage(message.text)" />
+            </template>
+          </ChatRow>
+        </div>
       </div>
       <form class="role-chat-composer" @submit.prevent="send">
         <v-alert v-if="sendError" density="compact" type="warning" variant="tonal">{{ sendError }}</v-alert>

@@ -4,7 +4,31 @@ import { runInNewContext } from "node:vm";
 import test from "node:test";
 import ts from "typescript";
 import * as Vue from "vue";
-import { formatRoleChatTime } from "../../src/plugins/io.rabiroute.manager.core/web/components/roleChatPreview";
+import { formatRoleChatTime, readRoleChatPreview } from "../../src/plugins/io.rabiroute.manager.core/web/components/roleChatPreview";
+
+test("role previews keep the readable Markdown text from both conversation sources", async t => {
+  const text = [
+    "## 状态", "已**完成**[检查](https://example.test/report)。", "", "- [x] `a_b.md`", "- ![示例图](file:///private.png)",
+    "", "| 项目 | 结果 |", "| --- | --- |", "| A & B | ~~延迟~~ 正常 |", "", "> [详情](javascript:alert(1))",
+    "", "```txt", "**literal**", "```"
+  ].join("\n");
+  const target = { source: "", roleId: "Fixture" };
+  const signal = new AbortController().signal;
+  const row = { time: 1, text, attachments: [], receivedAt: new Date(1).toISOString() };
+  const responses = [{ messages: [row] }, { messages: [] }, { entries: [row] }];
+  const read = t.mock.method(globalThis, "fetch", async () => Response.json({ code: 0, data: responses.shift() }));
+  const expected = "状态 已完成检查。 a_b.md 示例图 项目 结果 A & B 延迟 正常 详情 **literal**";
+  assert.equal((await readRoleChatPreview(target, signal))?.text, expected);
+  assert.equal((await readRoleChatPreview(target, signal))?.text, expected);
+  assert.equal(read.mock.callCount(), 3);
+});
+
+test("empty Markdown labels fall back to exact attachment names without exposing the destination", async t => {
+  const row = { time: 1, text: "![](https://example.test/private)", attachments: [{ name: "a_b_c.md" }, { name: "report [1].csv" }] };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ code: 0, data: { messages: [row] } }));
+  const preview = await readRoleChatPreview({ source: "", roleId: "Fixture" }, new AbortController().signal);
+  assert.equal(preview?.text, "a_b_c.md · report [1].csv");
+});
 
 test("role card timestamps match the mobile inbox across midnight and New Year", () => {
   const source = readFileSync(new URL("../../apps/rabi-mobile/shared/resources/web/mobile-chat-time.js", import.meta.url), "utf8");

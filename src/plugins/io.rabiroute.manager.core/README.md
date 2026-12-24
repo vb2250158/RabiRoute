@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.core
 
+角色卡片用一行文字预览最近的消息。打开「和角色对话」后，提问和回复都保留 Markdown 排版。长消息可以展开、收起或复制原文。附件单独显示。
+
 「模型服务 → 服务列表 → 添加账号」可搜索平台和已添加的账号。Codex 服务行和额度明细的「添加账号」直接打开 ChatGPT 授权页。跨设备操作时可在账号面板选择「跨设备登录」。WorkBuddy 自动匹配本机已登录的账号。返回页面时自动重新扫描。
 
 内置 Manager 插件。实例 `manager:core` 提供 `manager.core@1`。实现只通过 `@rabiroute/plugin-sdk` 和清单声明的版本化能力访问宿主资源。

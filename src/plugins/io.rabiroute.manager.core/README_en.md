@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.core
 
+Role cards show a single line of plain text from the latest message. In role chats, questions and replies use Markdown. Expand or collapse long messages, or copy the original text. Attachments stay visible separately.
+
 **Model services → Services → Add account** lets you search platforms and saved accounts. **Add account** on the Codex row or in quota details opens ChatGPT sign-in directly. Choose **Use a device code** in the account panel when using a different computer. WorkBuddy matches local desktop accounts automatically and scans again when you return.
 
 Built-in Manager plugin. Instance `manager:core` provides `manager.core@1`. Its implementation accesses host resources only through `@rabiroute/plugin-sdk` and versioned capabilities declared by the manifest.
