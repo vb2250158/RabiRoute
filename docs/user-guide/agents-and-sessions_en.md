@@ -22,7 +22,11 @@ Switching to **Usage statistics** or **Agent directory** keeps unsent text, atta
 
 Sessions that accept direct messages show a send button at the bottom. For local Agents that accept attachments, choose files with the paperclip or paste them into the composer. Select **Send** or press Ctrl+Enter (Command+Enter on macOS). If delivery is unconfirmed, check the original receipt from the composer.
 
-Turn on **Show progress** in the header of a supported Codex or DSH session to see earlier progress messages and receive new ones while you have the session open. Turn it off to hide them. The switch is off by default. Your browser remembers the setting separately for each session, including subagents.
+Turn on **Show progress** in the header of a supported Codex or DSH session. Select the number of updates to expand or collapse progress for that turn. Updates appear automatically while the session is open. During a turn, the latest update stays visible even when you collapse the list.
+
+The final reply always appears separately. When it arrives, the list collapses by default. If you expanded it yourself, it stays open.
+
+**Show progress** is off by default. With it off, you see only user messages and final replies. Your browser remembers the setting separately for each session, including subagent sessions.
 
 Codex's automatically loaded `AGENTS.md` appears in the conversation as a centered **Injected prompt** notice. Select it to expand or collapse the full text.
 

@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Persona 0.1.203 (`io.rabiroute.manager.persona`) groups progress updates by turn in Agent conversations. With **Show progress** on, select the update count to expand or collapse a turn. A collapsed turn shows the latest update while work is in progress, then the count and final reply. Turns you expand stay open when the reply arrives.
+
 - Update Center can migrate earlier Persona versions, including 0.1.201, to 0.1.202 while preserving manual pins.
 
 - Email 0.1.7 includes previously verified mail matches in cross-source search even when the matched body or address is absent from the preview. Cross-source queries stay on the computer.

@@ -27,7 +27,7 @@ import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vu
 import HistoryConversationLayout from './HistoryConversationLayout.vue';
 import PersonaAgentSessionComposer from './PersonaAgentSessionComposer.vue';
 import { agentSessionDraftKey, useAgentSessionDrafts, useAgentSessionOutbox } from '../persona/agentWebChatDrafts';
-import { dshWebChatEvents, mergeBySequence, webChatHistory, webChatTimeline } from '../persona/agentWebChatHistory';
+import { dshWebChatEvents, mergeBySequence, sessionProgressRows, webChatHistory, webChatTimeline } from '../persona/agentWebChatHistory';
 import type { WebChatTarget } from '../persona/agentWebChatClient';
 import AgentWebChatReceipt from './AgentWebChatReceipt.vue';
 import ChatMessageBody from './ChatMessageBody.vue';
@@ -233,10 +233,10 @@ const sessionKey = computed(() => selection.value ? selection.value.entry + SEPA
 function dayKey(time: string) { const date = new Date(time); return Number.isFinite(date.getTime()) ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}` : ''; }
 /** A date rule appears whenever the calendar day changes between two messages. */
 function dayBreak(index: number) {
-  const message = messages.value[index];
+  const message = displayRows.value[index];
   if (!message?.time) return false;
   const key = dayKey(message.time);
-  return !!key && (index === 0 || dayKey(messages.value[index - 1]?.time || '') !== key);
+  return !!key && (index === 0 || dayKey(displayRows.value[index - 1]?.time || '') !== key);
 }
 function dayLabel(time: string) {
   const date = new Date(time);
@@ -268,6 +268,18 @@ const queue = shallowRef<HistoryQueue>([]);
 const pending = computed(() => sessionOwner.value ? outbox.rows(sessionOwner.value) : []);
 const history = computed(() => webChatHistory(agent.value?.provider || '', events.value, queue.value, showProgress.value));
 const messages = computed(() => webChatTimeline(history.value, pending.value).messages);
+const followProgress = computed(() => showProgress.value && !progressUnavailable.value && currentSession.value
+  && (taskState(currentSession.value) === 'running' || currentSession.value.active === undefined && !currentSession.value.state));
+const displayRows = computed(() => sessionProgressRows(messages.value, !!followProgress.value));
+// An earlier page can prepend updates, and a final reply replaces the pending row.
+// Remember an update inside the group rather than its changing position or final ID.
+function progressKey(updates: readonly { id: string }[]) {
+  const anchor = updates.find(update => expanded.value.has('progress:' + update.id)) ?? updates[0]!;
+  return 'progress:' + anchor.id;
+}
+function progressLabel(count: number) {
+  return count === 1 ? t('1 条进展') : t('{count} 条进展').replace('{count}', String(count));
+}
 const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }));
 const unread = ref(false);
 const refreshing = ref(false);
@@ -283,8 +295,8 @@ watch(() => layout.value?.scrollElement, (pane, _, onCleanup) => {
   pane.addEventListener('scroll', clear, { passive: true });
   onCleanup(() => pane.removeEventListener('scroll', clear));
 }, { flush: 'post' });
-const grouping = computed(() => groupAdjacentMessages(messages.value, message => message.id, (previous, next) =>
-  !previous.instructionHeading && !next.instructionHeading && previous.role === next.role && previous.commentary === next.commentary
+const grouping = computed(() => groupAdjacentMessages(displayRows.value, message => message.id, (previous, next) =>
+  !previous.instructionHeading && !next.instructionHeading && previous.role === next.role && !previous.updates && !next.updates
     && sameMessageGroupTime(Date.parse(previous.time) / 1000, Date.parse(next.time) / 1000)));
 const olderHistory = ref<LoadOlderAgentHistory | null>(null);
 const loadingHistory = ref(false), loadingTasks = computed(() => !entries.size && nodeLoading.value);
@@ -356,8 +368,6 @@ watch([() => composerTarget.value?.key, () => pending.value.filter(row => row.st
 }, { immediate: true });
 
 // Follow the visible conversation only. Receipt checks and public progress share one reader.
-const followProgress = computed(() => showProgress.value && !progressUnavailable.value && currentSession.value
-  && (taskState(currentSession.value) === 'running' || currentSession.value.active === undefined && !currentSession.value.state));
 const followKey = computed(() => {
   if (!props.active || !selectedEntry.value?.live || agent.value?.services && !agent.value.services.readMessageHistory) return '';
   if (followProgress.value) return JSON.stringify([sessionOwner.value, 'progress']);
@@ -850,7 +860,7 @@ onBeforeUnmount(() => {
         <v-alert v-else-if="partialHistory" type="info" variant="tonal" density="compact" class="mb-4">{{ t('已读取最近一部分历史，可继续加载更早消息。') }}</v-alert>
         <div ref="listElement" class="session-messages">
           <v-btn v-if="olderHistory" variant="text" size="small" class="mb-4" block :loading="loadingHistory" @click="loadHistory(true)">{{ t('加载更早的消息') }}</v-btn>
-          <template v-for="(message, index) in messages" :key="message.id">
+          <template v-for="(message, index) in displayRows" :key="message.updates?.[0]?.id ?? message.id">
             <div v-if="dayBreak(index)" class="session-day"><span>{{ dayLabel(message.time) }}</span></div>
             <div v-if="message.instructionHeading" class="session-instruction" :style="{ '--message-index': Math.min(index, 10) }">
               <button type="button" class="session-instruction-toggle" :class="{ 'is-open': expanded.has(message.id) }" :aria-expanded="expanded.has(message.id)" @click="toggle(message.id)">
@@ -859,14 +869,27 @@ onBeforeUnmount(() => {
               </button>
               <Transition name="rr-rise"><div v-if="expanded.has(message.id)" class="session-instruction-body markdown-preview" data-no-i18n v-html="renderInstructionMarkdown(message.text)" /></Transition>
             </div>
-            <ChatRow v-else class="session-message" :class="{ 'has-receipt': message.progress }" :data-message-id="message.id" :style="{ '--message-index': Math.min(index, 10) }"
+            <ChatRow v-else class="session-message" :class="{ 'has-receipt': message.progress, 'has-updates': message.updates }" :data-message-id="message.updates?.[0]?.id ?? message.id" :style="{ '--message-index': Math.min(index, 10) }"
               :data-message-role="message.role" :data-entry-id="message.id"
               :mine="message.role === 'user'" :self="message.role === 'user'"
               :name="message.role === 'assistant' ? agent?.label || agent?.provider : t('我')"
               :provider="agent?.provider" :time="message.time ? timeFormat.format(new Date(message.time)) : undefined"
               :previous="grouping.joinsPrevious.has(message.id)" :next="grouping.joinsNext.has(message.id)">
-              <ChatMessageBody :expanded="expanded.has(message.id)" @toggle="toggle(message.id)">
-                <div v-if="message.commentary" class="session-progress-label">{{ t('过程消息') }}</div>
+              <div v-if="message.updates" class="session-progress-group" :class="{ 'is-running': message.running }">
+                <button type="button" class="session-progress-toggle" :aria-expanded="expanded.has(progressKey(message.updates))"
+                  @click="toggle(progressKey(message.updates))">
+                  <v-icon icon="mdi-chevron-right" size="16" aria-hidden="true" />
+                  <span v-if="message.running">{{ t('进行中') }} · </span>{{ progressLabel(message.updates.length) }}
+                </button>
+                <div v-for="update in expanded.has(progressKey(message.updates)) ? message.updates : message.running ? message.updates.slice(-1) : []"
+                  :key="update.id" class="session-progress-item" :data-entry-id="update.id"
+                  :title="update.time ? timeFormat.format(new Date(update.time)) : undefined">
+                  <ChatMessageBody :expanded="expanded.has(update.id)" @toggle="toggle(update.id)">
+                    <ChatContent :text="update.text" :attachments="update.attachments" />
+                  </ChatMessageBody>
+                </div>
+              </div>
+              <ChatMessageBody v-if="!message.commentary" :class="{ 'session-progress-final': message.updates }" :expanded="expanded.has(message.id)" @toggle="toggle(message.id)">
                 <ChatContent :text="message.text" :attachments="message.attachments" />
               </ChatMessageBody>
               <template v-if="message.progress" #actions>
@@ -980,7 +1003,21 @@ onBeforeUnmount(() => {
 .session-tools{margin-inline-start:auto;}
 .session-progress{flex:none;margin-inline-end:8px;}
 .session-progress :deep(.v-label){font-size:var(--rr-text-sm);white-space:nowrap;color:var(--rr-heading);opacity:1;}
-.session-progress-label{font-size:var(--rr-text-xs);font-weight:var(--rr-weight-strong);color:var(--rr-accent-text);margin-bottom:4px;}
+.has-updates :deep(.bubble){padding:0;background:transparent;}
+.session-progress-final{width:fit-content;max-width:100%;margin-block-start:7px;padding:9px 13px;border-radius:inherit;background:rgba(var(--v-theme-on-surface),.07);}
+.session-progress-toggle{display:inline-flex;align-items:center;gap:5px;min-height:30px;margin-inline-start:-6px;padding:3px 7px 3px 4px;border-radius:var(--rr-radius-s);font-size:var(--rr-text-sm);color:var(--rr-muted);}
+.is-running .session-progress-toggle,.session-progress-toggle:hover{color:var(--rr-accent-text);}
+.session-progress-toggle:hover{background:var(--rr-subtle);}
+.session-progress-toggle:focus-visible{outline:2px solid var(--rr-accent-text);outline-offset:1px;}
+.session-progress-toggle .v-icon{transition:transform var(--rr-duration-fast) var(--rr-ease-out);}
+.session-progress-toggle[aria-expanded=true] .v-icon{transform:rotate(90deg);}
+.session-progress-item{position:relative;padding:0 0 10px 23px;font-size:var(--rr-text-md);line-height:1.65;color:var(--rr-muted);}
+.session-progress-toggle+.session-progress-item{margin-block-start:4px;}
+.session-progress-item:last-child{padding-bottom:4px;}
+.session-progress-item:not(:last-child)::before{content:'';position:absolute;left:5.5px;top:.83em;height:100%;width:1px;background:var(--rr-accent-border);}
+.session-progress-item::after{content:'';position:absolute;left:2px;top:calc(.83em - 4px);width:8px;height:8px;border-radius:50%;background:var(--rr-surface);border:1px solid var(--rr-accent-text);box-shadow:0 0 0 3px var(--rr-surface);}
+.is-running .session-progress-item:last-child{color:var(--rr-text);}
+.is-running .session-progress-item:last-child::after{background:var(--rr-accent);border-color:var(--rr-accent);box-shadow:var(--rr-ring-accent);}
 .session-heading h3,.session-cwd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .session-heading h3{font-size:clamp(var(--rr-text-md), 1.2vw, 17px);font-weight:var(--rr-weight-strong);line-height:1.35;color:var(--rr-heading);}
 .session-cwd{margin-top:2px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
@@ -1037,6 +1074,9 @@ onBeforeUnmount(() => {
 @media(max-width:760px){
   .agent-session-history :deep(.history-list){padding-inline-end:0;}
   .session-messages{padding:0 4px;}
+  .session-progress-toggle{min-height:36px;}
+  .session-progress-item{padding-inline-start:19px;}
+  .session-progress-final{padding-inline:11px;}
   .session-list-back.v-btn{display:inline-grid;}
   .session-heading{padding:8px 0;gap:4px;}
   .session-heading .v-btn{width:clamp(32px, 9vw, 36px);height:36px;}

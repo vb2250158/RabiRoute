@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { parse } from '@vue/compiler-sfc';
 import { renderToString } from 'vue/server-renderer';
 import { agentSessionDraftKey, provideAgentSessionDrafts, useAgentSessionDrafts, useAgentSessionOutbox } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatDrafts';
+import { sessionProgressRows, webChatHistory } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatHistory';
 import { createSSRApp, h, computed, effectScope, nextTick, reactive, ref, watch } from 'vue';
 import { agentHistoryEvents, agentHistoryMessages, agentHistoryNextCursor, latestAgentConversationPage } from '../src/agentSessionHistory';
 import { createAgentSessionClient, personaSessionAgents, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
@@ -101,6 +102,65 @@ test('progress requests stay on the selected Codex history and never request raw
   assert.deepEqual(queries.map(q => q.get('includeProgress')), ['1', null, '1', null]);
   assert.ok(queries.every(q => q.get('view') === 'messages' && q.get('direction') === 'older'));
   assert.equal(queries.at(-1)?.get('cursor'), 'older-page');
+});
+
+test('one long Codex turn keeps its public updates with the final text, attachments and ID', () => {
+  const update = (sequence: number, timestamp: string, content: string) => ({ sequence, record: {
+    timestamp, type: 'response_item', payload: { type: 'message', role: 'assistant', phase: 'commentary', content }
+  } });
+  const events = agentHistoryEvents('codex', { includesProgress: true, entries: [
+    native(1, 'event_msg', { type: 'user_message', message: 'Question' }),
+    update(2, '2026-12-01T06:00:00Z', 'First'),
+    native(3, 'response_item', { type: 'reasoning', summary: [{ text: 'hidden' }] }),
+    update(4, '2026-12-01T06:20:00Z', 'Second'),
+    native(5, 'response_item', { type: 'message', role: 'assistant', phase: 'final_answer', content: 'Answer',
+      attachments: [{ kind: 'file', name: 'report.pdf' }] }),
+    native(6, 'event_msg', { type: 'task_complete', last_agent_message: 'Answer' })
+  ] });
+  const messages = webChatHistory('codex', events, [], true).messages;
+  const rows = sessionProgressRows(messages, false);
+  assert.deepEqual(rows.map(row => row.id), ['codex:1', 'codex:5']);
+  assert.deepEqual(rows[1]?.updates?.map(update => update.text), ['First', 'Second']);
+  assert.equal(rows[1]?.text, 'Answer');
+  assert.equal(rows[1]?.attachments?.[0]?.name, 'report.pdf');
+  assert.ok(!rows[1]?.commentary && !rows[1]?.running);
+  const hidden = webChatHistory('codex', events, []).messages;
+  assert.deepEqual(sessionProgressRows(hidden, false), hidden);
+});
+
+test('user input separates unanswered progress from the active group and later replies', () => {
+  const update = (id: string) => ({ id, role: 'assistant' as const, text: id, time: '', commentary: true });
+  const messages = [update('previous'), { id: 'question', role: 'user' as const, text: 'Continue', time: '' },
+    update('first'), update('latest')];
+  const active = sessionProgressRows(messages, true);
+  assert.equal(active.length, 3);
+  assert.ok(active[0]?.commentary && !active[0].running);
+  assert.deepEqual(active[0]?.updates?.map(item => item.id), ['previous']);
+  assert.deepEqual(active[1], messages[1]);
+  assert.ok(active[2]?.commentary && active[2].running);
+  assert.deepEqual(active[2]?.updates?.map(item => item.id), ['first', 'latest']);
+  const answer = { id: 'answer', role: 'assistant' as const, text: 'Done', time: '' };
+  const finished = sessionProgressRows([...messages, answer, update('following')], true);
+  assert.equal(finished[2]?.id, 'answer');
+  assert.deepEqual(finished[2]?.updates, active[2]?.updates);
+  assert.ok(!finished[2]?.running && finished[3]?.running);
+  assert.deepEqual(finished[3]?.updates?.map(item => item.id), ['following']);
+});
+
+test('DSH turn IDs separate interrupted progress from the next reply even without user input', () => {
+  const events = agentHistoryEvents('dsh', { records: [
+    dsh(1, 'assistant/message', { turn: 1, message: { content: 'Interrupted' } }),
+    dsh(2, 'turn/end', { turn: 1, reason: { kind: 'error' } }),
+    dsh(3, 'assistant/message', { turn: 2, message: { content: 'Retry' } }),
+    dsh(4, 'assistant/message', { turn: 2, message: { content: 'Done' } }),
+    dsh(5, 'turn/end', { turn: 2, reason: { kind: 'completed' } })
+  ] });
+  const rows = sessionProgressRows(webChatHistory('dsh', events, [], true).messages, false);
+  assert.equal(rows.length, 2);
+  assert.ok(rows[0]?.commentary && !rows[0].running);
+  assert.deepEqual(rows[0]?.updates?.map(item => item.text), ['Interrupted']);
+  assert.deepEqual(rows[1]?.updates?.map(item => item.text), ['Retry']);
+  assert.equal(rows[1]?.text, 'Done');
 });
 
 test('DSH history chooses the last assistant message of completed turns and keeps backwards page boundaries', () => {

@@ -3,7 +3,36 @@ import { agentHistoryMessages, type AgentHistoryEvent, type AgentSessionMessage 
 import type { ChatAttachment } from '../../../../../ribiwebgui/src/chatMarkdown';
 import type { Outgoing, WebChatProgress } from './agentWebChatOutbox';
 
-type WebMessage = AgentSessionMessage & { progress?: WebChatProgress };
+type WebMessage = AgentSessionMessage & { progress?: WebChatProgress; turn?: number };
+type SessionRow = WebMessage & { updates?: WebMessage[]; running?: boolean };
+
+// Preserve the original timeline for receipts, unread checks and outgoing message anchors.
+// Codex exposes visible messages in order. DSH can start another turn without a user row.
+export function sessionProgressRows(messages: readonly WebMessage[], running: boolean): readonly SessionRow[] {
+  if (!messages.some(message => message.commentary)) return messages;
+  const rows: SessionRow[] = [];
+  for (let index = 0; index < messages.length;) {
+    const first = messages[index++]!;
+    if (!first.commentary) {
+      rows.push(first);
+      continue;
+    }
+    const updates = [first];
+    let answer: WebMessage | undefined;
+    while (index < messages.length) {
+      const next = messages[index]!;
+      if (next.role !== 'assistant' || next.turn !== first.turn) break;
+      index++;
+      if (!next.commentary) {
+        answer = next;
+        break;
+      }
+      updates.push(next);
+    }
+    rows.push(answer ? { ...answer, updates } : { ...first, updates, running: running && index === messages.length });
+  }
+  return rows;
+}
 type Envelope = { deliveryId: string; text: string; attachments?: ChatAttachment[] };
 type Insertion = { offset: number; body: Envelope };
 type QueueEvent =
@@ -150,20 +179,23 @@ function trackQueue(events: readonly QueueEvent[], native: Map<number, Envelope>
 
 export function webChatHistory(provider: string, events: AgentHistoryEvent[], queue: QueueEvent[], includeProgress = false) {
   const history = agentHistoryMessages(provider, events, includeProgress);
-  const sequences = new Map(events.map(event => [event.id, event.sequence]));
+  const byId = new Map(events.map(event => [event.id, event]));
   const native = new Map<number, Envelope>();
   for (const message of history) {
     if (message.role !== 'user') continue;
     const body = webChatEnvelope(message.text);
-    if (body) native.set(sequences.get(message.id)!, body);
+    if (body) native.set(byId.get(message.id)!.sequence, body);
   }
   const tracked = trackQueue(queue, native);
   const confirmed = new Set<string>();
   const rows: { sequence: number; row: WebMessage }[] = [];
   for (const row of history) {
-    const sequence = sequences.get(row.id)!;
+    const { sequence, turn } = byId.get(row.id)!;
     const body = native.get(sequence);
-    if (!body) { rows.push({ sequence, row }); continue; }
+    if (!body) {
+      rows.push({ sequence, row: includeProgress && turn !== undefined ? { ...row, turn } : row });
+      continue;
+    }
     const id = body.deliveryId;
     if (confirmed.has(id)) continue;
     confirmed.add(id);
