@@ -109,6 +109,22 @@
     button:active:not(:disabled) { transform: scale(var(--motion-scale-press)); }
     button:disabled { opacity: .5; }
     .status button { font-size: inherit; border: 0; background: transparent; color: var(--error, #a53337); min-height: var(--layout-target-min); padding: 2px var(--layout-space-snug); text-decoration: underline; text-underline-offset: 3px; }
+    .role-progress { margin-block-start: var(--layout-space-tight); color: var(--muted); }
+    .progress-toggle { display: flex; align-items: center; gap: var(--layout-space-snug); min-height: var(--layout-target-min);
+      border: 0; padding: 0 var(--layout-space-snug); background: transparent; color: inherit; font-size: var(--layout-text-label); }
+    .progress-toggle::before { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+      transform: rotate(-45deg); }
+    .progress-toggle[aria-expanded="true"]::before { transform: translateY(-2px) rotate(45deg); }
+    .progress-toggle:focus-visible { outline: 2px solid var(--accent); }
+    .role-progress.running .progress-toggle { color: var(--accent); }
+    .progress-item { position: relative; padding-inline-start: var(--layout-space-loose);
+      white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; font-size: max(var(--layout-text-label), calc(var(--chat-font-size, 1.0625rem) * .88)); }
+    .progress-item:not(:last-child) { padding-block-end: var(--layout-space-snug); }
+    .progress-item:not(:last-child)::before { content: ""; position: absolute; inset: .8em auto auto 10px; height: 100%; border-left: 1px solid var(--border); }
+    .progress-item::after { content: ""; position: absolute; inset: calc(.8em - 3px) auto auto 7px; width: 5px; height: 5px;
+      border: 1px solid var(--accent); border-radius: 50%; background: var(--surface); }
+    .running .progress-item:last-child::after { background: var(--accent); }
+    .progress-toggle[aria-expanded="false"] + .progress-item { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     #error { margin-block: var(--layout-space-base); padding: var(--layout-space-base);
       font-size: var(--layout-text-label); color: var(--muted); border-radius: var(--layout-radius-control);
       background: var(--input); text-align: center; overflow-wrap: anywhere; }
@@ -279,6 +295,7 @@
     let pinToTail = true;
     const nodes = new Map();
     const expanded = new Set();
+    const openProgress = new Set();
 
     const MOTION_PROPERTIES = ["duration", "ease", "distance"];
     // Motion values come from the shared CSS contract; a host without computed styles simply skips the animation.
@@ -559,6 +576,46 @@
       return item;
     }
 
+    // Progress belongs to its outgoing message, outside the bubble and the delivery status.
+    // Retain the message, attachments and focus when just the visible updates change.
+    function syncProgress(entry, id, turn) {
+      if (!turn?.items?.length) {
+        entry.progress?.remove();
+        entry.progress = null;
+        return;
+      }
+      let panel = entry.progress;
+      if (!panel) {
+        panel = element("div", "role-progress");
+        panel.append(button("", () => {
+          if (openProgress.has(id)) openProgress.delete(id);
+          else openProgress.add(id);
+          pinToTail = false;
+          syncProgress(entry, id, state.roleProgress?.[id]);
+          updateTail(true);
+        }, "progress-toggle"));
+        entry.node.append(panel);
+        entry.progress = panel;
+      }
+      const open = openProgress.has(id);
+      const toggle = panel.firstElementChild;
+      const count = turn.items.length;
+      const label = (turn.running ? "进行中 · " : "") + count + " 条进展";
+      if (toggle.textContent !== label) {
+        toggle.textContent = label;
+        panel.classList.toggle("running", Boolean(turn.running));
+      }
+      if (toggle.getAttribute("aria-expanded") !== String(open)) toggle.setAttribute("aria-expanded", String(open));
+      const visible = open ? count : turn.running ? 1 : 0;
+      while (panel.childElementCount > visible + 1) panel.lastElementChild.remove();
+      for (let i = 0; i < visible; i++) {
+        const text = turn.items[count - visible + i];
+        const item = panel.children[i + 1];
+        if (!item) panel.append(element("div", "progress-item", text));
+        else if (item.textContent !== text) item.textContent = text;
+      }
+    }
+
     function stopPreview(node) {
       const pending = previews && node.querySelector("[data-preview-id]");
       if (pending) previews.unobserve(pending);
@@ -623,16 +680,57 @@
     }
 
     // Keep the first visible, retained message at its previous offset across a prepend or a capped history refresh.
-    function readingAnchor(messages) {
-      const kept = new Set(messages.map(item => item.id));
-      for (const message of state.messages || []) {
-        if (!kept.has(message.id)) continue;
-        const node = nodes.get(message.id)?.node;
-        const rect = node?.getBoundingClientRect();
-        if (rect && rect.bottom > 0) return { id: message.id, top: rect.top };
+    function readingAnchor(messages, progress) {
+      const previous = state.messages;
+      const kept = messages === previous ? null : new Set(messages.map(item => item.id));
+      let low = 0, high = previous.length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (nodes.get(previous[mid].id).node.getBoundingClientRect().bottom <= 0) low = mid + 1;
+        else high = mid;
+      }
+      for (let i = low; i < previous.length; i++) {
+        const message = previous[i];
+        if (kept && !kept.has(message.id)) continue;
+        const entry = nodes.get(message.id);
+        const rect = entry?.node.getBoundingClientRect();
+        if (!rect || rect.bottom <= 0) continue;
+        // When hiding a group at the top edge, anchor the reply below it instead.
+        if (entry.progress && !progress?.[message.id] && entry.progress.getBoundingClientRect().top <= 0) continue;
+        return { id: message.id, top: rect.top };
       }
       return null;
     }
+
+    function restoreReading(following, anchor, scroll) {
+      if (following) { viewport.scrollTop = viewport.scrollHeight; seen(); return; }
+      const kept = anchor && nodes.get(anchor.id)?.node;
+      // WebKit truncates fractional scroll offsets. Round the destination to the nearest device pixel.
+      const scale = window.devicePixelRatio || 1;
+      const top = kept ? viewport.scrollTop + kept.getBoundingClientRect().top - anchor.top : scroll;
+      viewport.scrollTop = Math.round(top * scale) / scale;
+      updateTail(true);
+    }
+
+    // The native host can switch off or refresh progress without retransmitting the chat ledger.
+    window.updateRoleProgress = (scope, progress) => {
+      if (!scope || scope !== state.roleProgressScope || !state.messages) return;
+      const previous = state.roleProgress;
+      if (!previous && !progress) return;
+      const following = isAtBottom();
+      const scroll = viewport.scrollTop;
+      const anchor = following ? null : readingAnchor(state.messages, progress);
+      for (const id of Object.keys(previous || {})) {
+        const entry = nodes.get(id);
+        if (entry?.progress && !progress?.[id]) syncProgress(entry, id, null);
+      }
+      for (const id of Object.keys(progress || {})) {
+        const entry = nodes.get(id);
+        if (entry?.mine) syncProgress(entry, id, progress[id]);
+      }
+      state = { ...state, roleProgress: progress };
+      restoreReading(following, anchor, scroll);
+    };
 
     // The host can resize for the keyboard and previews can load after the timeline render.
     if (typeof ResizeObserver !== "undefined") {
@@ -715,11 +813,13 @@
 
     window.renderMobileThread = next => {
       const messages = next.messages || [];
+      const scopeChanged = state.roleProgressScope !== next.roleProgressScope;
+      if (scopeChanged) openProgress.clear();
       const previousLatest = latestId(state.messages);
       const submitted = next.sentRevision !== state.sentRevision;
       const following = state.messages === undefined || (submitted && next.sentRevision > 0) || isAtBottom();
       const scroll = viewport.scrollTop;
-      const anchor = following ? null : readingAnchor(messages);
+      const anchor = following ? null : readingAnchor(messages, next.roleProgress);
       const previousEnd = previousLatest === undefined ? -1 : messages.findIndex(message => message.id === previousLatest);
       const resize = !state.canSend || submitted || next.allowSubmitAgain;
       if (state.messages === undefined || submitted || next.allowSubmitAgain) {
@@ -776,7 +876,10 @@
             [input.value, input.selectionStart, input.selectionEnd] = selection;
             input.focus({ preventScroll: true });
           }
-          nodes.set(message.id, { signature, node, delivery: message.delivery });
+          nodes.set(message.id, { signature, node, delivery: message.delivery, mine: message.role === "user" });
+        }
+        if (message.role === "user" && (next.roleProgress || rendered?.progress)) {
+          syncProgress(nodes.get(message.id), message.id, next.roleProgress?.[message.id]);
         }
         if (after.nextElementSibling !== node) after.after(node);
         after = node;
@@ -784,21 +887,14 @@
       }
       for (const id of remaining) {
         const removed = nodes.get(id).node;
-        if (following) leaveNode(removed);
+        if (following && !scopeChanged) leaveNode(removed);
         else { stopPreview(removed); removed.remove(); }
         nodes.delete(id);
         expanded.delete(id);
+        openProgress.delete(id);
       }
       state = next;
-      if (following) { viewport.scrollTop = viewport.scrollHeight; seen(); }
-      else {
-        const kept = anchor && nodes.get(anchor.id)?.node;
-        // WebKit truncates fractional scroll offsets. Round the destination to the nearest device pixel.
-        const scale = window.devicePixelRatio || 1;
-        const top = kept ? viewport.scrollTop + kept.getBoundingClientRect().top - anchor.top : scroll;
-        viewport.scrollTop = Math.round(top * scale) / scale;
-        updateTail(true);
-      }
+      restoreReading(following, anchor, scroll);
     };
   </script>
 </body>

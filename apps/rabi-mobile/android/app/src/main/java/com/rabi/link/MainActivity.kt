@@ -99,6 +99,7 @@ class MainActivity : Activity() {
     private var showingSettings = false
     private var screen = Screen.LOGIN
         set(value) {
+            if (field == Screen.CHAT && value != Screen.CHAT) roleProgress.pause()
             if (field == Screen.CONVERSATIONS && value != field) trackHomeVoice()
             field = value
         }
@@ -166,6 +167,7 @@ class MainActivity : Activity() {
     private var availableRoutes: List<RabiRouteInfo> = emptyList()
     private var routeComputers: Pair<RabiLinkRelayConfig, Map<String, RabiLinkPc>>? = null
     private val chatAgentActivity = RabiChatAgentActivity()
+    private val roleProgress = RoleProgressController(this, { managerTransport.value })
     private data class RouteCatalogRequest(val relay: RabiLinkRelayConfig, val accountId: String)
     @Volatile private var routeRequest: RouteCatalogRequest? = null
     private var routeRequestAt = 0L
@@ -924,6 +926,7 @@ class MainActivity : Activity() {
     }
 
     private fun releaseMessageViews() {
+        roleProgress.reset()
         trackHomeVoice()
         chatRead = null
         mobileWorkspace?.release()
@@ -1019,6 +1022,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(RabiMobileUi.background) }
         val header = appBar(routeTitle(routeId), routeStatus(route), "返回", avatarRoute = route,
             openPersona = { openPersonaSettings(routeId) }) { showConversationList() } as LinearLayout
+        header.addView(roleProgress.createSwitch { updateRoleProgress() }, LinearLayout.LayoutParams(-2, -2))
         header.addView(RabiMobileUi.iconAction(this, R.drawable.ic_ui_phone, "语音通话") { beginCall(routeId) }, LinearLayout.LayoutParams(dp(48), dp(48)))
         root.addView(header)
         root.addView(RabiMobileUi.insetDivider(this, 0), LinearLayout.LayoutParams(-1, 1))
@@ -1030,6 +1034,8 @@ class MainActivity : Activity() {
         }
         (thread.parent as? android.view.ViewGroup)?.removeView(thread)
         mobileThread = thread
+        roleProgress.attach(thread, routeId)
+        root.addView(roleProgress.notice, LinearLayout.LayoutParams(-1, -2))
         root.addView(thread, LinearLayout.LayoutParams(-1, 0, 1f))
         chatSendHint = RabiMobileUi.guidance(this, RabiSetupGuidance(
             "这个角色当前不能发送消息",
@@ -1051,8 +1057,21 @@ class MainActivity : Activity() {
         syncSelectedRoleChat()
     }
 
+    private fun updateRoleProgress() {
+        if (!resumed || screen != Screen.CHAT || !roleProgress.enabled) return
+        val relay = RabiLinkRelaySettings.load(this)
+        if (messageViewScope != Triple(relay.baseUrl, relay.token, RabiLinkRelaySettings.accountId(this))) {
+            roleProgress.reset()
+            return
+        }
+        val route = availableRoutes.firstOrNull { it.id == activeRouteId }
+        val worker = route?.let { currentWorkers(relay)?.get(it.rawJson.optString("ownerWorkerId")) }
+        roleProgress.update(relay, route?.agentRoleId.orEmpty(), worker, chatRows[chatLatestId], routesLoaded)
+    }
+
     private fun syncSelectedRoleChat() {
         if (!resumed || screen != Screen.CHAT) return
+        updateRoleProgress()
         val route = availableRoutes.firstOrNull { it.id == activeRouteId } ?: return
         val relay = RabiLinkRelaySettings.load(this)
         val worker = currentWorkers(relay)
@@ -1627,6 +1646,7 @@ class MainActivity : Activity() {
         val store = RabiChatStore(this)
         chatRows = messages.associateBy { it.id }
         chatLatestId = messages.lastOrNull()?.id.orEmpty()
+        updateRoleProgress()
         val answers = messages.filter { it.role == "user" }.associateBy { it.clientMessageId }
         submittingQuestionAnswers.removeAll(answers.keys)
         val rows = org.json.JSONArray()
@@ -1681,6 +1701,7 @@ class MainActivity : Activity() {
             peer.put("image", avatar.second)
         }
         thread.render(JSONObject()
+            .put("roleProgressScope", activeRouteId)
             .put("messages", rows)
             .put("draft", store.draft(activeRouteId))
             .put("canSend", canSend)
@@ -2417,6 +2438,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         GlassWidgetLink.paused(this)
         resumed = false
+        roleProgress.pause()
         mobileAgents?.pause()
         workspaceSummaries = null
         chatAgentActivity.select(null)
@@ -2950,6 +2972,7 @@ class MainActivity : Activity() {
         unregisterRuntime()
         releaseMessageViews()
         chatReader.shutdownNow()
+        roleProgress.close()
         accountProfileEditor?.dismiss()
         personaHome?.dismiss()
         pcHistory?.close()

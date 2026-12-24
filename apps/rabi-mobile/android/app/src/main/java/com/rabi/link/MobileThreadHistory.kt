@@ -65,21 +65,35 @@ internal object MobileThreadHistory {
         return latest.page(positions, "", true)
     }
 
+    // Role progress is an optional overlay. Never scan a legacy forward-only history to build it.
+    fun roleProgressMessages(provider: String, sessionId: String,
+                             request: (String, String, JSONObject?) -> JSONObject): List<Message>? {
+        val page = nativePage(provider, sessionId, null, true, provider == "codex", request)
+        check(page.isNull("sessionId") || page.optString("sessionId") == sessionId) { "会话已变化，请重新打开。" }
+        if (provider == "dsh") return dshPage(page, null, null, true, roleChat = true).messages
+        if (page.opt("includesProgress") != true || page.optString("direction") != "older") return null
+        return groupProgress(records(entries(page, provider, true, roleChat = true), true))
+    }
+
+    private fun nativePage(provider: String, sessionId: String, position: String?, backwards: Boolean, progress: Boolean,
+                           request: (String, String, JSONObject?) -> JSONObject): JSONObject {
+        val path = "/api/agent/providers/$provider/sessions/" + encode(sessionId) + "/history?"
+        val query = if (provider == "dsh") {
+            "maxMessages=200" + position?.let { "&beforeSeq=" + encode(it) }.orEmpty()
+        } else {
+            "view=messages&maxBytes=2097152" + (if (backwards) "&limit=40&direction=older" else "&limit=200") +
+                position?.let { "&cursor=" + encode(it) }.orEmpty() + (if (progress) "&includeProgress=1" else "")
+        }
+        return request("GET", path + query, null).checked().getJSONObject("data")
+    }
+
     private fun read(target: MobileThreadTarget, position: String?, newestFirst: Boolean, codexProgress: Boolean,
                      request: (String, String, JSONObject?) -> JSONObject): JSONObject {
         val provider = target.provider
         val native = target.binding == null && (provider == "codex" || provider == "dsh" && target.dshBaseUrl.isEmpty())
         val history = if (native) {
-            val path = "/api/agent/providers/$provider/sessions/" + encode(target.threadId) + "/history?"
-            fun get(backwards: Boolean, progress: Boolean): JSONObject {
-                val query = if (provider == "dsh") {
-                    "maxMessages=200" + position?.let { "&beforeSeq=" + encode(it) }.orEmpty()
-                } else {
-                    "view=messages&maxBytes=2097152" + (if (backwards) "&limit=40&direction=older" else "&limit=200") +
-                        position?.let { "&cursor=" + encode(it) }.orEmpty() + (if (progress) "&includeProgress=1" else "")
-                }
-                return request("GET", path + query, null).checked().getJSONObject("data")
-            }
+            fun get(backwards: Boolean, progress: Boolean) =
+                nativePage(provider, target.threadId, position, backwards, progress, request)
             try {
                 try {
                     get(newestFirst, codexProgress)
@@ -177,7 +191,7 @@ internal object MobileThreadHistory {
         return result
     }
 
-    private fun entries(page: JSONObject, provider: String, codexProgress: Boolean): List<Row> {
+    private fun entries(page: JSONObject, provider: String, codexProgress: Boolean, roleChat: Boolean = false): List<Row> {
         val rows = mutableListOf<Row>()
         val showProgress = codexProgress && page.opt("includesProgress") == true
         val entries = page.getJSONArray("entries").objects().sortedBy { it.seq("sequence") }
@@ -218,9 +232,11 @@ internal object MobileThreadHistory {
                 else -> continue
             }
             val raw = text(content, payload)
-            val text = if (provider == "codex" && role == "user") visiblePrompt(raw) else raw
-            if (text.isBlank()) continue
-            val message = message("$provider:$sequence", role, text, record.opt("timestamp"))
+            val text = if (!roleChat && provider == "codex" && role == "user") visiblePrompt(raw) else raw
+            if (text.isBlank() && (!roleChat || role == "progress")) continue
+            // Raw user envelopes are required for exact role matching. Never unwrap another chat's quoted body.
+            val message = if (roleChat) Message("$provider:$sequence", role, text)
+                else message("$provider:$sequence", role, text, record.opt("timestamp"))
             val prior = rows.lastOrNull()
             if (provider == "codex" && prior != null && prior.stream != type && prior.message.role == role &&
                 prior.message.text == message.text && prior.message.deliveryId == message.deliveryId) continue
@@ -261,7 +277,8 @@ internal object MobileThreadHistory {
             .joinToString("\n").ifBlank { raw } }.getOrDefault(raw)
     }
 
-    private fun dshPage(page: JSONObject, position: String?, carried: JSONArray?, includeProgress: Boolean): Page {
+    private fun dshPage(page: JSONObject, position: String?, carried: JSONArray?, includeProgress: Boolean,
+                        roleChat: Boolean = false): Page {
         val events = page.getJSONArray("records").objects().mapNotNull { it.optJSONObject("event") }
             .filter { it.seq("seq") != null }.sortedByDescending { it.seq("seq") }
         val completed = mutableSetOf<String>()
@@ -277,6 +294,7 @@ internal object MobileThreadHistory {
                 "turn/end" -> if (turn != null) {
                     ended.add(turn)
                     if (data.optJSONObject("reason")?.optString("kind") == "completed") completed.add(turn)
+                    if (roleChat) rows.add(Row(Message(key, "boundary", "")))
                 }
                 "turn/start" -> if (turn != null) completed.remove(turn)
                 "assistant/message" -> {
@@ -289,11 +307,20 @@ internal object MobileThreadHistory {
                     if (text.isNotBlank()) rows.add(Row(message(key, role, text, time), turn = turn))
                 }
                 "user/message" -> {
+                    if (roleChat) {
+                        val visible = data.optJSONObject("source")?.optString("kind") == "user" && !data.optBoolean("interrupted")
+                        rows.add(Row(Message(key, "user", if (visible) text(data.opt("content"), data) else "")))
+                        continue
+                    }
                     if (data.optJSONObject("source")?.optString("kind") != "user" || data.optBoolean("interrupted")) continue
                     val text = text(data.opt("content"), data)
                     if (text.isNotBlank()) rows.add(Row(message(key, "user", text, time)))
                 }
                 "agent/inbox/spliced" -> {
+                    if (roleChat) {
+                        rows.add(Row(Message(key, "boundary", "")))
+                        continue
+                    }
                     val inserted = data.optJSONArray("inserted") ?: continue
                     for (item in inserted.objects().asReversed()) {
                         if (item.optString("role") != "user" || item.optJSONObject("source")?.optString("kind") != "user") continue

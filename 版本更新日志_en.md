@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Android mobile slim 0.3.175-dev (178) adds **Show progress** to the role chat header. All roles share the switch independently of Agent conversations. Tap the count to expand a turn. Updates pause when you leave the chat.
+
 - Core 0.1.213 (`io.rabiroute.manager.core`) adds a separate **Show progress** switch to the role chat header. All role chats share it independently of Agent conversations. Each turn expands separately, keeping replies and attachments visible.
 - Persona 0.1.206 (`io.rabiroute.manager.persona`) identifies the primary conversation for the current role. Role chats and Agent conversations share the same progress control. Role chats display only public updates linked to their messages.
 

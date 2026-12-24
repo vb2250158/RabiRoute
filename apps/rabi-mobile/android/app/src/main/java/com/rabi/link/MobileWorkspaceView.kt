@@ -39,6 +39,7 @@ internal class MobileWorkspaceView(
     private var disposed = false
     private var snapshot: String? = null
     private var presentedSnapshot: String? = null
+    private var roleProgress: String? = null
     val hasContent: Boolean get() = presentedSnapshot != null
 
     init {
@@ -113,11 +114,21 @@ internal class MobileWorkspaceView(
         presentSnapshot()
     }
 
+    // Keep progress outside the transcript. Toggling it must not encode the messages or reset the composer.
+    fun showRoleProgress(scope: String, encoded: String?) {
+        if (disposed || surface != Surface.THREAD || roleProgress == encoded) return
+        roleProgress = encoded
+        if (loaded && presentedSnapshot != null) {
+            evaluateJavascript("window.updateRoleProgress?.(${JSONObject.quote(scope)},$encoded)", null)
+        }
+    }
+
     private fun presentSnapshot() {
         if (loaded && (isAttachedToWindow || surface == Surface.AGENT)) snapshot?.let { encoded ->
             if (encoded == presentedSnapshot) return
             presentedSnapshot = encoded
-            evaluateJavascript("window.${surface.renderFunction}($encoded)", null)
+            val model = if (roleProgress == null) encoded else "Object.assign($encoded,{roleProgress:$roleProgress})"
+            evaluateJavascript("window.${surface.renderFunction}($model)", null)
         }
     }
 
@@ -131,6 +142,7 @@ internal class MobileWorkspaceView(
         disposed = true
         (parent as? ViewGroup)?.removeView(this)
         snapshot = null
+        roleProgress = null
         presentedSnapshot = null
         main.removeCallbacksAndMessages(null)
         removeJavascriptInterface(surface.channel)

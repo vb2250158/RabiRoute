@@ -67,6 +67,117 @@ test("the latest-message control counts only the suffix after the last read mess
   assert.equal(label(rows.slice(5),1),"有新消息");
 });
 
+test("role progress shows just the current update, keeps manual expansion and stays separate from replies", {
+  skip: executablePath ? false : "Set CHROME_PATH or install Playwright Chromium",
+}, async t => {
+  const browser = await chromium.launch({ headless: true, executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.setContent(read("mobile-thread.html")
+    .replace(/<script src="([^"]+)"><\/script>/g, (_, file) => "<script>" + read(file) + "</script>"));
+  const raw = "<b>仅文本</b> [详情](https://example.com)" + "A".repeat(180);
+  await page.evaluate(raw => {
+    const update = { running: true, items: ["第一步", raw] };
+    window.turns = { q: update, next: update, a: update, unrelated: update };
+    window.data = {
+      roleProgressScope: "device/role/session",
+      messages: [
+        { id: "q", role: "user", text: "检查一下", delivery: "host_received" },
+        { id: "a", role: "assistant", text: "已检查", attachment: { label: "结果.txt" } },
+        { id: "next", role: "user", text: "再看一下" },
+      ], canSend: true, chatFontSize: 22,
+      palette: { surface: "#fff", text: "#151515", muted: "#575757", accent: "#03655a", border: "#ddd" },
+    };
+    window.renderMobileThread(window.data);
+    window.messageNodes = [...document.querySelectorAll(".bubble, .status, .file")];
+  }, raw);
+  const toggles = page.locator(".progress-toggle");
+  assert.equal(await toggles.count(), 0);
+  await page.locator("#draft").fill("我的草稿");
+  await page.evaluate(() => window.updateRoleProgress(window.data.roleProgressScope, window.turns));
+  assert.deepEqual(await toggles.allTextContents(), ["进行中 · 2 条进展", "进行中 · 2 条进展"]);
+  const panel = page.locator('[data-message-id="q"] .role-progress');
+  const items = panel.locator(".progress-item");
+  assert.deepEqual(await items.allTextContents(), [raw]);
+  assert.equal(await panel.locator("b,a").count(), 0);
+  assert.equal(await page.locator(".mine .role-progress").count(), 0);
+  assert.equal(await page.locator("#viewport").evaluate(el => el.scrollWidth === el.clientWidth), true);
+  assert.ok((await toggles.first().boundingBox()).height >= 44);
+  await toggles.first().tap();
+  assert.equal(await toggles.first().getAttribute("aria-expanded"), "true");
+  assert.deepEqual(await items.allTextContents(), ["第一步", raw]);
+  await page.evaluate(() => {
+    window.firstItem = document.querySelector(".progress-item");
+    window.turns.q = { running: false, items: [...window.turns.q.items, "第三步"] };
+    window.turns.next = { ...window.turns.next, running: false };
+    window.data.palette = { surface: "#121212", text: "#fff", muted: "#bbb", accent: "#4bddcf", border: "#444" };
+    window.renderMobileThread({ ...window.data, roleProgress: window.turns });
+  });
+  assert.deepEqual(await toggles.allTextContents(), ["3 条进展", "2 条进展"]);
+  assert.deepEqual(await items.allTextContents(), ["第一步", raw, "第三步"]);
+  assert.equal(await page.locator('[data-message-id="next"] .progress-item').count(), 0);
+  assert.ok(await page.evaluate(() => window.firstItem === document.querySelector(".progress-item")));
+  assert.equal(await toggles.first().evaluate(el => getComputedStyle(el).color), "rgb(187, 187, 187)");
+  await page.evaluate(() => window.updateRoleProgress("unrelated", null));
+  assert.equal(await items.count(), 3);
+  await page.evaluate(() => window.updateRoleProgress(window.data.roleProgressScope, null));
+  assert.equal(await toggles.count(), 0);
+  await page.evaluate(() => window.updateRoleProgress(window.data.roleProgressScope, window.turns));
+  assert.equal(await items.count(), 3);
+  assert.equal(await page.locator(".file").textContent(), "结果.txt");
+  assert.equal(await page.locator("#draft").inputValue(), "我的草稿");
+  assert.ok(await page.evaluate(() => window.messageNodes.every(node => node.isConnected)));
+  await page.evaluate(() => window.renderMobileThread({ ...window.data, roleProgress: window.turns, roleProgressScope: "device/other/session" }));
+  assert.equal(await items.count(), 0);
+  await toggles.first().tap();
+  await toggles.first().tap();
+  assert.equal(await items.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("progress refresh keeps the visible reply anchored and does not rebuild chat rows", {
+  skip: executablePath ? false : "Set CHROME_PATH or install Playwright Chromium",
+}, async t => {
+  const browser = await chromium.launch({ headless: true, executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 720 } });
+  await page.setContent(read("mobile-thread.html")
+    .replace(/<script src="([^"]+)"><\/script>/g, (_, file) => "<script>" + read(file) + "</script>"));
+  const result = await page.evaluate(() => {
+    const messages = [], roleProgress = {};
+    for (let i = 0; i < 60; i++) {
+      messages.push({ role: "user", id: "q" + i, text: "请检查第 " + i + " 项" },
+        { role: "assistant", id: "a" + i, text: "检查完毕" });
+      roleProgress["q" + i] = { items: Array.from({ length: 40 }, (_, j) => "第 " + j + " 步"), running: false };
+    }
+    const base = { messages, roleProgressScope: "role" };
+    const show = () => window.updateRoleProgress(base.roleProgressScope, roleProgress);
+    window.renderMobileThread({ ...base, roleProgress });
+    const viewport = document.getElementById("viewport");
+    const rows = [...document.querySelectorAll(".row")];
+    const answer = document.querySelector('[data-message-id="a30"]');
+    const offset = () => answer.getBoundingClientRect().top;
+    viewport.scrollTop += offset() - 12;
+    const start = offset(), shifts = [];
+    for (let i = 0; i < 6; i++) {
+      if (i % 2) show();
+      else window.updateRoleProgress(base.roleProgressScope, null);
+      shifts.push(offset() - start);
+    }
+    const before = [...document.querySelectorAll(".progress-toggle")];
+    roleProgress.q59 = { running: true, items: ["开始", "完成检查"] };
+    show();
+    shifts.push(offset() - start);
+    return { shifts, stable: rows.every(n => n.isConnected) && before.every(n => n.isConnected),
+      items: document.querySelectorAll(".progress-item").length };
+  });
+  assert.ok(result.shifts.every(n => Math.abs(n) <= 1), result.shifts.join(", "));
+  assert.equal(result.stable, true);
+  assert.equal(result.items, 1);
+});
+
 test("320px role chat renders both sides, copies exact content and keeps long replies readable", {
   skip: executablePath ? false : "Set CHROME_PATH or install Playwright Chromium",
 }, async t => {

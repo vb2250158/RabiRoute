@@ -52,6 +52,8 @@ If no recognition service is online, you can type or select a configured local r
 
 Consecutive messages from the same sender within five minutes share an avatar and timestamp. In direct Codex and DSH conversations, switch on **查看过程** and tap the update count to expand or collapse progress for a turn. Switch it off to see just the questions and replies.
 
+In a role chat, turn on **查看过程** (Show progress) next to the call button. All roles on this phone share this preference. It defaults to off and is independent of Agent conversations. A running turn shows its latest update. Tap the count to expand or collapse it. The phone reads only public Codex or DSH updates linked to recent messages on the role’s computer. Leaving the chat pauses updates. Switching them off keeps replies, attachments and drafts in place.
+
 Messages, expanded progress and PC chat history support Markdown. Scroll wide tables and code sideways, or tap **复制代码** to copy a code block. If you see a truncated preview, open **查看全文** before copying the full content. External images and web links open only when tapped. Full logs longer than 65,536 characters appear as selectable plain text.
 
 In Messages, open a role chat to expand or collapse long messages and copy the original text. Attachments stay available when the text is collapsed.
