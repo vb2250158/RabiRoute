@@ -37,6 +37,11 @@ const fields = ["内容", "外观", "位置", "分享"];
 const icons = ["mdi-text-box-outline", "mdi-palette-outline", "mdi-dots-grid", "mdi-share-variant-outline"];
 const anchors = ["左上", "顶部居中", "右上", "左侧居中", "屏幕中心", "右侧居中", "左下", "底部居中", "右下"];
 const showContent = computed(() => !builtin || pack.value.kind !== "agent-questions");
+const privacyLabel = computed(() => {
+  if (pack.value.kind === "agent-delivery") return t("隐藏电脑名、任务名和投递正文");
+  if (pack.value.kind === "agent-completion") return t("隐藏电脑名和任务名");
+  return t("隐藏会话标题");
+});
 const validSeconds = computed(() => {
   const n = behavior.value.completedRetentionSeconds;
   return pack.value.kind !== "agent-overlay" || (typeof n === "number" && Number.isSafeInteger(n) && n >= 0);
@@ -135,9 +140,9 @@ async function copyLink() {
               <v-switch v-model="content.clock12" :label="t('使用 12 小时制')" color="primary" hide-details inset density="compact" />
             </template>
             <v-switch v-if="!builtin" v-model="content.title" :label="t('显示组件名称')" color="primary" hide-details inset density="compact" />
-            <v-switch v-else-if="showContent" v-model="content.private" :label="t('隐藏会话标题')" color="primary" hide-details inset density="compact" />
-            <v-text-field v-if="pack.kind === 'agent-completion'" v-model.number="content.hold" type="number" min="1" max="60"
-              :label="t('通知停留时间')" :suffix="t('秒')" hide-details />
+            <v-switch v-else-if="showContent" v-model="content.private" :label="privacyLabel" color="primary" hide-details inset density="compact" />
+            <v-text-field v-if="pack.kind === 'agent-completion' || pack.kind === 'agent-delivery'" v-model.number="content.hold" type="number" min="1" max="60"
+              :label="pack.kind === 'agent-delivery' ? t('正文停留时间') : t('通知停留时间')" :suffix="t('秒')" hide-details />
             <template v-if="builtin && !imported">
               <div v-if="behavior.clickAction">
                 <h3>{{ t(pack.kind === 'agent-overlay' ? '点击任务时' : '点击通知时') }}</h3>

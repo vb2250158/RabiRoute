@@ -19,7 +19,8 @@
 | `manager.desktop.settings.put` | `PUT /api/desktop/settings` | 保留与 PATCH 相同的原合并语义 |
 | `manager.desktop.config.open` | `POST /open-config-file` | 准备管理的配置文件或目录，再调用原本机打开器 |
 | `manager.desktop.agent-overlay.read/write` | `GET/PUT /api/desktop/agent-overlay` | 显示开关、已完成任务保留秒数与点击行为。clickAction 可选 open（默认）或 compose。 |
-| `manager.desktop.agent-completion.read/write` | `GET/PUT /api/desktop/agent-completion` | 任务完成通知，默认开启。每条在顶部显示 3 秒。clickAction 可选 open（默认跳转原会话）或 compose（打开预选目标的投递输入框）。 |
+| `manager.desktop.agent-completion.read/write` | `GET/PUT /api/desktop/agent-completion` | 任务完成通知默认开启，显示电脑名和任务名。clickAction 可选 open（默认跳转原会话）或 compose（打开预选目标的投递输入框）。 |
+| `manager.desktop.agent-delivery.read/write` | `GET/PUT /api/desktop/agent-delivery` | Agent 间投递通知默认开启。用 enabled 单独开关，在小组件编辑器设置隐私和正文停留时间。 |
 | `manager.desktop.agent-questions.read/write` | `GET/PUT /api/desktop/agent-questions` | 桌面待答开关，默认开启。关闭只隐藏桌面提醒，不改变原题。 |
 
 设置写入只对 `screenshot` 做嵌套合并，其他字段遵循原浅合并与共享归一化。保存经过原原子文件入口和变更审计，随后发布 `desktop_settings_changed` 的 `webTheme`。写入结果保留 `autostartConfigured=true`；它表示配置已保存，不能单独证明操作系统自启或桌面界面已应用。只读模式在读取写入 body 前拒绝设置修改。接口保留原宽松 JSON、空 body `{}`、任意 Content-Type 与无应用字节上限的行为。
@@ -29,6 +30,8 @@
 已鉴权远端遵循相同公共合同、现有用户明确禁用项与原对象规则，不增加本机来源要求。操作没有请求级幂等键；异常或断开后先回读原设置或文件，不能假定未执行并自动重放。插件退役停止接入并等待已开始的文件准备与打开器调用收尾，不关闭用户应用。
 
 ## 桌面小组件
+
+在「设置 → 桌面小组件」打开「Agent 间投递」。本机角色记录新投递并确认接收后，桌面依次显示发送方、正文和接收方。点击通知可打开已匹配的接收会话。[查看动效、隐私和范围](../../../desktop/tray-task-window/WIDGETS.md#agent-间投递)。
 
 打开「设置 → 桌面小组件」，点击左侧的「Agent 动态」定位到同页设置。点击任务默认打开原会话。选择「打开投递输入框」即可直接向该会话继续提问。Agent 动态和任务完成通知的点击行为分别保存，互不影响。原位置、尺寸和任务记录保留在本机。
 

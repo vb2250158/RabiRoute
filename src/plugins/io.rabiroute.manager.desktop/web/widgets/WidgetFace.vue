@@ -50,7 +50,22 @@ const style = computed(() => ({
       <div><b>{{ t("界面") }}</b><b>{{ t("文档") }}</b><v-icon icon="mdi-arrow-up-circle" /></div>
     </template>
     <template v-else-if="pack.kind === 'agent-completion'">
-      <v-icon icon="mdi-check-circle" /><strong>{{ fields.private ? t("任务已完成") : t("首页布局评审") }}</strong>
+      <div class="ws-endpoint">
+        <small v-if="!fields.private">{{ t("开发机") }}</small>
+        <strong>{{ fields.private ? t("任务已完成") : t("首页布局评审") }}</strong>
+      </div>
+      <v-icon icon="mdi-check-circle" />
+    </template>
+    <template v-else-if="pack.kind === 'agent-delivery'">
+      <div class="ws-endpoint">
+        <small v-if="!fields.private">{{ t("开发机") }}</small>
+        <strong>{{ fields.private ? t("发送方") : t("界面开发") }}</strong>
+      </div>
+      <v-icon icon="mdi-email-fast-outline" />
+      <div class="ws-endpoint">
+        <small v-if="!fields.private">{{ t("测试机") }}</small>
+        <strong>{{ fields.private ? t("接收方") : t("回归测试") }}</strong>
+      </div>
     </template>
     <template v-else>
       <small v-if="fields.title" data-no-i18n>{{ title }}</small>

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication
 from rabiroute_tray.agent_activity import Session
 from rabiroute_tray.completion_widget import CompletionWidget, HOLD_MS, session_url
 from rabiroute_tray.desktop_widgets import DesktopWidgets
+from rabiroute_tray.widget_style import widget_text
 
 
 class Events(QObject):
@@ -46,6 +47,61 @@ class CompletionTests(unittest.TestCase):
     def send(self, *rows):
         self.view.received(({r.key: r for r in rows}, False))
 
+    def paint_lines(self, row, private=False):
+        self.view.current = row
+        self.view.content["private"] = private
+        self.view.design_changed()
+        self.view.reposition()
+        self.view.phase = 1.
+        # Qt offscreen can have no installed fonts. Check the lines passed to the real painter.
+        with patch("rabiroute_tray.completion_widget.widget_text", wraps=widget_text) as draw:
+            self.view.grab()
+        return [call.args for call in draw.call_args_list]
+
+    def test_computer_above_task_and_private_mode(self):
+        row = replace(self.done, device="工作站 1", title="双屏回归测试")
+        computer, task = self.paint_lines(row)
+        self.assertEqual((computer[2], task[2]), (row.device, row.title))
+        self.assertLess(computer[1].bottom(), task[1].top())
+        self.assertIn(row.device, self.view.accessibleName())
+        self.assertIn(row.title, self.view.accessibleName())
+        private = self.paint_lines(row, private=True)
+        self.assertEqual([line[2] for line in private], ["任务已完成"])
+        self.assertEqual(self.view.accessibleName(), "任务已完成")
+
+    def test_long_computer_fits_bounded_width(self):
+        self.paint_lines(replace(self.done, title="短"))
+        normal = self.view.width()
+        self.paint_lines(replace(self.done, title="短", device="工作站" * 24))
+        self.assertGreater(self.view.width(), normal)
+        self.assertLessEqual(self.view.width(), 404)
+
+    def test_pause_only_gates_next_notification(self):
+        other = replace(self.row, thread="2")
+        changes = []
+        self.view.busy_changed.connect(changes.append)
+        self.view.paused = True
+        self.send(self.row, other)
+        self.assertFalse(self.view.busy)
+        self.send(self.done, replace(other, state="done"))
+        self.assertTrue(self.view.busy)
+        self.assertEqual(changes, [True])
+        self.assertIsNone(self.view.current)
+        self.view.paused = False
+        self.wait_for(self.view.hold.isActive)
+        self.view.paused = True
+        self.assertEqual(self.view.current, self.done)
+        self.assertTrue(self.view.hold.isActive())
+        self.view.dismiss()
+        self.wait_for(lambda: self.view.current is None)
+        self.assertTrue(self.view.busy)
+        self.view.paused = False
+        self.assertEqual(self.view.current.thread, other.thread)
+        self.assertTrue(self.view.busy)
+        self.view.stop()
+        self.assertFalse(self.view.busy)
+        self.assertEqual(changes, [True, False])
+
     def test_only_live_transitions_and_new_turns(self):
         self.send(self.done)
         self.send(replace(self.row, reason="offline"))
@@ -68,6 +124,8 @@ class CompletionTests(unittest.TestCase):
         self.assertFalse(self.view.pending())
 
     def test_timing_input_and_queue(self):
+        changes = []
+        self.view.busy_changed.connect(changes.append)
         other = replace(self.row, source="peer", title="跨设备校验")
         self.send(self.row, other)
         self.send(self.done)
@@ -91,12 +149,14 @@ class CompletionTests(unittest.TestCase):
         self.activate.assert_called_once_with(replace(other, state="done"), "open")
         self.wait_for(lambda: not self.view.isVisible())
         self.assertFalse(self.view.hold.isActive())
+        self.assertEqual(changes, [True, False])
 
     def test_completion_independent_of_activity_and_releases_resources(self):
         with tempfile.TemporaryDirectory() as tmp, patch("rabiroute_tray.desktop_widgets.start_qt_task") as start:
             root = Path(tmp)
             (root / "agent-overlay.disabled").touch()
             (root / "agent-questions.disabled").touch()
+            (root / "agent-delivery.disabled").touch()
             widgets = DesktopWidgets(root, Mock(), Events())
             self.addCleanup(widgets.stop)
             with patch("rabiroute_tray.completion_widget.CompletionWidget", return_value=self.view):

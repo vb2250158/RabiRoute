@@ -7,7 +7,7 @@ import re
 
 from .qt_async import start_qt_task
 
-BUILTINS = ("agent-overlay", "agent-questions", "agent-completion")
+BUILTINS = ("agent-overlay", "agent-questions", "agent-completion", "agent-delivery")
 TEMPLATES = ("clock", "note", "countdown", "photo")
 
 
@@ -33,7 +33,8 @@ def valid_widget(item):
             or any(not re.fullmatch(r"#[0-9a-fA-F]{6}", str(style.get(k))) for k in ("background", "accent"))):
         return False
     if key in BUILTINS:
-        return kind == key and (kind != "agent-completion" or bounded(content.get("hold"), 1, 60))
+        return kind == key and (kind not in ("agent-completion", "agent-delivery")
+                                or bounded(content.get("hold"), 1, 60))
     if (not re.fullmatch(r"widget-[a-f0-9-]{36}", key) or kind not in TEMPLATES
             or not bounded(content.get("width"), 168, 460) or not bounded(content.get("size"), 12, 48)
             or content.get("align") not in ("left", "center", "right")):

@@ -10,6 +10,7 @@ export const kindDetails: Record<WidgetKind, { icon: string; note: string }> = {
   "agent-overlay": { icon: "mdi-waveform", note: "查看各设备的会话进度，点击波形展开列表。" },
   "agent-questions": { icon: "mdi-comment-question-outline", note: "直接在提问窗口选择或输入回答。" },
   "agent-completion": { icon: "mdi-check-circle-outline", note: "在任务结束时提醒你，点击继续处理。" },
+  "agent-delivery": { icon: "mdi-email-fast-outline", note: "查看 Agent 之间的投递内容和两端任务，点击打开接收方会话。" },
   clock: { icon: "mdi-clock-outline", note: "显示本机时间与日期。" },
   countdown: { icon: "mdi-calendar-heart-outline", note: "记录距离某一天还有多久，或已经过去多久。" },
   note: { icon: "mdi-note-text-outline", note: "把一段文字留在桌面，随时查看。" },

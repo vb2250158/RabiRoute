@@ -5,7 +5,7 @@ from collections import deque
 from math import sin, pi
 from urllib.parse import quote, urlencode
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QCursor, QFont, QFontMetrics, QPainter, QPainterPath, QRadialGradient
 from PySide6.QtWidgets import QApplication
 
@@ -25,6 +25,8 @@ def session_url(row, manager_url, role_id):
 
 
 class CompletionWidget(DesktopSurface):
+    busy_changed = Signal(bool)
+
     def __init__(self, directory, activate):
         super().__init__()
         self.setWindowTitle("Rabi · 任务完成通知")
@@ -36,6 +38,8 @@ class CompletionWidget(DesktopSurface):
         self.active = {}
         self.queue = deque()
         self.current = None
+        self._paused = False
+        self._reported_busy = False
         self.pressed = None
         self.hover = False
         self.phase = self.shine = self.focus_level = 0.
@@ -68,6 +72,26 @@ class CompletionWidget(DesktopSurface):
     def pending(self):
         return self.active.values()
 
+    @property
+    def busy(self):
+        return self.current is not None or bool(self.queue)
+
+    def _report_busy(self):
+        if self.busy != self._reported_busy:
+            self._reported_busy = self.busy
+            self.busy_changed.emit(self._reported_busy)
+
+    @property
+    def paused(self):
+        return self._paused
+
+    @paused.setter
+    def paused(self, value):
+        # Let a visible notification finish, including any click or drag in progress.
+        self._paused = value
+        if not value:
+            self.present()
+
     def received(self, result):
         if isinstance(result, Exception):
             return
@@ -79,13 +103,16 @@ class CompletionWidget(DesktopSurface):
                 self.active[key] = row
             elif row.state == "done" and not row.reason and self.active.pop(key, None):
                 self.queue.append(row)
-        if not self.current and self.queue:
-            self.present()
+        self.present()
 
     def present(self):
+        self._report_busy()
+        if self.paused or self.current is not None or not self.queue:
+            return
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         if not screen:
             self.queue.clear()
+            self._report_busy()
             return
         self.current = self.queue.popleft()
         self.design_changed()
@@ -99,8 +126,13 @@ class CompletionWidget(DesktopSurface):
     def design_changed(self):
         row = self.current
         if row:
-            self.title = "任务已完成" if self.content.get("private") else " ".join(row.title.split()) or row.label
-            self.setAccessibleName(f"任务完成 · {self.title} · {row.device}")
+            if self.content.get("private"):
+                self.title, self.device_name = "任务已完成", ""
+                self.setAccessibleName(self.title)
+            else:
+                self.title = " ".join(row.title.split()) or row.label
+                self.device_name = " ".join(row.device.split()) or "未知设备"
+                self.setAccessibleName(f"任务完成 · {self.device_name} · {self.title}")
 
     def reposition(self):
         if not self.current:
@@ -110,8 +142,12 @@ class CompletionWidget(DesktopSurface):
         font = QFont(FONT)
         font.setPixelSize(14)
         font.setWeight(QFont.DemiBold)
-        width = min(max(198, QFontMetrics(font).horizontalAdvance(self.title) + 108),
-                    404, max(1, area.width() - 24))
+        text_width = QFontMetrics(font).horizontalAdvance(self.title)
+        if self.device_name:
+            font.setPixelSize(12)
+            font.setWeight(QFont.Normal)
+            text_width = max(text_width, QFontMetrics(font).horizontalAdvance(self.device_name))
+        width = min(max(198, text_width + 108), 404, max(1, area.width() - 24))
         self.set_placed_geometry(QRect(area.x() + (area.width() - width) // 2, area.y() + 12, width, 58))
 
     def settled(self):
@@ -121,8 +157,7 @@ class CompletionWidget(DesktopSurface):
             self.hide()
             self.current = self.pressed = None
             self.feedback.stop()
-            if self.queue:
-                self.present()
+            self.present()
 
     def dismiss(self):
         if self.current and not self.pressed:
@@ -176,6 +211,7 @@ class CompletionWidget(DesktopSurface):
         self.queue.clear()
         self.current = self.pressed = None
         self.close()
+        self._report_busy()
 
     def paintEvent(self, event):
         k = self.phase
@@ -236,4 +272,9 @@ class CompletionWidget(DesktopSurface):
             icon = agent_mark(self.current.provider, c.text, self.devicePixelRatioF())
             if not icon.isNull():
                 p.drawPixmap(QRect(21, 18, 22, 22), icon)
-            widget_text(p, QRect(54, 6, self.width() - 108, 46), self.title, c.text, 14, True, True)
+            width = self.width() - 108
+            if self.device_name:
+                widget_text(p, QRect(54, 10, width, 17), self.device_name, c.secondary, 12)
+                widget_text(p, QRect(54, 27, width, 20), self.title, c.text, 14, True)
+            else:
+                widget_text(p, QRect(54, 6, width, 46), self.title, c.text, 14, True, True)

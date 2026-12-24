@@ -1,7 +1,9 @@
+import io
 import os
 import tempfile
 import unittest
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -10,6 +12,9 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
 from rabiroute_tray.desktop_widgets import DesktopWidgets, SessionFeed
+from rabiroute_tray.desktop_pet_events import DesktopPetEventStream
+from rabiroute_tray.agent_activity import Session
+from rabiroute_tray.delivery_feed import DeliveryItem
 
 
 class Events(QObject):
@@ -29,10 +34,54 @@ class WidgetTests(unittest.TestCase):
         self.directory = Path(temp.name)
         self.events = Events()
 
+    def test_stream_forwards_history_invalidations_only(self):
+        stream = DesktopPetEventStream("http://127.0.0.1:1")
+        events = []
+        stream.persona_chat_history_changed.connect(events.append)
+        stream.persona_chat_history_changed.connect(lambda _: stream._stop.set())
+        frames = io.BytesIO(b'event: persona_chat_history_changed\ndata: false\n\n'
+                            b'event: persona_chat_history_changed\ndata: {"roleId":"demo"}\n\n')
+        with patch("rabiroute_tray.desktop_pet_events.urlopen", return_value=frames):
+            stream._run()
+        self.assertEqual(events, [{"roleId": "demo"}])
+
+    def test_delivery_and_completion_take_turns_and_release_on_disable(self):
+        for key in ("agent-overlay", "agent-questions"):
+            (self.directory / (key + ".disabled")).touch()
+        stream = DesktopPetEventStream("http://127.0.0.1:1")
+        app = DesktopWidgets(self.directory, Mock(), stream, activate=Mock())
+        self.addCleanup(app.stop)
+        with patch("rabiroute_tray.desktop_widgets.start_qt_task"):
+            app.set_available(True)
+            delivery = app.views["agent-delivery"]
+            completion = app.views["agent-completion"]
+            source = Session("host", "design", "Dev", "codex", "Codex", "Design")
+            target = Session("peer", "qa", "Lab", "codex", "Codex", "Review")
+            item = DeliveryItem("notice", source, target, "Please review.")
+            delivery.enqueue(item)
+            completion.received(({source.key: source}, False))
+            completion.received(({source.key: replace(source, state="done")}, False))
+            self.assertTrue(completion.paused and completion.busy)
+            self.assertFalse(completion.isVisible())
+            delivery.finish()
+            self.assertTrue(completion.isVisible())
+            delivery.enqueue(replace(item, key="second"))
+            self.assertTrue(delivery.paused and delivery.busy)
+            self.assertFalse(delivery.isVisible())
+            (self.directory / "agent-completion.disabled").touch()
+            app.refresh()
+            self.assertTrue(delivery.isVisible())
+            self.assertFalse(delivery.paused)
+            (self.directory / "agent-delivery.disabled").touch()
+            app.refresh()
+            self.assertFalse(app.running)
+            self.assertFalse(delivery.busy or delivery.timer.isActive())
+
     def test_preferences_unload_and_reenable(self):
         disabled = self.directory / "agent-overlay.disabled"
         disabled.touch()
         (self.directory / "agent-completion.disabled").touch()
+        (self.directory / "agent-delivery.disabled").touch()
         (self.directory / "agent-questions.disabled").touch()
         widgets = DesktopWidgets(self.directory, Mock(), self.events)
         self.addCleanup(widgets.stop)

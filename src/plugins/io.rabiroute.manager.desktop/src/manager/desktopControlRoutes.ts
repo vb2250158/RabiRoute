@@ -7,6 +7,7 @@ import { DesktopSettingsStore, readDesktopSettingsPayload, writeDesktopSettingsP
 import { DEFAULT_DESKTOP_SETTINGS, type DesktopSettings } from "@rabiroute/host-api/shared/desktopSettingsContract";
 import { createThemeOperations } from "./themeWorkshop.js";
 import { createWidgetOperations } from "./widgetStudio.js";
+import { builtins } from "../widgetPackage.js";
 
 
 export type DesktopConfigFileRoute = {
@@ -175,7 +176,7 @@ export function createDesktopControlOperations(context: DesktopControlOperations
       return { status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 400, body: { code: -1, errorCode, message: error instanceof Error ? error.message : "Desktop config request failed." } };
     }
   } });
-  for (const widget of ["agent-overlay", "agent-questions", "agent-completion"] as const) {
+  for (const widget of builtins) {
     const overlay = widget === "agent-overlay";
     const hasClickAction = overlay || widget === "agent-completion";
     const preferences = agentWidgetPreferences(context.rootDir, widget);
@@ -189,7 +190,8 @@ export function createDesktopControlOperations(context: DesktopControlOperations
       definitions.push({ contract: {
         operationId: `manager.desktop.${widget}.${reading ? "read" : "write"}`,
         contractVersion: "1.0.0", method, pathTemplate: `/api/desktop/${widget}`, exposure: "public", transport: "http",
-        description: widget === "agent-completion" ? "Show a three-second notification when an Agent task finishes."
+        description: widget === "agent-delivery" ? "Show a desktop notification for newly received Agent-to-Agent messages."
+          : widget === "agent-completion" ? "Show the computer and task name when an Agent task finishes."
           : !overlay ? "Show native Agent questions on this desktop." : "Windows Agent overlay. Clicking a task opens its session by default or a composer for that task. Completed entries remain for 180 seconds by default. Zero keeps them until manually cleared.",
         request: { path: empty, query: ignored, headers: ignored, body: reading ? { kind: "none" }
           : { kind: "json", maxBytes: 1024, allowAnyContentType: true, schema: valueSchema } },

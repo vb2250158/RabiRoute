@@ -141,6 +141,7 @@ test("desktop startup settings accept a local override and explicit reset throug
 test("Desktop operations share the native persistent settings owner", async t => {
   const f = await fixture(t);
   assert.deepEqual(f.definitions.map(value => value.contract.operationId), ["manager.desktop.settings.read", "manager.desktop.settings.patch", "manager.desktop.settings.put", "manager.desktop.config.open", "manager.desktop.agent-overlay.read", "manager.desktop.agent-overlay.write", "manager.desktop.agent-questions.read", "manager.desktop.agent-questions.write", "manager.desktop.agent-completion.read", "manager.desktop.agent-completion.write",
+    "manager.desktop.agent-delivery.read", "manager.desktop.agent-delivery.write",
     "manager.desktop.theme-packages.startup", "manager.desktop.theme-packages.customize",
     "manager.desktop.theme-packages.read", "manager.desktop.theme-packages.install",
     "manager.desktop.theme-packages.apply", "manager.desktop.theme-packages.remove",
@@ -221,6 +222,11 @@ test("overlay defaults on, persists locally and respects read-only mode", async 
   const url = "/api/desktop/agent-overlay";
   const f = await fixture(t);
   const completion = "/api/desktop/agent-completion";
+  const delivery = "/api/desktop/agent-delivery";
+  assert.deepEqual((await f.send(delivery)).body.data, { enabled: true });
+  assert.deepEqual((await f.send(delivery, "PUT", { enabled: false })).body.data, { enabled: false });
+  assert.equal((await f.send(delivery, "PUT", { enabled: true, clickAction: "compose" })).status, 400);
+  assert.equal((await f.send("/api/desktop/widgets")).body.data.widgets.find((w: { id: string }) => w.id === "agent-delivery").enabled, false);
   assert.deepEqual((await f.send(completion)).body.data, { enabled: true, clickAction: "open" });
   assert.equal((await f.send(completion, "PUT", { enabled: true, clickAction: "compose" })).status, 200);
   assert.equal((await f.send(completion, "PUT", { enabled: true, clickAction: "invalid" })).status, 400);
@@ -264,8 +270,12 @@ test("Desktop widgets use revisioned records, keep actions private and never rep
   const f = await fixture(t);
   const { newWidget } = await import("../widgetPackage.js");
   const { revision, widgets } = (await f.send(url)).body.data;
-  assert.equal(widgets.length, 3);
+  assert.equal(widgets.length, 4);
+  const delivery = newWidget("agent-delivery");
+  assert.deepEqual(delivery.content, { private: false, hold: 3 });
+  assert.deepEqual(widgets.find((w: { id: string }) => w.id === "agent-delivery").pack, delivery);
   const write = (data: object) => f.send(url, "PUT", { previous: revision, ...data });
+  assert.equal((await write({ id: delivery.kind, pack: { ...delivery, content: { hold: 0, private: true } } })).status, 400);
   const pack = newWidget("note");
   pack.content.text = "Review at 15:00";
   assert.equal((await write({ pack: { ...pack, script: "invalid" } })).status, 400);
@@ -288,7 +298,7 @@ test("Desktop widgets use revisioned records, keep actions private and never rep
   assert.equal(changed.status, 200);
   const prev = changed.body.data.revision;
   assert.equal((await write({ previous: prev, remove: true, id: "agent-questions" })).status, 400);
-  assert.equal((await write({ previous: prev, remove: true, id: item.id })).body.data.widgets.length, 3);
+  assert.equal((await write({ previous: prev, remove: true, id: item.id })).body.data.widgets.length, 4);
   const ro = await fixture(t, { readOnly: true });
   assert.equal((await ro.send(url, "PUT", { previous: revision, pack })).status, 403);
   assert.equal((await f.send(url, "PUT", { previous: revision, pack }, false)).status, 401);

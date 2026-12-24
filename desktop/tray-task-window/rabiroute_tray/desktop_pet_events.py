@@ -41,6 +41,7 @@ class DesktopPetEventStream(QObject):
     work_ended = Signal(object)
     work_changed = Signal(object)
     role_panel_message = Signal(object)
+    persona_chat_history_changed = Signal(object)
     settings_changed = Signal(object)
     catalog_changed = Signal(object)
     plugins_changed = Signal()
@@ -114,6 +115,8 @@ class DesktopPetEventStream(QObject):
                             self.work_changed.emit(payload)
                         elif event_name == "role_panel_message" and isinstance(payload, dict):
                             self.role_panel_message.emit(payload)
+                        elif event_name == "persona_chat_history_changed" and isinstance(payload, dict):
+                            self.persona_chat_history_changed.emit(payload)
                         elif event_name == "desktop_pet_motion_requested" and isinstance(payload, dict):
                             self.motion_requested.emit(payload)
                         elif event_name == "desktop_settings_changed" and isinstance(payload, dict):

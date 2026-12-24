@@ -87,13 +87,55 @@ def start_agent_overlay(resources, directory, manager, events, *, feed, activate
     return view
 
 
-def start_completion(resources, directory, manager, events, *, feed, activate):
+class NotificationLane:
+    """Let the first busy notification finish before the other queue starts."""
+    def __init__(self):
+        self.views = []
+        self.current = None
+
+    def attach(self, resources, view):
+        self.views.append(view)
+        view.paused = self.current is not None
+        changed = partial(self._busy, view)
+        view.busy_changed.connect(changed)
+        resources.callback(self._remove, view, changed)
+
+    def _busy(self, view, busy):
+        if busy and self.current is None:
+            self.current = view
+        elif not busy and self.current is view:
+            self.current = next((other for other in self.views if other.busy), None)
+        for other in self.views:
+            paused = self.current is not None and self.current is not other
+            if other.paused != paused:
+                other.paused = paused
+
+    def _remove(self, view, changed):
+        view.busy_changed.disconnect(changed)
+        self.views.remove(view)
+        self._busy(view, False)
+
+
+def start_completion(resources, directory, manager, events, *, feed, activate, lane):
     from .completion_widget import CompletionWidget
 
     view = CompletionWidget(directory, activate)
     resources.callback(view.deleteLater)
     resources.callback(view.stop)
+    lane.attach(resources, view)
     feed.subscribe(resources, view.pending, view.received)
+    return view
+
+
+def start_delivery(resources, directory, manager, events, *, activate, lane):
+    from .delivery_feed import start_delivery_feed
+    from .delivery_widget import DeliveryWidget
+
+    view = DeliveryWidget(directory, activate)
+    resources.callback(view.deleteLater)
+    resources.callback(view.stop)
+    lane.attach(resources, view)
+    start_delivery_feed(resources, manager, events, view.enqueue)
     return view
 
 
@@ -112,10 +154,12 @@ def start_personal(resources, directory, manager, events, *, key):
 
 def builtin_widgets(manager, events, activate) -> dict[str, WidgetFactory]:
     feed = SessionFeed(manager, events)
+    lane = NotificationLane()
     return {
         "agent-overlay": partial(start_agent_overlay, feed=feed, activate=activate),
         "agent-questions": start_questions,
-        "agent-completion": partial(start_completion, feed=feed, activate=activate),
+        "agent-completion": partial(start_completion, feed=feed, activate=activate, lane=lane),
+        "agent-delivery": partial(start_delivery, activate=activate, lane=lane),
     }
 
 

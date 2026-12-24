@@ -231,14 +231,15 @@
 .widget-face.face-agent-overlay.face-compact { max-width: 100%; gap: 5px; padding: 10px 12px; }
 .face-compact p { max-height: 65px; overflow: hidden; }
 .face-compact p, .face-compact strong { font-size: min(26px, var(--widget-font)); }
-.face-agent-overlay, .face-agent-completion, .face-agent-questions div {
+.face-agent-overlay, .face-agent-completion, .face-agent-delivery, .face-agent-questions div {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
 }
-.face-agent-overlay, .face-agent-completion { width: fit-content; padding: 10px 16px; }
-.face-agent-overlay strong, .face-agent-completion strong, .widget-face small {
+.face-agent-overlay, .face-agent-completion, .face-agent-delivery { width: fit-content; padding: 10px 16px; }
+.widget-face .ws-endpoint { display: grid; gap: 2px; min-width: 0; text-align: left; }
+.face-agent-overlay strong, .ws-endpoint strong, .widget-face small {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

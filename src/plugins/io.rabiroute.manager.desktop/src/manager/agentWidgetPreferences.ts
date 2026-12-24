@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { atomicWriteFile } from "@rabiroute/host-api/shared/filePersistence";
+import type { Builtin } from "../widgetPackage.js";
 
-type AgentWidget = "agent-overlay" | "agent-questions" | "agent-completion";
 type Change = { enabled: boolean; clickAction?: "open" | "compose"; completedRetentionSeconds?: number };
 
 export const validRetention = (value: unknown): value is number =>
@@ -14,7 +14,7 @@ function missing(error: unknown): undefined {
 }
 
 /** Serialize one widget's reads and writes without blocking other widgets or the Manager. */
-export function agentWidgetPreferences(root: string, widget: AgentWidget) {
+export function agentWidgetPreferences(root: string, widget: Builtin) {
   const directory = path.join(root, "data", "desktop");
   const retention = path.join(directory, "agent-overlay-retention-seconds");
   const action = path.join(directory, widget + "-action");

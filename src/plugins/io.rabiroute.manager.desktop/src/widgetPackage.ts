@@ -3,7 +3,7 @@ import { parseStartupDesign, themeLink } from "./themePackage.js";
 export const WIDGET_FORMAT = "rabiroute-widget-v1";
 export const WIDGET_LIMIT = 420_000;
 export const WIDGET_CATALOG = "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/widgets/marketplace.json";
-export const builtins = ["agent-overlay", "agent-questions", "agent-completion"] as const;
+export const builtins = ["agent-overlay", "agent-questions", "agent-completion", "agent-delivery"] as const;
 export const templates = ["clock", "note", "countdown", "photo"] as const;
 export type Builtin = typeof builtins[number];
 export type Template = typeof templates[number];
@@ -49,6 +49,7 @@ export function defaultStyle(): WidgetStyle {
 export function newWidget(kind: WidgetKind): WidgetPack {
   const names: Record<WidgetKind, string> = {
     "agent-overlay": "Agent 动态", "agent-questions": "Agent 待答", "agent-completion": "任务完成通知",
+    "agent-delivery": "Agent 间投递",
     clock: "桌面时钟", note: "便签", countdown: "纪念日", photo: "相框"
   };
   const style = defaultStyle();
@@ -57,7 +58,7 @@ export function newWidget(kind: WidgetKind): WidgetPack {
   const content: WidgetPack["content"] =
     kind === "agent-questions" ? {} :
     kind === "agent-overlay" ? { private: false } :
-    kind === "agent-completion" ? { private: false, hold: 3 } :
+    kind === "agent-completion" || kind === "agent-delivery" ? { private: false, hold: 3 } :
     kind === "clock" ? { ...base, size: 36, seconds: false, clock12: false, title: false, align: "center" } :
     kind === "countdown" ? { ...base, size: 28, date: String(new Date().getFullYear() + 1) + "-01-01" } :
     kind === "photo" ? { ...base, title: false, width: 210, align: "center" } : { ...base, text: "" };
@@ -122,7 +123,7 @@ export function parseWidget(input: unknown): WidgetPack {
     }
   } else {
     if (kind !== "agent-questions") content.private = flag(c.private);
-    if (kind === "agent-completion") content.hold = integer(c.hold, 1, 60);
+    if (kind === "agent-completion" || kind === "agent-delivery") content.hold = integer(c.hold, 1, 60);
   }
   return { type: WIDGET_FORMAT, kind, name, author, version, style, content };
 }

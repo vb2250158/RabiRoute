@@ -2,7 +2,7 @@
 
 # Desktop widget UI guidelines
 
-Use Settings → Desktop widgets to toggle Agent activity, Agent questions and Task completion notifications independently. Disabling a widget releases its window, timers and subscriptions. Reopening restores its preferences.
+Use Settings → Desktop widgets to toggle Agent activity, Agent questions, Agent-to-Agent deliveries and Task completion notifications independently. Disabling a widget releases its window, timers and subscriptions. Reopening restores its preferences.
 
 ## Library and sharing
 
@@ -39,7 +39,15 @@ Keep the collapsed control near its anchor through expansion, content updates an
 
 In Settings → Desktop widgets, choose the click action separately for Agent activity and Task completion notifications. Clicking a session opens its original conversation by default. Choose the composer to continue with the same recipient preselected.
 
+## Agent-to-Agent deliveries
+
+Notifications are on by default. The sender's computer and task appear first. The message preview stays open for three seconds by default, folds into an envelope and travels along a line to the receiving task. The recipient returns to the center with a check mark before disappearing. Click to open the matched receiving session. Turning off system animations gives you a static preview.
+
+Only new, confirmed deliveries recorded in local role history appear. Each delivery appears once. Starting the widget skips past messages. The check mark means the receiving session got the message. Task completion is a separate notification. The two notifications take turns. Use the widget editor to hide computer names, task names and message text or to change the reading time.
+
 ## Task completion notifications
+
+The computer name appears above the task title. Turn on **Hide computer and task names** to show only **Task complete**.
 
 Under Settings → Desktop widgets, choose **Open original session** or **Open message composer**. Notifications are enabled by default. The first action opens a local Codex thread in Codex Desktop and other sessions in Rabi using the original source and thread IDs. The second opens the screenshot message composer without a screenshot. Check the selected recipient and press Send. An existing draft keeps its recipient. For attachments on another machine, use the original session.
 

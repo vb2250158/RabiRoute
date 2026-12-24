@@ -19,7 +19,8 @@ This built-in Manager plugin reuses desktop settings and managed config-file own
 | `manager.desktop.settings.put` | `PUT /api/desktop/settings` | Preserve the original PATCH-style merge semantics |
 | `manager.desktop.config.open` | `POST /open-config-file` | Prepare a managed config file or directory, then invoke the original local opener |
 | `manager.desktop.agent-overlay.read/write` | `GET/PUT /api/desktop/agent-overlay` | Visibility, completed task retention in seconds and clickAction (open by default, or compose). |
-| `manager.desktop.agent-completion.read/write` | `GET/PUT /api/desktop/agent-completion` | Task completion notifications, enabled by default. Each appears at the top for 3 seconds. Set clickAction to open (default, original session) or compose (preselected recipient). |
+| `manager.desktop.agent-completion.read/write` | `GET/PUT /api/desktop/agent-completion` | Completion notifications show the computer and task by default. Set clickAction to open (default, original session) or compose (preselected recipient). |
+| `manager.desktop.agent-delivery.read/write` | `GET/PUT /api/desktop/agent-delivery` | Agent-to-Agent notifications are on by default. Toggle enabled independently. Adjust privacy and reading time in the widget editor. |
 | `manager.desktop.agent-questions.read/write` | `GET/PUT /api/desktop/agent-questions` | Desktop questions, on by default. Disabling hides reminders and leaves the original requests open. |
 
 Settings writes merge `screenshot` fields recursively by one level; other fields retain the original shallow merge and shared normalization. Persistence uses the original atomic file owner and mutation audit, followed by `desktop_settings_changed` carrying the saved `webTheme`. Successful writes retain `autostartConfigured=true`, which proves saved configuration rather than operating-system startup registration or applied desktop UI state. Read-only mode rejects settings mutations before consuming their bodies. Original permissive JSON, empty-body `{}`, any Content-Type and absence of an application byte limit remain.
@@ -29,6 +30,8 @@ Opening configuration uses query parameters `type`, `gatewayId` and `roleId`; th
 Authenticated remote connections use the same public contracts, existing explicit user disables and native object rules, without a new local-origin requirement. There is no request-level idempotency key. Read back the original settings or file after an error or disconnect; do not assume no effect occurred or automatically replay the action. Retirement stops admission and joins accepted file preparation and opener dispatch without closing user applications.
 
 ## Desktop widgets
+
+Under Settings → Desktop widgets, open Agent-to-Agent deliveries. When a local role records a new delivery and receipt is confirmed, the desktop shows the sender, message and recipient in sequence. Click to open the matched receiving session. [Animation, privacy and coverage](../../../desktop/tray-task-window/WIDGETS_en.md#agent-to-agent-deliveries).
 
 In Settings, choose Desktop widgets and select Agent activity. The left navigation jumps to sections on the same page. Changes to visibility and retention save immediately. Position, size and existing history stay on this PC. Clicking a task opens its original session by default. Choose Open message composer to follow up with the session already selected. Agent activity and completion notifications save their click actions independently.
 
