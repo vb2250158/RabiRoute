@@ -12,6 +12,8 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import PersonaChatHistory from "../../../io.rabiroute.manager.persona/web/components/PersonaChatHistory.vue";
 import ChatMessageBody from "../../../io.rabiroute.manager.persona/web/components/ChatMessageBody.vue";
+import SessionProgressGroup from "../../../io.rabiroute.manager.persona/web/components/SessionProgressGroup.vue";
+import { useRoleChatProgress, type RoleProgressSource } from "./roleChatProgress";
 import { providePersonaService } from "../../../io.rabiroute.manager.persona/web/persona/personaServiceClient";
 import type { RoleChatRow } from "../../../../roleChatLedger";
 import { formatRoleChatTime } from "./roleChatPreview";
@@ -31,8 +33,11 @@ const panel = ref<HTMLElement>();
 let archiveStream: EventSource | undefined;
 const path = `/api/roles/${encodeURIComponent(props.roleId)}/role-chat`;
 const messages = shallowRef<RoleChatRow[]>([]);
-const grouping = computed(() => groupAdjacentMessages(messages.value, row => row.id, (a, b) =>
-  a.direction === b.direction && sameMessageGroupTime(a.time / 1000, b.time / 1000)));
+const progress = useRoleChatProgress(messages, service.fetch, async signal =>
+  (await api<{ progressSource?: RoleProgressSource | null }>("?progressSource=true", { signal })).progressSource ?? null);
+const { enabled: showProgress, rows: displayRows, older: earlierProgress, status: progressStatus } = progress;
+const grouping = computed(() => groupAdjacentMessages(displayRows.value, row => row.id, (a, b) =>
+  !a.progress && !b.progress && a.direction === b.direction && sameMessageGroupTime(a.time / 1000, b.time / 1000)));
 const viewport = ref<HTMLDivElement>();
 const messageList = ref<HTMLDivElement>();
 const expanded = ref(new Set<string>());
@@ -82,6 +87,25 @@ function followLatest() {
   if (followEnd && el?.clientHeight) el.scrollTop = el.scrollHeight;
 }
 
+// An update can appear above an older answer without moving the text being read.
+watch(displayRows, () => {
+  const pane = viewport.value, list = messageList.value;
+  if (!pane || !list || !pane.clientHeight || loadingOlder.value) return;
+  if (followEnd) { void nextTick(followLatest); return; }
+  const top = pane.getBoundingClientRect().top;
+  const bodies = list.querySelectorAll<HTMLElement>(".role-chat-body");
+  let low = 0, high = bodies.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (bodies[mid]!.getBoundingClientRect().bottom <= top) low = mid + 1;
+    else high = mid;
+  }
+  const body = bodies[low];
+  if (!body) return;
+  const before = body.getBoundingClientRect().top;
+  void nextTick(() => { if (body.isConnected) pane.scrollTop += body.getBoundingClientRect().top - before; });
+});
+
 function toggleBody(id: string) {
   if (expanded.value.delete(id)) return;
   // Keep the start of the newly revealed text in view, even on the last row.
@@ -110,6 +134,7 @@ async function sync() {
       if (request.signal.aborted) return;
       followEnd = nearEnd();
       merge(page.messages);
+      if (page.messages.length) progress.changed();
       if (cursor === undefined) older.value = page.hasMore;
       else if (page.hasMore) requested = true;
       loadError.value = "";
@@ -155,6 +180,7 @@ function syncArchiveSubscription(active: boolean) {
 
 function onActiveChange() {
   const active = visible && !document.hidden && document.hasFocus();
+  progress.setActive(active && tab.value === "chat");
   syncArchiveSubscription(active && tab.value === "archive");
   if (!active || tab.value !== "chat") {
     stream?.close();
@@ -292,16 +318,28 @@ onBeforeUnmount(() => {
 <template>
   <section ref="panel" class="role-chat">
     <header class="role-chat-header">
-      <span data-no-i18n>{{ title }}</span>
+      <div class="role-chat-title">
+        <span data-no-i18n :title="title">{{ title }}</span>
+        <v-switch v-if="tab === 'chat'" class="role-progress-switch" :model-value="showProgress"
+          :label="t('查看过程')" :title="t('仅在角色对话中共用，与 Agent 会话分开设置')"
+          :aria-description="t('仅在角色对话中共用，与 Agent 会话分开设置')"
+          color="primary" density="compact" hide-details inset @update:model-value="progress.setEnabled" />
+      </div>
       <v-tabs v-model="tab" density="compact" :aria-label="t('聊天')">
         <v-tab id="role-chat-current-tab" value="chat" aria-controls="role-chat-current">{{ t("聊天") }}</v-tab>
         <v-tab id="role-chat-archive-tab" value="archive" aria-controls="role-chat-archive">{{ t("原有消息记录") }}</v-tab>
       </v-tabs>
+      <div v-if="tab === 'chat' && showProgress && progressStatus" class="role-progress-note" role="status">
+        {{ progressStatus === 'error' ? t('暂时无法读取进展') : t('此角色暂无可查看进展的会话') }}
+        <v-btn variant="text" size="small" @click="progress.changed">{{ t('重试') }}</v-btn>
+      </div>
     </header>
     <div v-show="tab === 'chat'" id="role-chat-current" class="role-chat-current rr-panel-enter" role="tabpanel" aria-labelledby="role-chat-current-tab"
       @dragover.prevent @drop.prevent="event => event.dataTransfer && selectFiles(event.dataTransfer.files)">
       <div ref="viewport" class="role-chat-messages" role="log" @scroll="followEnd = nearEnd()">
         <v-btn v-if="older" variant="text" class="align-self-center" :loading="loadingOlder" @click="loadOlder">{{ t("加载更早的消息") }}</v-btn>
+        <v-btn v-if="showProgress && earlierProgress" variant="text" size="small" :loading="progress.loadingOlder.value"
+          @click="progress.refresh(true)">{{ t("加载更早的进展") }}</v-btn>
         <div v-if="loading" role="status" :aria-label="t('正在读取聊天记录…')" class="pa-2"><RrSkeleton variant="text" :lines="3" /></div>
         <div v-else-if="!messages.length && !loadError" class="text-medium-emphasis pa-4">{{ t("暂无聊天记录") }}</div>
         <v-alert v-if="loadError" type="error" variant="tonal">
@@ -309,7 +347,8 @@ onBeforeUnmount(() => {
           <v-btn variant="text" @click="sync">{{ t("重试") }}</v-btn>
         </v-alert>
         <div ref="messageList">
-          <ChatRow v-for="message in messages" :key="message.id" :entry-id="message.id"
+          <ChatRow v-for="message in displayRows" :key="message.id" :entry-id="message.id"
+            :class="{ 'role-with-progress': !!message.progress }"
             :mine="message.direction === 'user'" :self="message.direction === 'user'"
             :name="message.direction === 'assistant' ? title : undefined"
             :time="formatRoleChatTime(new Date(message.time).toISOString(), new Date(), t('昨天'))"
@@ -317,12 +356,17 @@ onBeforeUnmount(() => {
             <template v-if="message.direction === 'assistant'" #avatar>
               <PersonaAvatar :role-id="title || roleId" :avatar-url="avatarUrl" :size="36" />
             </template>
-            <ChatMessageBody v-if="message.text" :expanded="expanded.has(message.id)" @toggle="toggleBody(message.id)">
-              <ChatContent :text="message.text" />
-            </ChatMessageBody>
-            <ChatContent v-if="message.attachments.length" :attachments="message.attachments.map(file => ({
-              ...file, url: file.url?.startsWith('/api/') ? service.resource(file.url) : file.url
-            }))" />
+            <SessionProgressGroup v-if="message.progress" :updates="message.progress.updates" :running="message.progress.running"
+              :open="expanded.has('turn:' + message.replyToMessageId)" :expanded="expanded"
+              @toggle="toggleBody('turn:' + message.replyToMessageId)" @body="toggleBody" />
+            <div v-if="!message.progressOnly" class="role-chat-body">
+              <ChatMessageBody v-if="message.text" :expanded="expanded.has(message.id)" @toggle="toggleBody(message.id)">
+                <ChatContent :text="message.text" />
+              </ChatMessageBody>
+              <ChatContent v-if="message.attachments.length" :attachments="message.attachments.map(file => ({
+                ...file, url: file.url?.startsWith('/api/') ? service.resource(file.url) : file.url
+              }))" />
+            </div>
             <template v-if="message.text" #actions>
               <v-btn class="chat-actions" icon="mdi-content-copy" size="x-small" variant="text"
                 :aria-label="t('复制消息')" :title="t('复制消息')" @click="copyMessage(message.text)" />
@@ -356,6 +400,14 @@ onBeforeUnmount(() => {
 <style scoped>
 .role-chat { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; height: 100%; }
 .role-chat-header { padding: 12px 16px 0; border-bottom: 1px solid var(--rr-border); font-weight: 600; }
+.role-chat-title { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:40px; }
+.role-chat-title > span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.role-progress-switch { flex:none; font-weight:var(--rr-weight-regular); }
+.role-progress-switch :deep(.v-label) { font-size:var(--rr-text-sm); color:var(--rr-heading); opacity:1; white-space:nowrap; }
+.role-progress-note { font-size:var(--rr-text-sm); font-weight:var(--rr-weight-regular); color:var(--rr-muted); }
+.role-with-progress :deep(.bubble) { padding:0; background:transparent; }
+.role-with-progress .role-chat-body { width:fit-content; max-width:100%; margin-block-start:7px; padding:9px 13px; border-radius:inherit; background:rgba(var(--v-theme-on-surface),.07); }
+@media(max-width:760px){ .role-with-progress .role-chat-body { padding-inline:11px; } }
 .role-chat-current { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
 .role-chat-archive { min-height: 0; overflow-y: auto; }
 .role-chat-original-link { display: flex; justify-content: flex-end; padding: 4px 12px; }

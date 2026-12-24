@@ -4,6 +4,10 @@
 
 Role cards show a single line of plain text from the latest message. In role chats, questions and replies use Markdown. Expand or collapse long messages, or copy the original text. Attachments stay visible separately.
 
+Turn on **Show progress** in the chat header and select the update count to expand a turn. While waiting for a reply, a collapsed turn shows the latest update. Replies remain visible separately. This switch defaults to off and applies to all role chats on this site in the same browser. Agent conversations have their own preference.
+
+Updates come from a readable primary Codex or DSH session on the role's computer. Only public updates matching both the route and the original message ID appear. Use **Load earlier updates** to go further back. **Earlier messages** is unchanged.
+
 **Model services → Services → Add account** lets you search platforms and saved accounts. **Add account** on the Codex row or in quota details opens ChatGPT sign-in directly. Choose **Use a device code** in the account panel when using a different computer. WorkBuddy matches local desktop accounts automatically and scans again when you return.
 
 Built-in Manager plugin. Instance `manager:core` provides `manager.core@1`. Its implementation accesses host resources only through `@rabiroute/plugin-sdk` and versioned capabilities declared by the manifest.

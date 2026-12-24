@@ -9,6 +9,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core 0.1.213 (`io.rabiroute.manager.core`) adds a separate **Show progress** switch to the role chat header. All role chats share it independently of Agent conversations. Each turn expands separately, keeping replies and attachments visible.
+- Persona 0.1.206 (`io.rabiroute.manager.persona`) identifies the primary conversation for the current role. Role chats and Agent conversations share the same progress control. Role chats display only public updates linked to their messages.
+
 - iOS 0.1.9 (29) opens PC Agent conversations, the Agent list and usage in native screens that request data on demand. Messages and expandable progress support Markdown. While waiting for a reply, the app checks the latest messages first. If delivery is uncertain, check the original receipt. Open the advanced web view explicitly for plugin management or configuration across PCs.
 
 - Persona 0.1.205 (`io.rabiroute.manager.persona`) shares **Show progress** across supported Agent conversations on the same site in this browser. The switch stays in the conversation header. Each turn expands independently. Toggling keeps loaded messages and your reading position, and unchanged progress triggers fewer refreshes.
