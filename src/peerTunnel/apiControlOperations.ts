@@ -43,14 +43,14 @@ export function createPeerControlOperations(owner: Pick<PeerTunnelRuntime, "asse
       const reply = await owner.modelCatalogPreview.read(deviceId, source, key, input.signal);
       return { ...reply, headers: { "cache-control": "no-store" } };
     } },
-    { id: "servers.read", description: "Read the original discovered Peer directory, selected device and current connection/RTT status.", method: "GET", path: "servers", schema: directorySchema, run: async () => json(await owner.directory()) },
+    { id: "servers.read", description: "Read the original discovered Peer directory, selected device and current connection/RTT status.", method: "GET", path: "servers", schema: directorySchema, run: async () => json(await owner.directory(false, "observation")) },
     { id: "selection.read", description: "Read the persisted selected Peer device without choosing a replacement.", method: "GET", path: "selection", schema: selectionSchema, run: () => json({ selectedDeviceId: owner.selected() }) },
     { id: "identity.read", description: "Read this Peer device ID, generation and public key; never expose its private key.", method: "GET", path: "identity", schema: { type: "object", required: ["deviceId", "generation", "publicKey"], properties: {
       deviceId: { type: "string" }, generation: { type: "string" }, publicKey: { type: "string" }
     }, additionalProperties: false }, run: () => { const { privateKey: _privateKey, ...identity } = owner.identity; return json(identity); } },
     { id: "probe", description: "Probe up to ten devices through the original connection pool and return the directory, including failed statuses.", method: "POST", path: "probe", schema: directorySchema, mutation: true,
       body: { type: "object", required: ["deviceIds"], properties: { deviceIds: { type: "array", maxItems: PEER_EVENT_LIMITS.ids, items: { type: "string" } } }, additionalProperties: true },
-      run: async (input, assertCurrent) => json(await owner.probe((input.body as { deviceIds: string[] }).deviceIds, assertCurrent)) },
+      run: async (input, assertCurrent) => json(await owner.probe((input.body as { deviceIds: string[] }).deviceIds, assertCurrent, input.signal)) },
     { id: "selection.update", description: "Persist the selected Peer device after original connection checks; an empty deviceId explicitly clears selection.", method: "PUT", path: "selection", schema: selectionSchema, mutation: true,
       body: { type: "object", required: ["deviceId"], properties: { deviceId: { type: "string" } }, additionalProperties: true },
       run: async (input, assertCurrent) => { const { deviceId } = input.body as { deviceId: string }; await owner.select(deviceId, assertCurrent); return json({ selectedDeviceId: deviceId }); } },

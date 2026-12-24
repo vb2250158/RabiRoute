@@ -137,6 +137,7 @@ export class PeerTunnelRuntime {
   private readonly incoming = new Set<TunnelSession>();
   private readonly reverseLanInvitations = new Map<string, ReverseLanInvitation>();
   private readonly controller = new AbortController();
+  private readonly observations = new AbortController();
   private accepting = 0;
   private bonjour?: Bonjour;
   private lanBrowser?: Browser;
@@ -333,7 +334,13 @@ export class PeerTunnelRuntime {
     }
     return [...map.values()];
   }
-  async directory(force = false) {
+  // On replacement the control registry drains before stop(). Release only
+  // observers here. Accepted selections and bootstraps still own their waits.
+  stopObservations() { this.observations.abort(); }
+  async directory(force = false, mode?: "observation") {
+    const observer = mode === "observation" ? this.observations.signal : undefined;
+    observer?.throwIfAborted();
+    this.controller.signal.throwIfAborted();
     const account = this.options.accountRelay?.();
     if (account?.token !== this.directoryAccount?.token || account?.url !== this.directoryAccount?.url) {
       this.directoryAccount = account;
@@ -343,18 +350,21 @@ export class PeerTunnelRuntime {
       this.accountProbes.clear();
     }
     if (!this.directoryFlight && (force || Date.now() - this.directoryAt > 5_000)) {
-      const flight = this.options.discover().then(peers => {
+      // Discovery is supplied by the shared host. Fence this owner's cache
+      // at native stop even when the provider cannot cancel its own request.
+      const flight = waitForPeer(this.options.discover(), this.controller.signal).then(peers => {
+        this.controller.signal.throwIfAborted();
         if (this.directoryFlight === flight) { this.peers = peers; this.directoryAt = Date.now(); }
         return peers;
       }).catch(error => {
-        if (this.directoryFlight !== flight) throw error;
+        if (this.controller.signal.aborted || this.directoryFlight !== flight) throw error;
         if (!this.lanPeers.size && !this.peers.length) throw error;
         this.directoryAt = Date.now(); this.peers = this.peers.map(peer => ({ ...peer, online: false })); return this.peers;
       });
       this.directoryFlight = flight;
       void flight.finally(() => { if (this.directoryFlight === flight) this.directoryFlight = undefined; }).catch(() => {});
     }
-    if (this.directoryFlight) await this.directoryFlight;
+    if (this.directoryFlight) await waitForPeer(this.directoryFlight, observer);
     if (this.options.accountRelay?.()?.token !== account?.token) throw new TunnelDenied("peer_service_denied");
     const peers = this.mergedPeers().filter(peer => peer.id !== this.identity.deviceId && (!account || peer.capabilities.includes("host-account-http-v1"))).map(peer => {
       const native = account && peer.capabilities.includes("host-account-tunnel-v1") ? this.options.accountTunnel?.() : undefined;
@@ -382,16 +392,20 @@ export class PeerTunnelRuntime {
     const peer = this.options.accountRelay?.() ? this.findAccountPeer(id) : this.mergedPeers().find(item => item.id === id);
     if (!peer) throw new Error("peer_not_discovered"); return this.candidate(peer);
   }
-  async session(id: string, probe = false): Promise<TunnelSession> {
+  async session(id: string, probe = false, signal?: AbortSignal): Promise<TunnelSession> {
     const account = this.options.accountRelay?.();
     if (account) {
       const { tunnel, deviceId } = await this.accountPeerRoute(id, account);
+      signal?.throwIfAborted();
       if (!tunnel) throw new Error("peer_upgrade_required");
-      return tunnel.session(deviceId, probe);
+      return tunnel.session(deviceId, probe, signal);
     }
     await this.ensureApplicationConnection(id);
+    signal?.throwIfAborted();
     const grant = this.grant(id);
-    const session = await this.connections.get(await this.target(id), probe);
+    const target = await this.target(id);
+    signal?.throwIfAborted();
+    const session = await this.connections.get(target, probe);
     this.assertSessionIdentity(session, grant);
     return session;
   }
@@ -407,25 +421,29 @@ export class PeerTunnelRuntime {
     if (session.remote.publicKey !== grant.publicKey) { session.close(); throw new TunnelDenied("peer_identity_changed"); }
     if (this.sessionScopes.get(session) !== this.bootstrapScope()) { session.close(); throw new TunnelDenied("peer_service_denied"); }
   }
-  async probe(ids: string[], assertCurrent?: () => void) {
-    assertCurrent?.();
+  async probe(ids: string[], assertCurrent?: () => void, caller?: AbortSignal) {
+    const signal = caller ? AbortSignal.any([this.observations.signal, caller]) : this.observations.signal;
+    const check = () => { signal.throwIfAborted(); assertCurrent?.(); };
+    check();
     if (ids.length > PEER_EVENT_LIMITS.ids) throw new Error("At most ten visible peers may be probed.");
     const account = this.options.accountRelay?.();
     if (account) {
       await Promise.all(ids.map(async id => {
-        assertCurrent?.();
-        const peer = await this.target(id).catch(() => undefined);
+        check();
+        const peer = await waitForPeer(this.target(id).catch(() => undefined), signal);
+        check();
         this.assertAccountRelay(account);
         if (!peer?.online) return;
         const { tunnel, deviceId } = await this.accountPeerRoute(id, account, peer);
+        check();
         if (tunnel) {
           try {
-            const session = await this.acquireAccountSession(tunnel.session(deviceId, true), true);
-            assertCurrent?.();
+            const session = await this.acquireAccountSession(tunnel.session(deviceId, true, signal), true, signal);
+            check();
             this.assertAccountRelay(account);
             if (session) { this.accountProbes.delete(deviceId); return; }
           } catch (error) {
-            assertCurrent?.();
+            check();
             this.assertAccountRelay(account);
             if (error instanceof TunnelDenied) return;
             throw error;
@@ -435,23 +453,29 @@ export class PeerTunnelRuntime {
         let connected = false;
         try {
           const result = await fetchAccountHost(account, deviceId, "manager", "/meta", {
-            signal: AbortSignal.timeout(getTimeoutMs("peer.accountReadFallback", 6_000))
-          }, () => { assertCurrent?.(); this.assertAccountRelay(account); });
+            signal: AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("peer.accountReadFallback", 6_000))])
+          }, () => { check(); this.assertAccountRelay(account); });
           connected = result.ok;
           await result.body?.cancel();
         } catch { /* Report a failed probe without changing the Relay registration. */ }
-        assertCurrent?.();
+        check();
         this.assertAccountRelay(account);
         const snapshot = { state: connected ? "connected" : "failed", transport: connected ? "relay" : null,
           latencyMs: connected ? Math.round(performance.now() - start) : null, measuredAt: Date.now() } as const;
         this.accountProbes.set(deviceId, snapshot);
         this.connections.emit("status", { ...this.connections.snapshot(peer), ...snapshot });
       }));
-      return this.directory(true);
+      check();
+      return waitForPeer(this.directory(true), signal);
     }
-    await Promise.all(ids.map(async id => { assertCurrent?.(); try { await this.session(id, true); } catch { assertCurrent?.(); /* Status remains visible in the directory. */ } assertCurrent?.(); }));
-    assertCurrent?.();
-    return this.directory();
+    await Promise.all(ids.map(async id => {
+      check();
+      try { await waitForPeer(this.session(id, true, signal), signal); }
+      catch { /* Status remains visible in the directory. */ }
+      check();
+    }));
+    check();
+    return waitForPeer(this.directory(), signal);
   }
   /** Authenticate the current application once before using any offered service. */
   async ensureApplicationConnection(id: string): Promise<void> {
@@ -986,7 +1010,7 @@ export class PeerTunnelRuntime {
     const errors: unknown[] = [];
     const attempt = (action: () => void) => { try { action(); } catch (error) { errors.push(error); } };
     for (const grant of this.deviceGrants.values()) clearTimeout(grant.timer);
-    this.deviceGrants.clear(); this.controller.abort();
+    this.deviceGrants.clear(); this.stopObservations(); this.controller.abort();
     attempt(() => this.lanBrowser?.stop()); attempt(() => this.lanPublication?.stop()); attempt(() => this.bonjour?.destroy());
     const closures = [...this.incoming].map(session => Promise.resolve().then(() => session.close()));
     attempt(() => this.websocket.close());

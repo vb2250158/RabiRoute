@@ -89,7 +89,7 @@ export async function createManagerPeerRuntime(options: ManagerPeerRuntimeOption
           runtime: current.runtime === runtime ? undefined : current.runtime
         });
       },
-      stopAccepting() { accepting = false; deviceBootstrap.stop(); metadata?.stopAccepting(); },
+      stopAccepting() { accepting = false; tunnel.stopObservations(); deviceBootstrap.stop(); metadata?.stopAccepting(); },
       async stop() {
         const results = await Promise.allSettled([
           Promise.resolve().then(() => tunnel.stop()), Promise.resolve().then(() => runtime.stop()),

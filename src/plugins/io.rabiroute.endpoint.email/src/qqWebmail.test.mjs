@@ -123,3 +123,37 @@ test('QQ virtual scrolling keeps overlap, true folder total, stable cursors, and
   controller.abort();
   await assert.rejects(read({ action: 'list' }));
 });
+
+test('QQ Web waits only during login, observes closure and ignores a replaced window', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const lifetime = new AbortController(), windows = [];
+  t.after(() => lifetime.abort());
+  let probes = 0, resets = 0, state = 'waiting';
+  const web = createQqWebmail({ access: () => true }, lifetime.signal, process.cwd(),
+    () => ({ clear() { resets++; } }), async (_, address, signal) => {
+      const win = { signal, probe: async () => { probes++; return { state }; },
+        onClosed(fn) { this.exited = fn; } };
+      windows.push(win);
+      return win;
+    });
+  const call = action => web.operation.handler({ body: { action, account } });
+  await call('start');
+  t.mock.timers.tick(600000);
+  assert.equal(probes, 1);
+  assert.ok(windows[0].signal.aborted);
+  state = 'ready';
+  await call('start');
+  windows[0].exited();
+  t.mock.timers.tick(700000);
+  assert.equal(probes, 2);
+  assert.equal(web.active().length, 1);
+  assert.equal(resets, 1);
+  windows[1].exited();
+  assert.equal(web.active().length, 0);
+  assert.equal(resets, 2);
+  await call('start');
+  state = 'other-account';
+  await call('status');
+  t.mock.timers.tick(600000);
+  assert.ok(windows[2].signal.aborted);
+});

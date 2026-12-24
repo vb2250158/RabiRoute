@@ -126,7 +126,7 @@
     {
       "id": "manager:rabilink-relay",
       "package": "io.rabiroute.manager.rabilink-relay",
-      "version": "0.1.16",
+      "version": "0.1.17",
       "enabled": true,
       "config": {},
       "grants": []
@@ -785,7 +785,7 @@
     {
       "id": "endpoint:email",
       "package": "io.rabiroute.endpoint.email",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "enabled": true,
       "config": {},
       "grants": []

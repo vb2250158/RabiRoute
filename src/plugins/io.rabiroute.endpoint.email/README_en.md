@@ -101,3 +101,5 @@ To search across folders, use `GET /api/search?scope=email&q=project&budgetMs=60
 - Attachments are not downloaded; they become `[image]` / `[file]` placeholders.
 - Mail threads are not merged; one sender address is one conversation.
 - MIME parsing handles up to four nested `multipart/*` levels and does not unwrap `message/rfc822`.
+
+Email (io.rabiroute.endpoint.email 0.1.8) checks QQ Mail sign-in on demand and releases the session when its window closes. Pending sign-ins still expire after ten minutes.

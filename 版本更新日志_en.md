@@ -9,6 +9,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+## 0.15.264 - 2026-12-25
+
+- Email (io.rabiroute.endpoint.email 0.1.8) checks QQ Mail sign-in on demand and releases the session when its window closes. Pending sign-ins still expire after ten minutes.
+
+- Cross-device connections (io.rabiroute.manager.rabilink-relay 0.1.17) cancel stale probes during updates and wait only once for cleanup. Accepted selections and writes still drain before another instance can take over.
+
 - Desktop settings 0.1.27 and the Windows tray add Agent-to-Agent delivery notifications. A message folds into an envelope and travels between the sending and receiving tasks. Each end shows the computer and task name. Desktop widgets lets you turn off the notification, hide details or adjust reading time. Completion notifications also show the computer name. The two notifications take turns.
 
 - Android mobile slim 0.3.175-dev (178) adds **Show progress** to the role chat header. All roles share the switch independently of Agent conversations. Tap the count to expand a turn. Updates pause when you leave the chat.

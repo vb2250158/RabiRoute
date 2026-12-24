@@ -101,3 +101,5 @@ Gmail 支持 HTTPS_PROXY 或 Windows 系统设置中的本机免密 HTTP 代理�
 - 不下载附件，只用 `[image]` / `[file]` 占位。
 - 不处理邮件线程合并，一个发件人地址就是一个会话。
 - MIME 只解析一层 `multipart/*` 嵌套（上限 4 层），不处理 `message/rfc822` 内嵌邮件。
+
+邮件插件 io.rabiroute.endpoint.email 0.1.8 按需检查 QQ 邮箱登录状态。关闭独立窗口时立即清理会话，等待登录仍有十分钟时限。

@@ -125,6 +125,11 @@ export async function openQqWindow(root, account, signal, executable = findMailB
     const until = Date.now() + 12000;
     while (!await page() && Date.now() < until) await delay(150, undefined, { signal });
     signal.throwIfAborted();
-    return { probe, run, close, get closed() { return stopped; } };
+    return { probe, run, close, get closed() { return stopped; },
+      onClosed(callback) {
+        if (stopped) queueMicrotask(callback);
+        else child.once('exit', callback);
+      }
+    };
   } catch (error) { await close(); throw error; }
 }

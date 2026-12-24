@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { GenerationRuntime } from "../plugin-kernel/generationRuntime.js";
 import type { PluginCandidate } from "../plugin-kernel/types.js";
 import { createPeerRuntimeOwner } from "./pluginRuntime.js";
+import { PeerTunnelRuntime } from "./runtime.js";
 import { TunnelSession, establishTunnel } from "./session.js";
 import { loadTunnelIdentity } from "./security.js";
 import type { TunnelChannel } from "./channel.js";
@@ -124,6 +125,141 @@ test("one Manager keeps old Peer on failed candidate and publishes replacement b
     await retiring;
   }
   assert.equal(active, undefined); assert.equal(sharedStops, 3);
+});
+
+test("Relay keeps an accepted operation fenced across disposal timeout and recovers only after late close",
+  { timeout: 20_000 }, async t => {
+  const accepted = gate(), closing = gate(), closed = gate();
+  const starts: number[] = [], stops: number[] = [];
+  let created = 0, published: number | undefined;
+  const idle = () => ({ stopAccepting() {}, async dispose() {} });
+  const shared = { async stop() {} };
+  const fixture = await canonicalManagerPluginFixture("rabilink-relay", {
+    managerListenerReady: true, async syncActiveRabiLinkRelay() {}, async syncRabiLinkRelayRuntime() {},
+    peerLanServer: shared, rabiLinkRelayRuntime: shared, rabiLinkAccountRuntime: shared,
+    createDirectVideoReceiver: () => shared, createDirectVideoOperations: () => [], createRabiLinkAgentDeviceOperations: () => [],
+    createPeerRuntime() {
+      const id = ++created;
+      return {
+        operations: [{ id }], httpOperations: [], upgradeOperation: {}, start() { starts.push(id); },
+        ...createPeerRuntimeOwner({
+          publish() { published = id; }, rollback() {}, stopAccepting() {},
+          unpublish() { if (published === id) published = undefined; },
+          async stop() {
+            stops.push(id);
+            if (id === 1) { closing.release(); await closed.promise; }
+          }
+        })
+      };
+    },
+    managerPluginRoutes: {
+      registerUpgrades: idle, registerHttpProxies: idle,
+      async registerOperationsAsync(_instance: string, operations: { id: number }[]) {
+        return operations[0]?.id === 1 ? { ...idle(), dispose: () => accepted.promise } : idle();
+      }
+    }
+  });
+  const instanceId = "manager:rabilink-relay";
+  const kernel = new GenerationRuntime({ host: "manager",
+    hostServices: [{ capability: "host.manager.rabilink-relay@2", value: fixture.ports },
+      { capability: "manager.core@1", value: {} }, { capability: "manager.persona@1", value: {} }],
+    executor: { prepare: async () => fixture.module }
+  });
+  t.after(async () => {
+    accepted.release(); closed.release();
+    await kernel.dispose();
+  });
+  const change = (revision: string) => kernel.switch([{ instanceId, revision, config: {}, manifest: fixture.manifest,
+    entry: { execution: "in_process", path: fixture.entry } }]);
+  await change("first");
+  const original = (await kernel.settle()).records.find(r => r.identity.instanceId === instanceId)!.identity.activationId;
+  await change("superseding");
+  await assert.rejects(kernel.settle(instanceId), /retirement is unconfirmed/);
+  const pending = () => kernel.pendingRetirements().find(r => r.identity.activationId === original);
+  assert.equal(pending()?.status, "retirement_unconfirmed");
+  assert.match(kernel.current().cleanupDiagnostics.find(d => d.activationId === original)!.message,
+    /disposal timed out: prepared Manager RabiLink Relay owner/);
+  assert.equal(stops.includes(1), false);
+  assert.deepEqual(starts, [1]);
+  accepted.release();
+  await closing.promise;
+  const blocked = await change("before-native-close");
+  assert.equal(blocked.generation.records.find(r => r.identity.instanceId === instanceId)?.status, "failed");
+  assert.equal(created, 2, "a timed-out owner still excludes another preparation");
+  assert.equal(pending()?.status, "retirement_unconfirmed");
+  closed.release();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const settled = await kernel.settle(instanceId);
+  assert.equal(pending(), undefined);
+  assert.ok(settled.cleanupDiagnostics.some(d => d.activationId === original && d.lateConfirmed));
+  assert.deepEqual(starts, [1], "late completion cannot revive a superseded startup");
+  await change("recovered");
+  await kernel.settle(instanceId);
+  assert.equal(published, 3);
+  assert.deepEqual(starts, [1, 3]);
+  assert.equal(stops.filter(id => id === 1).length, 1);
+});
+
+test("old Relay probes and directory reads retire without waiting on shared discovery", async t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "peer-retire-probe-"));
+  const started = gate(), release = gate();
+  let calls = 0, status = 0;
+  const peer = new PeerTunnelRuntime({
+    dataDir: root, deviceId: "local", generation: "old", readOnly: false,
+    relay: () => ({ url: "http://127.0.0.1", token: "fixture" }),
+    accountRelay: () => ({ url: "http://127.0.0.1", token: "fixture", accountId: "fixture" }),
+    discover: async () => { calls++; started.release(); await release.promise; return []; },
+    allowApplicationConnection: () => true, services: () => ({}), onStatus: () => { status++; },
+    signal: async () => { throw new Error("Unexpected signal"); }
+  });
+  t.after(async () => { release.release(); await peer.stop(); rmSync(root, { recursive: true, force: true }); });
+  const probe = peer.probe(["remote"]);
+  await started.promise;
+  const read = peer.directory(false, "observation");
+  peer.stopObservations();
+  const drain = Promise.all([assert.rejects(probe, { name: "AbortError" }), assert.rejects(read, { name: "AbortError" })]);
+  const retirement = drain.then(() => peer.stop());
+  assert.equal(await Promise.race([retirement.then(() => true), delay(1000, false, { ref: false })]), true);
+  release.release();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(calls, 1);
+  assert.equal(status, 0);
+});
+
+test("retirement aborts a stalled account probe response without publishing a failed status", { timeout: 5000 }, async t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "peer-probe-body-"));
+  const started = gate(), closed = gate();
+  const server = http.createServer((request, response) => {
+    request.resume();
+    response.once("close", closed.release);
+    response.writeHead(200, { "content-type": "application/json" });
+    response.write('{"data":');
+    started.release();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const relay = { url: "http://127.0.0.1:" + address.port, accountId: "fixture", token: "fixture" };
+  const statuses: unknown[] = [];
+  const peer = new PeerTunnelRuntime({
+    dataDir: root, deviceId: "local", generation: "old", relay: () => relay, accountRelay: () => relay,
+    discover: async () => [{ id: "remote", name: "remote", deviceKind: "pc", online: true,
+      capabilities: ["host-account-http-v1"], peerUrls: [] }],
+    allowApplicationConnection: () => true, services: () => ({}), onStatus: value => statuses.push(value),
+    signal: async () => { throw new Error("Unexpected signal"); }
+  });
+  t.after(async () => {
+    server.close(); server.closeAllConnections();
+    await peer.stop();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const probe = peer.probe(["remote"]);
+  await started.promise;
+  peer.stopObservations();
+  await assert.rejects(probe, { name: "AbortError" });
+  await closed.promise;
+  assert.deepEqual(statuses, []);
 });
 
 test("session retirement joins accepted writes and native producer cleanup", async () => {

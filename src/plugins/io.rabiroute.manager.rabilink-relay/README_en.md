@@ -6,6 +6,10 @@ Built-in Manager plugin. Instance `manager:rabilink-relay` provides `manager.rab
 
 Persona updates leave the Relay and HTML sharing connections in place. Relay reads device profile templates through the host service. Replacing Relay itself still waits for the previous activation to retire.
 
+When the old instance stops accepting work, directory reads and connection probes can end early. Device selections that share a discovery request, accepted writes and native connections retain their own completion requirements.
+
+Relay registers cleanup once before acquiring resources. If the deadline expires, the kernel keeps tracking the original cleanup and blocks takeover. Late completion can confirm retirement without reviving a failed startup. Applying the configuration again can then prepare a fresh instance.
+
 Candidates prepare only their own Peer instance, video receiver, and routes. Publication uses the SDK's `context.publication.add`: synchronous `publish/rollback` switches or restores the Peer pointers and synchronization callback inside the same Manager. After publication, LAN discovery and Relay synchronization start only after the previous activation fully retires. Preparation or pointer publication failure preserves the previous instance; startup failure after publication follows kernel runtime-failure handling.
 
 Retirement releases only the activation's own routes and native sessions, joining accepted requests, streams, connection attempts, and actual HTTP/WebSocket producers. Only the owner of the current synchronization callback may stop the shared Relay/LAN services; an old activation cannot close its replacement. This lifecycle does not change the public API capabilities available to authenticated remote connections.

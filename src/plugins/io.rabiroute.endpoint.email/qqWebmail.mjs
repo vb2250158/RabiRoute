@@ -11,23 +11,24 @@ const fail = (status, message) => ({ status, headers: noStore, body: { code: -1,
 export function createQqWebmail(manager, lifetime, root, makeReader, openWindow = openQqWindow) {
   const accounts = new Map();
   function forget(session) {
-    if (accounts.get(session.account) === session) accounts.delete(session.account);
+    if (accounts.get(session.account) !== session) return;
+    accounts.delete(session.account);
+    clearTimeout(session.expiry);
     session.state = 'closed';
     session.controller.abort();
     session.reader?.clear();
+  }
+  function awaitLogin(session) {
+    session.began = Date.now();
+    session.expiry = setTimeout(() => forget(session), 600000);
+    session.expiry.unref?.();
   }
   function prune() {
     for (const s of accounts.values()) {
       if (s.window?.closed || s.state !== 'ready' && Date.now() - s.began > 600000) forget(s);
     }
   }
-  const expiry = setInterval(() => {
-    prune();
-    for (const session of accounts.values()) if (session.window) void status(session);
-  }, 10000);
-  expiry.unref?.();
   lifetime.addEventListener('abort', () => {
-    clearInterval(expiry);
     for (const s of accounts.values()) forget(s);
   }, { once: true });
 
@@ -40,8 +41,9 @@ export function createQqWebmail(manager, lifetime, root, makeReader, openWindow 
       if (s.state === 'ready' && check.state !== 'ready') {
         s.reader?.clear();
         s.routeId = 'mail-web-' + randomUUID();
-        s.began = Date.now();
+        awaitLogin(s);
       }
+      if (check.state === 'ready') clearTimeout(s.expiry);
       s.state = check.state;
       if (s.state === 'closed') forget(s);
     }
@@ -77,12 +79,14 @@ export function createQqWebmail(manager, lifetime, root, makeReader, openWindow 
       if (action === 'start' && !session) {
         if (accounts.size >= 6) return fail(409, '请先关闭不使用的邮箱窗口。');
         const controller = new AbortController();
-        session = { controller, state: 'starting', began: Date.now(), account, routeId: 'mail-web-' + randomUUID() };
+        session = { controller, state: 'starting', account, routeId: 'mail-web-' + randomUUID() };
         accounts.set(account, session);
+        awaitLogin(session);
         try {
           const win = await openWindow(root, account, controller.signal);
           if (controller.signal.aborted || !allowed()) { await win.close(); forget(session); return fail(409, '登录已取消。'); }
           session.window = win;
+          win.onClosed?.(() => forget(session));
           session.reader = makeReader(win, account, controller.signal);
           session.state = 'waiting';
         } catch { forget(session); return fail(503, '无法打开独立的 QQ 邮箱窗口。请检查本机 Chrome 或 Edge。'); }

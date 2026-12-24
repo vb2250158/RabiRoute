@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -74,6 +75,36 @@ test("candidate rollback restores original pointers and old retirement preserves
   candidate.publish();
   await original.stop(); assert.deepEqual(f.current(), second);
   await candidate.stop(); assert.deepEqual(f.current(), { tunnel: undefined, runtime: undefined });
+});
+
+test("replacing Peer releases a slow probe before native stop but drains an accepted selection", async t => {
+  const f = fixture(t), entered = gate(), release = gate();
+  const original = await f.prepare("slow", options => {
+    options.tunnel.readOnly = false;
+    options.tunnel.discover = async () => { entered.resolve(); await release.promise; return []; };
+  });
+  original.publish();
+  const invoke = (name: string, body: object) => {
+    const op = original.operations.find(value => value.contract.operationId === "manager.rabilink.peer." + name)!;
+    return Promise.resolve(op.handler({ request: { headers: {}, socket: {} },
+      url: new URL("http://localhost" + op.contract.pathTemplate), body } as Parameters<typeof op.handler>[0]));
+  };
+  try {
+    const probe = invoke("probe", { deviceIds: ["slow-peer"] });
+    await entered.promise;
+    const selection = invoke("selection.update", { deviceId: "slow-peer" });
+    let settled = false;
+    void selection.then(() => { settled = true; });
+    const replacement = await f.prepare("replacement");
+    replacement.publish();
+    original.stopAccepting();
+    assert.equal(await Promise.race([probe.then(r => r.status), delay(500, "blocked")]), 502);
+    assert.equal(settled, false);
+    release.resolve();
+    assert.equal((await selection).status, 502); // Discovery completed with no such peer.
+    await original.stop();
+    assert.deepEqual((await f.current().tunnel!.directory()).peers, []);
+  } finally { release.resolve(); }
 });
 
 test("stop unpublishes immediately and joins all owned cleanup before completing", async t => {
