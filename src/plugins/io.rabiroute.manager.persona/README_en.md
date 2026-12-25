@@ -16,6 +16,8 @@ In **Message services → Message endpoint settings**, scroll horizontally throu
 
 **Agent Sessions** shows local sessions as each provider responds while the computer directory updates in the background. On a return visit, a local preview can appear before providers confirm the latest state.
 
+When you return to a recent conversation on the same page, the latest messages appear while the page checks for updates. If the messages do not fill the pane, it loads up to two earlier pages automatically. Scroll to the top or select **Load earlier messages** to continue.
+
 The conversation header shows the current status, target computer, project and Agent. Open session information to see the full working directory. Collapse the subagent panel to give messages more room. Click an image in a Codex conversation to preview, zoom or download it. Turn on progress updates to see images from intermediate steps.
 
 Daily schedules support adding or removing several times while keeping one rule, action and enable switch. Incomplete times stay in the draft and prevent saving; valid times are deduplicated and sorted. The [configuration API](../../../docs/role-configuration-api-contracts_en.md) uses the same daily list.

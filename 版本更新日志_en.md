@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Agent Sessions in io.rabiroute.manager.persona 0.1.208 updates the heading immediately and shows recent messages while checking for updates. It loads earlier messages to fill a short pane and when you scroll to the top. Both sides keep their avatars, names and grouped bubbles. Role chat can show progress without an image loader.
+
 - RabiLink mobile for Android 0.3.176-dev (179) and iOS 0.1.9 (31) shows pasted screenshots and progress images in PC Codex sessions. Tap a thumbnail to enlarge it or retry an individual failed image.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.77 loads pasted images and images viewed during progress on demand. Chat history keeps the message text and image order.

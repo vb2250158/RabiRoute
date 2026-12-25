@@ -189,6 +189,79 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
   }
 });
 
+test('a recent conversation paints before the live read, then drops stale, late and denied content', async () => {
+  const scope = effectScope(), cleanup: (() => void)[] = [];
+  const reads: { id: string; signal: AbortSignal; resolve: (value: unknown) => void; reject: (reason: unknown) => void }[] = [];
+  const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
+    reactive, computed, ref, watch, nextTick, defineProps: () => ({ roleId: 'fixture', active: true }),
+    window: new EventTarget(), document: new EventTarget(),
+    managerEventSource: () => Object.assign(new EventTarget(), { close() {} }),
+    readAgentSessionPins: () => new Set(), readAgentSessionOverview: () => undefined,
+    readAgentSessionSelection: () => undefined, writeAgentSessionSelection() {},
+    readSessionDirectory: () => new Promise(() => {}),
+    onBeforeUnmount: (fn: () => void) => cleanup.push(fn), useI18n: () => ({ t: (text: string) => text }),
+    usePersonaService: () => ({ deviceId: '' }), userFacingError: () => 'denied',
+    createAgentSessionClient: () => ({
+      history: (_agent: unknown, id: string, _cursor: unknown, signal: AbortSignal) =>
+        new Promise((resolve, reject) => reads.push({ id, signal, resolve, reject }))
+    }),
+    latestAgentConversationPage: (_provider: string, read: (cursor: unknown, signal: AbortSignal) => Promise<unknown>, signal: AbortSignal) => read(undefined, signal),
+    pluginCatalogStore: { currentCatalog: () => null },
+    publishedSessionManifests, agentSessionMembersAvailable, peerManagerPath,
+  }, 'entries,chooseRoot,events,historyError,layout,loadHistory'))!;
+  const source = 'local\u0000crush';
+  const choose = async (id: string) => { state.chooseRoot(source + '\u0000' + id); await nextTick(); };
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  const page = (sequence: number) => ({
+    events: [{ sequence, id: String(sequence), role: 'assistant', text: 'reply ' + sequence, time: '' }], partial: false, older: null
+  });
+  const visible = () => state.events.value.map((e: {sequence: number}) => e.sequence);
+  state.entries.set(source, {
+    node: { id: 'local', kind: 'local', online: true }, sourceId: 'first',
+    agent: { key: 'crush', provider: 'crush' }, tasks: [{ id: 'a' }, { id: 'b' }], live: true
+  });
+  try {
+    await choose('a');
+    reads[0]!.resolve(page(1));
+    await flush();
+    await choose('b');
+    assert.deepEqual(visible(), []);
+    await choose('a');
+    assert.deepEqual(visible(), [1]);
+    assert.equal(reads[1]!.signal.aborted, true);
+    reads[1]!.resolve(page(2));
+    await flush();
+    assert.deepEqual(visible(), [1]);
+    reads[2]!.resolve(page(3));
+    await flush();
+    assert.deepEqual(visible(), [3]);
+    await choose('b');
+    await choose('a');
+    assert.deepEqual(visible(), [3]);
+    reads[4]!.reject({ status: 403 });
+    await flush();
+    assert.deepEqual(visible(), []);
+    assert.equal(state.historyError.value, 'denied');
+    await choose('b');
+    await choose('a');
+    assert.deepEqual(visible(), []);
+    let pages = 0;
+    const older = async (): Promise<unknown> => ({ ...page(9 - ++pages), older });
+    const pane = Object.assign(new EventTarget(), { scrollTop: 0, scrollHeight: 640, clientHeight: 640 });
+    state.layout.value = { scrollElement: pane, restoreScroll() {} };
+    reads[6]!.resolve({ ...page(9), older });
+    await flush();
+    assert.equal(pages, 2);
+    assert.deepEqual(visible(), [7, 8, 9]);
+    state.entries.get(source).sourceId = 'another';
+    await nextTick();
+    assert.deepEqual(visible(), []);
+  } finally {
+    cleanup.forEach(close => close());
+    scope.stop();
+  }
+});
+
 test('returning from a child through its original session row keeps the new history read active', async () => {
   const scope = effectScope();
   const reads: { id: string; signal: AbortSignal }[] = [];

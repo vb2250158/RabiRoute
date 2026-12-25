@@ -33,6 +33,7 @@ import AgentWebChatReceipt from './AgentWebChatReceipt.vue';
 import ChatMessageBody from './ChatMessageBody.vue';
 import SessionProgressGroup from './SessionProgressGroup.vue';
 import SessionImages from './SessionImages.vue';
+import RrSkeleton from '../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue';
 import LoadOlderHistory from './LoadOlderHistory.vue';
 
 const props = defineProps<{ roleId: string; active: boolean }>();
@@ -230,8 +231,6 @@ function updateLayout() {
   membersOpen.value = false;
 }
 wideScreen?.addEventListener('change', updateLayout);
-/** Stable per selected session, so the detail pane cross-fades only when another session opens. */
-const sessionKey = computed(() => selection.value ? selection.value.entry + SEPARATOR + selection.value.taskId : 'none');
 function dayKey(time: string) { const date = new Date(time); return Number.isFinite(date.getTime()) ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}` : ''; }
 /** A date rule appears whenever the calendar day changes between two messages. */
 function dayBreak(index: number) {
@@ -418,8 +417,25 @@ watch(() => [currentSession.value?.updatedAt, currentSession.value?.active, curr
   }, { flush: 'post' });
 
 let nodeRequest: AbortController | undefined, memberRequest: AbortController | undefined;
-let historyRequest: (AbortController & { queue: HistoryQueue; includeProgress: boolean }) | undefined;
+let historyRequest: (AbortController & { queue: HistoryQueue; includeProgress: boolean; polling: boolean }) | undefined;
 let hasProgressPage = false;
+
+// A short-lived preview of the latest page only. Never retain a reader, an older
+// page, or outbox state. The first live response replaces this preview in full.
+const previews = new Map<string, { events: AgentHistoryEvent[]; queue: HistoryQueue; progress: boolean; expires: number }>();
+let previewing = false;
+function rememberPage(key: string, page: AgentHistoryEvent[], pendingQueue: HistoryQueue, progress: boolean) {
+  previews.delete(key);
+  if (!page.length || page.length > 200 || pendingQueue.length > 200) return;
+  // Skip large inline media and transcripts. Image handles are inexpensive.
+  let characters = 0;
+  for (const row of page) {
+    characters += row.text.length;
+    if (characters > 256_000 || row.attachments?.some(file => file.url?.startsWith('data:'))) return;
+  }
+  if (previews.size >= 5) previews.delete(previews.keys().next().value!);
+  previews.set(key, { events: page, queue: pendingQueue, progress, expires: Date.now() + 60_000 });
+}
 /** One continuation per Agent endpoint; a refresh or a newer page cancels the previous one. */
 const moreRequests = new Map<string, AbortController>();
 let loadedRole = '';
@@ -581,6 +597,7 @@ async function syncDirectory() {
     const status = (error as { status?: number })?.status;
     if (previewAccessDenied(status)) {
       directory = undefined;
+      previews.clear();
       entries.clear(); nodes.value = [localNode]; deviceResults.clear(); selection.value = undefined;
       writeAgentSessionOverview(personaSource, loadedRole, undefined);
       if (status !== 404) writeAgentSessionSelection(personaSource, loadedRole, null);
@@ -664,7 +681,7 @@ function captureReadingPosition(more = false) {
   if (!list) return;
   const top = list.parentElement?.querySelector('.session-heading')?.getBoundingClientRect().bottom
     ?? chatHistoryViewport(pane).top;
-  const bodies = list.querySelectorAll<HTMLElement>('.session-message .bubble > .chat-message-body');
+  const bodies = list.querySelectorAll<HTMLElement>('.session-message .bubble > .chat-message-body, .session-message .session-progress-group, .session-instruction');
   // Messages are in reading order. Avoid measuring the whole loaded history.
   let low = 0, high = bodies.length;
   while (low < high) {
@@ -688,17 +705,17 @@ function loadSessionImage(id: string, signal: AbortSignal) {
 
 async function loadHistory(more = false, background = false) {
   const owner = agent.value, sessionId = currentSessionId.value, loadOlder = olderHistory.value, node = selectedEntry.value?.node;
-  if (!owner || !sessionId || !node || !selectedEntry.value?.live || (more && (historyRequest || !loadOlder))) return;
+  if (!owner || !sessionId || !node || !selectedEntry.value?.live || (more && (!loadOlder || (historyRequest && !historyRequest.polling)))) return;
   if (owner.services && owner.services.readMessageHistory !== true) {
     historyError.value = '该 Agent 端尚未提供会话历史读取能力。';
     return;
   }
   historyRequest?.abort();
   const includeProgress = showProgress.value;
-  const request = Object.assign(new AbortController(), { queue: [] as HistoryQueue, includeProgress }), key = sessionOwner.value;
+  const request = Object.assign(new AbortController(), { queue: [] as HistoryQueue, includeProgress, polling: background && !more }), key = sessionOwner.value;
   let unsupported = false;
   historyRequest = request;
-  loadingHistory.value = !background;
+  loadingHistory.value = !background || more;
   refreshing.value = !background || !!pending.value.length;
   try {
     const client = clientFor(node);
@@ -706,7 +723,7 @@ async function loadHistory(more = false, background = false) {
       : await latestAgentConversationPage(owner.provider, async (cursor, signal) => {
         // A previous page's reader can outlive a change of the global display preference.
         signal.throwIfAborted();
-        const raw = await client.history(owner, sessionId, cursor, signal, true, background && !cursor,
+        const raw = await client.history(owner, sessionId, cursor, signal, true, background && !cursor && !previewing,
           historyRequest?.includeProgress ?? includeProgress);
         if (includeProgress && owner.provider === 'codex' && !raw.includesProgress) unsupported = true;
         // An older page uses its own signal, even though its reader was created on the first request.
@@ -716,8 +733,14 @@ async function loadHistory(more = false, background = false) {
         return raw;
       }, request.signal);
     if (request.signal.aborted || key !== sessionOwner.value) return;
-    const merged = mergeBySequence(events.value, page.events);
-    const nextQueue = mergeBySequence(queue.value, request.queue);
+    const replacing = previewing;
+    previewing = false;
+    const merged = replacing ? page.events : mergeBySequence(events.value, page.events);
+    const nextQueue = replacing ? request.queue : mergeBySequence(queue.value, request.queue);
+    // A DSH receipt poll only reads the last four messages.
+    if (!more && !(background && owner.provider === 'dsh' && !includeProgress)) {
+      rememberPage(key, page.events, request.queue, includeProgress);
+    }
     const initial = !events.value.length && !queue.value.length;
     const progressPage = !more && includeProgress && owner.provider === 'codex';
     const firstProgressPage = progressPage && !hasProgressPage;
@@ -726,12 +749,12 @@ async function loadHistory(more = false, background = false) {
       hasProgressPage = !unsupported;
     } else if (!includeProgress && merged !== events.value) hasProgressPage = false;
     const unchanged = merged === events.value && nextQueue === queue.value;
-    if (background && unchanged && !initial && !firstProgressPage && !historyError.value && !page.partial && !pending.value.length) return true;
-    const restore = initial ? showLatest : captureReadingPosition(more);
+    if (!more && background && unchanged && !initial && !firstProgressPage && !historyError.value && !page.partial && !pending.value.length) return true;
+    const restore = initial ? showLatest : captureReadingPosition(more && !background);
     const prior = messages.value.at(-1)?.id;
     queue.value = nextQueue;
     events.value = merged;
-    if (initial || more || firstProgressPage) olderHistory.value = page.older;
+    if (initial || replacing || more || firstProgressPage) olderHistory.value = page.older;
     partialHistory.value = page.partial || (more || background) && partialHistory.value;
     historyError.value = '';
     outbox.reconcile(key, history.value);
@@ -743,14 +766,29 @@ async function loadHistory(more = false, background = false) {
   } catch (error) {
     if (request.signal.aborted || key !== sessionOwner.value) return;
     const status = (error as { status?: number })?.status;
-    if (status === 401 || status === 403) {
+    if (status === 401 || status === 403 || status === 404) {
+      if (status === 404) previews.delete(key);
+      else previews.clear();
+      previewing = false;
       hasProgressPage = false;
       events.value = []; queue.value = []; olderHistory.value = null;
-      outbox.remove(key, new Set(pending.value.map(row => row.deliveryId)));
+      if (status !== 404) outbox.remove(key, new Set(pending.value.map(row => row.deliveryId)));
     }
     if (!background || !messages.value.length) historyError.value = userFacingError(error);
   } finally {
     if (historyRequest === request) { historyRequest = undefined; loadingHistory.value = refreshing.value = false; }
+  }
+}
+
+async function openConversation(key: string) {
+  if (!(await loadHistory())) return;
+  // A native page can contain only a single collapsed group of updates. Paint
+  // that first, then fill a short pane without scanning the whole transcript.
+  for (let count = 0; count < 2; count++) {
+    const pane = layout.value?.scrollElement;
+    if (!props.active || key !== sessionOwner.value || !pane?.clientHeight || pane.scrollHeight > pane.clientHeight
+      || !olderHistory.value || historyRequest || document.hidden) break;
+    if (!(await loadHistory(true, true))) break;
   }
 }
 
@@ -766,6 +804,7 @@ watch(() => [props.roleId, props.active], () => {
   if (!props.active) return;
   if (loadedRole !== props.roleId) {
     directory = undefined;
+    previews.clear();
     sessionPins.value = readAgentSessionPins(personaSource, props.roleId);
     resetFilters(); nextSource.value = undefined;
     entries.clear(); deviceResults.clear(); nodeError.value = '';
@@ -783,18 +822,32 @@ watch([() => selection.value?.entry, () => selection.value?.taskId, () => select
   memberRequest?.abort();
   selectedMember.value = undefined; members.value = []; memberOffset.value = null; memberError.value = '';
 });
-watch([() => props.active, membersVisible, () => selection.value?.entry, () => selection.value?.taskId, () => selectedEntry.value?.live, membersAvailable], () => {
-  if (props.active && membersVisible.value) void loadMembers();
+watch([() => props.active, membersVisible, () => selection.value?.entry, () => selection.value?.taskId, () => selectedEntry.value?.live, membersAvailable], (_, __, cleanup) => {
+  if (!props.active || !membersVisible.value || !membersAvailable.value || !selectedEntry.value?.live) return;
+  // Keep a rapid pass through the list from scanning every thread's children.
+  loadingMembers.value = true;
+  const timer = setTimeout(() => { void loadMembers(); }, 140);
+  cleanup(() => {
+    clearTimeout(timer);
+    memberRequest?.abort();
+    loadingMembers.value = false;
+  });
 }, { flush: 'post' });
 watch([sessionOwner, () => selectedEntry.value?.live], ([key], [previous]) => {
   historyRequest?.abort();
   progressUnavailable.value = false;
   if (key !== previous) {
     hasProgressPage = false;
-    events.value = []; queue.value = []; unread.value = false; olderHistory.value = null;
+    const saved = previews.get(key);
+    const preview = saved && saved.expires > Date.now() && saved.progress === showProgress.value
+      && selectedEntry.value?.live && (!agent.value?.services || agent.value.services.readMessageHistory) ? saved : undefined;
+    previewing = !!preview;
+    events.value = preview?.events ?? []; queue.value = preview?.queue ?? [];
+    unread.value = false; olderHistory.value = null;
+    if (preview) void nextTick(() => { if (key === sessionOwner.value) showLatest(); });
   }
   historyError.value = ''; partialHistory.value = false; expanded.value = new Set();
-  if (props.active && currentSessionId.value && selectedEntry.value?.live) void loadHistory();
+  if (props.active && currentSessionId.value && selectedEntry.value?.live) void openConversation(key);
 });
 watch([sessionOwner, showProgress], ([key, enabled], [previous, wasEnabled], cleanup) => {
   if (!key || key !== previous || enabled === wasEnabled || !props.active) return;
@@ -867,8 +920,7 @@ onBeforeUnmount(() => {
           <span v-if="moreEntry.error" role="alert">{{ moreEntry.error }}</span>
         </div>
       </template>
-      <Transition name="session-swap" mode="out-in" @after-enter="showLatest">
-        <div v-if="currentSession" :key="sessionKey" class="session-body">
+      <div v-if="currentSession" :key="sessionOwner" class="session-body">
         <header class="session-heading">
           <v-btn class="session-list-back" icon="mdi-arrow-left" size="small" variant="text" :aria-label="t('返回会话')" @click="back" />
           <AgentAvatar v-if="agent?.provider" :provider="agent.provider" :size="26" />
@@ -918,12 +970,12 @@ onBeforeUnmount(() => {
               :aria-label="t(membersExpanded ? '收起子 Agent' : '查看子 Agent')" :title="t(membersExpanded ? '收起子 Agent' : '查看子 Agent')"
               :aria-expanded="membersExpanded" @click="toggleMembers" />
           </div>
+          <v-progress-linear v-if="loadingHistory" indeterminate absolute location="bottom" :height="2" class="session-loading" :aria-label="t('正在加载历史记录')" />
         </header>
         <div v-if="selectedMember && selected" class="session-parent-link">
           <v-btn variant="text" color="primary" size="small" prepend-icon="mdi-arrow-left" @click="selectedMember=undefined">{{ t('返回主会话') }}</v-btn>
           <span data-no-i18n>{{ sessionTitle(selected) }}</span>
         </div>
-        <v-progress-linear v-if="loadingHistory && messages.length" indeterminate class="session-loading" :aria-label="t('正在加载历史记录')" />
         <v-alert v-if="selectedEntry && selectedEntry.node.kind !== 'local'" type="info" variant="tonal" density="compact" class="session-remote-note">
           {{ t('该会话位于远端节点') }} {{ agentNodeLabel(selectedEntry.node) }}，{{ t('发送会投递到远端电脑。') }}
         </v-alert>
@@ -931,17 +983,18 @@ onBeforeUnmount(() => {
         <v-alert v-else-if="showProgress && progressUnavailable" type="info" variant="tonal" density="compact">{{ t('这台电脑上的 Codex 插件暂不支持查看过程。') }}</v-alert>
         <v-alert v-else-if="partialHistory" type="info" variant="tonal" density="compact" class="mb-4">{{ t('已读取最近一部分历史，可继续加载更早消息。') }}</v-alert>
         <div ref="listElement" class="session-messages">
-          <v-btn v-if="olderHistory" variant="text" size="small" class="mb-4" block :loading="loadingHistory" @click="loadHistory(true)">{{ t('加载更早的消息') }}</v-btn>
+          <div v-if="loadingHistory && !messages.length" class="session-skeleton" role="status" :aria-label="t('正在加载历史记录')"><RrSkeleton variant="text" :lines="4" /></div>
+          <LoadOlderHistory v-if="olderHistory" class="text-center" :active="props.active && !!selectedEntry?.live" :loading="loadingHistory" @load="loadHistory(true)" />
           <template v-for="(message, index) in displayRows" :key="message.id">
             <div v-if="dayBreak(index)" class="session-day"><span>{{ dayLabel(message.time) }}</span></div>
-            <div v-if="message.instructionHeading" class="session-instruction" :style="{ '--message-index': Math.min(index, 10) }">
+            <div v-if="message.instructionHeading" class="session-instruction">
               <button type="button" class="session-instruction-toggle" :class="{ 'is-open': expanded.has(message.id) }" :aria-expanded="expanded.has(message.id)" @click="toggle(message.id)">
                 <v-icon icon="mdi-chevron-down" size="14" />
                 <span>{{ t('已注入的指令') }} · {{ message.instructionHeading }}</span>
               </button>
               <Transition name="rr-rise"><div v-if="expanded.has(message.id)" class="session-instruction-body markdown-preview" data-no-i18n v-html="renderInstructionMarkdown(message.text)" /></Transition>
             </div>
-            <ChatRow v-else class="session-message" :class="{ 'has-receipt': message.progress, 'has-updates': message.updates }" :data-message-id="message.id" :style="{ '--message-index': Math.min(index, 10) }"
+            <ChatRow v-else class="session-message" :class="{ 'has-receipt': message.progress, 'has-updates': message.updates }" :data-message-id="message.id"
               :data-message-role="message.role" :data-entry-id="message.id"
               :mine="message.role === 'user'" :self="message.role === 'user'"
               :name="message.role === 'assistant' ? agent?.label || agent?.provider : t('我')"
@@ -963,9 +1016,8 @@ onBeforeUnmount(() => {
           </template>
           <p v-if="selectedEntry?.live && !loadingHistory && !messages.length && !historyError" class="text-center text-body-2 text-medium-emphasis pa-8">{{ t('这段会话还没有可显示的正文。') }}</p>
         </div>
-        </div>
-        <div v-else key="empty" class="session-placeholder"><span class="session-placeholder-icon"><v-icon icon="mdi-forum-outline" size="34" /></span><p>{{ t('选择会话查看用户输入和最终回复。') }}</p></div>
-      </Transition>
+      </div>
+      <div v-else key="empty" class="session-placeholder"><span class="session-placeholder-icon"><v-icon icon="mdi-forum-outline" size="34" /></span><p>{{ t('选择会话查看用户输入和最终回复。') }}</p></div>
       <template #composer>
         <div v-if="unread" class="new-messages">
           <v-btn size="small" color="secondary" variant="flat" prepend-icon="mdi-arrow-down" @click="showLatest">{{ t('回到最新消息') }}</v-btn>
@@ -1001,7 +1053,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .session-notices{flex:none;max-height:25%;overflow:auto;overflow-wrap:anywhere;}
 /* Motion constants of this panel. They live here so the plugin does not depend on a newer Web shell. */
-.agent-session-history{--rr-ease-spring:cubic-bezier(.34,1.56,.64,1);--rr-stagger:24ms;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;}
+.agent-session-history{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;}
 /* Scope these differences to the flat Agent view. Other histories keep their own layout. */
 .agent-session-history :deep(.history-list){background:transparent;padding-inline-end:6px;}
 .agent-session-history :deep(.history-search){padding:6px 0 4px;}
@@ -1042,12 +1094,7 @@ onBeforeUnmount(() => {
 .session-member-state.waiting{background:var(--rr-warning-surface);color:var(--rr-warning-text);}
 .session-member-state.done{background:var(--rr-success-surface);color:var(--rr-success-text);}
 /* Session switch: the old pane leaves fast, the new one rises in. */
-.session-swap-enter-active{transition:opacity var(--rr-duration-base) var(--rr-ease-out),transform var(--rr-duration-base) var(--rr-ease-out);}
-.session-swap-leave-active{transition:opacity var(--rr-duration-exit) var(--rr-ease-in);}
-.session-swap-enter-from{opacity:0;transform:translateY(var(--rr-motion-distance));}
-.session-swap-leave-to{opacity:0;}
 .session-body{min-width:0;container:session-body / inline-size;}
-.session-message.has-receipt{animation:none;}
 .session-message.has-receipt :deep(.line){flex-direction:column;align-items:flex-end;gap:3px;}
 .session-message.has-receipt :deep(.bubble){max-width:100%;background:var(--rr-accent-surface);}
 .new-messages{position:relative;display:flex;justify-content:center;z-index:1;height:0;}
@@ -1068,7 +1115,7 @@ onBeforeUnmount(() => {
 .session-heading h3{font-size:clamp(var(--rr-text-md), 1.2vw, 17px);font-weight:var(--rr-weight-strong);line-height:1.35;color:var(--rr-heading);}
 .session-cwd{margin-top:2px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
 .session-manual-note{margin-inline:12px;color:var(--rr-accent-text);font-size:var(--rr-text-xs);}
-.session-loading{margin:-8px 0 8px;height:2px;}
+.session-skeleton{padding:18px 0;max-width:38rem;}
 .session-list-back.v-btn{display:none;}
 .session-info-title{justify-content:space-between;}
 .session-info{overflow-wrap:anywhere;}
@@ -1082,14 +1129,6 @@ onBeforeUnmount(() => {
 .session-messages{padding:0 12px;min-width:0;}
 .session-message.rr-chat-row:not(.next){padding-bottom:10px;}
 .session-message:not(.has-updates) :deep(.bubble){padding-block:6px;}
-.session-message.mine :deep(.portrait){display:none;}
-.session-message.mine :deep(.stack){display:flex;gap:8px;align-items:flex-end;max-width:90%;}
-.session-message.mine :deep(.sender){flex:none;margin-bottom:8px;}
-.session-message.mine :deep(.sender bdi){max-width:6em;}
-.session-message.mine :deep(.line){min-width:0;}
-/* Messages rise in sequence when a session opens; later ones share the last step. */
-.session-message{animation:session-rise var(--rr-duration-base) var(--rr-ease-out) both;animation-delay:calc(var(--message-index,0) * var(--rr-stagger));}
-@keyframes session-rise{from{opacity:0;transform:translateY(var(--rr-motion-distance));}}
 .session-day{display:flex;align-items:center;gap:12px;margin:4px 0 10px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
 .session-day::before,.session-day::after{content:'';flex:1;height:1px;background:var(--rr-border-faint);}
 .session-day>span{flex:none;}
@@ -1106,7 +1145,7 @@ onBeforeUnmount(() => {
 .markdown-preview :deep(li + li),.markdown-preview :deep(li > * + *){margin-block-start:.25rem;}
 .markdown-preview :deep(:not(pre) > code){padding:.08em .3em;border-radius:4px;background:rgba(var(--v-theme-on-surface),.09);font-size:.9em;}
 .markdown-preview :deep(pre){padding:.7em .85em;border-radius:6px;background:rgba(var(--v-theme-on-surface),.07);font-size:.9em;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;}
-.session-instruction{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:8px;margin-bottom:20px;animation:session-rise var(--rr-duration-base) var(--rr-ease-out) both;animation-delay:calc(var(--message-index,0) * var(--rr-stagger));}
+.session-instruction{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:8px;margin-bottom:20px;}
 .session-instruction-toggle{display:flex;min-width:0;align-items:center;gap:4px;max-width:100%;min-height:32px;padding:0 10px;color:rgba(var(--v-theme-on-surface),.64);font-size:12px;border:1px solid var(--rr-border-faint);border-radius:16px;transition:background-color var(--rr-duration-fast) var(--rr-ease-out),border-color var(--rr-duration-fast) var(--rr-ease-out);}
 .session-instruction-toggle:hover,.session-instruction-toggle:focus-visible{background:rgba(var(--v-theme-on-surface),.08);border-color:var(--rr-border);}
 .session-instruction-toggle .v-icon{flex:none;transition:transform var(--rr-duration-base) var(--rr-ease-out);}
@@ -1134,13 +1173,10 @@ onBeforeUnmount(() => {
   .session-progress-final{padding-inline:11px;}
   .session-list-back.v-btn{display:inline-grid;}
   .session-heading{padding:4px 0;gap:2px 4px;}
-  .session-message.mine :deep(.stack){display:block;max-width:92%;}
-  .session-message.mine :deep(.sender){margin-bottom:2px;}
   .session-heading .v-btn{width:clamp(32px, 9vw, 36px);height:36px;}
   .agent-session-history :deep(.session-composer){padding-inline:0;}
 }
 @media(prefers-reduced-motion:reduce){
-  .session-message,.session-instruction,.session-placeholder-icon{animation:none;}
-  .session-swap-enter-active,.session-swap-leave-active{transition:none;}
+  .session-placeholder-icon{animation:none;}
 }
 </style>

@@ -73,7 +73,8 @@ test("flat sessions keep the real owner, four primary filters, extra states, nat
   assert.match(source, /v-if="membersAvailable".+icon="mdi-source-branch"/);
   assert.match(source, /v-virtual-scroll :items="members"/);
   assert.match(source, /<PersonaAgentSessionComposer :target="composerTarget"/);
-  assert.match(source, /@click="loadHistory\(true\)"/);
+  assert.match(source, /<LoadOlderHistory .+@load="loadHistory\(true\)"/);
+  assert.match(view("components/LoadOlderHistory.vue"), /@click="load"/);
   assert.match(source, /sessionSource, thread/);
   assert.match(source, /@click="togglePin"/);
   assert.match(source, /<dd data-no-i18n>{{ currentSession.id }}<\/dd>/);

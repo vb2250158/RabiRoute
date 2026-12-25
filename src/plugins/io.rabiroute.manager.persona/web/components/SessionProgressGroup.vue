@@ -11,7 +11,7 @@ const props = defineProps<{
   running?: boolean;
   open: boolean;
   expanded: ReadonlySet<string>;
-  loadImage: (id: string, signal: AbortSignal) => Promise<string>;
+  loadImage?: (id: string, signal: AbortSignal) => Promise<string>;
 }>();
 defineEmits<{ toggle: []; body: [id: string] }>();
 const { t, locale } = useI18n();
@@ -30,14 +30,14 @@ function progressLabel(count: number) {
     <button type="button" class="session-progress-toggle" :aria-expanded="open" @click="$emit('toggle')">
       <v-icon icon="mdi-chevron-right" size="16" aria-hidden="true" />
       <span v-if="running">{{ t('进行中') }} · </span>{{ progressLabel(updates.length) }}
-      <span v-if="imageCount">· {{ t('已查看 {count} 张图片').replace('{count}', String(imageCount)) }}</span>
+      <span v-if="loadImage && imageCount">· {{ t('已查看 {count} 张图片').replace('{count}', String(imageCount)) }}</span>
     </button>
-    <SessionImages v-if="collapsedImages.length" :images="collapsedImages" :load-image="loadImage" />
+    <SessionImages v-if="loadImage && collapsedImages.length" :images="collapsedImages" :load-image="loadImage" />
     <div v-for="update in visible" :key="update.id" class="session-progress-item" :data-entry-id="update.id"
       :title="update.time ? timeFormat.format(new Date(update.time)) : undefined">
       <ChatMessageBody :expanded="expanded.has(update.id)" @toggle="$emit('body', update.id)">
         <ChatContent :text="update.text" :attachments="update.attachments" />
-        <SessionImages v-if="update.images" :images="update.images" :load-image="loadImage" />
+        <SessionImages v-if="loadImage && update.images" :images="update.images" :load-image="loadImage" />
       </ChatMessageBody>
     </div>
   </div>
