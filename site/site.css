@@ -190,8 +190,6 @@ a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid 
 [data-theme="dark"] .night { display: block; }
 [data-theme="dark"] .hero-art { left: 16%; mask-image: linear-gradient(90deg, transparent, black 42%); }
 [data-theme="dark"] .hero-visual img { object-position: 64% 0; }
-.hero-visual .hero-motion { animation: hero-fade .25s ease both; }
-@keyframes hero-fade { from { opacity: 0; } to { opacity: 1; } }
 .hero-layout { display: flex; align-items: center; min-height: clamp(33rem, 44vw, 46rem); padding-block: 3.7rem; }
 .hero-copy { width: 50%; }
 .hero-copy > * { animation: rise var(--rr-duration-reveal) var(--rr-ease-out) both; }
