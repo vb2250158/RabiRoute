@@ -4307,7 +4307,7 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
       <div class="workspace-actions">
         <span class="canvas-status">{{ statusError || (snapshot ? (snapshot.computeError ? '服务暂不可用' : snapshot.online ? '服务已就绪' : '按需启动') : '正在连接') }}</span>
         <v-btn v-if="statusError" variant="text" size="small" @click="refresh()">重试连接</v-btn>
-        <v-btn variant="text" size="small" :disabled="busy" @click="openWorkflowPanel('settings')">画布设置</v-btn>
+        <v-btn prepend-icon="mdi-tune-variant" variant="text" size="small" :disabled="busy" @click="openWorkflowPanel('settings')">画布设置</v-btn>
         <v-btn v-if="workspaceGraph" variant="text" size="small" :disabled="busy" @click="openOutputs">对外产物</v-btn>
         <v-btn v-if="selectedIds.length" variant="tonal" size="small" :disabled="busy" @click="runCanvasSelection()">{{ selectedIds.length === 1 ? '运行此节点' : '运行所选节点' }}</v-btn>
         <button v-if="runOverview" type="button" class="canvas-run-overview" :class="{ live: runOverview.live, bad: runOverview.failed || runOverview.stalled }"
@@ -4320,7 +4320,7 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
           <span v-if="runElapsed">{{ runElapsed }}</span>
           <span class="canvas-run-overview-track" aria-hidden="true"><span :style="{ width: `${runOverview.total ? Math.round(runOverview.finished / runOverview.total * 100) : 0}%` }" /></span>
         </button>
-        <v-btn v-if="flowNodes.length || workspaceGraph?.graph.nodes.some(node => node.kind === 'generate')" variant="text" size="small" :disabled="busy" @click="openWorkflowPanel('run')">运行<span v-if="queuedCanvasRuns"> · {{ queuedCanvasRuns }} 项排队</span></v-btn>
+        <v-btn v-if="flowNodes.length || workspaceGraph?.graph.nodes.some(node => node.kind === 'generate')" class="canvas-run-button" prepend-icon="mdi-play" variant="flat" size="small" :disabled="busy" @click="openWorkflowPanel('run')">运行<span v-if="queuedCanvasRuns"> · {{ queuedCanvasRuns }} 项排队</span></v-btn>
         <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
       </div>
     </header>
@@ -4509,7 +4509,7 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
         <button class="workspace-port port-out" data-card-output="out" :data-card-id="node.id"
           aria-label="输出：控制与材料" title="输出：控制与材料" @pointerdown.stop="beginPort($event, node.id)" @click.stop="armPortFromKeyboard($event, node.id)"><v-icon icon="mdi-link-variant" size="13"/></button>
         <button v-if="renamingNodeId !== node.id" class="canvas-drag-handle" :aria-label="node.title || '流程节点'" @click="!$event.detail && selectNodeForPanel(node.id)" @dblclick.stop="action(() => beginRename(node))" @keydown="nudgeCard($event,node.id)">
-          <v-icon :icon="nodeIcon(node)" size="16"/>{{ node.title || workspaceDefinition?.capabilities[node.kind]?.label || node.kind }}
+          <v-icon :icon="nodeIcon(node)" size="16"/><span class="workflow-node-name" :title="node.title">{{ node.title || workspaceDefinition?.capabilities[node.kind]?.label || node.kind }}</span>
           <!-- §2.1: 硬闸 / 需确认 / 已禁用 are states on the title row, not new node types. -->
           <span v-if="node.gate === true || node.config?.gate === true" class="workflow-title-badge gate">硬闸</span>
           <span v-if="node.approval === true || node.config?.approval === true" class="workflow-title-badge approval">需确认</span>
@@ -5049,7 +5049,7 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
 .workspace-flow-wires .preview-connection { opacity:1; pointer-events:none; }
 /* P0-1：每张卡只有一个输入口和一个输出口，位置不随节点类型变化。 */
 .workspace-port { position:absolute; top:var(--canvas-port,72px); z-index:3; display:grid; place-items:center; width:12px; height:12px; transform:translateY(-50%); border:1.5px solid var(--rr-muted); border-radius:50%; background:var(--rr-surface); color:var(--rr-text); line-height:1; cursor:crosshair; }
-.workspace-port { opacity:0; transition:opacity 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease; }
+.workspace-port { opacity:.65; transition:opacity 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease; }
 .canvas-object:hover > .workspace-port,.canvas-selected > .workspace-port,.workspace-port:focus-visible,
 .linking-port .workspace-port.port-in { opacity:1; }
 .linking-port .workspace-port.port-in { border-color:var(--rr-success-border); color:var(--rr-success-text); box-shadow:0 0 0 3px var(--rr-success-surface); }
@@ -5132,8 +5132,8 @@ onBeforeUnmount(() => { disposed = true; nodeHistoryRead?.abort(); mediaService.
 .workflow-card-disabled .canvas-drag-handle { text-decoration:line-through; }
 .video-workspace { position:relative; flex:1; min-height:0; overflow:clip; touch-action:none;
   background-image:radial-gradient(circle,
-    color-mix(in srgb, var(--rr-text) 19%, transparent) 0 1px, transparent 1.75px);
-  background-size:54px 54px; background-repeat:repeat; }
+    color-mix(in srgb, var(--rr-border-strong) 22%, transparent) 0 0.8px, transparent 1.2px);
+  background-size:26px 26px; background-repeat:repeat; }
 .video-workspace:focus { outline:none; }
 .creation-stage { position:absolute; width:calc(var(--canvas-card-width,206px) + 260px); display:flex; flex-direction:column; align-items:center; }
 .preview-stage { flex-shrink:0; width:var(--canvas-card-width,206px); height:var(--canvas-card-height,214px); background:var(--rr-surface); border:1px solid var(--rr-border-strong); border-radius:10px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--rr-text); box-shadow:var(--rr-shadow-card); }
@@ -5210,6 +5210,9 @@ summary { cursor:pointer; }
 .workspace-heading .project-title { width:100%; min-width:0; max-width:300px; padding:6px 8px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--rr-text); font-size:14px; text-overflow:ellipsis; }
 .workspace-heading .project-title:is(:hover,:focus-within) { border-color:var(--rr-border); background:var(--rr-surface); }
 .workspace-heading :deep(.v-btn) { font-size:12px; letter-spacing:0; }
+.workspace-heading .canvas-run-button { color:var(--rr-on-accent-strong); background:var(--rr-accent-strong); }
+.workflow-node-name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.canvas-object:not(:hover,.canvas-selected) > .workspace-port:not(:focus-visible) :deep(.v-icon) { opacity:0; }
 .canvas-parameters,.canvas-resources { position:absolute; z-index:9; top:14px; display:flex; flex-direction:column; width:392px; max-width:calc(50% - 20px); cursor:default; overflow:auto; overscroll-behavior:contain; }
 .canvas-parameters { left:16px; max-height:min(480px, max(110px, calc(50% - 68px))); }
 .canvas-parameters:has(.date-time-field) { max-height:min(480px, max(160px, 57%)); }
@@ -5269,6 +5272,15 @@ summary { cursor:pointer; }
 .canvas-selected > .canvas-card-frame > :is(.canvas-media-card,.canvas-text-card,.preview-stage) { outline:1px solid var(--rr-accent); box-shadow:0 0 0 3px var(--rr-accent-surface); }
 .canvas-card { position:absolute; width:var(--canvas-card-width,206px); margin-left:130px; }
 .canvas-drag-handle { display:flex; align-items:center; gap:8px; height:34px; width:var(--canvas-card-width,206px); max-width:100%; color:var(--rr-heading); font-size:13px; cursor:grab; text-align:left; touch-action:none; overflow:hidden; white-space:nowrap; }
+.workflow-card > .canvas-drag-handle {
+  padding-inline:14px; border:1px solid var(--rr-border-strong); border-bottom:0;
+  border-radius:var(--rr-radius-l) var(--rr-radius-l) 0 0; background:var(--rr-surface); font-weight:var(--rr-weight-strong);
+}
+.workflow-card > .canvas-drag-handle :deep(.v-icon) { color:var(--rr-accent-text); }
+.workflow-card > .canvas-drag-handle:hover { background:var(--rr-accent-surface); }
+.workflow-card > .canvas-drag-handle:focus-visible { outline:2px solid var(--rr-accent); outline-offset:2px; }
+.workflow-card .workflow-card-body { border-radius:0 0 var(--rr-radius-l) var(--rr-radius-l); }
+.workflow-card.canvas-selected > .canvas-drag-handle { border-color:var(--rr-accent); background:var(--rr-accent-surface); }
 /* F4：改名输入框占满标题行，保持与标题相同的排版。 */
 .canvas-rename-row { cursor:text; }
 .canvas-rename-input { flex:1; min-width:0; padding:1px 4px; border:1px solid var(--rr-accent-border); border-radius:5px; background:var(--rr-input); color:var(--rr-heading); font:inherit; outline:none; }
@@ -5297,9 +5309,9 @@ summary { cursor:pointer; }
 
 <style scoped>
 .canvas-menu .delete-node { color:var(--rr-error-text); }
-.canvas-minimap { position:absolute; left:16px; bottom:18px; width:180px; z-index:7; border:1px solid var(--rr-border); border-radius:8px; overflow:hidden; background:var(--rr-surface); }
+.canvas-minimap { position:absolute; left:16px; bottom:18px; width:156px; z-index:7; border:1px solid var(--rr-border); border-radius:var(--rr-radius-l); overflow:hidden; background:var(--rr-surface); }
 .minimap-toggle { display:flex; width:100%; justify-content:space-between; align-items:center; padding:5px 9px; color:var(--rr-muted); font-size:11px; cursor:pointer; }
-.canvas-minimap svg { display:block; width:100%; height:110px; cursor:grab; touch-action:none; background:var(--rr-subtle); }
+.canvas-minimap svg { display:block; width:100%; height:auto; aspect-ratio:180/110; cursor:grab; touch-action:none; background:var(--rr-subtle); }
 .canvas-minimap svg:active { cursor:grabbing; }
 .canvas-tools button:disabled { opacity:.4; cursor:default; }
 .minimap-card { fill:var(--rr-muted-faint); }

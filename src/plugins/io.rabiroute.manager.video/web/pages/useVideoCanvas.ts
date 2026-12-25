@@ -184,8 +184,19 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
     const left = Math.min(...rows.map(row => row.x)), top = Math.min(...rows.map(row => row.y)) - CARD_HEADER;
     const width = Math.max(...rows.map(row => row.x + row.width)) - left;
     const height = Math.max(...rows.map(row => row.y + row.height)) - top;
-    scale.value = Math.max(MIN_SCALE, Math.min(1, (element.clientWidth - 100) / width, (element.clientHeight - 100) / height));
-    offset.value = { x: (element.clientWidth - width * scale.value) / 2 - left * scale.value, y: (element.clientHeight - height * scale.value) / 2 - top * scale.value };
+    // Reserve the visible controls only when fitting. Restoring a saved view keeps its exact centre.
+    const minimap = element.querySelector<HTMLElement>(".canvas-minimap");
+    const tools = element.querySelector<HTMLElement>(".canvas-tools");
+    const rail = element.querySelector<HTMLElement>(".workspace-tools");
+    const leftInset = rail ? rail.offsetLeft + rail.offsetWidth + 12 : 50;
+    const availableWidth = element.clientWidth - leftInset - 50;
+    const bottom = Math.min(element.clientHeight / 2, Math.max(50,
+      ...[minimap, tools].map(control => control?.offsetHeight ? element.clientHeight - control.offsetTop + 12 : 0)));
+    const topInset = Math.min(50, element.clientHeight / 6);
+    const availableHeight = element.clientHeight - topInset - bottom;
+    scale.value = Math.max(MIN_SCALE, Math.min(1, availableWidth / width, availableHeight / height));
+    offset.value = { x: leftInset + (availableWidth - width * scale.value) / 2 - left * scale.value,
+      y: topInset + (availableHeight - height * scale.value) / 2 - top * scale.value };
   }
   function rememberViewportSize(element: HTMLElement) {
     const size = { x: element.clientWidth, y: element.clientHeight };
