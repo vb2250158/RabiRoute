@@ -170,7 +170,7 @@ struct PhoneAgentThreadScreen: View {
             textProgress(row)
         } else {
             let pictures = row.updates.flatMap(\.pictures)
-            VStack(alignment: .leading, spacing: PhoneLayout.snugSpace) {
+            VStack(alignment: .leading, spacing: PhoneLayout.tightSpace) {
                 Label("已查看 \(pictures.count) 张图片", systemImage: "photo.on.rectangle")
                     .font(.subheadline).foregroundStyle(PhoneTheme.muted)
                 ForEach(row.updates) { update in
@@ -233,30 +233,35 @@ struct PhoneAgentThreadScreen: View {
 
     private func gallery(_ pictures: [PhoneAgentHistory.Picture], user: Bool = false) -> some View {
         let single = pictures.count == 1
-        let columns = [GridItem(single ? .flexible() : .adaptive(minimum: 92, maximum: 144),
-                                spacing: PhoneLayout.compactSpace)]
-        return LazyVGrid(columns: columns, alignment: user ? .trailing : .leading, spacing: PhoneLayout.compactSpace) {
-            ForEach(pictures) { picture in
-                let key = access.workerGuid + ":" + target.id + ":" + (picture.token ?? picture.id)
-                AgentPictureTile(picture: picture, single: single, read: {
-                    guard access.current else { throw RelayPhoneError.disconnected }
-                    let data: Data
-                    if let cached = imageCache.object(forKey: key as NSString) {
-                        data = cached as Data
-                    } else {
-                        data = try await access.api.historyImage(picture, in: target)
+        return LazyVStack(alignment: user ? .trailing : .leading, spacing: PhoneLayout.compactSpace) {
+            ForEach(Array(stride(from: 0, to: pictures.count, by: 3)), id: \.self) { start in
+                AgentPictureRow(single: single) {
+                    ForEach(pictures[start..<min(start + 3, pictures.count)]) { picture in
+                        tile(picture, single: single)
                     }
-                    let preview = AgentPicturePreview(picture: picture, data: data)
-                    let thumbnail = try await preview.decoded(maxPixel: single ? 672 : 432)
-                    try Task.checkCancellation()
-                    guard access.current else { throw RelayPhoneError.disconnected }
-                    imageCache.setObject(data as NSData, forKey: key as NSString, cost: data.count)
-                    return (preview, thumbnail)
-                }, open: { openedPicture = $0 })
-                .id(picture.id + ":" + key)
+                }
             }
         }
-        .frame(maxWidth: single ? 224 : .infinity)
+    }
+
+    private func tile(_ picture: PhoneAgentHistory.Picture, single: Bool) -> some View {
+        let key = access.workerGuid + ":" + target.id + ":" + (picture.token ?? picture.id)
+        return AgentPictureTile(picture: picture, read: {
+            guard access.current else { throw RelayPhoneError.disconnected }
+            let data: Data
+            if let cached = imageCache.object(forKey: key as NSString) {
+                data = cached as Data
+            } else {
+                data = try await access.api.historyImage(picture, in: target)
+            }
+            let preview = AgentPicturePreview(picture: picture, data: data)
+            let thumbnail = try await preview.decoded(maxPixel: single ? 840 : 432)
+            try Task.checkCancellation()
+            guard access.current else { throw RelayPhoneError.disconnected }
+            imageCache.setObject(data as NSData, forKey: key as NSString, cost: data.count)
+            return (preview, thumbnail)
+        }, open: { openedPicture = $0 })
+        .id(picture.id + ":" + key)
     }
 
     private var composer: some View {
@@ -462,49 +467,79 @@ private struct AgentPicturePreview: Identifiable {
     }
 }
 
+/// Give each image its natural share of the row. Only placeholders need an assumed ratio.
+private struct AgentPictureRow: Layout {
+    let single: Bool
+    struct Ratio: LayoutValueKey { static let defaultValue: CGFloat = 16.0 / 9.0 }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let gaps = CGFloat(subviews.count - 1) * PhoneLayout.compactSpace
+        let maxWidth: CGFloat = single ? 224 : 144 * CGFloat(subviews.count) + gaps
+        let width = min(maxWidth, proposal.width ?? maxWidth)
+        let ratios = subviews.reduce(CGFloat.zero) { $0 + $1[Ratio.self] }
+        let height = min(single ? 280 : 144, max(0, width - gaps) / ratios)
+        return CGSize(width: height * ratios + gaps, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for item in subviews {
+            let width = bounds.height * item[Ratio.self]
+            item.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width + PhoneLayout.compactSpace
+        }
+    }
+}
+
 @MainActor
 private struct AgentPictureTile: View {
     let picture: PhoneAgentHistory.Picture
-    let single: Bool
     let read: @MainActor () async throws -> (AgentPicturePreview, UIImage)
     let open: @MainActor (AgentPicturePreview) -> Void
     @State private var loaded: (AgentPicturePreview, UIImage)?
     @State private var failed = false
     @State private var attempt = 0
+    @State private var ratio = AgentPictureRow.Ratio.defaultValue
 
     var body: some View {
-        PhoneTheme.surface
-            .aspectRatio(single ? 1.5 : 1.25, contentMode: .fit)
-            .overlay {
-                if let (preview, thumbnail) = loaded {
-                    Button { open(preview) } label: {
-                        Image(uiImage: thumbnail).resizable().scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("查看大图，\(picture.name ?? "图片")")
-                } else if picture.token == nil {
-                    Text("图片已失效").font(.caption).foregroundStyle(PhoneTheme.muted)
-                } else if failed {
-                    Button { failed = false; attempt += 1 } label: {
-                        Label("重试", systemImage: "arrow.clockwise").frame(minHeight: PhoneLayout.minTarget)
-                    }
-                    .accessibilityLabel("图片加载失败，点按重试")
-                } else {
-                    ProgressView().accessibilityLabel("正在加载图片")
+        let shape = RoundedRectangle(cornerRadius: PhoneLayout.controlRadius, style: .continuous)
+        ZStack {
+            if let (preview, thumbnail) = loaded {
+                Button { open(preview) } label: {
+                    Image(uiImage: thumbnail).resizable().scaledToFit().clipShape(shape)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看大图，\(picture.name ?? "图片")")
+            } else {
+                PhoneTheme.surface.overlay {
+                    if picture.token == nil {
+                        Text("图片已失效").font(.caption).foregroundStyle(PhoneTheme.muted)
+                    } else if failed {
+                        Button { failed = false; attempt += 1 } label: {
+                            Label("重试", systemImage: "arrow.clockwise").frame(minHeight: PhoneLayout.minTarget)
+                        }
+                        .accessibilityLabel("图片加载失败，点按重试")
+                    } else {
+                        ProgressView().accessibilityLabel("正在加载图片")
+                    }
+                }.clipShape(shape)
             }
-            .clipShape(RoundedRectangle(cornerRadius: PhoneLayout.controlRadius))
-            .task(id: attempt) {
-                guard picture.token != nil, loaded == nil, !failed else { return }
-                do {
-                    let result = try await read()
-                    if !Task.isCancelled { loaded = result }
-                } catch {
-                    if !Task.isCancelled { failed = true }
-                }
+        }
+        .layoutValue(key: AgentPictureRow.Ratio.self, value: ratio)
+        .task(id: attempt) {
+            guard picture.token != nil, loaded == nil, !failed else { return }
+            do {
+                let result = try await read()
+                guard !Task.isCancelled else { return }
+                ratio = result.1.size.width / result.1.size.height
+                loaded = result
+            } catch {
+                if !Task.isCancelled { failed = true }
             }
-            .onDisappear { loaded = nil }
+        }
+        .onDisappear { loaded = nil }
     }
 }
 

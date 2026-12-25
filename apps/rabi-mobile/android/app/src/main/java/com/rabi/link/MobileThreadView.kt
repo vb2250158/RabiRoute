@@ -373,6 +373,11 @@ internal class MobileThreadView(
                 background = Ui.panel(context, surface, surface, RabiLayoutTokens.FIELD_RADIUS.toInt())
             }
         }
+        private val imageLabel = if (group) Ui.note(context, "").apply {
+            setPadding(0, 0, 0, 0)
+            includeFontPadding = false
+            visibility = GONE
+        } else null
         private val pictures = MobileSessionImages(context, loadImage)
         private val more = Ui.compactAction(context, "查看全文") { bound?.let { fullText(it.text) } }
             .apply { setTextColor(Ui.secondary) }
@@ -384,6 +389,7 @@ internal class MobileThreadView(
                 gravity = if (outgoing) Gravity.END else Gravity.START
                 addView(meta, LayoutParams(-2, -2))
                 if (toggle != null) addView(toggle, LayoutParams(-2, -2))
+                if (imageLabel != null) addView(imageLabel, LayoutParams(-2, -2))
                 addView(body, LayoutParams(-2, -2))
                 addView(more, LayoutParams(-2, -2))
                 addView(pictures, LayoutParams(-2, -2))
@@ -430,18 +436,17 @@ internal class MobileThreadView(
                 } else name
             }
             pictures.bind(item.images)
+            imageLabel?.visibility = if (item.images.isEmpty()) GONE else VISIBLE
             if (toggle != null && item.images.isNotEmpty()) {
-                toggle.setCompoundDrawablesRelative(null, null, null, null)
-                toggle.text = "已查看 ${item.images.size} 张图片"
-                toggle.stateDescription = null
-                toggle.isClickable = false
+                toggle.visibility = GONE
+                imageLabel?.text = "已查看 ${item.images.size} 张图片"
                 body.visibility = if (item.text.isBlank()) GONE else VISIBLE
                 if (body.visibility == VISIBLE) body.bind(item.text)
                 more.visibility = GONE
                 return
             }
             if (toggle != null) {
-                toggle.isClickable = true
+                toggle.visibility = VISIBLE
                 val open = item.key in expanded
                 val icon = Ui.icon(context, R.drawable.ic_ui_chevron, Ui.secondary).drawable
                 icon.setBounds(0, 0, dp(15), dp(15))

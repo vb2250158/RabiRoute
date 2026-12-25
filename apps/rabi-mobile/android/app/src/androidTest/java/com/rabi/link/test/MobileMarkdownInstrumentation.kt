@@ -29,9 +29,11 @@ import java.io.File
 /** Offline fixture. Theme changes are restricted to the isolated test app. */
 class MobileMarkdownInstrumentation : Instrumentation() {
     private var writePreview = false
+    private var sampleScreens = false
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
         writePreview = arguments.getString("preview") == "true"
+        sampleScreens = arguments.getString("screens") == "true"
         start()
     }
 
@@ -71,6 +73,7 @@ class MobileMarkdownInstrumentation : Instrumentation() {
         }
         val colors = listOf(Ui.secondary, Ui.accentSurface, Ui.muted, Ui.inputSurface)
         val files = colors.mapIndexed { index, color ->
+            if (sampleScreens) return@mapIndexed File(targetContext.cacheDir, "rr-preview-screen-$index.png").readBytes()
             val bitmap = Bitmap.createBitmap(480, 288, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             canvas.drawColor(color)
@@ -103,12 +106,38 @@ class MobileMarkdownInstrumentation : Instrumentation() {
             runOnMainSync {
                 val pictures = views(chat).filterIsInstance<MobileSessionImages>()
                 ready = pictures.flatMap(::views).filterIsInstance<ImageView>().count { it.drawable != null } == 4
-                if (ready && writePreview) {
+                if (ready) {
                     layout()
                     val bitmap = Bitmap.createBitmap(chat.width, chat.height, Bitmap.Config.ARGB_8888)
                     chat.draw(Canvas(bitmap))
-                    File(ctx.cacheDir, "rabi-md-preview-images.png").outputStream().use { out ->
+                    val thumbs = views(chat).filterIsInstance<MobileSessionImages>()
+                        .flatMap(::views).filterIsInstance<ImageView>()
+                    check(thumbs.size == 4)
+                    check(thumbs.drop(1).map { it.height }.distinct().size == 1)
+                    thumbs.forEachIndexed { index, thumb ->
+                        val bounds = android.graphics.Rect(0, 0, thumb.width, thumb.height)
+                        chat.offsetDescendantRectToMyCoords(thumb, bounds)
+                        check(bounds.left >= 0 && bounds.right <= chat.width)
+                        if (!sampleScreens) {
+                            check(kotlin.math.abs(thumb.width - thumb.height * (5f / 3)) < 3)
+                            val edge = Ui.dp(ctx, 3)
+                            check(bitmap.getPixel(bounds.centerX(), bounds.top + edge) == colors[index])
+                            check(bitmap.getPixel(bounds.centerX(), bounds.bottom - edge) == colors[index])
+                            check(bitmap.getPixel(bounds.left + 1, bounds.top + 1) != colors[index])
+                        }
+                    }
+                    if (writePreview) File(ctx.cacheDir, "rabi-md-preview-images.png").outputStream().use { out ->
                         check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+                    }
+                    if (writePreview) {
+                        val preview = Bitmap.createBitmap(429, 671, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(preview)
+                        canvas.scale(preview.width.toFloat() / chat.width, preview.height.toFloat() / chat.height)
+                        chat.draw(canvas)
+                        File(ctx.cacheDir, "rabi-md-preview-compact.png").outputStream().use { out ->
+                            check(preview.compress(Bitmap.CompressFormat.PNG, 100, out))
+                        }
+                        preview.recycle()
                     }
                     bitmap.recycle()
                 }
