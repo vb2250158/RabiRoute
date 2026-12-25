@@ -247,7 +247,8 @@ The Devices page exposes Wearable Health settings with a Health Connect or “Xi
 
 ### First-run setup and failure guidance
 
-- On first launch, enter the HTTPS address of your RabiLink server and sign in with your Relay username and password. If your account has several available applications, choose the one to connect. Records, messages, and settings open after login succeeds.
+- On first launch, version 0.3.178-dev (181) defaults to the official Relay at `https://rabiroute.cottongame.com`. Enter your username and password to sign in. To use a self-hosted Relay, expand Server settings and enter the HTTPS address. Choose Restore default to switch back. Changing the address clears the password field. Choose an application if several are available. Home, records, messages, and settings open after successful verification.
+- Signing out keeps the last server address. To switch servers, sign out, edit the address, and sign in again. Verified accounts retain access to local messages during brief network outages. If the server rejects the current session, the app returns to sign-in.
 - After an upgrade, the phone verifies the account that owns its saved connection and signs in automatically, keeping the original application and computer selection. If verification fails, the login screen offers a retry and account sign-in.
 - The phone can restore a verified connection on later launches. Use Connection and computers in Settings to choose a Rabi PC in the current application.
 - The page header only summarizes overall state. When a field fails, its reason, expected value, source, and fix stay directly below that field instead of forcing users to map a separate “why” section back to the form or rely on transient toasts.

@@ -73,7 +73,7 @@ class RabiMobileApplication : Application(), Application.ActivityLifecycleCallba
     override fun onActivityResumed(activity: Activity) {
         resumedActivity = activity
         if (applied[activity] != RabiMobileTheme.style() && !activity.isFinishing) activity.recreate()
-        else if (!activity.isFinishing) {
+        else if (!activity.isFinishing && RabiLinkRelaySettings.accountId(activity).isNotBlank()) {
             restoreSavedRecording(AllDayRecordingSettings.load(activity)) {
                 RabiConversationService.resumeRecordingFromForeground(activity)
             }

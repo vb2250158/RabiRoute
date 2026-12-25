@@ -25,16 +25,14 @@ struct RelayPhoneConnection {
         return account
     }
 
-    static func verifyApplication(address: String, token: String, appId: String, accountId: String) async throws {
+    static func verifyApplication(address: String, token: String, appId: String?, accountId: String?) async throws -> PhoneDirectory.Application {
         let endpoint = try PhoneRelayEndpoint(address: address, token: token, phoneId: PhoneConnectionIdentity.id, secret: "")
         let session = Self.makeSession()
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: endpoint.directory())
         try PhoneRelayEndpoint.verifyResponse(response)
         let directory = try JSONDecoder().decode(PhoneDirectory.self, from: data)
-        guard directory.code == 0, directory.app?.id == appId, directory.app?.ownerAccountId == accountId else {
-            throw RelayPhoneError.accountMismatch
-        }
+        return try directory.verifiedApplication(appId: appId, accountId: accountId)
     }
 
     func openAgentServices(workerId: String, workerGuid: String) async throws -> PhoneAgentWebSession {
@@ -150,14 +148,14 @@ struct RelayPhoneConnection {
         }
     }
 
-    func refreshCatalogs(_ onDirectory: ([PhoneDirectory.Worker]) -> Void,
+    func refreshCatalogs(login: PhoneLogin, _ onDirectory: ([PhoneDirectory.Worker]) -> Void,
                          changed: (String, PhoneCatalog) -> Void) async throws {
         let session = Self.makeSession()
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: endpoint.directory())
         try PhoneRelayEndpoint.verifyResponse(response)
         let directory = try JSONDecoder().decode(PhoneDirectory.self, from: data)
-        guard directory.code == 0 else { throw RelayPhoneError.invalidResponse }
+        _ = try directory.verifiedApplication(appId: login.appId, accountId: login.accountId)
         try Task.checkCancellation()
         onDirectory(directory.workers)
         for worker in directory.workers where worker.online && !worker.id.isEmpty {
@@ -218,14 +216,40 @@ enum PhoneConnectionIdentity {
 
 enum PhoneCredentialStore {
     private static let tokenAccount = "relay-application-token"
+    private static let loginAccount = "relay-verified-login"
+    private static let loginKey = "relaySignedIn"
     private static let taskReceiptAccount = "relay-task-receipt-key"
 
-    static func read() -> String {
-        read(account: tokenAccount)
+    static func login(savedAddress: String?) -> PhoneLogin? {
+        guard UserDefaults.standard.bool(forKey: loginKey),
+              let login = try? JSONDecoder().decode(PhoneLogin.self, from: Data(read(account: loginAccount).utf8)),
+              login.matches(savedAddress) else { return nil }
+        return login
     }
 
-    static func save(_ token: String) throws {
-        try save(token, account: tokenAccount)
+    static func legacyToken(savedAddress: String?) -> String? {
+        guard UserDefaults.standard.object(forKey: loginKey) == nil,
+              let savedAddress, !savedAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let value = read(account: tokenAccount)
+        return value.isEmpty ? nil : value
+    }
+
+    static func saveLogin(_ login: PhoneLogin) throws {
+        try remove(account: tokenAccount)
+        try save(String(decoding: JSONEncoder().encode(login), as: UTF8.self), account: loginAccount)
+        UserDefaults.standard.set(login.address, forKey: "relayAddress")
+        UserDefaults.standard.set(true, forKey: loginKey)
+    }
+
+    static func clearLogin() throws {
+        UserDefaults.standard.set(false, forKey: loginKey)
+        try remove(account: loginAccount)
+        try remove(account: tokenAccount)
+    }
+
+    private static func remove(account: String) throws {
+        let result = SecItemDelete(keychainQuery(account: account) as CFDictionary)
+        guard result == errSecSuccess || result == errSecItemNotFound else { throw RelayPhoneError.credentialStorage }
     }
 
     static func taskReceiptKey() throws -> String {

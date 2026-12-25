@@ -262,8 +262,9 @@ class MainActivity : Activity() {
         super.onCreate(state)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         pendingEntryState = state
-        if (RabiLinkRelaySettings.accountId(this).isBlank()) showLogin()
-        else openAuthenticatedEntry()
+        if (RabiLinkRelaySettings.accountId(this).isBlank()) {
+            showLogin(message = if (intent.getBooleanExtra("login_expired", false)) "当前连接已失效，请重新登录。" else "")
+        } else openAuthenticatedEntry()
     }
 
     private fun showLogin(restore: Boolean = true, message: String = "") {
@@ -489,15 +490,21 @@ class MainActivity : Activity() {
                 runOnUiThread { show(snapshot) }
             }
             val profile = sdk.getMobileAccount(relay.baseUrl, relay.token)
-            check(profile.id == id) { "Mobile account identity changed" }
+            if (profile.id != id) return@runAsync null
             if (previous != null && previous.profile.avatarPng == profile.avatarPng) previous.copy(profile = profile)
             else RabiMobileAccountCache.snapshot(profile)
         }, { snapshot ->
             if (current()) {
+                if (snapshot == null) return@runAsync endSession(expired = true)
                 RabiMobileAccountCache.save(this, scope.first, snapshot.profile)
                 show(snapshot)
             }
-        }, error = { if (current()) accountProfileEditor?.showReadError() })
+        }, error = { error ->
+            if (current()) {
+                if (error.isLoginRejected()) endSession(expired = true)
+                else accountProfileEditor?.showReadError()
+            }
+        })
     }
 
     private fun drawAccountProfile() {
@@ -592,15 +599,21 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("退出登录")
             .setMessage("退出后，这台手机上的 RabiLink 连接和全天记录会停止。")
             .setNegativeButton("取消", null)
-            .setPositiveButton("退出登录") { _, _ ->
-                GlassWidgetLink.shutdown()
-                RabiLinkRelaySettings.signOut(this)
-                RabiConversationService.stop(this)
-                accountProfileEditor?.dismiss()
-                startActivity(Intent(this, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-                finish()
-            }.show()
+            .setPositiveButton("退出登录") { _, _ -> endSession(expired = false) }
+            .show()
+    }
+
+    private fun Throwable.isLoginRejected() = this is RabiHttpException && (statusCode == 401 || statusCode == 403)
+
+    private fun endSession(expired: Boolean) {
+        GlassWidgetLink.shutdown()
+        RabiLinkRelaySettings.signOut(this)
+        RabiConversationService.stop(this)
+        accountProfileEditor?.dismiss()
+        startActivity(Intent(this, MainActivity::class.java)
+            .putExtra("login_expired", expired)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        finish()
     }
 
     private fun accountStatusLabel(status: RabiLinkMobileAccountStatus): String = when (status) {
@@ -1363,12 +1376,8 @@ class MainActivity : Activity() {
             routesLoaded = true; routeLoadFailed = true
             routeComputers = null
             chatAgentActivity.select(null)
-            val unauthorized = error.message.orEmpty().contains("unauthorized", ignoreCase = true) || error.message.orEmpty().contains("401")
-            routeLoadMessage = if (unauthorized) {
-                "移动端登录已失效，请到设置重新粘贴登录码。"
-            } else {
-                "暂时无法更新电脑上的聊天角色，已保留本机数据。"
-            }
+            if (error.isLoginRejected()) return@runAsync endSession(expired = true)
+            routeLoadMessage = "暂时无法更新电脑上的聊天角色，已保留本机数据。"
             if (screen == Screen.CONVERSATIONS) renderConversationList()
             if (screen == Screen.CHAT) {
                 chatHeaderStatus?.text = routeStatus(availableRoutes.firstOrNull { it.id == activeRouteId })
@@ -2428,7 +2437,7 @@ class MainActivity : Activity() {
             runtimeReceiverRegistered = true
         }
         refreshConversationRuntime()
-        if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) refreshAccountProfile()
+        refreshAccountProfile()
         if (screen == Screen.CHAT) renderChat()
         if (screen == Screen.CONVERSATIONS) renderConversationList()
         if (screen == Screen.CHAT) {
@@ -2882,9 +2891,9 @@ class MainActivity : Activity() {
                 showGuidance(RabiSetupGuidance("已登录 RabiLink", "", "", RabiGuidanceTone.SUCCESS))
             }
         }, complete = { setBusy(false) }, error = { error ->
-            if (token == active.token && error is RabiHttpException && error.statusCode == 401) {
-                RabiLinkRelaySettings.clearSignIn(this)
-                showLogin(restore = false, message = "当前连接已失效，请重新登录。")
+            if (token == active.token && error.isLoginRejected() && active == RabiLinkRelaySettings.load(this) &&
+                accountId == RabiLinkRelaySettings.accountId(this)) {
+                endSession(expired = true)
             } else showConnectionError(error)
         })
     }

@@ -2,7 +2,13 @@
 
 # RabiLink for iOS
 
-This project targets iOS 16 or later. The three tabs are Messages, Agent Services, and Settings. Messages are grouped by source PC and route and support text chat and Agent questions.
+RabiLink requires iOS 16 or later. Starting in build 33, sign in with your username and password on first launch. Choose an application if your account has more than one available. After verification you can open Home, Messages, Agent and Settings.
+
+The default server is `https://rabiroute.cottongame.com`. Expand **Server settings** to use your own HTTPS address or choose **Restore default**. The app remembers the address after a successful sign-in. Re-enter your password after changing the address.
+
+Tap your avatar on Home or open **Settings → Connection and computer**. **Disconnect** keeps local messages available offline. **Sign out** removes your login credentials and returns to sign-in, where you can switch accounts or servers. The app checks the application and its owner before restoring an older connection. If the server rejects the current login, sign in again.
+
+Messages are grouped by source PC and route and support text chat and Agent questions.
 
 Open **Settings → Model services** to add MiniMax or another API. To reuse a text API from an online computer, import its public configuration and enter the key on your phone. A single service can supply multiple models. Filter the **Model library** by use and tap **Try** to contact the provider directly. The computer can be off. Provider charges may apply.
 
@@ -10,7 +16,7 @@ Use **Codex login file** to select your own Codex or DSH login in the system pic
 
 Android and iOS bundle the same conversation list, chat thread, time grouping, and Agent questions. iOS stores the token in Keychain and scopes drafts, messages, answers, and the outgoing queue to the active connection. Text sends retain the original computer, route, and message ID and check the original receipt. [Shared UI](../shared/resources/web/) · [Relay interface](../../../docs/rabilink-relay-server.md)
 
-Settings are available while local messages are being restored. The conversation list appears after the phone finishes reading its copy, including when offline. If the read fails, choose **Read local messages again**. Switching connections loads the messages and outgoing queue for the selected connection.
+After sign-in, settings are available while local messages are being restored. The conversation list appears after the phone finishes reading its copy, including when offline. If the read fails, choose **Read local messages again**. Switching connections loads the messages and outgoing queue for the selected connection.
 
 With a Relay that supports receipt events, the sending status updates when the receipt changes. Reconnecting checks pending messages. To check a message sent before the upgrade, choose **Refresh conversations** in Messages.
 
@@ -30,7 +36,7 @@ Choose **New conversation** to use the default workspace or pick one from loaded
 
 Use the attachment button next to the composer to choose one file up to 64 MiB. Add an optional caption, then send it. The queue keeps the file with its original conversation, resumes uploading on reconnect, and checks delivery using the original message ID. Incoming files open in the system preview. [Apple file preview API](https://developer.apple.com/documentation/swiftui/view/quicklookpreview(_:))
 
-Open **Recordings** to view clips for the current conversation. The first recording requests microphone access. Stop to save and preview a clip, choose **Add** to attach it to the draft, then send it. Recording runs in the foreground and saves captured audio when the app goes into the background or the system interrupts it. The iOS candidate still requires an Xcode build and device validation. Voice calls, background capture and transcription, health, and Rokid integration remain to be ported.
+Open **Recordings** to view clips for the current conversation. The first recording requests microphone access. Stop to save and preview a clip, choose **Add** to attach it to the draft, then send it. Recording runs in the foreground and saves captured audio when the app goes into the background or the system interrupts it. The iOS candidate still requires validation on a physical iPhone. Voice calls, background capture and transcription, health, and Rokid integration remain to be ported.
 
 ## Build on the packaging Mac
 
@@ -58,4 +64,4 @@ swiftc -D PHONE_AGENT_CONTRACT_TEST RabiLinkPhone/RelayPhoneContract.swift \
 
 On a slow connection to a test PC, verify that Agent conversations, the Agent list and usage request only data until you open **Advanced web view**. Check narrow screens, both appearances, Markdown tables and code, expandable progress, incoming messages while reading older ones, backgrounding, reconnecting and switching PCs. Disconnect after sending, then check the original ID and confirm the PC received just one message.
 
-Open **Settings → Connection and computer**, then sign in to a test Relay. Load the persona directory and verify that same-name routes on different computers open independently. Start a text conversation with a route that has no history. Save a draft and send a file offline, reconnect, and verify that each message reaches the original computer once and the file can be read there. Check picker cancellation, sending without a caption, oversized files, and system preview. For recordings, test permission denial, stopping, cancellation, lock-screen or phone-call interruption, preview after reopening the conversation, offline delivery, and deletion. Test Agent questions with an option, a written answer, and Skip. Switch the appearance and verify the chat and question controls. Grant location access and verify the result with the app in the foreground.
+Use a test account to check invalid passwords, application selection, restart after sign-out, revoked credentials and a custom server. Load the persona directory and verify that same-name routes on different computers open independently. Start a text conversation with a route that has no history. Save a draft and send a file offline, reconnect, and verify that each message reaches the original computer once and the file can be read there. Check picker cancellation, sending without a caption, oversized files, and system preview. For recordings, test permission denial, stopping, cancellation, lock-screen or phone-call interruption, preview after reopening the conversation, offline delivery, and deletion. Test Agent questions with an option, a written answer, and Skip. Switch the appearance and verify the chat and question controls. Grant location access and verify the result with the app in the foreground.

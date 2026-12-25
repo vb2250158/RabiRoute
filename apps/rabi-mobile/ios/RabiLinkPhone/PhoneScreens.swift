@@ -161,6 +161,188 @@ struct PhoneAdvancedAgentScreen: View {
 }
 
 @MainActor
+struct PhoneLoginScreen: View {
+    @ObservedObject var model: PhoneConnectionModel
+    @AppStorage("mobileAppearance") private var appearance = PhoneAppearance.system
+    @State private var address: String
+    @State private var username = ""
+    @State private var password = ""
+    @State private var formError = ""
+    @State private var showingPassword = false
+    @State private var showingServer = false
+    @FocusState private var focus: Field?
+    private enum Field { case server, username, password }
+
+    init(model: PhoneConnectionModel) {
+        self.model = model
+        _address = State(initialValue: model.relayAddress)
+    }
+
+    private func submit() {
+        guard !model.signingIn else { return }
+        guard !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            showingServer = true
+            focus = .server
+            formError = "请填写服务器地址，或恢复默认设置。"
+            return
+        }
+        guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !password.isEmpty else {
+            formError = "请填写账号和密码。"
+            return
+        }
+        formError = ""
+        focus = nil
+        let secret = password
+        password = ""
+        showingPassword = false
+        Task { await model.signIn(address: address, username: username, password: secret) }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: PhoneLayout.comfortableSpace) {
+                    VStack(spacing: PhoneLayout.snugSpace) {
+                        Image("BrandMark").resizable().scaledToFit().frame(width: 76, height: 76)
+                            .accessibilityHidden(true)
+                        Text("RabiLink")
+                            .font(.system(size: 30, weight: .bold, design: .rounded))
+                            .foregroundStyle(PhoneTheme.heading)
+                        Text("让 Agent 连接我们的一切。")
+                            .font(.subheadline).foregroundStyle(PhoneTheme.muted)
+                    }
+                    .padding(.bottom, PhoneLayout.looseSpace)
+                    if model.applicationChoices.isEmpty {
+                        credentials
+                        Button(action: submit) {
+                            Text("登录").font(.headline)
+                                .foregroundStyle(PhoneTheme.canvas)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(PhoneTheme.accent, in: RoundedRectangle(cornerRadius: PhoneLayout.cardRadius))
+                        }
+                    }
+                    let message = formError.isEmpty ? model.status : formError
+                    if !message.isEmpty {
+                        HStack(spacing: PhoneLayout.snugSpace) {
+                            if model.signingIn { ProgressView() }
+                            Text(message).foregroundStyle(PhoneTheme.muted).font(.subheadline)
+                        }
+                    }
+                    if model.applicationChoices.isEmpty {
+                        serverSettings
+                    } else {
+                        ForEach(model.applicationChoices) { app in
+                            Button {
+                                Task { await model.chooseApplication(app) }
+                            } label: {
+                                Text(app.name.flatMap { $0.isEmpty ? nil : $0 } ?? app.id).frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Button("取消", action: model.cancelSelection)
+                    }
+                }
+                .textFieldStyle(.plain)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .disabled(model.signingIn)
+                .frame(maxWidth: 420)
+                .padding(.horizontal, 28)
+                .padding(.top, max(20, (geometry.size.height - 460) * 0.31))
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(PhoneTheme.canvas)
+        .tint(PhoneTheme.accent)
+        .preferredColorScheme(appearance.colorScheme)
+    }
+
+    private var credentials: some View {
+        let panel = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return VStack(spacing: 0) {
+            HStack(spacing: PhoneLayout.baseSpace) {
+                Image(systemName: "person").frame(width: 22).foregroundStyle(PhoneTheme.muted)
+                TextField("账号", text: $username, prompt: Text("账号").foregroundColor(PhoneTheme.muted))
+                    .textContentType(.username).focused($focus, equals: .username)
+                    .submitLabel(.next).onSubmit { focus = .password }
+            }
+            .frame(minHeight: 58)
+            .contentShape(Rectangle()).onTapGesture { focus = .username }
+            Divider().overlay(PhoneTheme.border).padding(.leading, 34)
+            HStack(spacing: PhoneLayout.baseSpace) {
+                Image(systemName: "lock").frame(width: 22).foregroundStyle(PhoneTheme.muted)
+                Group {
+                    if showingPassword {
+                        TextField("密码", text: $password, prompt: Text("密码").foregroundColor(PhoneTheme.muted))
+                    } else {
+                        SecureField("密码", text: $password, prompt: Text("密码").foregroundColor(PhoneTheme.muted))
+                    }
+                }
+                .textContentType(.password).focused($focus, equals: .password)
+                .submitLabel(.go).onSubmit(submit)
+                Button {
+                    showingPassword.toggle()
+                } label: {
+                    Image(systemName: showingPassword ? "eye.slash" : "eye")
+                        .frame(width: PhoneLayout.minTarget, height: PhoneLayout.minTarget)
+                        .foregroundStyle(PhoneTheme.muted)
+                }
+                .accessibilityLabel(showingPassword ? "隐藏密码" : "显示密码")
+                .padding(.trailing, -10)
+            }
+            .frame(minHeight: 58)
+            .contentShape(Rectangle()).onTapGesture { focus = .password }
+        }
+        .padding(.horizontal, PhoneLayout.comfortableSpace)
+        .foregroundStyle(PhoneTheme.text)
+        .background(PhoneTheme.surface, in: panel)
+        .overlay(panel.stroke(focus == .username || focus == .password ? PhoneTheme.accent : PhoneTheme.border, lineWidth: 0.8))
+        .shadow(color: PhoneTheme.heading.opacity(0.04), radius: 12, y: 4)
+    }
+
+    @ViewBuilder private var serverSettings: some View {
+        Button {
+            focus = nil
+            withAnimation(PhoneMotion.easeState) { showingServer.toggle() }
+        } label: {
+            HStack(spacing: PhoneLayout.compactSpace) {
+                Text(address == PhoneLogin.officialAddress ? "服务器设置" : "自定义服务器")
+                Image(systemName: "chevron.down").font(.caption.weight(.medium))
+                    .rotationEffect(.degrees(showingServer ? 180 : 0))
+            }
+            .font(.subheadline).foregroundStyle(PhoneTheme.muted)
+            .frame(minHeight: PhoneLayout.minTarget)
+        }
+        .accessibilityIdentifier("serverSettings")
+        if showingServer {
+            VStack(alignment: .leading, spacing: PhoneLayout.snugSpace) {
+                HStack {
+                    Text("服务器地址").font(.subheadline.weight(.medium)).foregroundStyle(PhoneTheme.heading)
+                    Spacer()
+                    Button("恢复默认") { address = PhoneLogin.officialAddress; focus = nil }
+                        .font(.subheadline).disabled(address == PhoneLogin.officialAddress)
+                }
+                TextField("https://服务器地址", text: $address)
+                    .accessibilityIdentifier("relayAddress")
+                    .textContentType(.URL).keyboardType(.URL)
+                    .focused($focus, equals: .server)
+                    .onChange(of: address) { _ in password = ""; formError = "" }
+                    .onSubmit { focus = .username }
+                    .foregroundStyle(PhoneTheme.text)
+                    .padding(.horizontal, PhoneLayout.baseSpace)
+                    .frame(minHeight: PhoneLayout.comfortableTarget)
+                    .background(PhoneTheme.surface, in: RoundedRectangle(cornerRadius: PhoneLayout.controlRadius))
+            }
+        }
+        if model.canRestoreLegacy && address == model.relayAddress {
+            Button("重试旧连接") { formError = ""; Task { await model.restoreLegacy() } }
+        }
+    }
+}
+
+@MainActor
 struct PhoneHomeScreen: View {
     @ObservedObject var model: PhoneConnectionModel
     @AppStorage("mobileAppearance") private var appearance = PhoneAppearance.system
@@ -171,8 +353,7 @@ struct PhoneHomeScreen: View {
     @State private var query = ""
     @State private var scrollY = 0
     @State private var menuConversation: PhoneConversation.ID?
-    @State private var accountName = ""
-    @State private var accountPassword = ""
+    @State private var confirmingSignOut = false
 
     private enum Destination: Hashable {
         case conversation(PhoneConversation.ID)
@@ -228,7 +409,7 @@ struct PhoneHomeScreen: View {
         let preferences = model.homePreferencesKey.flatMap { UserDefaults.standard.dictionary(forKey: $0) } ?? [:]
         return [
             "dark": colorScheme == .dark,
-            "launchActions": ["roles", "messages", "agent-services", "models", "appearance", "location", "settings"],
+            "launchActions": ["account", "roles", "messages", "agent-services", "models", "appearance", "location", "settings"],
             "homeRevision": homeRevision,
             "recentId": preferences["recent"] as? String ?? "",
             "homeOptions": preferences["options"] as? [String: Any] ?? [:],
@@ -244,6 +425,7 @@ struct PhoneHomeScreen: View {
                 "loading": model.inboxError == nil && (model.inboxLoading || model.catalogLoading),
             ],
             "shortcuts": [
+                ["action": "account", "label": accountLabel],
                 ["action": "settings", "label": model.status],
                 ["action": "reload", "label": "刷新会话"],
             ],
@@ -316,7 +498,7 @@ struct PhoneHomeScreen: View {
                model.agentComputers.contains(where: { $0.id == workerId && $0.guid == workerGuid && $0.online }) {
                 path.append(.agentServices(workerId, workerGuid, connectionId))
             }
-        case "settings": path.append(.connection)
+        case "settings", "account": path.append(.connection)
         case "models": path.append(.models)
         case "appearance": path.append(.appearance)
         case "location": path.append(.location)
@@ -371,51 +553,39 @@ struct PhoneHomeScreen: View {
         .navigationTitle("皮肤与外观")
     }
 
+    private var accountLabel: String {
+        guard let login = model.login, !login.username.isEmpty else { return "已登录" }
+        return login.username
+    }
+
     private var connectionSettings: some View {
         Form {
-            Section("RabiLink Relay") {
-                Group {
-                    TextField("Relay 地址", text: $model.relayAddress)
-                        .textContentType(.URL)
-                        .keyboardType(.URL)
-                    TextField("设备名称", text: $model.deviceName)
-                }
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .disabled(model.connected || model.connecting || model.signingIn)
+            Section("我的账号") {
+                LabeledContent("账号", value: accountLabel)
+                LabeledContent("RabiLink 服务器", value: model.relayAddress)
+                    .textSelection(.enabled)
+                LabeledContent("连接状态", value: model.status)
+                TextField("设备名称", text: $model.deviceName)
+                    .disabled(model.connected || model.connecting)
                 if model.connected || model.connecting {
                     Button("断开连接", action: model.disconnect)
                 } else {
-                    TextField("账号", text: $accountName)
-                        .textContentType(.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .disabled(model.signingIn)
-                    SecureField("密码", text: $accountPassword)
-                        .textContentType(.password)
-                        .disabled(model.signingIn)
-                    Button("登录") {
-                        let password = accountPassword
-                        accountPassword = ""
-                        Task { await model.signIn(username: accountName, password: password) }
-                    }
-                    .disabled(model.signingIn || accountPassword.isEmpty || accountName.isEmpty || model.relayAddress.isEmpty)
-                    ForEach(model.applicationChoices) { application in
-                        Button(application.name ?? application.id) { Task { await model.chooseApplication(application) } }
-                            .disabled(model.signingIn)
-                    }
-                    DisclosureGroup("使用应用令牌") {
-                        SecureField("应用令牌", text: $model.token)
-                            .textContentType(.password)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("连接 Rabi", action: model.connect)
-                    }
-                    .disabled(model.signingIn)
+                    Button("重新连接", action: model.connect)
                 }
-                Text(model.status).foregroundStyle(PhoneTheme.muted)
             }
             .listRowBackground(PhoneTheme.surface)
+            Section {
+                Button("退出登录", role: .destructive) { confirmingSignOut = true }
+            } footer: {
+                Text("退出登录后，可在登录页更换服务器或账号。")
+            }
+            .listRowBackground(PhoneTheme.surface)
+        }
+        .confirmationDialog("退出登录", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) { model.signOut() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("这台手机将断开连接。重新登录原账号和应用后可恢复本机消息。")
         }
         .scrollContentBackground(.hidden)
         .background(PhoneTheme.canvas)

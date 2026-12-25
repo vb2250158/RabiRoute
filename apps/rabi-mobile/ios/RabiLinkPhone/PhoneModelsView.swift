@@ -144,9 +144,12 @@ struct PhoneModelsView: UIViewRepresentable {
                     failure = (action == "catalog" ? PhoneModelError.catalog : PhoneModelError.request).rawValue
                 }
                 guard !Task.isCancelled, let page else { return }
-                page.callAsyncJavaScript("window.phoneModelResult(requestId, data, error)",
-                                         arguments: ["requestId": id, "data": result, "error": failure],
-                                         in: nil, in: .page, completionHandler: nil)
+                // Use the same WebKit entry as the inbox. Older runtimes lack the Swift WebKit overlay.
+                let response: [Any] = [id, result, failure]
+                let values: [Any] = JSONSerialization.isValidJSONObject(response)
+                    ? response : [id, NSNull(), PhoneModelError.request.rawValue]
+                guard let data = try? JSONSerialization.data(withJSONObject: values) else { return }
+                page.evaluateJavaScript("window.phoneModelResult(...\(String(decoding: data, as: UTF8.self)))", completionHandler: nil)
             }
         }
 

@@ -7,8 +7,9 @@ final class PhoneConnectionModel: ObservableObject {
         let credential: String
     }
 
-    @Published var relayAddress = UserDefaults.standard.string(forKey: "relayAddress") ?? ""
-    @Published var token = PhoneCredentialStore.read()
+    @Published private(set) var login: PhoneLogin?
+    @Published private(set) var relayAddress: String
+    @Published private(set) var canRestoreLegacy = false
     @Published var deviceName = UserDefaults.standard.string(forKey: "relayPhoneName") ?? "iPhone"
     @Published private(set) var status = "未连接"
     @Published private(set) var connected = false
@@ -40,21 +41,38 @@ final class PhoneConnectionModel: ObservableObject {
     private var inboxScope: InboxScope?
     private var inboxLoad: Task<Bool, Never>?
     private var inboxConversations: [PhoneConversation]? = []
-    private var pendingAccount: (address: String, id: String)?
+    private var pendingAccount: (address: String, id: String, username: String)?
+    private var legacyConnection: InboxScope?
+    private var attemptedRestore = false
+    private var inBackground = false
 
     init() {
+        let saved = UserDefaults.standard.string(forKey: "relayAddress")
+        relayAddress = PhoneLogin.addressForLogin(saved)
+        login = PhoneCredentialStore.login(savedAddress: saved)
         location = locationAccess.settings
         locationAccess.onSettingsChanged = { [weak self] value in self?.location = value }
-        let scope = enteredInboxScope
-        if !scope.address.isEmpty && !scope.credential.isEmpty { _ = prepareInbox(scope) }
+        if let login {
+            _ = prepareInbox(InboxScope(address: login.address, credential: login.token))
+        } else if let saved, let token = PhoneCredentialStore.legacyToken(savedAddress: saved) {
+            legacyConnection = InboxScope(address: saved, credential: token)
+            canRestoreLegacy = true
+        } else {
+            status = ""
+        }
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
-        locationAccess.setForeground(phase == .active)
+        inBackground = phase == .background
+        locationAccess.setForeground(phase == .active && login != nil)
         if phase == .background && connection != nil {
             stopConnection()
-        } else if phase == .active && reconnectOnForeground && !relayAddress.isEmpty && !token.isEmpty {
-            connect()
+        } else if phase == .active && reconnectOnForeground {
+            if login != nil { connect() }
+            else if canRestoreLegacy && !attemptedRestore {
+                attemptedRestore = true
+                Task { await restoreLegacy() }
+            }
         }
     }
     func setLocationAccess(_ enabled: Bool) { locationAccess.setEnabled(enabled) }
@@ -70,49 +88,111 @@ final class PhoneConnectionModel: ObservableObject {
         return target
     }
 
-    func signIn(username: String, password: String) async {
-        guard !signingIn, !connected, !connecting else { return }
+    func cancelSelection() {
+        guard !signingIn else { return }
+        pendingAccount = nil
+        applicationChoices = []
+        status = ""
+    }
+
+    func signIn(address: String, username: String, password: String) async {
+        guard !signingIn, login == nil else { return }
+        cancelSelection()
         signingIn = true
-        status = "正在登录"
+        status = "正在登录…"
         defer { signingIn = false }
-        let address = relayAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = username.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let account = try await RelayPhoneConnection.accountApplications(address: address, username: name, password: password)
-            pendingAccount = (address, account.account.id)
             let options = account.available
+            pendingAccount = (address, account.account.id, name)
             if options.count == 1 { await selectApplication(options[0]) }
             else { applicationChoices = options; status = "请选择要连接的应用" }
+        } catch RelayPhoneError.refused {
+            status = "账号或密码不正确。"
+        } catch RelayPhoneError.invalidCredential {
+            status = "请检查账号和密码。"
         } catch {
-            status = error.localizedDescription
+            status = loginError(error)
         }
     }
 
     func chooseApplication(_ choice: PhoneAccountApplications.Application) async {
-        guard !signingIn, applicationChoices.contains(where: { $0.id == choice.id }) else { return }
+        guard !signingIn, login == nil, let current = applicationChoices.first(where: { $0.id == choice.id }) else { return }
         signingIn = true
         defer { signingIn = false }
-        await selectApplication(choice)
+        await selectApplication(current)
     }
 
     private func selectApplication(_ choice: PhoneAccountApplications.Application) async {
-        guard let pendingAccount, let applicationToken = choice.token else { return }
-        status = "正在验证应用连接"
+        guard let account = pendingAccount, let token = choice.token else { return }
+        await verify(address: account.address, token: token, appId: choice.id, accountId: account.id, username: account.username)
+    }
+
+    func restoreLegacy() async {
+        guard !signingIn, login == nil, let legacyConnection, pendingAccount == nil else { return }
+        signingIn = true
+        defer { signingIn = false }
+        await verify(address: legacyConnection.address, token: legacyConnection.credential, appId: nil, accountId: nil, username: "")
+    }
+
+    private func verify(address: String, token: String, appId: String?, accountId: String?, username: String) async {
+        status = "正在验证应用连接…"
         do {
-            try await RelayPhoneConnection.verifyApplication(address: pendingAccount.address, token: applicationToken,
-                                                             appId: choice.id, accountId: pendingAccount.id)
-            relayAddress = pendingAccount.address
-            token = applicationToken
-            self.pendingAccount = nil
+            let app = try await RelayPhoneConnection.verifyApplication(address: address, token: token, appId: appId, accountId: accountId)
+            let verified = PhoneLogin(address: address, token: token, accountId: app.ownerAccountId, appId: app.id, username: username)
+            try PhoneCredentialStore.saveLogin(verified)
+            pendingAccount = nil
             applicationChoices = []
-            connect()
+            legacyConnection = nil
+            canRestoreLegacy = false
+            relayAddress = address
+            login = verified
+            reconnectOnForeground = true
+            UserDefaults.standard.set(true, forKey: "relayAutoConnect")
+            if !inBackground {
+                locationAccess.setForeground(true)
+                connect()
+            }
         } catch {
-            status = error.localizedDescription
+            pendingAccount = nil
+            applicationChoices = []
+            status = loginError(error)
         }
     }
 
+    private func loginError(_ error: Error) -> String {
+        switch error {
+        case is URLError: return "暂时无法连接服务器，请检查网络和地址后重试。"
+        case RelayPhoneError.refused: return "应用连接已失效，请重新登录。"
+        case RelayPhoneError.invalidAddress: return "请填写有效的 HTTPS 服务器地址。"
+        case is DecodingError: return "服务器返回了无法识别的响应，请核对地址。"
+        default: return error.localizedDescription
+        }
+    }
+
+    func signOut(expired: Bool = false) {
+        disconnect()
+        locationAccess.setForeground(false)
+        inboxLoad?.cancel()
+        inboxLoad = nil
+        inboxScope = nil
+        inboxStore = nil
+        inboxConversations = []
+        inbox = PhoneInbox()
+        inboxError = nil
+        inboxLoading = false
+        agentComputers = []
+        sendingAnswers.removeAll()
+        login = nil
+        status = expired ? "当前登录已失效，请重新登录。" : ""
+        do { try PhoneCredentialStore.clearLogin() }
+        catch { status = "已退出登录，未能清除钥匙串中的旧凭据。" }
+    }
+
     func reloadCatalogs(invalidated: Bool = false) {
-        guard connected, let worker, let connectionId else { return }
+        guard connected, let worker, let connectionId, let login else { return }
         guard catalogTask == nil else {
             if invalidated { catalogRefreshPending = true }
             return
@@ -131,7 +211,7 @@ final class PhoneConnectionModel: ObservableObject {
                 }
             }
             do {
-                try await worker.refreshCatalogs({ directory in
+                try await worker.refreshCatalogs(login: login, { directory in
                     guard !Task.isCancelled, self.connectionId == connectionId else { return }
                     if self.agentComputers != directory || !self.agentDirectoryVerified {
                         try? self.inboxStore?.saveComputerPreviews(directory)
@@ -154,6 +234,12 @@ final class PhoneConnectionModel: ObservableObject {
                 })
             } catch {
                 if !Task.isCancelled, self.connectionId == connectionId {
+                    switch error {
+                    case RelayPhoneError.refused, RelayPhoneError.accountMismatch:
+                        self.signOut(expired: true)
+                        return
+                    default: break
+                    }
                     self.catalogError = "暂时无法读取电脑列表。"
                     self.agentDirectoryVerified = false
                 }
@@ -491,11 +577,6 @@ final class PhoneConnectionModel: ObservableObject {
         }
     }
 
-    private var enteredInboxScope: InboxScope {
-        InboxScope(address: relayAddress.trimmingCharacters(in: .whitespacesAndNewlines),
-                   credential: token.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
     var homePreferencesKey: String? { inboxStore.map { "mobileHome." + $0.url.lastPathComponent } }
 
     var canRetryInboxRestore: Bool { inboxError != nil && inboxStore == nil && inboxScope != nil }
@@ -509,7 +590,7 @@ final class PhoneConnectionModel: ObservableObject {
 
     func retryInboxRestore() {
         guard canRetryInboxRestore, let scope = inboxScope else { return }
-        if reconnectOnForeground && scope == enteredInboxScope { connect() }
+        if reconnectOnForeground { connect() }
         else { _ = prepareInbox(scope) }
     }
 
@@ -583,8 +664,8 @@ final class PhoneConnectionModel: ObservableObject {
     }
 
     func connect() {
-        guard connection == nil else { return }
-        let scope = enteredInboxScope
+        guard connection == nil, let login, !inBackground else { return }
+        let scope = InboxScope(address: login.address, credential: login.token)
         let name = String(deviceName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
         do {
             _ = try PhoneRelayEndpoint(address: scope.address, token: scope.credential, phoneId: PhoneConnectionIdentity.id, secret: "")
@@ -613,10 +694,7 @@ final class PhoneConnectionModel: ObservableObject {
                 self.status = self.inboxError ?? "无法读取本机消息与待发队列。"
                 return
             }
-            do { try PhoneCredentialStore.save(scope.credential) }
-            catch { self.status = error.localizedDescription; return }
             self.reconnectOnForeground = true
-            UserDefaults.standard.set(scope.address, forKey: "relayAddress")
             UserDefaults.standard.set(name, forKey: "relayPhoneName")
             UserDefaults.standard.set(true, forKey: "relayAutoConnect")
             await self.run(id: id, address: scope.address, token: scope.credential, name: name.isEmpty ? "iPhone" : name)
@@ -692,7 +770,10 @@ final class PhoneConnectionModel: ObservableObject {
                 downloadTask?.cancel()
                 catalogTask?.cancel()
                 switch error {
-                case RelayPhoneError.refused, RelayPhoneError.unsupportedRelay, RelayPhoneError.credentialStorage:
+                case RelayPhoneError.refused:
+                    signOut(expired: true)
+                    return
+                case RelayPhoneError.unsupportedRelay, RelayPhoneError.credentialStorage:
                     status = error.localizedDescription
                     return
                 default:
@@ -714,9 +795,15 @@ struct RabiLinkPhoneApp: App {
 
     var body: some Scene {
         WindowGroup {
-            PhoneHomeScreen(model: model)
-                .task { model.scenePhaseChanged(scenePhase) }
-                .onChange(of: scenePhase) { phase in model.scenePhaseChanged(phase) }
+            Group {
+                if model.login != nil {
+                    PhoneHomeScreen(model: model)
+                } else {
+                    PhoneLoginScreen(model: model)
+                }
+            }
+            .task { model.scenePhaseChanged(scenePhase) }
+            .onChange(of: scenePhase) { phase in model.scenePhaseChanged(phase) }
         }
     }
 }

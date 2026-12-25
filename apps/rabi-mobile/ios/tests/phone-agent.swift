@@ -52,6 +52,7 @@ private final class Calls {
 @main
 private enum PhoneAgentChecks {
     static func main() async throws {
+        try login()
         try requests()
         try await sessions()
         try await directory()
@@ -64,6 +65,27 @@ private enum PhoneAgentChecks {
         try await usage()
         try await sending()
         print("PASS: scoped JSON, directory, paginated and incremental history, pictures, Markdown, progress, setup, creation, usage and durable receipts")
+    }
+
+    static func login() throws {
+        let custom = "https://relay.invalid/mobile"
+        precondition(PhoneLogin.addressForLogin(nil) == "https://rabiroute.cottongame.com")
+        precondition(PhoneLogin.addressForLogin("  ") == PhoneLogin.officialAddress)
+        precondition(PhoneLogin.addressForLogin(custom) == custom)
+        let login = PhoneLogin(address: custom, token: "local-fixture", accountId: "owner", appId: "app", username: "demo")
+        let restored = try JSONDecoder().decode(PhoneLogin.self, from: JSONEncoder().encode(login))
+        precondition(restored.matches(custom))
+        precondition(!restored.matches(nil) && !restored.matches(PhoneLogin.officialAddress))
+        let request = try PhoneRelayEndpoint.accountApplications(address: custom, username: "demo", password: "fixture")
+        precondition(request.url?.absoluteString == custom + "/manage/api/state?integration=1")
+        precondition(request.value(forHTTPHeaderField: "x-rabilink-token") == nil)
+        expectFailure { _ = try PhoneRelayEndpoint.accountApplications(address: "http://relay.invalid", username: "demo", password: "fixture") }
+        let directory = PhoneDirectory(code: 0, app: .init(id: "app", ownerAccountId: "owner"), workers: [])
+        _ = try directory.verifiedApplication(appId: nil, accountId: nil)
+        _ = try directory.verifiedApplication(appId: login.appId, accountId: login.accountId)
+        expectFailure { _ = try directory.verifiedApplication(appId: "other", accountId: login.accountId) }
+        expectFailure { _ = try directory.verifiedApplication(appId: login.appId, accountId: "other") }
+        expectFailure { _ = try PhoneDirectory(code: 0, app: nil, workers: []).verifiedApplication(appId: nil, accountId: nil) }
     }
 
     static func requests() throws {

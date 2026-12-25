@@ -26,6 +26,26 @@ enum RelayPhoneError: LocalizedError {
     }
 }
 
+/// The relay and its verified owner travel with the credential, never with the editable login fields.
+struct PhoneLogin: Codable {
+    let address: String
+    let token: String
+    let accountId: String
+    let appId: String
+    let username: String
+
+    static let officialAddress = "https://rabiroute.cottongame.com"
+
+    static func addressForLogin(_ saved: String?) -> String {
+        let address = saved?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return address.isEmpty ? officialAddress : address
+    }
+
+    func matches(_ savedAddress: String?) -> Bool {
+        address == savedAddress && !address.isEmpty && !token.isEmpty && !accountId.isEmpty && !appId.isEmpty
+    }
+}
+
 struct PhoneRelayEndpoint: Sendable {
     static let locationEvent = "phone_location_available"
     static let taskReceiptEvent = "mobile_task_receipt_changed"
@@ -415,6 +435,14 @@ struct PhoneDirectory: Decodable {
     let code: Int
     let app: Application?
     let workers: [Worker]
+
+    func verifiedApplication(appId: String?, accountId: String?) throws -> Application {
+        guard code == 0, let app, !app.id.isEmpty, !app.ownerAccountId.isEmpty,
+              appId == nil || appId == app.id, accountId == nil || accountId == app.ownerAccountId else {
+            throw RelayPhoneError.accountMismatch
+        }
+        return app
+    }
 }
 
 struct PhoneAccountApplications: Decodable {

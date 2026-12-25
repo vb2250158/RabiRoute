@@ -19,6 +19,8 @@ import com.rabi.link.MainActivity
 import com.rabi.link.RabiConversationTarget
 import com.rabi.link.RabiChatStore
 import com.rabi.link.RabiLinkRelaySettings
+import com.rabi.link.RabiMobileApplication
+import com.rabi.link.RabiMobileTheme
 import com.rabi.link.RabiRouteMetadataCache
 import com.rabi.link.recording.RabiRecordingHubActivity
 import com.rabi.link.recording.AllDayRecordingSettings
@@ -57,12 +59,70 @@ class MobileLoginInstrumentation : Instrumentation() {
         error("Timed out: $label")
     }
 
-    private fun assertLogin(activity: Activity) {
+    private fun assertLogin(activity: Activity, expectedServer: String? = null) {
         runOnMainSync {
             val nodes = views(activity.window.decorView)
-            check(nodes.filterIsInstance<TextView>().any { it.isShown && it.text == "登录 RabiLink" })
-            check(nodes.none { it.isShown && it.contentDescription?.toString() in setOf("记录", "消息", "设置") })
+            check(nodes.filterIsInstance<TextView>().any { it.isShown && it.text == "RabiLink" })
+            check(nodes.filterIsInstance<TextView>().any { it.isShown && it.text == "让 Agent 连接我们的一切。" })
+            check(nodes.none { it.isShown && it.contentDescription?.toString()?.substringBefore('，') in setOf("首页", "记录", "消息", "设置") })
+            if (expectedServer != null) check(serverField(nodes).text.toString() == expectedServer)
         }
+    }
+
+    private fun serverField(nodes: List<View>) = nodes.filterIsInstance<EditText>().single { it.hint == "HTTPS 服务器地址" }
+
+    private fun captureLogin(activity: Activity, name: String) {
+        if (arguments.getString("captureLogin") != "true") return
+        waitForIdleSync()
+        runOnMainSync {
+            val root = activity.window.decorView
+            val picture = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            root.draw(android.graphics.Canvas(picture))
+            File(targetContext.cacheDir, "$name.png").outputStream().use {
+                check(picture.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            picture.recycle()
+        }
+    }
+
+    private fun checkLoginForm(activity: Activity, server: String) {
+        lateinit var nodes: List<View>
+        runOnMainSync { nodes = views(activity.window.decorView) }
+        val field = serverField(nodes)
+        val settings = nodes.filterIsInstance<Button>().single { it.text == "服务器设置" }
+        captureLogin(activity, "login")
+        runOnMainSync {
+            check(!field.isShown && settings.performClick())
+        }
+        await("server editor expanded") { field.isShown && field.width > 0 }
+        captureLogin(activity, "login-expanded")
+        runOnMainSync {
+            val password = nodes.filterIsInstance<EditText>().single { it.hint == "密码" }
+            val eye = nodes.single { it.contentDescription == "显示密码" }
+            password.setText("fixture")
+            check(password.transformationMethod != null && eye.performClick() && password.transformationMethod == null)
+            check(eye.performClick() && password.transformationMethod != null)
+            field.setText(server)
+            check(password.text.isEmpty())
+            check(settings.performClick() && !field.isShown && settings.text == "自定义服务器")
+            check(settings.performClick() && field.text.toString() == server)
+            check(nodes.filterIsInstance<Button>().single { it.text == "恢复默认" }.performClick())
+            check(field.text.toString() == "https://rabiroute.cottongame.com")
+            check(settings.performClick() && !field.isShown)
+        }
+    }
+
+    private fun checkRejectedSession(server: String, accountId: String) {
+        RabiLinkRelaySettings.saveAuthenticated(targetContext, server, "expired-fixture-token", accountId)
+        launch()
+        val application = targetContext.applicationContext as RabiMobileApplication
+        await("revoked session returned to login") {
+            val current = application.resumedActivity ?: return@await false
+            views(current.window.decorView).filterIsInstance<TextView>().any { it.isShown && it.text == "当前连接已失效，请重新登录。" }
+        }
+        assertLogin(checkNotNull(application.resumedActivity), server)
+        check(RabiLinkRelaySettings.accountId(targetContext).isBlank() && !RabiLinkRelaySettings.load(targetContext).configured)
+        check(RabiLinkRelaySettings.computers(targetContext).isEmpty())
     }
 
     private fun verifyRecordingNavigation(messages: Activity) {
@@ -133,7 +193,11 @@ class MobileLoginInstrumentation : Instrumentation() {
             val nodes = views(activity.window.decorView)
             val inputs = nodes.filterIsInstance<EditText>()
             check(inputs.size == 3)
-            listOf(server, username, password).forEachIndexed { index, value -> inputs[index].setText(value) }
+            val field = serverField(nodes)
+            if (!field.isShown) nodes.filterIsInstance<Button>().single { it.text == "服务器设置" || it.text == "自定义服务器" }.performClick()
+            field.setText(server)
+            inputs.single { it.hint == "账号" }.setText(username)
+            inputs.single { it.hint == "密码" }.setText(password)
             check(nodes.filterIsInstance<Button>().single { it.text == "登录" }.performClick())
         }
     }
@@ -272,29 +336,36 @@ class MobileLoginInstrumentation : Instrumentation() {
             val token = checkNotNull(arguments.getString("token"))
             check(!RabiLinkRelaySettings.load(targetContext).configured) { "The isolated test installation must start empty" }
 
+            val theme = RabiMobileTheme.preference(targetContext)
+            check(RabiMobileTheme.save(targetContext, "light"))
             val fresh = launch()
-            assertLogin(fresh)
+            assertLogin(fresh, "https://rabiroute.cottongame.com")
+            checkLoginForm(fresh, server)
             val notification = Intent(targetContext, MainActivity::class.java).putExtra("route_profile_id", "fixture-route")
             runOnMainSync { fresh.startActivity(notification) }
             waitForIdleSync()
             assertLogin(fresh)
             runOnMainSync { fresh.finish() }
             await("fresh login closed") { fresh.isDestroyed }
+            check(RabiMobileTheme.save(targetContext, "dark"))
             val loginMonitor = addMonitor(MainActivity::class.java.name, null, false)
             targetContext.startActivity(Intent(targetContext, RabiRecordingHubActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             val redirected = checkNotNull(waitForMonitorWithTimeout(loginMonitor, 15_000))
             assertLogin(redirected)
+            check(RabiMobileTheme.isDark())
+            captureLogin(redirected, "login-dark")
             runOnMainSync { redirected.finish() }
             await("redirected login closed") { redirected.isDestroyed }
-            result.putString("loginGate", "PASS: fresh launch, message link and recording shortcut")
+            check(RabiMobileTheme.save(targetContext, theme))
+            result.putString("loginGate", "PASS: fresh launch, light/dark, server disclosure and reset, password visibility, message link and recording shortcut")
 
             val login = launch("route_profile_id", "fixture-route")
             submit(login, server, username, "incorrect-fixture-password")
             await("wrong password rejected") {
                 views(login.window.decorView).filterIsInstance<TextView>().any { it.text == "账号或密码不正确。" }
             }
-            assertLogin(login)
+            assertLogin(login, server)
             check(RabiLinkRelaySettings.accountId(targetContext).isBlank())
             submit(login, server, username, password)
             await("correct password opened original message link") {
@@ -312,7 +383,7 @@ class MobileLoginInstrumentation : Instrumentation() {
             await("invalid legacy token rejected") {
                 views(expired.window.decorView).filterIsInstance<TextView>().any { it.text == "旧连接已失效，请用账号和密码登录。" }
             }
-            assertLogin(expired)
+            assertLogin(expired, server)
             check(RabiLinkRelaySettings.accountId(targetContext).isBlank())
             runOnMainSync { expired.finish() }
             await("expired login closed") { expired.isDestroyed }
@@ -321,12 +392,41 @@ class MobileLoginInstrumentation : Instrumentation() {
             TargetWorkerIdentity.save(targetContext, server, token, "legacy-pc")
             val saved = RabiLinkRelaySettings.load(targetContext)
             val restored = launch()
-            await("the legacy account opened Messages") {
-                views(restored.window.decorView).any { it.isShown && it.contentDescription == "消息，已选择" }
+            await("the legacy account opened Home") {
+                views(restored.window.decorView).any { it.isShown && it.contentDescription == "首页，已选择" }
             }
             check(RabiLinkRelaySettings.accountId(targetContext) == accountId)
             check(RabiLinkRelaySettings.load(targetContext) == saved)
             check(TargetWorkerIdentity.load(targetContext, server, token) == "legacy-pc")
+            if (arguments.getString("loginOnly") == "true") {
+                runOnMainSync { restored.finish() }
+                await("restored app closed") { restored.isDestroyed }
+                RabiLinkRelaySettings.signOut(targetContext)
+                val signedOut = launch()
+                assertLogin(signedOut, server)
+                runOnMainSync { signedOut.finish() }
+                await("signed-out app closed") { signedOut.isDestroyed }
+                RabiLinkRelaySettings.saveAuthenticated(targetContext, server, "", accountId)
+                val incomplete = launch()
+                assertLogin(incomplete, server)
+                runOnMainSync { incomplete.finish() }
+                await("incomplete account closed") { incomplete.isDestroyed }
+                RabiLinkRelaySettings.saveAuthenticated(targetContext, "http://127.0.0.1:1", "offline-fixture-token", accountId)
+                val offline = launch()
+                await("verified offline session opened Home") {
+                    views(offline.window.decorView).any { it.isShown && it.contentDescription == "首页，已选择" }
+                }
+                check(RabiLinkRelaySettings.accountId(targetContext) == accountId)
+                runOnMainSync { offline.finish() }
+                await("offline app closed") { offline.isDestroyed }
+                checkRejectedSession(server, accountId)
+                result.putString("sessions", "PASS: default server, custom server, legacy verification, sign-out, offline, incomplete and revoked sessions")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
+            runOnMainSync {
+                views(restored.window.decorView).first { it.isShown && it.contentDescription == "消息" }.performClick()
+            }
             verifyRecordingNavigation(restored)
             runOnMainSync { restored.finish() }
             result.putString("legacy", "PASS: expired token remained gated and valid token opened Messages with the original account and connection")
@@ -338,7 +438,7 @@ class MobileLoginInstrumentation : Instrumentation() {
             }
             finish(Activity.RESULT_OK, result)
         } catch (error: Throwable) {
-            result.putString("error", error.message ?: error.javaClass.simpleName)
+            result.putString("error", error.stackTraceToString())
             finish(Activity.RESULT_CANCELED, result)
         }
     }

@@ -69,8 +69,11 @@ object RabiLinkRelaySettings {
     internal fun preferences(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     @JvmStatic
-    fun accountId(context: Context): String =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_ACCOUNT_ID, "").orEmpty()
+    @Synchronized fun accountId(context: Context): String {
+        val prefs = preferences(context)
+        if (prefs.getString(KEY_BASE_URL, null).isNullOrBlank() || prefs.getString(KEY_TOKEN, null).isNullOrBlank()) return ""
+        return prefs.getString(KEY_ACCOUNT_ID, "").orEmpty()
+    }
 
     @JvmStatic
     fun requireSignIn(activity: Activity): Boolean {
@@ -79,10 +82,6 @@ object RabiLinkRelaySettings {
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         activity.finish()
         return true
-    }
-
-    @Synchronized fun clearSignIn(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove(KEY_ACCOUNT_ID).apply()
     }
 
     @Synchronized fun signOut(context: Context) {
