@@ -44,7 +44,9 @@ function progressLabel(count: number) {
 </template>
 
 <style scoped>
-.session-progress-toggle{display:inline-flex;align-items:center;gap:5px;min-height:30px;margin-inline-start:-6px;padding:3px 7px 3px 4px;border-radius:var(--rr-radius-s);font-size:var(--rr-text-sm);color:var(--rr-muted);}
+.session-progress-toggle{display:flex;width:fit-content;align-items:center;gap:5px;min-height:30px;margin-inline-start:-6px;padding:3px 7px 3px 4px;border-radius:var(--rr-radius-s);font-size:var(--rr-text-sm);color:var(--rr-muted);}
+.session-progress-toggle+.session-images{margin-block-start:2px;}
+.session-images+.session-progress-item{margin-block-start:6px;}
 .is-running .session-progress-toggle,.session-progress-toggle:hover{color:var(--rr-accent-text);}
 .session-progress-toggle:hover{background:var(--rr-subtle);}
 .session-progress-toggle:focus-visible{outline:2px solid var(--rr-accent-text);outline-offset:1px;}

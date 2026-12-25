@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Persona io.rabiroute.manager.persona 0.1.210 shows larger single images and equal-height thumbnail rows in WebGUI. The on-screen arrows and keyboard keep working after zooming or changing images.
+
 - Mobile Android 0.3.177-dev (180) and iOS 0.1.9 (32) size conversation thumbnails to the images, remove white bars and tighten spacing under progress captions. Swipe to switch images on Android.
 
 - Agent Sessions in io.rabiroute.manager.persona 0.1.208 updates the heading immediately and shows recent messages while checking for updates. It loads earlier messages to fill a short pane and when you scroll to the top. Both sides keep their avatars, names and grouped bubbles. Role chat can show progress without an image loader.
