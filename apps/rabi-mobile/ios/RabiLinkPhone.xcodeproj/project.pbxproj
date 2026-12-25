@@ -178,7 +178,7 @@
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 ALWAYS_SEARCH_USER_PATHS = NO;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 34;
+                CURRENT_PROJECT_VERSION = 35;
                 CODE_SIGN_ENTITLEMENTS = RabiLinkPhone/PhoneHealth.entitlements;
                 INFOPLIST_FILE = RabiLinkPhone/Info.plist;
                 MARKETING_VERSION = 0.1.10;
@@ -195,7 +195,7 @@
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 ALWAYS_SEARCH_USER_PATHS = NO;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 34;
+                CURRENT_PROJECT_VERSION = 35;
                 CODE_SIGN_ENTITLEMENTS = RabiLinkPhone/PhoneHealth.entitlements;
                 INFOPLIST_FILE = RabiLinkPhone/Info.plist;
                 MARKETING_VERSION = 0.1.10;

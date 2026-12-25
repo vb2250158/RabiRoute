@@ -6,7 +6,7 @@ English | <a href="README.md">简体中文</a>
 
 # Rabi mobile Android project
 
-### Navigation and All features (0.3.179-dev, 182)
+### Navigation and All features (0.3.180-dev, 183)
 
 The bottom tabs are Home, Messages, Voice, Agent, and Settings. Open All features on Home to find the on-device Agent, workspace, health data, screen sharing, and file access. Use Settings → Customize Home to add shortcuts. Workspace manages local Agent files. File access controls whether authorized devices can access shared files on the phone.
 

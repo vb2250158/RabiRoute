@@ -2,7 +2,7 @@
 
 # RabiLink for iOS
 
-RabiLink 0.1.10 (build 34) requires iOS 16 or later. Sign in with your username and password on first launch. Choose an application if your account has more than one available. After sign-in, the bottom controls are **Home**, **Messages**, **Voice**, **Agent** and **Settings**.
+RabiLink 0.1.10 (build 35) requires iOS 16 or later. Sign in with your username and password on first launch. Choose an application if your account has more than one available. After sign-in, the bottom controls are **Home**, **Messages**, **Voice**, **Agent** and **Settings**.
 
 The app uses the official Relay by default and keeps the server address collapsed. Open **Server settings** to use your own HTTPS address or select **Restore default**. The app remembers the address after a successful sign-in. Re-enter your password after changing the address.
 
@@ -76,7 +76,7 @@ swiftc -D PHONE_AGENT_CONTRACT_TEST RabiLinkPhone/RelayPhoneContract.swift \
 
 ## Check on a device
 
-Build 34 passed navigation checks in the iOS 18.5 simulator. Physical iPhone testing remains open for speech recognition and playback, foreground calls, background recording and location, transcription, folder access and revocation, and individual health permissions. Verify that signing out stops capture.
+Build 35 passed navigation checks in the iOS 18.5 simulator. Physical iPhone testing remains open for speech recognition and playback, foreground calls, background recording and location, transcription, folder access and revocation, and individual health permissions. Verify that signing out stops capture.
 
 On a slow connection to a test PC, verify that Agent conversations, the Agent list and usage request only data until you open **Advanced web view**. Check narrow screens, both appearances, Markdown tables and code, expandable progress, incoming messages while reading older ones, backgrounding, reconnecting and switching PCs. Disconnect after sending, then check the original ID and confirm the PC received just one message.
 

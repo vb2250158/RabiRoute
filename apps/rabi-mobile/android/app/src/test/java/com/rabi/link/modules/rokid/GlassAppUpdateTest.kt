@@ -76,7 +76,7 @@ class GlassAppUpdateTest {
         assertTrue(app.ready(19,"0.3.8"))
         assertTrue(app.ready(20,"0.3.9"))
         assertTrue(app.ready(22,"0.3.11"))
-        assertFalse(app.ready(24,"0.4.0"))
+        assertFalse(app.ready(GlassAppUpdate.REQUIRED_API + 1,"0.4.0"))
         assertEquals("0.4.0", app.version)
         assertEquals("current", app.mode("ready",false))
         app.queried(false)
@@ -109,7 +109,9 @@ class GlassAppUpdateTest {
         app.queried(true)
         assertTrue(app.ready(21,"0.3.10"))
         assertTrue(app.ready(23,"0.3.12"))
-        assertFalse(app.ready(24,"0.3.13"))
+        assertTrue(app.ready(24,"0.3.13"))
+        assertTrue(app.supportsCards)
+        assertFalse(app.ready(GlassAppUpdate.REQUIRED_API, GlassAppUpdate.BUNDLED))
         assertEquals("current", app.mode("ready",false))
     }
 

@@ -50,7 +50,7 @@ On either phone, open **All features** to reach **On-device Agent**, **Workspace
 
 - Android supports glasses widgets and phone screen sharing. These entries appear only on Android.
 - iOS uses system speech recognition and playback for foreground conversations. With permission, all-day recording supports segmented audio, location logging and on-device transcription. Apple Health provides the readings you authorize. Workspace access is limited to selected folders. [Using RabiLink on iOS](ios/README_en.md)
-- The main screens were tested on a physical Android device with build 182. Navigation in iOS 0.1.10 (build 34) was tested in the iOS 18.5 simulator. Recording, background location, voice calls and health permissions still need testing on a physical iPhone.
+- The main screens were tested on a physical Android device with build 183. Navigation in iOS 0.1.10 (build 35) was tested in the iOS 18.5 simulator. Recording, background location, voice calls and health permissions still need testing on a physical iPhone.
 
 ## Messages and conversations
 

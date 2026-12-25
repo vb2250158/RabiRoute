@@ -1,6 +1,6 @@
 {
   "name": "rabi-agent",
-  "version": "0.4.69",
+  "version": "0.4.70",
   "private": true,
   "rabiAgentOwnerProtocol": 2,
   "type": "module",

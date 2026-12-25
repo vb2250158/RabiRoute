@@ -42,10 +42,24 @@ class MobileLoginInstrumentation : Instrumentation() {
     private fun views(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { views(view.getChildAt(it)) } else emptyList()
 
-    private fun launch(key: String? = null, value: String? = null): Activity {
-        val intent = Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (key != null) intent.putExtra(key, value)
-        return startActivitySync(intent)
+    private fun launch(openRoute: Boolean = false, openMessages: Boolean = false): Activity {
+        check(targetContext.packageName == "com.rabi.link.assistantacceptance")
+        // Match MobileUxInstrumentation's explicit foreground launch on devices that block
+        // activities started by a background test process. Only fixed test extras go to the shell.
+        val monitor = addMonitor(MainActivity::class.java.name, null, false)
+        try {
+            val command = "am start -n com.rabi.link.assistantacceptance/com.rabi.link.MainActivity" + when {
+                openRoute -> " --es route_profile_id fixture-route"
+                openMessages -> " --ez open_messages true"
+                else -> ""
+            }
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+            val activity = waitForMonitorWithTimeout(monitor, 15_000) ?: error("Could not open the isolated mobile app")
+            waitForIdleSync()
+            return activity
+        } finally {
+            removeMonitor(monitor)
+        }
     }
 
     private fun await(label: String, predicate: () -> Boolean) {
@@ -269,8 +283,7 @@ class MobileLoginInstrumentation : Instrumentation() {
         store.setPinned("moon", true)
         RabiRouteMetadataCache.save(targetContext, RabiLinkRelaySettings.load(targetContext),
             RabiRouteMetadataCache.decode(routes.toString()))
-        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
-            .putExtra("open_messages", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val activity = launch(openMessages = true)
         fun currentViews() = views(activity.window.decorView).filter { it.isShown }
         fun hasAccountAvatar() = currentViews().filterIsInstance<ImageView>().any {
             it.contentDescription == "$nickname 的头像" && it.drawable is BitmapDrawable
@@ -345,13 +358,23 @@ class MobileLoginInstrumentation : Instrumentation() {
             runOnMainSync { fresh.startActivity(notification) }
             waitForIdleSync()
             assertLogin(fresh)
-            runOnMainSync { fresh.finish() }
-            await("fresh login closed") { fresh.isDestroyed }
             check(RabiMobileTheme.save(targetContext, "dark"))
             val loginMonitor = addMonitor(MainActivity::class.java.name, null, false)
-            targetContext.startActivity(Intent(targetContext, RabiRecordingHubActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            val redirected = checkNotNull(waitForMonitorWithTimeout(loginMonitor, 15_000))
+            // Open the real recording activity while the app is still visible. Finish the
+            // caller so only a new login activity created by the recording gate can pass.
+            val redirected = try {
+                runOnMainSync {
+                    fresh.startActivity(Intent(fresh, RabiRecordingHubActivity::class.java))
+                    fresh.finish()
+                }
+                waitForMonitorWithTimeout(loginMonitor, 15_000) ?: error("Recording shortcut did not return to login")
+            } finally {
+                removeMonitor(loginMonitor)
+            }
+            check(redirected !== fresh && redirected.intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP != 0)
+            await("recording shortcut redirected to a new login") {
+                fresh.isDestroyed && (targetContext.applicationContext as RabiMobileApplication).resumedActivity === redirected
+            }
             assertLogin(redirected)
             check(RabiMobileTheme.isDark())
             captureLogin(redirected, "login-dark")
@@ -360,7 +383,7 @@ class MobileLoginInstrumentation : Instrumentation() {
             check(RabiMobileTheme.save(targetContext, theme))
             result.putString("loginGate", "PASS: fresh launch, light/dark, server disclosure and reset, password visibility, message link and recording shortcut")
 
-            val login = launch("route_profile_id", "fixture-route")
+            val login = launch(openRoute = true)
             submit(login, server, username, "incorrect-fixture-password")
             await("wrong password rejected") {
                 views(login.window.decorView).filterIsInstance<TextView>().any { it.text == "账号或密码不正确。" }
@@ -379,7 +402,7 @@ class MobileLoginInstrumentation : Instrumentation() {
             await("conversation closed") { login.isDestroyed }
 
             RabiLinkRelaySettings.save(targetContext, server, "expired-fixture-token")
-            val expired = launch("route_profile_id", "fixture-route")
+            val expired = launch(openRoute = true)
             await("invalid legacy token rejected") {
                 views(expired.window.decorView).filterIsInstance<TextView>().any { it.text == "旧连接已失效，请用账号和密码登录。" }
             }

@@ -8,8 +8,8 @@ import com.rabi.link.protocol.GlassWidgets
 /** Facts learned from this glasses connection only. CXR-L's package query has no version. */
 internal class GlassAppUpdate {
     companion object {
-        const val BUNDLED = "0.3.13"
-        const val REQUIRED_API = 24
+        const val BUNDLED = "0.3.14"
+        const val REQUIRED_API = 25
     }
 
     var version = ""

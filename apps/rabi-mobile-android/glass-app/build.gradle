@@ -14,8 +14,8 @@ android {
         applicationId "com.rabi.link.glass"
         minSdk 31
         targetSdk 34
-        versionCode 10
-        versionName "0.2.2"
+        versionCode 11
+        versionName "0.2.3"
         ndk {
             abiFilters "armeabi-v7a"
         }

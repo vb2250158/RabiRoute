@@ -73,7 +73,7 @@ class GlassCardProgramTest {
             assertFalse(app.compatibleDisplay(settings).optJSONObject("rules")?.has("card-1") == true)
         }
         val before = app.compatibleLayout(items)
-        assertFalse(app.ready(24,GlassAppUpdate.BUNDLED))
+        assertFalse(app.ready(GlassAppUpdate.REQUIRED_API,GlassAppUpdate.BUNDLED))
         assertTrue(app.compatibleDisplay(settings).getJSONObject("rules").has("card-1"))
         assertEquals(2,app.previewRows(preview)!!.length())
         val updated = WidgetDelta.apply(before,WidgetDelta.diff(before,app.compatibleLayout(items)))

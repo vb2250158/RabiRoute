@@ -13,6 +13,16 @@ const tabs = catalog.tabs.map(tab => tab.id);
 const screens = read(ios + 'PhoneScreens.swift');
 const main = kotlin('MainActivity');
 
+test('dashboard fallback avatar matches both native sign-in marks', () => {
+  const png = path => readFileSync(new URL('../../' + path, import.meta.url)).toString('base64');
+  const androidMark = png(android + 'res/drawable-nodpi/rabiroute_icon.png');
+  const iphoneMark = png(ios + 'Assets.xcassets/BrandMark.imageset/BrandMark.png');
+  assert.ok(iphoneMark === androidMark, 'native brand marks differ');
+  const illustrations = read(shared + 'mobile-illustrations.js');
+  assert.ok(illustrations.includes("const rabi = 'data:image/png;base64," + androidMark + "'"),
+    'refresh the dashboard account mark when updating the sign-in artwork');
+});
+
 test('both native shells bundle the same catalog, pages and navigation', () => {
   assert.equal(catalog.version, 1);
   assert.deepEqual(tabs, ['home', 'messages', 'assistant', 'agent-services', 'settings']);
