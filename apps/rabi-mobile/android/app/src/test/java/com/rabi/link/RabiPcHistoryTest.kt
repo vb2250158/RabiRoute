@@ -73,6 +73,32 @@ class RabiPcHistoryTest {
     }
 
     @Test
+    fun keepsInlineImagesAndOnlyVisibleProgressFromTheSelectedSession() {
+        val channel = Channel(Source.CHAT, RabiPcHistory.AGENT_SESSIONS, "Agent 会话")
+        val history = fixture("history" to """
+            {"sessionId":"a+b","includesProgress":true,"entries":[
+              {"sequence":1,"record":{"type":"event_msg","payload":{"type":"user_message","message":"看截图"}}},
+              {"sequence":2,"images":[{"id":"a"}],"record":{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"看截图"}]}}},
+              {"sequence":3,"images":[{"id":"b"},{}],"record":{"type":"response_item","payload":{"type":"message","role":"user","content":[]}}},
+              {"sequence":4,"images":[{"id":"hidden"}],"record":{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","recipient":"tool","content":[]}}},
+              {"sequence":5,"images":[{"id":"c"},{"id":"d"}],"record":{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[]}}},
+              {"sequence":6,"record":{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"完成"}}}
+            ]}
+        """)
+        val ordinary = history.conversationMessages(target, "Fixture", channel, "a+b", null)
+        assertEquals(listOf("看截图", "", "完成"), ordinary.events.map { it.text })
+        assertEquals(listOf("a", "b", null), ordinary.events.flatMap { it.images }.map { it.id })
+        val progress = history.conversationMessages(target, "Fixture", channel, "a+b", null, viewedImages = true)
+        assertEquals(listOf("c", "d"), progress.events[2].images.map { it.id })
+        assertEquals("已查看 2 张图片", progress.events[2].title)
+        assertEquals(2, calls.size)
+        assertTrue(calls.last().contains("includeProgress=1"))
+        val media = fixture("history" to """{"image":"data:image/png;base64,AQID"}""")
+        assertEquals(listOf<Byte>(1, 2, 3), media.sessionImage(target, "a+b", "x&y").toList())
+        assertEquals("/api/agent/providers/codex/sessions/a%2Bb/history?image=x%26y", calls.last())
+    }
+
+    @Test
     fun opensNewestCodexPageAndLoadsEarlierConversationsInReversePageOrder() {
         val channel = Channel(Source.CHAT, RabiPcHistory.AGENT_SESSIONS, "Agent 会话")
         val transport = RabiLinkManagerHttpTransport { _, _, _, _, path, _, _ ->

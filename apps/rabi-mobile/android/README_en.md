@@ -6,6 +6,10 @@ English | <a href="README.md">简体中文</a>
 
 # Rabi mobile Android project
 
+### Conversation images (0.3.176-dev, 179)
+
+Tap a screenshot in a PC Codex session or its message history to enlarge it. Tap again or close the preview to return. Enable progress to see images Codex viewed during the task. This requires Codex plugin 0.1.77 or later on the computer. Tap a failed thumbnail to retry that image.
+
 [Phone location recording](../../../docs/mobile-location-recording_en.md): offline system GPS tracks, a phone-entered Amap Android key, query throttling/monthly limits and daily export. It shares the all-day start/pause service; PC/Relay upload is not automatic.
 
 This directory is the RabiLink phone companion and bundled glasses frontend project. Keep the stable path `apps/rabi-mobile/android/`; look here for APKs, the Gradle project, and mobile recording/voice-capture sources.

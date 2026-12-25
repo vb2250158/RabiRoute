@@ -27,6 +27,21 @@ class MobileThreadHistoryTest {
     private fun ok(data: JSONObject) = JSONObject().put("code", 0).put("data", data)
     private fun history(page: JSONObject) = JSONObject().put("code", 0).put("history", page)
 
+    @Test fun imageOnlyRowsAndViewedImagesKeepTheirOrderAndUseTheOriginalSession() {
+        fun picture(id: String) = JSONObject().put("id", id).put("mimeType", "image/png")
+        val page = rows(response(1, "user", "").put("images", JSONArray().put(picture("one"))),
+            response(2, "assistant", "", "commentary").put("images", JSONArray().put(picture("two")).put(picture("three"))),
+            response(3, "assistant", "Done", "final_answer")).put("includesProgress", true).put("direction", "older")
+        fun messages(enabled: Boolean) = MobileThreadHistory.load(target("codex"), null, enabled) { _, _, _ -> ok(page) }.messages
+        val visible = messages(true)
+        assertEquals(listOf("user", "progress", "assistant"), visible.map { it.role })
+        assertEquals(listOf("one", "two", "three"), visible.flatMap { it.images }.map { it.id })
+        assertEquals(listOf("user", "assistant"), messages(false).map { it.role })
+        assertTrue(MobileThreadHistory.imagePath(thread, "a/b?").endsWith("/history?image=a%2Fb%3F"))
+        assertArrayEquals(byteArrayOf(1, 2), MobileThreadHistory.imageBytes(JSONObject().put("image", "data:image/png;base64,AQI=")))
+        assertTrue(runCatching { MobileThreadHistory.imageBytes(JSONObject().put("image", "file:///unavailable.png")) }.isFailure)
+    }
+
     @Test fun phoneShowsAnswersAndOmitsDesktopWorkspaceBootstrap() {
         val page = MobileThreadHistory.load(target("codex"), null) { _, _, _ ->
             ok(rows(

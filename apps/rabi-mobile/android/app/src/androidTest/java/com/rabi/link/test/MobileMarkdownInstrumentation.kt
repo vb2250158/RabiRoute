@@ -14,10 +14,13 @@ import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.TableLayout
 import android.widget.TextView
 import com.rabi.link.MobileMarkdownView
 import com.rabi.link.MobileThreadHistory.Message
+import com.rabi.link.MobileThreadHistory.Image
+import com.rabi.link.MobileSessionImages
 import com.rabi.link.MobileThreadView
 import com.rabi.link.RabiMobileTheme
 import com.rabi.link.RabiMobileUi as Ui
@@ -53,8 +56,67 @@ class MobileMarkdownInstrumentation : Instrumentation() {
                 } else verify()
             }.onFailure { failure = it }
         }
+        if (failure == null) runCatching { verifyImages() }.onFailure { failure = it }
         if (failure != null) answer.putString("error", failure!!.stackTraceToString().take(1400))
         finish(if (failure == null) Activity.RESULT_OK else Activity.RESULT_CANCELED, answer)
+    }
+
+    private fun verifyImages() {
+        val ctx = ContextThemeWrapper(targetContext, RabiMobileTheme.style())
+        lateinit var chat: MobileThreadView
+        fun layout() {
+            chat.measure(View.MeasureSpec.makeMeasureSpec(Ui.dp(ctx, 390), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(Ui.dp(ctx, 610), View.MeasureSpec.EXACTLY))
+            chat.layout(0, 0, chat.measuredWidth, chat.measuredHeight)
+        }
+        val colors = listOf(Ui.secondary, Ui.accentSurface, Ui.muted, Ui.inputSurface)
+        val files = colors.mapIndexed { index, color ->
+            val bitmap = Bitmap.createBitmap(480, 288, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(color)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = if (index % 2 == 0) Ui.surface else Ui.secondary
+                textSize = 96f
+                textAlign = android.graphics.Paint.Align.CENTER
+            }
+            canvas.drawText("0${index + 1}", 240f, 178f, paint)
+            java.io.ByteArrayOutputStream().use { out ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+                bitmap.recycle()
+                out.toByteArray()
+            }
+        }
+        runOnMainSync {
+            chat = MobileThreadView(ctx, "会话图片预览", "Codex", {}, {}, {}, {}, {}, {}, {}, true, {}, true) {
+                files[it.toInt()]
+            }
+            chat.messages(listOf(
+                Message("a", "user", "看看这张截图。", images = listOf(Image("0", ""))),
+                Message("b", "progress", "", images = (1..3).map { Image(it.toString(), "") }),
+                Message("c", "assistant", "已查看这三张截图。")
+            ), false)
+            layout()
+        }
+        repeat(60) {
+            waitForIdleSync()
+            var ready = false
+            runOnMainSync {
+                val pictures = views(chat).filterIsInstance<MobileSessionImages>()
+                ready = pictures.flatMap(::views).filterIsInstance<ImageView>().count { it.drawable != null } == 4
+                if (ready && writePreview) {
+                    layout()
+                    val bitmap = Bitmap.createBitmap(chat.width, chat.height, Bitmap.Config.ARGB_8888)
+                    chat.draw(Canvas(bitmap))
+                    File(ctx.cacheDir, "rabi-md-preview-images.png").outputStream().use { out ->
+                        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+                    }
+                    bitmap.recycle()
+                }
+            }
+            if (ready) return
+            Thread.sleep(50)
+        }
+        error("Expected four image thumbnails")
     }
 
     private fun verify() {

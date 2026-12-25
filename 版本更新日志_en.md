@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink mobile for Android 0.3.176-dev (179) and iOS 0.1.9 (31) shows pasted screenshots and progress images in PC Codex sessions. Tap a thumbnail to enlarge it or retry an individual failed image.
+
 - Codex plugin io.rabiroute.agent.codex 0.1.77 loads pasted images and images viewed during progress on demand. Chat history keeps the message text and image order.
 
 - Persona (io.rabiroute.manager.persona 0.1.207) moves the Agent Services tabs into the page header and shows the destination and status alongside the conversation title. Tighter spacing fits more messages, conversations and subagents on screen. You can also preview, zoom and download images in Codex conversations and progress updates.

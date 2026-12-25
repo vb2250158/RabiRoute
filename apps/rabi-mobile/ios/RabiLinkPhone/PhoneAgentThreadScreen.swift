@@ -1,4 +1,6 @@
 import SwiftUI
+import ImageIO
+import UIKit
 import UniformTypeIdentifiers
 
 @MainActor
@@ -28,6 +30,8 @@ struct PhoneAgentThreadScreen: View {
     @State private var followTail = true
     @State private var showProgress = false
     @State private var expandedProgress = Set<String>()
+    @State private var imageCache = NSCache<NSString, NSData>()
+    @State private var openedPicture: AgentPicturePreview?
     @State private var scrollRevision = 0
     @State private var submitted: Submitted?
 
@@ -60,6 +64,9 @@ struct PhoneAgentThreadScreen: View {
                         guard access.current else { return }
                         if case .success(let url) = result { selected = url; notice = nil }
                     }
+                    .sheet(item: $openedPicture) { picture in
+                        AgentPictureViewer(picture: picture)
+                    }
             } else { AgentConnectionNotice(model: model) }
         }
         .navigationTitle(target.title)
@@ -81,6 +88,8 @@ struct PhoneAgentThreadScreen: View {
             }
         }
         .onAppear {
+            imageCache.totalCostLimit = 32 * 1024 * 1024
+            imageCache.countLimit = 24
             if draftStorage == nil, let key = access.receiptURL(target)?.lastPathComponent,
                let account = model.agentInboxStore?.url {
                 draftStorage = (account, key)
@@ -94,7 +103,13 @@ struct PhoneAgentThreadScreen: View {
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
             saveDraft()
         }
-        .onChange(of: access.current) { if !$0 { saveDraft() } }
+        .onChange(of: access.current) {
+            if !$0 {
+                openedPicture = nil
+                imageCache.removeAllObjects()
+                saveDraft()
+            }
+        }
         .onDisappear { saveDraft() }
     }
 
@@ -150,7 +165,26 @@ struct PhoneAgentThreadScreen: View {
 
     private var messageSize: CGFloat { CGFloat(PhoneChatAppearance.clamped(fontSize)) }
 
-    private func progress(_ row: PhoneAgentHistory.Row) -> some View {
+    @ViewBuilder private func progress(_ row: PhoneAgentHistory.Row) -> some View {
+        if row.first.pictures.isEmpty {
+            textProgress(row)
+        } else {
+            let pictures = row.updates.flatMap(\.pictures)
+            VStack(alignment: .leading, spacing: PhoneLayout.snugSpace) {
+                Label("已查看 \(pictures.count) 张图片", systemImage: "photo.on.rectangle")
+                    .font(.subheadline).foregroundStyle(PhoneTheme.muted)
+                ForEach(row.updates) { update in
+                    if !update.text.isEmpty {
+                        PhoneAgentMarkdown(source: update.text, size: messageSize).equatable()
+                    }
+                }
+                gallery(pictures)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func textProgress(_ row: PhoneAgentHistory.Row) -> some View {
         let expanded = row.updates.contains { expandedProgress.contains($0.id) }
         let latest = row.updates.last
         return VStack(alignment: .leading, spacing: PhoneLayout.snugSpace) {
@@ -184,14 +218,45 @@ struct PhoneAgentThreadScreen: View {
             Text(message.user ? "我" : target.owner)
                 .font(.system(size: PhoneLayout.labelText))
                 .foregroundStyle(PhoneTheme.muted)
-            PhoneAgentMarkdown(source: message.text, size: messageSize)
-                .equatable()
-                .padding(PhoneLayout.baseSpace)
-                .background(message.user ? PhoneTheme.accent.opacity(0.14) : PhoneTheme.surface,
-                            in: RoundedRectangle(cornerRadius: PhoneLayout.fieldRadius))
+            if !message.text.isEmpty {
+                PhoneAgentMarkdown(source: message.text, size: messageSize)
+                    .equatable()
+                    .padding(PhoneLayout.baseSpace)
+                    .background(message.user ? PhoneTheme.accent.opacity(0.14) : PhoneTheme.surface,
+                                in: RoundedRectangle(cornerRadius: PhoneLayout.fieldRadius))
+            }
+            if !message.pictures.isEmpty { gallery(message.pictures, user: message.user) }
         }
         .padding(message.user ? .leading : .trailing, PhoneLayout.looseSpace)
         .frame(maxWidth: .infinity, alignment: message.user ? .trailing : .leading)
+    }
+
+    private func gallery(_ pictures: [PhoneAgentHistory.Picture], user: Bool = false) -> some View {
+        let single = pictures.count == 1
+        let columns = [GridItem(single ? .flexible() : .adaptive(minimum: 92, maximum: 144),
+                                spacing: PhoneLayout.compactSpace)]
+        return LazyVGrid(columns: columns, alignment: user ? .trailing : .leading, spacing: PhoneLayout.compactSpace) {
+            ForEach(pictures) { picture in
+                let key = access.workerGuid + ":" + target.id + ":" + (picture.token ?? picture.id)
+                AgentPictureTile(picture: picture, single: single, read: {
+                    guard access.current else { throw RelayPhoneError.disconnected }
+                    let data: Data
+                    if let cached = imageCache.object(forKey: key as NSString) {
+                        data = cached as Data
+                    } else {
+                        data = try await access.api.historyImage(picture, in: target)
+                    }
+                    let preview = AgentPicturePreview(picture: picture, data: data)
+                    let thumbnail = try await preview.decoded(maxPixel: single ? 672 : 432)
+                    try Task.checkCancellation()
+                    guard access.current else { throw RelayPhoneError.disconnected }
+                    imageCache.setObject(data as NSData, forKey: key as NSString, cost: data.count)
+                    return (preview, thumbnail)
+                }, open: { openedPicture = $0 })
+                .id(picture.id + ":" + key)
+            }
+        }
+        .frame(maxWidth: single ? 224 : .infinity)
     }
 
     private var composer: some View {
@@ -295,6 +360,8 @@ struct PhoneAgentThreadScreen: View {
             guard !Task.isCancelled, access.current else { return }
             if case RelayPhoneError.refused = error {
                 timeline = .init()
+                openedPicture = nil
+                imageCache.removeAllObjects()
                 loaded = false
                 expandedProgress.removeAll()
             }
@@ -368,6 +435,120 @@ struct PhoneAgentThreadScreen: View {
             submitted = nil
             notice = reason
         case .pending: notice = nil
+        }
+    }
+}
+
+/// Keep original bytes only for visible pictures and in the bounded, thread-local cache.
+private struct AgentPicturePreview: Identifiable {
+    let picture: PhoneAgentHistory.Picture
+    let data: Data
+    var id: String { picture.id }
+
+    // Decode off the main actor. A large attachment should not allocate its full bitmap in the timeline.
+    func decoded(maxPixel: Int) async throws -> UIImage {
+        try Task.checkCancellation()
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { throw RelayPhoneError.invalidResponse }
+        try Task.checkCancellation()
+        return UIImage(cgImage: bitmap)
+    }
+}
+
+@MainActor
+private struct AgentPictureTile: View {
+    let picture: PhoneAgentHistory.Picture
+    let single: Bool
+    let read: @MainActor () async throws -> (AgentPicturePreview, UIImage)
+    let open: @MainActor (AgentPicturePreview) -> Void
+    @State private var loaded: (AgentPicturePreview, UIImage)?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        PhoneTheme.surface
+            .aspectRatio(single ? 1.5 : 1.25, contentMode: .fit)
+            .overlay {
+                if let (preview, thumbnail) = loaded {
+                    Button { open(preview) } label: {
+                        Image(uiImage: thumbnail).resizable().scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("查看大图，\(picture.name ?? "图片")")
+                } else if picture.token == nil {
+                    Text("图片已失效").font(.caption).foregroundStyle(PhoneTheme.muted)
+                } else if failed {
+                    Button { failed = false; attempt += 1 } label: {
+                        Label("重试", systemImage: "arrow.clockwise").frame(minHeight: PhoneLayout.minTarget)
+                    }
+                    .accessibilityLabel("图片加载失败，点按重试")
+                } else {
+                    ProgressView().accessibilityLabel("正在加载图片")
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: PhoneLayout.controlRadius))
+            .task(id: attempt) {
+                guard picture.token != nil, loaded == nil, !failed else { return }
+                do {
+                    let result = try await read()
+                    if !Task.isCancelled { loaded = result }
+                } catch {
+                    if !Task.isCancelled { failed = true }
+                }
+            }
+            .onDisappear { loaded = nil }
+    }
+}
+
+@MainActor
+private struct AgentPictureViewer: View {
+    let picture: AgentPicturePreview
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var zoom: CGFloat = 1
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                PhoneTheme.canvas.ignoresSafeArea()
+                if let image {
+                    GeometryReader { bounds in
+                        ScrollView([.horizontal, .vertical]) {
+                            Image(uiImage: image).resizable().scaledToFit()
+                                .frame(width: bounds.size.width * zoom, height: bounds.size.height * zoom)
+                                .onTapGesture(count: 2) { zoom = zoom == 1 ? 2 : 1 }
+                        }
+                    }
+                } else if failed {
+                    Text("无法打开大图").foregroundStyle(PhoneTheme.muted)
+                } else {
+                    ProgressView()
+                }
+            }
+            .navigationTitle(picture.picture.name ?? "图片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { zoom = zoom == 1 ? 2 : 1 } label: {
+                        Label(zoom == 1 ? "放大" : "还原", systemImage: zoom == 1 ? "plus.magnifyingglass" : "minus.magnifyingglass")
+                    }
+                    .disabled(image == nil)
+                }
+            }
+            .task {
+                do { image = try await picture.decoded(maxPixel: 4096) }
+                catch { if !Task.isCancelled { failed = true } }
+            }
         }
     }
 }

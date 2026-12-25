@@ -22,6 +22,8 @@ Conversations, the Agent list and usage open in native screens that request data
 
 Read Markdown in the conversation and select **Show progress** to expand updates in supported conversations. Scroll wide tables and code horizontally. Load older messages one page at a time. While waiting for a reply in the foreground, the app requests just the latest records first on PCs that support reading backwards.
 
+Starting with iOS 0.1.9 (build 31), Codex conversations show image attachments inline when connected to a PC that supports previews. Choose **Show progress** to see images Codex viewed. Tap a thumbnail to open the larger image and double-tap to zoom in or out. If loading fails, tap **Retry** to reload that picture. **Image unavailable** means the PC has no copy to display.
+
 Choose **New conversation** to use the default workspace or pick one from loaded conversations. Codex and DSH open the conversation before you compose and send a message. WorkBuddy sends the first message when you choose **Create and send**. Supported PC Agents accept one file up to 10 MiB. When delivery is uncertain, **Check receipt** checks the original message without resending it.
 
 ## Send files and recordings in Messages
@@ -43,7 +45,7 @@ open RabiLinkPhone.xcodeproj
 
 The first command verifies a Release build against the device SDK. For a signed archive, select the `RabiLinkPhone` target in Xcode, select the RabiLink Apple Developer Team under **Signing & Capabilities**, and verify the bundle ID `com.rabiroute.ios.phone`. Select the `RabiLinkPhone` scheme and a generic iOS device destination, then choose **Product → Archive**. Use the signing identity on the packaging Mac. [Apple distribution guide](https://developer.apple.com/documentation/xcode/preparing-your-app-for-distribution)
 
-From the same directory, run these checks for requests, paging, Markdown blocks, progress, usage and receipts. All checks use local fixtures and require no PC service.
+From the same directory, run these checks for requests, paging, image loading, Markdown blocks, progress, usage and receipts. All checks use local fixtures and require no PC service.
 
 ```sh
 swiftc -D PHONE_AGENT_CONTRACT_TEST RabiLinkPhone/RelayPhoneContract.swift \

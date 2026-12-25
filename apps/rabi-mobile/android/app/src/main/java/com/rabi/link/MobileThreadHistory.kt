@@ -5,12 +5,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.Instant
+import java.util.Base64
 
 /** Mirrors the Web Agent session reader. The caller owns the connection and the selected computer. */
 internal object MobileThreadHistory {
+    data class Image(val id: String?, val name: String)
     data class Message(
         val key: String, val role: String, val text: String, val deliveryId: String = "", val timestamp: Long = 0L,
-        val progress: List<String> = emptyList(), val running: Boolean = false, val turn: String? = null
+        val progress: List<String> = emptyList(), val running: Boolean = false, val turn: String? = null,
+        val images: List<Image> = emptyList()
     )
     data class Page(val records: List<Message>, val cursor: String?) {
         val messages get() = groupProgress(records)
@@ -130,6 +133,22 @@ internal object MobileThreadHistory {
     }
 
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    // A local path or a Markdown link in message text is never a download capability.
+    fun images(entry: JSONObject): List<Image> = entry.optJSONArray("images")?.objects()?.map {
+        Image((it.opt("id") as? String)?.takeIf(String::isNotBlank), (it.opt("name") as? String).orEmpty())
+    }.orEmpty()
+
+    fun imagePath(thread: String, id: String) =
+        "/api/agent/providers/codex/sessions/" + encode(thread) + "/history?image=" + encode(id)
+
+    fun imageBytes(data: JSONObject): ByteArray {
+        val uri = data.getString("image")
+        val separator = ";base64,"
+        val split = uri.indexOf(separator)
+        require(uri.startsWith("data:image/") && split > "data:image/".length)
+        return Base64.getDecoder().decode(uri.substring(split + separator.length))
+    }
     private fun JSONObject.next() = (opt("nextCursor") as? String)?.takeIf { it.isNotEmpty() }
     private fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
     private fun JSONObject.seq(field: String) = opt(field)?.toString()?.toLongOrNull()
@@ -178,10 +197,22 @@ internal object MobileThreadHistory {
                 result.add(first)
                 continue
             }
+            // Keep viewed images in chronological order, visible even when text updates are folded.
+            if (first.images.isNotEmpty()) {
+                val group = first.images.toMutableList()
+                while (index < records.size && first.text.isBlank()) {
+                    val next = records[index]
+                    if (next.role != "progress" || next.turn != first.turn || next.images.isEmpty() || next.text.isNotBlank()) break
+                    group.addAll(next.images)
+                    index++
+                }
+                result.add(first.copy(images = group, running = records[index - 1].running))
+                continue
+            }
             val updates = mutableListOf(first.text)
             while (index < records.size) {
                 val next = records[index]
-                if (next.turn != first.turn || next.role != "progress") break
+                if (next.turn != first.turn || next.role != "progress" || next.images.isNotEmpty()) break
                 updates.add(next.text)
                 index++
             }
@@ -231,15 +262,21 @@ internal object MobileThreadHistory {
                 }
                 else -> continue
             }
-            val raw = text(content, payload)
+            val images = if (!roleChat && provider == "codex") images(entry) else emptyList()
+            val raw = text(content, payload, images.isNotEmpty())
             val text = if (!roleChat && provider == "codex" && role == "user") visiblePrompt(raw) else raw
-            if (text.isBlank() && (!roleChat || role == "progress")) continue
+            if (text.isBlank() && images.isEmpty() && (!roleChat || role == "progress")) continue
             // Raw user envelopes are required for exact role matching. Never unwrap another chat's quoted body.
             val message = if (roleChat) Message("$provider:$sequence", role, text)
-                else message("$provider:$sequence", role, text, record.opt("timestamp"))
+                else message("$provider:$sequence", role, text, record.opt("timestamp")).copy(images = images)
             val prior = rows.lastOrNull()
             if (provider == "codex" && prior != null && prior.stream != type && prior.message.role == role &&
-                prior.message.text == message.text && prior.message.deliveryId == message.deliveryId) continue
+                prior.message.text == message.text && prior.message.deliveryId == message.deliveryId) {
+                if (images.count { it.id != null } > prior.message.images.count { it.id != null }) {
+                    rows[rows.lastIndex] = prior.copy(message = prior.message.copy(images = images))
+                }
+                continue
+            }
             rows.add(Row(message, if (provider == "codex") type else ""))
         }
         return rows
@@ -339,20 +376,20 @@ internal object MobileThreadHistory {
         return Page(records(rows.asReversed(), position == null, ended), next)
     }
 
-    private fun text(content: Any?, record: JSONObject): String {
+    fun text(content: Any?, record: JSONObject, hasImages: Boolean = false): String {
         val text = when (content) {
             is String -> content
             is JSONArray -> content.objects().mapNotNull { part ->
                 when (part.optString("type")) {
                     "input_text", "output_text", "text" -> part.opt("text") as? String
-                    "image", "input_image", "image_url" -> "[图片]"
+                    "image", "input_image", "image_url" -> if (hasImages) null else "[图片]"
                     "file", "input_file" -> "[文件]"
                     else -> null
                 }
             }.joinToString("\n")
             else -> ""
         }
-        if (text.isNotBlank()) return text
+        if (text.isNotBlank() || hasImages) return text
         if ((record.optJSONArray("images")?.length() ?: 0) > 0) return "[图片]"
         if ((record.optJSONArray("attachments")?.length() ?: 0) > 0) return "[附件]"
         return ""

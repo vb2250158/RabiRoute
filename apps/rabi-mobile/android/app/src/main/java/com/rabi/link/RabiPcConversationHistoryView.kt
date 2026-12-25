@@ -154,12 +154,13 @@ internal class RabiPcConversationHistoryView(
                 val message = messageBubble(event.outgoing).apply {
                     if (instruction) {
                         addView(text("已注入的指令 · " + event.text.lineSequence().first(), 15f))
-                    } else {
+                    } else if (event.text.isNotBlank()) {
                         addView(MobileMarkdownView(activity, 15f, RabiMobileUi.text).apply {
                             bind(MobileMarkdown.preview(event.text, 1300, Int.MAX_VALUE),
                                 truncated = event.text.length > 1300 || event.fullTextId.isNotBlank())
                         })
                     }
+                    addSessionImages(event)
                     // Keep the action outside the markup even when the preview ends mid-code block.
                     if (instruction || event.text.length > 1300 || event.fullTextId.isNotBlank()) {
                         addView(action("展开全文") { showFullMessage(event) }.apply { setTextColor(RabiMobileUi.secondary) })
@@ -539,7 +540,9 @@ internal class RabiPcConversationHistoryView(
         messagesLoading = true
         messageError = ""
         renderDetailState()
-        submit({ client.conversationMessages(target, role, source, session.key, cursor) { token == detailTicket } }) { result ->
+        val viewedImages = isSessions && activity.getSharedPreferences("mobile_agent_outbox", Activity.MODE_PRIVATE)
+            .getBoolean("showProgress", false)
+        submit({ client.conversationMessages(target, role, source, session.key, cursor, viewedImages) { token == detailTicket } }) { result ->
             if (token != detailTicket) return@submit
             messagesLoading = false
             result.onSuccess { page ->
@@ -669,11 +672,21 @@ internal class RabiPcConversationHistoryView(
         }
     }
 
+    private fun LinearLayout.addSessionImages(event: Event) {
+        if (!isSessions || event.images.isEmpty()) return
+        val target = computer ?: return
+        val session = selected?.key ?: return
+        addView(MobileSessionImages(activity) { id -> client.sessionImage(target, session, id) }.apply {
+            bind(event.images)
+        }, LinearLayout.LayoutParams(-2, -2))
+    }
+
     private fun showFullMessage(event: Event) {
         val content = MobileMarkdownView(activity, 16f, RabiMobileUi.text).apply { bind(event.text) }
         val body = column().apply {
             setPadding(dp(18), dp(12), dp(18), dp(12))
             addView(content)
+            addSessionImages(event)
         }
         val dialog = AlertDialog.Builder(activity).setTitle(event.title)
             .setView(ScrollView(activity).apply { addView(body) }).setPositiveButton("关闭", null).show()

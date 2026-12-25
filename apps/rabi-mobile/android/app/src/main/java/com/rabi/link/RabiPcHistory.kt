@@ -23,6 +23,7 @@ internal class RabiPcHistory(
         val id: String, val time: Long, val source: Source, val title: String, val text: String,
         val imagePath: String = "", val fullTextId: String = "",
         val outgoing: Boolean = false,
+        val images: List<MobileThreadHistory.Image> = emptyList(),
     )
     data class Page(val events: List<Event>, val cursor: String?, val indexPending: Boolean = false, val pendingTail: Boolean = false)
     data class Conversation(val key: String, val title: String, val subtitle: String, val preview: String, val time: Long)
@@ -143,13 +144,14 @@ internal class RabiPcHistory(
         return ConversationPage(rows, result.cursor("nextConversationCursor"), result.optJSONObject("coverage")?.optString("indexCoverage") == "partial")
     }
 
-    fun conversationMessages(computer: RabiLinkPc, roleId: String, channel: Channel, key: String, cursor: String?, current: () -> Boolean = { true }): Page {
+    fun conversationMessages(computer: RabiLinkPc, roleId: String, channel: Channel, key: String, cursor: String?,
+                             viewedImages: Boolean = false, current: () -> Boolean = { true }): Page {
         if (channel.id != AGENT_SESSIONS) return page(computer, roleId, channel.source, channel, cursor, key)
         if (cursor != null) {
             val positions = JSONArray(cursor)
             val position = positions.length() - 1
             val nativeCursor = if (positions.isNull(position)) null else positions.getString(position)
-            val page = codexPage(computer, key, nativeCursor)
+            val page = codexPage(computer, key, nativeCursor, viewedImages)
             positions.remove(position)
             return page.copy(cursor = positions.toString().takeUnless { positions.length() == 0 })
         }
@@ -161,7 +163,7 @@ internal class RabiPcHistory(
         var partial = false
         do {
             check(current() && !Thread.currentThread().isInterrupted) { "会话已切换" }
-            val page = codexPage(computer, key, position)
+            val page = codexPage(computer, key, position, viewedImages)
             partial = partial || page.indexPending
             if (page.events.isNotEmpty()) {
                 previous.put(position ?: JSONObject.NULL)
@@ -176,10 +178,11 @@ internal class RabiPcHistory(
         return latest.copy(cursor = previous.toString().takeUnless { previous.length() == 0 }, indexPending = partial)
     }
 
-    private fun codexPage(computer: RabiLinkPc, key: String, cursor: String?): Page {
+    private fun codexPage(computer: RabiLinkPc, key: String, cursor: String?, viewedImages: Boolean): Page {
         val continuation = cursor?.let { "&cursor=" + encode(it) }.orEmpty()
         val path = "/api/agent/providers/codex/sessions/" + encode(key) + "/history?view=messages&limit=200&maxBytes=1048576" + continuation
-        val result = json(computer, path)
+        val result = if (viewedImages) json(computer, "$path&includeProgress=1", legacyPath = path) else json(computer, path)
+        check(result.isNull("sessionId") || result.optString("sessionId") == key) { "会话已变化，请重新打开。" }
         val events = mutableListOf<Event>()
         var lastStream = ""
         for (entry in result.optJSONArray("entries").objects().sortedBy { it.optLong("sequence") }) {
@@ -191,17 +194,28 @@ internal class RabiPcHistory(
             val user = stream == "event_msg" && type == "user_message" || stream == "response_item" && type == "message" && role == "user"
             val finalReply = stream == "event_msg" && type == "task_complete" ||
                 stream == "response_item" && type == "message" && role == "assistant" && payload.optString("phase") == "final_answer"
-            if (!user && !finalReply || !entry.has("sequence")) continue
+            val images = MobileThreadHistory.images(entry)
+            val viewed = viewedImages && result.optBoolean("includesProgress") && images.isNotEmpty() &&
+                stream == "response_item" && type == "message" && role == "assistant" &&
+                payload.optString("phase") == "commentary" && (payload.isNull("recipient") || payload.optString("recipient") == "all")
+            if (!user && !finalReply && !viewed || !entry.has("sequence")) continue
             val message = when {
-                stream == "response_item" -> messageTextParts(payload)
+                stream == "response_item" -> MobileThreadHistory.text(payload.opt("content"), payload, images.isNotEmpty())
                 user -> payload.optString("message")
                 else -> payload.optString("last_agent_message")
             }
-            if (message.isBlank()) continue
-            if (lastStream != stream && events.lastOrNull()?.let { it.outgoing == user && it.text == message } == true) continue
+            if (message.isBlank() && images.isEmpty()) continue
+            val prior = events.lastOrNull()
+            if (!viewed && lastStream.isNotEmpty() && lastStream != stream && prior != null && prior.outgoing == user && prior.text == message) {
+                if (images.count { it.id != null } > prior.images.count { it.id != null }) {
+                    events[events.lastIndex] = prior.copy(images = images)
+                }
+                continue
+            }
             events.add(Event("session:${entry.optLong("sequence")}", timestamp(record.opt("timestamp")), Source.CHAT,
-                if (user) "用户" else "最终回复", message, outgoing = user))
-            lastStream = stream
+                when { user -> "用户"; viewed -> "已查看 ${images.size} 张图片"; else -> "最终回复" },
+                message, outgoing = user, images = images))
+            lastStream = if (viewed) "" else stream
         }
         val coverage = result.optJSONObject("coverage")
         return Page(events, result.nextCursor(), coverage?.optBoolean("partial") == true ||
@@ -230,10 +244,16 @@ internal class RabiPcHistory(
         return checkNotNull(BitmapFactory.decodeByteArray(reply.body, 0, reply.body.size, sample)) { "画面暂不可用" }
     }
 
-    private fun json(computer: RabiLinkPc, path: String): JSONObject {
+    fun sessionImage(computer: RabiLinkPc, session: String, image: String): ByteArray {
+        val data = json(computer, MobileThreadHistory.imagePath(session, image), maxBytes = 16 * 1024 * 1024 + 1024)
+        return MobileThreadHistory.imageBytes(data)
+    }
+
+    private fun json(computer: RabiLinkPc, path: String, maxBytes: Int = 2 * 1024 * 1024, legacyPath: String? = null): JSONObject {
         val response = transport.request(connection.baseUrl, connection.token, computer, "GET", path, mapOf("accept" to "application/json"), ByteArray(0))
+        if (response.statusCode == 400 && legacyPath != null) return json(computer, legacyPath)
         if (response.statusCode in setOf(401, 403)) throw AccessDenied()
-        check(response.statusCode in 200..299 && response.body.size <= 2 * 1024 * 1024) { "电脑记录读取失败（HTTP ${response.statusCode}）" }
+        check(response.statusCode in 200..299 && response.body.size <= maxBytes) { "电脑记录读取失败（HTTP ${response.statusCode}）" }
         val reply = JSONObject(String(response.body, Charsets.UTF_8))
         check(reply.optInt("code", 0) == 0 && reply.optBoolean("ok", true)) { "电脑记录暂不可用" }
         return reply.optJSONObject("data") ?: reply
@@ -251,17 +271,6 @@ internal class RabiPcHistory(
             Channel(Source.ENDPOINT, "system", "系统消息"),
         ) + catalog.filter { it.source == Source.ENDPOINT && it.id !in setOf("system", "disabled") }.distinctBy { it.id }
 
-        private fun messageTextParts(payload: JSONObject): String = when (val content = payload.opt("content")) {
-            is String -> content
-            is JSONArray -> content.objects().mapNotNull { part ->
-                when (part.optString("type")) {
-                    "text", "input_text", "output_text" -> part.optString("text")
-                    "image", "input_image" -> "[图片]"
-                    else -> null
-                }
-            }.joinToString("\n")
-            else -> ""
-        }
         private fun timestamp(value: Any?): Long = when (value) {
             is Number -> if (value.toLong() >= 100_000_000_000L) value.toLong() else (value.toDouble() * 1000).toLong()
             is String -> runCatching { Instant.parse(value).toEpochMilli() }.getOrDefault(0)

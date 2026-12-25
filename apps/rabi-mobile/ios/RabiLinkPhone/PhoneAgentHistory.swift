@@ -45,12 +45,33 @@ extension PhoneAgentAPI {
             page = history
         }
         guard page.field("sessionId").map({ $0 == target.thread }) ?? true else { throw RelayPhoneError.invalidResponse }
-        return try PhoneAgentHistory(page: page, provider: provider, cursor: cursor,
+        return try PhoneAgentHistory(page: page, provider: provider, cursor: cursor, host: source.host,
                                      includeProgress: includeProgress && (provider != "codex" || source.host))
+    }
+
+    /// The selected PC resolves an opaque reference in this thread. Never open a file path or URL from a message.
+    func historyImage(_ picture: PhoneAgentHistory.Picture, in target: PhoneAgentThread) async throws -> Data {
+        guard target.source.host, target.source.provider == "codex", let token = picture.token
+        else { throw RelayPhoneError.attachmentUnavailable }
+        let call = PhoneAgentCall(path: ["agent", "providers", "codex", "sessions", target.thread, "history"],
+                                  query: [.init(name: "image", value: token)])
+        let response = try await perform(call).data()
+        guard let value = response["image"] as? String, value.utf8.count <= 16 * 1024 * 1024,
+              let comma = value.firstIndex(of: ","),
+              value[..<comma].hasPrefix("data:image/"), value[..<comma].hasSuffix(";base64"),
+              let data = Data(base64Encoded: String(value[value.index(after: comma)...])), !data.isEmpty
+        else { throw RelayPhoneError.invalidResponse }
+        return data
     }
 }
 
 struct PhoneAgentHistory {
+    struct Picture: Identifiable, Equatable {
+        let id: String
+        let token: String?
+        let name: String?
+    }
+
     struct Message: Identifiable, Equatable {
         let id: String
         let user: Bool
@@ -58,21 +79,33 @@ struct PhoneAgentHistory {
         var stream: String = ""
         let progress: Bool
         let turn: String?
+        var pictures: [Picture]
 
-        func mirrors(_ other: Message) -> Bool {
+        private func mirrors(_ other: Message) -> Bool {
             !stream.isEmpty && !other.stream.isEmpty && stream != other.stream && user == other.user &&
                 progress == other.progress && text == other.text &&
                 (!id.hasPrefix("webchat-") && !other.id.hasPrefix("webchat-") || id == other.id)
         }
 
-        init(id: String, user: Bool, text: String, stream: String = "", progress: Bool = false, turn: String? = nil) {
+        /// Paired streams can straddle pages. Keep the existing row identity and the best available references.
+        mutating func mergeMirror(_ other: Message) -> Bool {
+            guard mirrors(other) else { return false }
+            if pictures.isEmpty || other.pictures.compactMap(\.token).count > pictures.compactMap(\.token).count {
+                pictures = other.pictures
+            }
+            return true
+        }
+
+        init(id: String, user: Bool, text: String, stream: String = "", progress: Bool = false, turn: String? = nil,
+             pictures: [Picture] = []) {
             self.user = user
             self.stream = stream
             self.progress = progress
             self.turn = turn
+            self.pictures = pictures
             if user, let prompt = Self.webChatEnvelope(text) {
                 self.id = prompt.0
-                self.text = prompt.1
+                self.text = prompt.1.isEmpty && pictures.isEmpty ? "[附件]" : prompt.1
             } else {
                 self.id = id
                 self.text = text
@@ -91,7 +124,7 @@ struct PhoneAgentHistory {
             let body = String(normalized[boundary.upperBound...])
             let metadata = body.range(of: #"\n\n\[(?:相关上下文|WebChat 附件|回传参数)](?:\n|$)"#, options: .regularExpression)
             let text = body[..<(metadata?.lowerBound ?? body.endIndex)].trimmingCharacters(in: .whitespacesAndNewlines)
-            return (String(line.dropFirst("- 消息 ID：".count)), text.isEmpty ? "[附件]" : text)
+            return (String(line.dropFirst("- 消息 ID：".count)), text)
         }
     }
 
@@ -106,7 +139,7 @@ struct PhoneAgentHistory {
     private let newestFirst: Bool
     private let requestedProgress: Bool
 
-    init(page: PhoneAgentObject, provider: String, cursor: Cursor?, includeProgress: Bool = false) throws {
+    init(page: PhoneAgentObject, provider: String, cursor: Cursor?, host: Bool = true, includeProgress: Bool = false) throws {
         newestFirst = provider == "dsh" || (provider == "codex" && page.field("direction") == "older")
         requestedProgress = includeProgress
         if provider == "dsh" {
@@ -116,9 +149,14 @@ struct PhoneAgentHistory {
             let progress = includeProgress && provider == "codex" && page["includesProgress"] as? Bool == true
             let sorted = page.objects("entries").sorted { ($0.number("sequence") ?? 0) < ($1.number("sequence") ?? 0) }
             for entry in sorted {
-                guard let sequence = entry.number("sequence"), let record = entry["record"] as? PhoneAgentObject,
-                      let message = Self.extract(record, provider: provider, id: "\(provider):\(sequence)", progress: progress),
-                      messages.last?.mirrors(message) != true else { continue }
+                guard let sequence = entry.number("sequence"), let record = entry["record"] as? PhoneAgentObject else { continue }
+                let id = "\(provider):\(sequence)"
+                let pictures: [Picture] = host && provider == "codex" ? entry.objects("images").enumerated().map { index, item in
+                    Picture(id: "\(id):\(index)", token: item.field("id"), name: item.field("name"))
+                } : []
+                guard let message = Self.extract(record, provider: provider, id: id, progress: progress, pictures: pictures)
+                else { continue }
+                if let last = messages.indices.last, messages[last].mergeMirror(message) { continue }
                 messages.append(message)
             }
             if let position = page.field("nextCursor") {
@@ -130,7 +168,8 @@ struct PhoneAgentHistory {
         messages = messages.filter { seen.insert($0.id).inserted }
     }
 
-    private static func extract(_ record: PhoneAgentObject, provider: String, id: String, progress: Bool) -> Message? {
+    private static func extract(_ record: PhoneAgentObject, provider: String, id: String, progress: Bool,
+                                pictures: [Picture]) -> Message? {
         guard let type = record.field("type"),
               let payload = provider == "codex" ? record["payload"] as? PhoneAgentObject : record else { return nil }
         let user: Bool
@@ -157,9 +196,9 @@ struct PhoneAgentHistory {
         }
         let raw = text(content, record: payload)
         let visible = user && provider == "codex" ? visiblePrompt(raw) : raw
-        guard !visible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard !pictures.isEmpty || !visible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return Message(id: id, user: user, text: visible, stream: provider == "codex" ? type : "",
-                       progress: update, turn: update ? payload.field("turn_id") : nil)
+                       progress: update, turn: update ? payload.field("turn_id") : nil, pictures: pictures)
     }
 
     private static func visiblePrompt(_ raw: String) -> String {
@@ -273,7 +312,8 @@ struct PhoneAgentHistory {
         static func group(_ messages: [Message]) -> [Self] {
             var rows: [Self] = []
             for message in messages {
-                if message.progress, let previous = rows.last?.first, previous.progress, previous.turn == message.turn {
+                if message.progress, let previous = rows.last?.first, previous.progress, previous.turn == message.turn,
+                   previous.pictures.isEmpty == message.pictures.isEmpty {
                     rows[rows.count - 1].updates.append(message)
                 } else {
                     rows.append(Self(first: message, updates: message.progress ? [message] : []))
@@ -335,10 +375,12 @@ struct PhoneAgentHistory {
             var retained = messages.filter { !own.contains($0.id) && !ids.contains($0.id) }
             if let cursor {
                 if cursor.older {
-                    if let first = retained.first, incoming.last?.mirrors(first) == true { incoming.removeLast() }
+                    if let last = incoming.last, !retained.isEmpty, retained[0].mergeMirror(last) { incoming.removeLast() }
                     retained.insert(contentsOf: incoming, at: 0)
                 } else {
-                    if let last = retained.last, incoming.first?.mirrors(last) == true { incoming.removeFirst() }
+                    if let first = incoming.first, let last = retained.indices.last, retained[last].mergeMirror(first) {
+                        incoming.removeFirst()
+                    }
                     retained += incoming
                 }
                 expanded = true
@@ -346,7 +388,9 @@ struct PhoneAgentHistory {
                 messages = retained + sent
             } else if expanded && next?.older != false && page.next?.older != false &&
                         messages.contains(where: { ids.contains($0.id) }) {
-                if let last = retained.last, incoming.first?.mirrors(last) == true { incoming.removeFirst() }
+                if let first = incoming.first, let last = retained.indices.last, retained[last].mergeMirror(first) {
+                    incoming.removeFirst()
+                }
                 messages = retained + incoming + sent
             } else {
                 // After a large burst the old cursor would skip messages between both windows.

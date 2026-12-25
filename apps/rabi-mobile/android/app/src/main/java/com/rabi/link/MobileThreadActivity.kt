@@ -50,7 +50,7 @@ class MobileThreadActivity : Activity() {
     private var running = false
     private var lastRead = 0L
     private var lastEndpoint: MobileAgentDirectory.Endpoint? = null
-    private var worker: RabiLinkPc? = null
+    @Volatile private var worker: RabiLinkPc? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -75,7 +75,12 @@ class MobileThreadActivity : Activity() {
                 receipts.edit().putBoolean("showProgress", enabled).apply()
                 needsReload = true
                 read()
-            }, supportsProgress)
+            }, supportsProgress) { id ->
+            val pc = requireNotNull(worker)
+            val response = request(pc, "GET", MobileThreadHistory.imagePath(thread, id), null, false)
+            check(signedIn() && pc.guid == worker?.guid && response.optInt("code", -1) == 0)
+            MobileThreadHistory.imageBytes(response.getJSONObject("data"))
+        }
         state?.getString("draft")?.let(page::restoreDraft)
         if (state?.getBoolean("file") == true) deliveryNotice = "请重新选择附件。"
         setContentView(page)

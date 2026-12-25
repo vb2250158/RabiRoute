@@ -45,6 +45,7 @@ internal class MobileThreadView(
     showProgress: Boolean,
     onProgress: (Boolean) -> Unit,
     supportsProgress: Boolean,
+    private val loadImage: suspend (String) -> ByteArray = { error("Image unavailable") },
 ) : LinearLayout(activity) {
     private fun dp(value: Int) = Ui.dp(context, value)
     private fun square() = LayoutParams(dp(48), dp(48))
@@ -372,6 +373,7 @@ internal class MobileThreadView(
                 background = Ui.panel(context, surface, surface, RabiLayoutTokens.FIELD_RADIUS.toInt())
             }
         }
+        private val pictures = MobileSessionImages(context, loadImage)
         private val more = Ui.compactAction(context, "查看全文") { bound?.let { fullText(it.text) } }
             .apply { setTextColor(Ui.secondary) }
 
@@ -384,6 +386,7 @@ internal class MobileThreadView(
                 if (toggle != null) addView(toggle, LayoutParams(-2, -2))
                 addView(body, LayoutParams(-2, -2))
                 addView(more, LayoutParams(-2, -2))
+                addView(pictures, LayoutParams(-2, -2))
             }
             val size = LayoutParams(dp(32), dp(32))
             if (!outgoing) addView(avatar, size)
@@ -426,7 +429,19 @@ internal class MobileThreadView(
                     "$name  ·  ${instant.format(formatter)}"
                 } else name
             }
+            pictures.bind(item.images)
+            if (toggle != null && item.images.isNotEmpty()) {
+                toggle.setCompoundDrawablesRelative(null, null, null, null)
+                toggle.text = "已查看 ${item.images.size} 张图片"
+                toggle.stateDescription = null
+                toggle.isClickable = false
+                body.visibility = if (item.text.isBlank()) GONE else VISIBLE
+                if (body.visibility == VISIBLE) body.bind(item.text)
+                more.visibility = GONE
+                return
+            }
             if (toggle != null) {
+                toggle.isClickable = true
                 val open = item.key in expanded
                 val icon = Ui.icon(context, R.drawable.ic_ui_chevron, Ui.secondary).drawable
                 icon.setBounds(0, 0, dp(15), dp(15))
@@ -439,6 +454,7 @@ internal class MobileThreadView(
                 more.visibility = GONE
                 return
             }
+            body.visibility = if (item.text.isBlank() && item.images.isNotEmpty()) GONE else VISIBLE
             val preview = MobileMarkdown.preview(item.text)
             val truncated = preview.length < item.text.length
             body.bind(preview, truncated = truncated)

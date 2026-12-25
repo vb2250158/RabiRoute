@@ -22,6 +22,8 @@ Android 和 iOS 从同一份源码打包会话列表、聊天正文、时间分�
 
 打开会话可直接阅读 Markdown。点「查看过程」展开支持该功能的会话进展。代码块和宽表格可左右滑动。查看更早的消息时按页读取。前台等待回复时，支持倒序读取的电脑优先返回最近几条记录。
 
+从 iOS 0.1.9（构建 31）起，连接支持图片预览的电脑后，Codex 会话直接显示图片附件。点「查看过程」还可以看到 Codex 查看过的图片。轻点缩略图打开大图，双击放大或还原。加载失败时点「重试」单独读取该图。「图片已失效」表示电脑没有可用的图片。
+
 选择「新建会话」后，可使用默认工作区或从已加载的会话中选择工作区。Codex 和 DSH 新建后进入会话，写好内容再发送。WorkBuddy 在点「新建并发送」时发送第一条消息。支持附件的电脑 Agent 可添加一个不超过 10 MiB 的文件。发送结果待确认时点「核对回执」，手机会核对原消息，不会自动重发。
 
 ## 在「消息」中发送文件和录音
@@ -43,7 +45,7 @@ open RabiLinkPhone.xcodeproj
 
 首条命令验证真机 SDK 的 Release 编译。需要签名归档时，在 Xcode 选择 `RabiLinkPhone` target，在 **Signing & Capabilities** 选用 RabiLink 的 Apple Developer Team 并核对 Bundle ID `com.rabiroute.ios.phone`。选择 `RabiLinkPhone` Scheme 和通用 iOS 真机目标，再执行 **Product → Archive**。使用打包机上的签名身份。[Apple 打包指引](https://developer.apple.com/documentation/xcode/preparing-your-app-for-distribution)
 
-在同一目录运行以下命令，可单独验证请求、分页、Markdown 分块、进展、用量和回执。测试使用本地样例，不连接电脑服务。
+在同一目录运行以下命令，可单独验证请求、分页、图片读取、Markdown 分块、进展、用量和回执。测试使用本地样例，不连接电脑服务。
 
 ```sh
 swiftc -D PHONE_AGENT_CONTRACT_TEST RabiLinkPhone/RelayPhoneContract.swift \

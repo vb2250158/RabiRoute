@@ -56,13 +56,14 @@ private enum PhoneAgentChecks {
         try await sessions()
         try await directory()
         try await history()
+        try await pictures()
         try await incrementalHistory()
         markdown()
         try await progress()
         try await tools()
         try await usage()
         try await sending()
-        print("PASS: scoped JSON, directory, paginated and incremental history, Markdown, progress, setup, creation, usage and durable receipts")
+        print("PASS: scoped JSON, directory, paginated and incremental history, pictures, Markdown, progress, setup, creation, usage and durable receipts")
     }
 
     static func requests() throws {
@@ -215,6 +216,64 @@ private enum PhoneAgentChecks {
         let last = calls.calls.last?.body
         precondition(last?.field("action") == "read" && (last?["instanceBinding"] as? PhoneAgentObject)?.field("agentId") == "bound:example")
         precondition(calls.responses.isEmpty)
+    }
+
+    static func pictures() async throws {
+        let selected = try target()
+        let calls = Calls()
+        let path = ["agent", "providers", "codex", "sessions", threadID, "history"]
+        let image: PhoneAgentObject = ["id": "test+/%=&", "name": "clip.png", "mimeType": "image/png"]
+        let missing: PhoneAgentObject = ["mimeType": "image/png"]
+        func row(_ n: Int, _ text: String, _ images: [PhoneAgentObject], phase: String? = nil) -> PhoneAgentObject {
+            ["sequence": n, "images": images, "record": ["type": "response_item", "payload":
+                ["type": "message", "role": phase == nil ? "user" : "assistant",
+                 "phase": phase ?? "", "content": [["type": "text", "text": text]]]]]
+        }
+        let mirror: PhoneAgentObject = ["sequence": 2, "images": [missing], "record": ["type": "event_msg",
+            "payload": ["type": "user_message", "message": "caption"]]]
+        let caption = row(3, "caption", [image])
+        let page: PhoneAgentObject = ["includesProgress": true, "entries": [
+            row(1, "", [image, missing]), mirror, caption, row(4, "start", [], phase: "commentary"),
+            row(5, "", [image], phase: "commentary"), row(6, "", [missing], phase: "commentary"),
+            row(7, "hidden", [image], phase: "analysis"), row(8, "done", [], phase: "final_answer")
+        ]]
+        let plain = try PhoneAgentHistory(page: page, provider: "codex", cursor: nil)
+        precondition(plain.messages.map(\.text) == ["", "caption", "done"])
+        precondition(plain.messages[0].pictures.map(\.token) == ["test+/%=&", nil])
+        precondition(plain.messages[1].pictures.first?.name == "clip.png")
+        let included = try PhoneAgentHistory(page: page, provider: "codex", cursor: nil, includeProgress: true)
+        let rows = PhoneAgentHistory.Row.group(included.messages)
+        precondition(rows.count == 5 && rows[2].updates.map(\.text) == ["start"])
+        precondition(rows[3].updates.flatMap(\.pictures).count == 2)
+        let unsupported = try PhoneAgentHistory(page: page, provider: "codex", cursor: nil, host: false)
+        precondition(unsupported.messages.map(\.text) == ["caption", "done"] && unsupported.messages.allSatisfy { $0.pictures.isEmpty })
+        let picture = plain.messages[0].pictures[0]
+        calls.queue(path, ["code": 0, "data": ["image": "data:image/png;base64,iVBORw=="]])
+        let bytes = try await calls.api.historyImage(picture, in: selected)
+        precondition(bytes == Data([0x89, 0x50, 0x4e, 0x47]))
+        precondition(calls.calls[0].query == [.init(name: "image", value: "test+/%=&")] && calls.calls[0].body == nil)
+        do { _ = try await calls.api.historyImage(plain.messages[0].pictures[1], in: selected); fatalError() }
+        catch RelayPhoneError.attachmentUnavailable {}
+        let bound = try target(host: false)
+        do { _ = try await calls.api.historyImage(picture, in: bound); fatalError() }
+        catch RelayPhoneError.attachmentUnavailable {}
+        for invalid in ["file:///image.png", "https://example.invalid/asset", "data:text/html;base64,QQ==", "data:image/png;base64,?"] {
+            calls.queue(path, ["code": 0, "data": ["image": invalid]])
+            do { _ = try await calls.api.historyImage(picture, in: selected); fatalError() }
+            catch RelayPhoneError.invalidResponse {}
+        }
+        precondition(calls.calls.count == 5 && calls.responses.isEmpty)
+
+        var timeline = PhoneAgentHistory.Timeline()
+        var old = mirror
+        old["sequence"] = 4
+        let recent = try PhoneAgentHistory(page: ["entries": [old], "direction": "older", "nextCursor": "old"],
+                                           provider: "codex", cursor: nil)
+        let previous = try PhoneAgentHistory(page: ["entries": [caption], "direction": "older"],
+                                             provider: "codex", cursor: recent.next)
+        timeline.accept(recent, cursor: nil)
+        timeline.accept(previous, cursor: recent.next)
+        precondition(timeline.messages.count == 1 && timeline.messages[0].pictures[0].token == picture.token)
     }
 
     static func incrementalHistory() async throws {
