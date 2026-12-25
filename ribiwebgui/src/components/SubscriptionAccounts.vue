@@ -38,6 +38,13 @@ const controller = new AbortController();
 const loginPath = "/api/model-services/subscription-login";
 const path = () => "/api/model-services/" + platform.value.accounts;
 const accountName = (account: Account) => account.username || label("账号 ", "Account ") + account.id.slice(0, 6);
+const selectedAccount = computed(() => roster.value?.accounts.find(account => account.id === target.value));
+const dialogTitle = computed(() => {
+  const account = selectedAccount.value;
+  const renew = label("重新登录", "Sign in again");
+  if (account) return renew + " · " + accountName(account);
+  return target.value && target.value === props.accountId ? renew : label("添加账号", "Add account");
+});
 const visibleAccounts = computed(() => {
   const term = accountSearch.value?.trim().toLowerCase();
   return roster.value?.accounts.filter(a => !term || accountName(a).toLowerCase().includes(term)) ?? [];
@@ -142,6 +149,7 @@ async function update(account: Account, action: "activate" | "add" | "remove") {
     const remove = action === "remove";
     roster.value = provider.value === "workbuddy" ? await write<Roster>(path(), { action, id: account.id })
       : remove ? await write<Roster>(path() + "/" + account.id) : await write<Roster>(path(), { id: account.id });
+    if (remove && target.value === account.id) target.value = undefined;
     removing.value = undefined;
     status.value = (remove ? label("已移除 ", "Removed ") : label("已连接 ", "Connected ")) + accountName(account);
     emit("changed", provider.value, remove);
@@ -249,10 +257,10 @@ onBeforeUnmount(() => {
   <v-dialog :model-value="true" :persistent="Boolean(pending)" max-width="828" scrollable
     height="min(var(--account-panel-height, 620px), calc(100dvh - 48px))"
     :class="{ 'short-picker': !showDetail && platformList.length <= 4 }"
-    :aria-label="label('添加账号', 'Add account')" @update:model-value="open => { if (!open && !pending) emit('close') }">
+    :aria-label="dialogTitle" @update:model-value="open => { if (!open && !pending) emit('close') }">
     <v-card class="account-dialog">
       <v-card-title class="dialog-heading">
-        {{ label('添加账号', 'Add account') }}
+        <span>{{ dialogTitle }}</span>
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="label('关闭', 'Close')"
           :disabled="Boolean(pending)" @click="emit('close')" />
       </v-card-title>
@@ -307,7 +315,8 @@ onBeforeUnmount(() => {
               <code class="device-code" translate="no">{{ challenge.userCode }}</code>
             </template>
             <template v-else-if="provider === 'codex'">
-              <p>{{ label('请在模型服务电脑上确认 ChatGPT 登录，账号会自动加入列表。', 'Confirm ChatGPT sign-in on the model host. Your account will appear here automatically.') }}</p>
+              <p v-if="selectedAccount">{{ label('请在模型服务电脑上用此账号登录 ChatGPT，确认后将更新授权。', 'Sign in to ChatGPT with this account on the model host to renew access.') }}</p>
+              <p v-else>{{ label('请在模型服务电脑上确认 ChatGPT 登录，账号会自动加入列表。', 'Confirm ChatGPT sign-in on the model host. Your account will appear here automatically.') }}</p>
               <p class="note">{{ label('在其他设备上操作？取消后选择「跨设备登录」。', 'On a different device? Cancel and choose “Use a device code”.') }}</p>
             </template>
             <p v-else>{{ label('在授权页确认登录，完成后这里会自动更新。', 'Confirm sign-in in your browser. This list will update automatically.') }}</p>
@@ -333,7 +342,7 @@ onBeforeUnmount(() => {
               {{ label('跨设备登录', 'Use a device code') }}
             </v-btn>
             </div>
-            <v-btn v-if="target" variant="text" size="small" @click="target = undefined">{{ label('改为添加新账号', 'Add a different account') }}</v-btn>
+            <v-btn v-if="target" variant="text" size="small" :disabled="Boolean(pending)" @click="target = undefined">{{ label('改为添加新账号', 'Add a different account') }}</v-btn>
           </section>
           <template v-if="!challenge">
             <details v-if="roster.available.length && roster.writable">
@@ -394,6 +403,7 @@ onBeforeUnmount(() => {
 .accounts, .signin, .desktop-status { display: grid; gap: 12px; align-content: start; overflow-wrap: anywhere; }
 .dialog-heading, .platform-heading { display: flex; align-items: center; gap: 8px; }
 .dialog-heading { justify-content: space-between; border-bottom: 1px solid var(--rr-border); padding: 12px 16px 12px 22px; }
+.dialog-heading > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .platform-heading { min-height: 40px; }
 .platform-heading .back { display: none; }
 .account-layout { display: grid; grid-template-columns: 228px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: 0 !important; overflow: hidden !important; }

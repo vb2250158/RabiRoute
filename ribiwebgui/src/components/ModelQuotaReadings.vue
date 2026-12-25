@@ -41,24 +41,12 @@ function quotaTone(remainingPercent: number): "empty" | "low" | "normal" {
   return "normal";
 }
 
-function abbreviate(value: string, first: number, last: number): string {
-  const characters = Array.from(value);
-  if (characters.length <= first + last) return value;
-  return characters.slice(0, first).join("") + "…" + characters.slice(-last).join("");
-}
-
-function accountDisplayName(username: string): string {
-  const [local, domain, extra] = username.split("@");
-  if (local && domain && extra === undefined) return abbreviate(local, 3, 2) + "@" + abbreviate(domain, 2, 2);
-  return abbreviate(username, 3, 3);
-}
-
 </script>
 
 <template>
   <div class="quota-readings" :class="{ 'quota-detail': detailed }">
     <section v-for="account in accounts" :key="account.id ?? account.number" class="model-quota-account">
-      <strong v-if="codex" class="model-quota-account-name">{{ account.username ? accountDisplayName(account.username) : label("账号 " + account.number, "Account " + account.number) }}</strong>
+      <strong v-if="codex" class="model-quota-account-name">{{ account.username || label("账号 " + account.number, "Account " + account.number) }}</strong>
       <strong v-else-if="detailed" class="model-quota-account-name">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
       <div class="account-windows">
         <p v-if="account.authorizationRequired" class="model-quota-unavailable">
@@ -108,7 +96,7 @@ function accountDisplayName(username: string): string {
 .quota-detail { container-type: inline-size; }
 .quota-detail .model-quota-account {
   display: grid;
-  grid-template-columns: minmax(10rem, 1fr) minmax(0, 3fr);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 4fr);
   align-items: center;
   gap: 6px 16px;
   padding-block: 12px;
@@ -121,7 +109,7 @@ function accountDisplayName(username: string): string {
 .quota-detail .model-quota-period meter { inline-size: 100%; }
 .quota-detail .model-quota-reading { justify-content: space-between; }
 .model-quota-account { min-width: 0; }
-.model-quota-account-name { color: var(--rr-text); overflow-wrap: anywhere; }
+.model-quota-account-name { color: var(--rr-text); word-break: break-all; text-wrap: balance; }
 .model-quota-stale { color: var(--rr-warning-text); }
 .model-quota-unavailable { color: var(--rr-warning-text); }
 .model-quota-reading {

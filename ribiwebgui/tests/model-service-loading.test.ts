@@ -70,7 +70,8 @@ test("platform search works across a long list, including aliases and spaced nam
   assert.deepEqual(filterPlatforms(list, "unknown"), []);
 });
 
-test("the WorkBuddy account dialog refreshes on return and stops when closed", async t => {
+async function mountAccounts(t: test.TestContext, props: { initial: catalog.LoginProvider; accountId?: string; signIn?: boolean },
+  requestApiModel: (path: string, init: RequestInit) => Promise<unknown>) {
   const dialog = new URL("../src/components/SubscriptionAccounts.vue", import.meta.url);
   const script = compileScript(parse(readFileSync(dialog, "utf8")).descriptor, { id: "accounts" });
   const compiled = ts.transpileModule(script.content, {
@@ -79,25 +80,59 @@ test("the WorkBuddy account dialog refreshes on return and stops when closed", a
   const window = new EventTarget();
   const document = Object.assign(new EventTarget(), { hidden: false });
   const module = { exports: {} };
-  let start: () => void, stop: () => void, reads = 0, changes = 0;
+  let start: () => void, stop: () => void, changes = 0;
   const mocks: Record<string, unknown> = {
     vue: { ...vue, onMounted: (fn: typeof start) => { start = fn; }, onBeforeUnmount: (fn: typeof stop) => { stop = fn; } },
     "../i18n/index": { useI18n: () => ({ isEnglish: vue.ref(false) }) },
-    "./apiModelCatalog": { requestApiModel: async () => ({ accounts: [], desktop: [{ id: String(++reads) }] }) }
+    "./apiModelCatalog": { requestApiModel }
   };
   runInNewContext(compiled.outputText, {
-    window, document, module, exports: module.exports, AbortController, AbortSignal, clearTimeout,
+    window, document, module, exports: module.exports, AbortController, AbortSignal, clearTimeout, setTimeout,
     setInterval: () => assert.fail("account discovery must not poll"),
     require: (name: string) => mocks[name] ?? required(name)
   });
   const dialogComponent = module.exports as { default: vue.ComponentOptions };
   const scope = vue.effectScope();
   t.after(() => scope.stop());
-  scope.run(() => dialogComponent.default.setup!({ initial: "workbuddy" }, {
+  const state = scope.run(() => dialogComponent.default.setup!(props, {
     expose() {}, emit: (event: string) => { if (event === "changed") changes++; }
-  } as vue.SetupContext));
+  } as vue.SetupContext)) as {
+    dialogTitle: vue.ComputedRef<string>; accountSearch: vue.Ref<string>;
+    start(id?: string, mode?: "device"): Promise<void>; stopLogin(): void;
+  };
   start!();
   await settle();
+  return { window, document, state, stop: stop!, changes: () => changes };
+}
+
+test("renewal follows the selected ID across browser and device sign-in, while adding has no target", async t => {
+  const accounts = [
+    { id: "first", username: "first@example.com" },
+    { id: "second", username: "second@example.com" }
+  ];
+  const starts: (string | undefined)[] = [];
+  const { state, stop } = await mountAccounts(t, { initial: "codex", signIn: true, accountId: "second" }, async (path, init) => {
+    if (path.endsWith("-accounts")) return { accounts, writable: true, identity: {} };
+    const body = JSON.parse(String(init.body));
+    if (body.action === "start") starts.push(body.accountId);
+    return { loginId: "example" };
+  });
+  t.after(stop);
+  assert.equal(state.dialogTitle.value, "重新登录 · second@example.com");
+  state.stopLogin();
+  state.accountSearch.value = "second";
+  await state.start("first", "device");
+  assert.equal(state.dialogTitle.value, "重新登录 · first@example.com");
+  state.stopLogin();
+  await state.start();
+  assert.equal(state.dialogTitle.value, "添加账号");
+  assert.deepEqual(starts, ["second", "first", undefined]);
+});
+
+test("the WorkBuddy account dialog refreshes on return and stops when closed", async t => {
+  let reads = 0;
+  const { window, document, changes, stop } = await mountAccounts(t, { initial: "workbuddy" },
+    async () => ({ accounts: [], desktop: [{ id: String(++reads) }] }));
   assert.equal(reads, 1);
   document.hidden = true;
   window.dispatchEvent(new Event("focus"));
@@ -107,8 +142,8 @@ test("the WorkBuddy account dialog refreshes on return and stops when closed", a
   window.dispatchEvent(new Event("focus"));
   await settle();
   assert.equal(reads, 2);
-  assert.equal(changes, 1);
-  stop!();
+  assert.equal(changes(), 1);
+  stop();
   window.dispatchEvent(new Event("focus"));
   document.dispatchEvent(new Event("visibilitychange"));
   await settle();
