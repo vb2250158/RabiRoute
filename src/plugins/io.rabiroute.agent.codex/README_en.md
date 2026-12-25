@@ -2,6 +2,12 @@
 
 # Codex
 
+### 0.1.77 Conversation images
+
+Click or tap a pasted screenshot in WebGUI or on mobile to enlarge it. Enable progress to see images Codex viewed during a task. The session keeps the images even when temporary clipboard files are gone.
+
+The `view=messages` history view extracts images into `entries[].images` before pagination. Use `includeProgress=1` for images from tool results, without tool text. Request `history?image=<id>` on the same session for one image in `data.image`. Raw history is unchanged.
+
 The Agent directory uses only Codex CLI quota checks already made by the active plugin instance on this computer in the last five minutes. A valid window, even with zero remaining, confirms integration. Empty or failed reads indicate a failed check. Missing or expired observations show Not checked. Opening the directory never queries the account, launches the CLI or reads sessions. The directory stores no account details or quota values.
 
 This package owns the Agent's settings card, discovery, session operations, and delivery implementation. Manager and Gateway use the same native plugin profile. Disabling rejects new work while admitted operations retain their original leases, sessions, and external execution owners. Package metadata declares supported capabilities and maturity.

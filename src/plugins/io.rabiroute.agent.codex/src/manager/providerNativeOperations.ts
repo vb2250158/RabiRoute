@@ -5,6 +5,7 @@ import { readCodexRolloutBackwards, readCodexRolloutLines, statCodexRollout, typ
 
 import { agentMessageText, codexVisibleMessage } from '../../../../shared/agentSessionMessages.js';
 import { CodexSessionPreviewReader } from '../codexSessionPreview.js';
+import { historyImages, imageRecordBytes, type HistoryEntry } from './codexHistoryImages.js';
 
 type ThreadSource = {
   id: string;
@@ -24,7 +25,17 @@ type Cursor = {
   modified: number;
   direction?: 'older';
 };
-type HistoryOptions = { cursor?: string; limit?: number; maxBytes?: number; signal?: AbortSignal; newestFirst?: boolean; includeRecord?: (record: unknown) => boolean };
+type HistoryOptions = { cursor?: string; limit?: number; maxBytes?: number; signal?: AbortSignal; newestFirst?: boolean; includeRecord?: (record: unknown) => boolean; messages?: boolean; includeProgress?: boolean };
+
+function historyEntry(options: HistoryOptions, record: unknown, sequence: number, identity: string, offset: number): HistoryEntry | undefined {
+  if (options.messages) {
+    const projected = historyImages(record, !!options.includeProgress, identity, offset);
+    if (projected) return { sequence, record: projected.record, images: projected.images };
+    if (!codexVisibleMessage(record)?.text.trim() && !(options.includeProgress && publicCommentary(record))) return;
+  }
+  if (options.includeRecord && !options.includeRecord(record)) return;
+  return { sequence, record };
+}
 
 export class CodexNativeReadError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
@@ -75,6 +86,33 @@ export class CodexNativeHistoryReader {
     return rows;
   }
 
+  async image(sessionId: string, id: string, signal?: AbortSignal) {
+    const match = /^(\d{1,16})\.(\d{1,8})\.([\w-]{43})$/.exec(id);
+    const offset = Number(match?.[1]), index = Number(match?.[2]);
+    if (!match || !Number.isSafeInteger(offset)) throw new CodexNativeReadError(400, 'CODEX_IMAGE_INVALID', 'Use an image ID returned by this session.');
+    const thread = this.readThread(sessionId);
+    const missing = new CodexNativeReadError(404, 'CODEX_IMAGE_UNAVAILABLE', 'The image is no longer available. Refresh this session.');
+    if (!thread?.rolloutPath || thread.id !== sessionId) throw missing;
+    const source = await statCodexRollout(thread.rolloutPath);
+    const identity = sourceIdentity(source);
+    let line: string | undefined;
+    if (source.physicalPath.endsWith('.zst')) {
+      line = (await this.archiveRows(source, sessionId, identity, signal))[offset];
+    } else if (offset < source.stat.size) {
+      for await (const value of readCodexRolloutLines(source.physicalPath, sessionId, {
+        startOffset: offset, verifyIdentity: true, requireTerminatedRecords: true, signal,
+        onSource: opened => { if (sourceIdentity(opened) !== identity) throw missing; }
+      })) { line = value; break; }
+    }
+    if (!line) throw missing;
+    let record: unknown;
+    try { record = JSON.parse(line); } catch { throw missing; }
+    const projected = historyImages(record, true, identity, offset);
+    const image = projected?.data[index]?.image;
+    if (!image || projected?.images[index]?.id !== id) throw missing;
+    return { image };
+  }
+
   async read(sessionId: string, options: HistoryOptions = {}) {
     options.signal?.throwIfAborted();
     const thread = this.readThread(sessionId);
@@ -92,10 +130,11 @@ export class CodexNativeHistoryReader {
     }
     if (backwards) return this.readNewest(source, sessionId, identity, cursor, { ...options, limit, maxBytes });
     let offset = cursor?.offset ?? 0, sequence = cursor?.sequence ?? 0, scanned = 0, bytes = 0, hasMore = false, pendingTail = false;
-    const entries: Array<{ sequence: number; record: unknown }> = [];
+    const entries: HistoryEntry[] = [];
     const warnings: Array<{ sequence: number; errorCode: string }> = [];
     const firstSequence = sequence + 1;
-    const atPageLimit = () => (options.includeRecord ? entries.length + warnings.length : scanned) >= limit;
+    const filtered = options.includeRecord || options.messages;
+    const atPageLimit = () => (filtered ? entries.length + warnings.length : scanned) >= limit;
     const accept = (line: string, nextOffset: number, terminated: boolean): boolean => {
       if (!terminated) { pendingTail = true; hasMore = true; return false; }
       if (atPageLimit()) { hasMore = true; return false; }
@@ -108,15 +147,16 @@ export class CodexNativeHistoryReader {
         warnings.push({ sequence, errorCode: "CODEX_HISTORY_ROW_INVALID" });
         return true;
       }
-      if (options.includeRecord && !options.includeRecord(record)) {
+      const entry = historyEntry(options, record, sequence + 1, identity, offset);
+      if (!entry) {
         scanned++;
         sequence++;
         offset = nextOffset;
         return true;
       }
-      const size = Buffer.byteLength(line);
+      const size = Buffer.byteLength(entry.images ? JSON.stringify(entry) : line);
       if (bytes + size > maxBytes) {
-        if (!(options.includeRecord ? entries.length : scanned)) throw new CodexNativeReadError(413, "CODEX_HISTORY_EVENT_TOO_LARGE", `The next complete native event requires ${size} bytes. Set maxBytes to at least that value to read it without truncation.`);
+        if (!(filtered ? entries.length : scanned)) throw new CodexNativeReadError(413, "CODEX_HISTORY_EVENT_TOO_LARGE", `The next complete native event requires ${size} bytes. Set maxBytes to at least that value to read it without truncation.`);
         hasMore = true;
         return false;
       }
@@ -124,7 +164,7 @@ export class CodexNativeHistoryReader {
       sequence++;
       bytes += size;
       offset = nextOffset;
-      entries.push({ sequence, record });
+      entries.push(entry);
       return true;
     };
     if (source.physicalPath.endsWith(".zst")) {
@@ -183,14 +223,14 @@ export class CodexNativeHistoryReader {
     const archive = source.physicalPath.endsWith('.zst') ? await this.archiveRows(source, sessionId, identity, options.signal) : undefined;
     const end = cursor?.offset ?? archive?.length ?? source.stat.size;
     let offset = end, bytes = 0, scanned = 0;
-    const entries: { sequence: number; record: unknown }[] = [];
+    const entries: HistoryEntry[] = [];
     const warnings: { sequence: number; errorCode: string }[] = [];
     function* before(rows: readonly string[]) {
       for (let start = Math.min(end, rows.length) - 1; start >= 0; start--) yield { line: rows[start], start };
     }
     const lines = archive ? before(archive) : readCodexRolloutBackwards(source, sessionId, end, {
       signal: options.signal,
-      maxRecordBytes: Math.max(options.maxBytes, 4 * 1024 * 1024),
+      maxRecordBytes: Math.max(options.maxBytes, options.messages ? imageRecordBytes : 4 * 1024 * 1024),
       onOpen: opened => {
         if (sourceIdentity(opened) !== identity || opened.stat.size < source.stat.size ||
             opened.stat.size === source.stat.size && opened.stat.mtimeMs !== source.stat.mtimeMs) {
@@ -206,11 +246,14 @@ export class CodexNativeHistoryReader {
       catch { /* A malformed row consumes only its own position. */ }
       if (record === undefined) {
         warnings.push({ sequence, errorCode: line === undefined ? 'CODEX_HISTORY_EVENT_TOO_LARGE' : 'CODEX_HISTORY_ROW_INVALID' });
-      } else if (!options.includeRecord || options.includeRecord(record)) {
-        const size = Buffer.byteLength(line!);
-        if (bytes + size > options.maxBytes && entries.length) break;
-        if (size > options.maxBytes) warnings.push({ sequence, errorCode: 'CODEX_HISTORY_EVENT_TOO_LARGE' });
-        else { entries.push({ sequence, record }); bytes += size; }
+      } else {
+        const entry = historyEntry(options, record, sequence, identity, start);
+        if (entry) {
+          const size = Buffer.byteLength(entry.images ? JSON.stringify(entry) : line!);
+          if (bytes + size > options.maxBytes && entries.length) break;
+          if (size > options.maxBytes) warnings.push({ sequence, errorCode: 'CODEX_HISTORY_EVENT_TOO_LARGE' });
+          else { entries.push(entry); bytes += size; }
+        }
       }
       offset = start; scanned++;
       if (entries.length + warnings.length >= options.limit || !archive && end - offset >= 16 * 1024 * 1024) break;
@@ -261,7 +304,10 @@ const historySchema = {
         required: ["sequence", "record"],
         properties: {
           sequence: { type: "integer", minimum: 1 },
-          record: { description: "Original native JSON event, including native message/tool IDs and payload." }
+          record: { description: "Original native JSON event, or a public message with inline images separated in messages view." },
+          images: { type: 'array', items: { type: 'object', required: ['mimeType'], properties: {
+            id: { type: 'string' }, mimeType: { type: 'string' }
+          }, additionalProperties: false } }
         },
         additionalProperties: false
       }
@@ -429,12 +475,14 @@ export function createCodexNativeOperations(dependencies: CodexNativeOperationDe
         limit: { type: "string", pattern: "^[1-9][0-9]*$" },
         maxBytes: { type: "string", pattern: "^[1-9][0-9]*$" },
         view: { type: "string", enum: ["all","messages"] },
+        image: { type: 'string', maxLength: 70, description: 'Read one inline raster data URL by an image ID from this session’s messages view.' },
         includeProgress: { type: "string", enum: ["0","1"], description: "Include public assistant updates in the messages view." },
         direction: { type: 'string', enum: ['older'] },
         cursor: { type: "string" }
       },
       run: async (input: ApiOperationInput) => {
         const query = input.url.searchParams;
+        if (query.has('image')) return history.image(input.path.sessionId!, query.get('image')!, input.signal);
         const messages = query.get('view') === 'messages';
         const includesProgress = messages && query.get('includeProgress') === '1';
         const page = await history.read(input.path.sessionId!, {
@@ -442,8 +490,7 @@ export function createCodexNativeOperations(dependencies: CodexNativeOperationDe
           limit: queryNumber(input, "limit"),
           maxBytes: queryNumber(input, "maxBytes"),
           newestFirst: query.get('direction') === 'older',
-          ...(messages ? { includeRecord: (record: unknown) =>
-            Boolean(codexVisibleMessage(record)?.text.trim()) || (includesProgress && publicCommentary(record)) } : {}),
+          messages, includeProgress: includesProgress,
           signal: input.signal
         });
         return includesProgress ? { ...page, includesProgress } : page;
@@ -492,7 +539,9 @@ export function createCodexNativeOperations(dependencies: CodexNativeOperationDe
             required: ["code", "data"],
             properties: {
               code: { const: 0 },
-              data: spec.id === "history.read" ? historySchema : spec.id === "read" ? sessionSchema : {
+              data: spec.id === "history.read" ? { anyOf: [historySchema, {
+                type: 'object', required: ['image'], properties: { image: { type: 'string' } }, additionalProperties: false
+              }] } : spec.id === "read" ? sessionSchema : {
                 type: "object",
                 required: ["provider", "items", "nextOffset"],
                 properties: {

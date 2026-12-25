@@ -16,6 +16,42 @@ import { nativeHttpTestFetch as request } from "../../../../manager/nativeHttpTe
 const sessionId = "fixture-native-codex";
 const metadata = JSON.stringify({ type: "session_meta", payload: { id: sessionId } });
 
+test('message pages project user and tool images before paging and resolve only exact inline images', async t => {
+  const png = 'data:image/png;base64,' + 'AAAA'.repeat(550000);
+  const input = { type: 'input_image', image_url: png };
+  const text = (text: string) => ({ type: 'input_text', text });
+  const attachment = '\n# Files mentioned by the user:\n\n## pasted.png: /temp/pasted.png\nImage attachment: true\n\n## My request:\nReview this';
+  const item = (payload: unknown) => JSON.stringify({ type: 'response_item', payload });
+  const rows = [metadata, item({ type: 'message', role: 'user', content: [
+    text(attachment), text('<image name="Preview" path="/temp/pasted.png">'), input, text('</image>')] }),
+    item({ type: 'custom_tool_call_output', output: [text('PRIVATE TOOL LOG'), input, input, input] }),
+    item({ type: 'message', role: 'assistant', phase: 'commentary', recipient: 'tool', content: [input] }),
+    item({ type: 'function_call_output', output: [{...input, image_url: 'file:///tmp/test.png'}] }),
+    item({ type: 'message', role: 'user', content: [input] })];
+  const f = temporary(t, rows.join('\r\n') + '\r\n');
+  const op = createCodexNativeOperations({ history: f.reader }).find(o => o.contract.operationId.endsWith('.history.read'))!;
+  const get = async (query: string) => await op.handler({ url: new URL('http://fixture.invalid?' + query), path: {sessionId} } as any) as any;
+  const query = 'view=messages&maxBytes=2048';
+  const plain = (await get(query)).body.data;
+  assert.equal(plain.entries.length, 2);
+  assert.equal(plain.entries[0].record.payload.content[0].text, 'Review this');
+  assert.equal(plain.entries[1].record.payload.content[0].text, '');
+  const page = (await get(query + '&includeProgress=1&direction=older')).body.data;
+  assert.equal(page.entries.length, 3);
+  assert.deepEqual(page.warnings, []);
+  assert.doesNotMatch(JSON.stringify(page), /base64,|PRIVATE TOOL LOG|pasted\.png/);
+  assert.deepEqual(page.entries[0].images, plain.entries[0].images);
+  const tool = page.entries[1];
+  assert.equal(tool.record.payload.phase, 'commentary');
+  assert.equal(tool.images.length, 3);
+  const id = tool.images[1].id;
+  assert.equal((await get('image=' + id)).body.data.image === png, true);
+  assert.equal((await get('image=' + id.replace('.1.', '.2.'))).status, 404);
+  assert.equal((await get('image=../../foo')).status, 400);
+  const all = (await get('view=all&maxBytes=12000000')).body.data;
+  assert.equal(all.entries[2].record.payload.output[0].text, 'PRIVATE TOOL LOG');
+});
+
 test('latest JSONL messages seek from the end and keep their older boundary after an append', async t => {
   const event = (message: string) => JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message } });
   const latest = event('最新一条');

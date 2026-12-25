@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Codex plugin io.rabiroute.agent.codex 0.1.77 loads pasted images and images viewed during progress on demand. Chat history keeps the message text and image order.
+
 ## 0.15.264 - 2026-12-25
 
 - Email (io.rabiroute.endpoint.email 0.1.8) checks QQ Mail sign-in on demand and releases the session when its window closes. Pending sign-ins still expire after ten minutes.
