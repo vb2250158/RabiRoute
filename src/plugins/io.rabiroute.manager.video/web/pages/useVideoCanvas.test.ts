@@ -58,6 +58,7 @@ async function fixture(cards: CardRect[] = [], offset = { left: 0, top: 0 }) {
   let capture: number | undefined;
   canvas.viewport.value = {
     clientWidth: 1200, clientHeight: 900,
+    querySelector() { return null; },
     getBoundingClientRect() { return offset; },
     querySelectorAll() {
       return cards.map(({ id, left, top, width, height }) => ({
@@ -73,6 +74,41 @@ async function fixture(cards: CardRect[] = [], offset = { left: 0, top: 0 }) {
   } as unknown as HTMLElement;
   return canvas;
 }
+
+test("fit leaves the lower node clear of the open minimap and reclaims space when collapsed", async () => {
+  const canvas = await fixture();
+  const viewport = canvas.viewport.value!;
+  const map = { offsetTop: 440, offsetHeight: 114 };
+  Object.defineProperties(viewport, {
+    clientHeight: { value: 572 },
+    querySelector: { value: (selector: string) => selector === ".canvas-minimap" ? map : null },
+  });
+  canvas.add("first");
+  canvas.add("last");
+  canvas.positions.value.first = { x: 0, y: 0 };
+  canvas.positions.value.last = { x: 0, y: 290 };
+  canvas.fit();
+  const openScale = canvas.scale.value;
+  assert.ok(canvas.offset.value.y + (290 + 34 + 214) * openScale <= map.offsetTop - 12);
+  map.offsetTop = 526;
+  map.offsetHeight = 28;
+  canvas.fit();
+  assert.ok(canvas.scale.value > openScale);
+});
+
+test("fit keeps the first card clear of the tool rail on a narrow canvas", async () => {
+  const canvas = await fixture();
+  Object.defineProperties(canvas.viewport.value!, {
+    clientWidth: { value: 390 },
+    querySelector: { value: (selector: string) => selector === ".workspace-tools" ? { offsetLeft: 10, offsetWidth: 50 } : null },
+  });
+  canvas.add("first");
+  canvas.add("last");
+  canvas.positions.value.first = { x: 0, y: 0 };
+  canvas.positions.value.last = { x: 750, y: 0 };
+  canvas.fit();
+  assert.ok(canvas.world({ x: 60, y: 0 }).x < canvas.cardRect("first")!.x);
+});
 test("the canvas exposes its mounted viewport size independently of pan and zoom", async () => {
   const canvas = await fixture();
   const viewport = canvas.viewport.value!;
