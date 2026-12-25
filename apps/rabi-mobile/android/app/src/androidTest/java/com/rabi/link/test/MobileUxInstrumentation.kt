@@ -20,6 +20,10 @@ import java.util.concurrent.TimeUnit
 import com.rabi.link.transport.newPeerFactory
 import com.rabi.link.MainActivity
 import com.rabi.link.MobileAgentSync
+import com.rabi.link.MobilePlatform
+import com.rabi.link.RabiRouteMetadataCache
+import com.rabi.link.agent.PhoneAgentController
+import com.rabiroute.sdk.RabiRouteSdk
 import com.rabi.link.RabiAppearanceActivity
 import com.rabi.link.RabiChatStore
 import com.rabi.link.RabiComputerDirectoryCache
@@ -45,9 +49,11 @@ class MobileUxInstrumentation : Instrumentation() {
     private var emulatorFixture = false
     private var chatTheme: String? = null
     private var webTimeoutSeconds = 3L
+    private var platformFixture: Bundle? = null
 
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
+        if (arguments.getString("platformParity") == "true") platformFixture = arguments
         chatTimelineOnly = arguments.getString("chatTimelineOnly") == "true"
         chatStatusOnly = arguments.getString("chatStatusOnly") == "true"
         questionsOnly = arguments.getString("questionsOnly") == "true"
@@ -134,6 +140,7 @@ class MobileUxInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
+        platformFixture?.let { return runPlatformParity(it) }
         if (webRtcStartupOnly) return runWebRtcStartup()
         if (agentDirectoryCacheOnly) return runAgentDirectoryCacheOnly()
         if (questionsOnly) return runQuestionsOnly()
@@ -330,6 +337,133 @@ class MobileUxInstrumentation : Instrumentation() {
             SystemClock.sleep(50)
         } while (SystemClock.uptimeMillis() < deadline)
         error("Bundled chat rows never appeared")
+    }
+
+    private fun runPlatformParity(arguments: Bundle) {
+        val result = Bundle()
+        val code = runCatching {
+            check(targetContext.packageName == "com.rabi.link.assistantacceptance")
+            check(!RabiLinkRelaySettings.load(targetContext).configured)
+            val url = requireNotNull(arguments.getString("server"))
+            check(url.matches(Regex("http://127[.]0[.]0[.]1:[0-9]+")))
+            val sdk = RabiRouteSdk()
+            val account = sdk.getMobileAccountApplications(url, requireNotNull(arguments.getString("username")),
+                requireNotNull(arguments.getString("password")))
+            val app = account.applications.single()
+            val state = sdk.getMobileState(url, app.token)
+            check(state.appId == app.id && state.ownerAccountId == account.accountId)
+            RabiLinkRelaySettings.saveAuthenticated(targetContext, url, app.token, account.accountId)
+            seedPlatformContent()
+            val main = launchMain(openSettings = false)
+            val menu = MobilePlatform.load(targetContext)
+            fun select(label: String) = checkOnMain {
+                val tab = views(main.window.decorView).single {
+                    it.isShown && it.isClickable && it.contentDescription?.toString()?.substringBefore('，') == label
+                }
+                check(tab.performClick())
+            }
+            fun document(text: String) {
+                val deadline = SystemClock.uptimeMillis() + 12_000
+                while (SystemClock.uptimeMillis() < deadline) {
+                    if (webCheck(main, "document.body?.innerText.includes('$text')")) return
+                    SystemClock.sleep(100)
+                }
+                screenshot("platform-missing", main)
+                error("Missing visible content: $text")
+            }
+            fun capture(name: String) {
+                waitForIdleSync()
+                SystemClock.sleep(450)
+                screenshot("platform-$name", main)
+            }
+            try {
+                check(state.workers.any { it.id == "example-pc" }) { "Register the sample computer before the test" }
+                document("全部功能")
+                capture("home")
+                check(webCheck(main, """(() => {
+                    const all = [...document.querySelectorAll('button.quick')].find(b => b.innerText.includes('全部功能'));
+                    if (!all) return false;
+                    all.click(); return true;
+                })()"""))
+                document("工作区")
+                document("健康数据")
+                document("共享手机屏幕")
+                capture("all")
+                for ((title, entry) in listOf("本机 Agent" to "phoneSessions", "工作区" to "phoneFiles")) {
+                    val monitor = addMonitor(com.rabi.link.agent.PhoneAgentActivity::class.java.name, null, false)
+                    try {
+                        check(webCheck(main, """(() => {
+                            const button = [...document.querySelectorAll('#dashboard button')].find(b => b.innerText.includes('$title'));
+                            if (!button) return false;
+                            button.click(); return true;
+                        })()"""))
+                        val local = checkNotNull(waitForMonitorWithTimeout(monitor, 10000)) { "Could not open $entry" }
+                        check(local.intent.getStringExtra("agent_entry") == entry)
+                        runOnMainSync { local.finish() }
+                        waitForIdleSync()
+                    } finally {
+                        removeMonitor(monitor)
+                    }
+                }
+                checkOnMain { main.onBackPressed() }
+                document("全部功能")
+                select("消息")
+                document("旅行清单")
+                capture("messages")
+                select("Agent")
+                document("周末")
+                capture("agent")
+                select("设置")
+                checkOnMain {
+                    val labels = texts(main).map { it.text.toString() }
+                    for (group in menu.settings) {
+                        check(group.title in labels)
+                        for (item in group.items) check(item.label in labels) { item.id }
+                    }
+                }
+                capture("settings")
+                checkOnMain {
+                    clickAction(main, "连接与电脑")
+                    check(texts(main).any { it.isShown && it.text.toString() == url })
+                    clickAction(main, "连接与电脑")
+                    clickAction(main, "全部功能")
+                }
+                document("工作区")
+                checkOnMain { main.onBackPressed() }
+                checkOnMain { check(texts(main).any { it.isShown && it.text == "连接与电脑" }) }
+                result.putString("platform", "PASS: verified test account, home, all, messages, Agent, settings, connection and back")
+            } finally {
+                runOnMainSync { main.finish() }
+            }
+        }.fold(onSuccess = { Activity.RESULT_OK }, onFailure = {
+            result.putString("error", it.stackTraceToString())
+            Activity.RESULT_CANCELED
+        })
+        finish(code, result)
+    }
+
+    private fun seedPlatformContent() {
+        val store = RabiChatStore(targetContext)
+        val routes = JSONArray()
+        val chats = listOf("小川" to "明天下午三点方便吗？", "星遥" to "今天的笔记已经同步。",
+            "月见" to "旅行清单已经整理好了，出发前再一起过一遍。")
+        for ((index, chat) in chats.withIndex()) {
+            val id = "example-$index"
+            routes.put(JSONObject().put("id", id).put("name", chat.first).put("agentRoleId", id)
+                .put("personaDisplayName", chat.first).put("enabled", true).put("running", true)
+                .put("chatAvailable", true).put("messageAdapters", JSONArray(listOf("rabilink")))
+                .put("ownerWorkerId", "example-pc").put("ownerComputerName", "工作电脑"))
+            store.append("$id-reply", "assistant", "text", chat.second, "", "", id)
+        }
+        RabiRouteMetadataCache.save(targetContext, RabiLinkRelaySettings.load(targetContext),
+            RabiRouteMetadataCache.decode(routes.toString()))
+        val phone = PhoneAgentController.storage(targetContext)
+        val model = JSONObject().put("available", true).put("id", "sample").put("name", "示例").put("service", "本机")
+        for (topic in listOf("整理本周的会议纪要", "规划周末的骑行路线")) {
+            val id = phone.create("", "", "本机 Agent", "", JSONObject(), model, true, java.util.UUID.randomUUID().toString())
+            val turn = checkNotNull(phone.start(id, java.util.UUID.randomUUID().toString(), topic))
+            phone.finish(turn, "done", "已整理好，随时可以查看。")
+        }
     }
 
     private fun requireFixturePackage() {

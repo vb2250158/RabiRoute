@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Android 182 and iOS 34 share five navigation tabs, Home shortcuts and the settings catalog. iOS adds on-device Agent sessions, message history, persona settings, foreground voice, recording, location tracks and health readings. Glasses widgets and phone screen sharing remain Android-only.
 - Core Management io.rabiroute.manager.core 0.1.214 shows full account names in Codex quota details. **Sign in again** shows the selected account in the dialog title. **Add account** leaves it out.
 - RabiLink Android 181 and iOS 33 share a sign-in layout, tagline and collapsible server settings. The official relay is preselected and can be changed or restored. iOS now requires a verified login before showing Home, supports sign-out and fixes a startup crash on systems missing the Swift WebKit library.
 - Persona io.rabiroute.manager.persona 0.1.210 shows larger single images and equal-height thumbnail rows in WebGUI. The on-screen arrows and keyboard keep working after zooming or changing images.

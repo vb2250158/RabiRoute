@@ -162,10 +162,6 @@
   <nav id="navigation" aria-label="主导航">
     <div class="nav-track">
       <div class="nav-indicator" aria-hidden="true"></div>
-      <button type="button" data-tab="home" data-icon="home" aria-current="page"><span class="nav-label">首页</span></button>
-      <button type="button" data-tab="messages" data-icon="messages"><span class="nav-label">消息</span></button>
-      <button type="button" data-tab="agent-services" data-icon="devices"><span class="nav-label">Agent</span></button>
-      <button type="button" data-tab="settings" data-icon="settings"><span class="nav-label">设置</span></button>
     </div>
   </nav>
   <script src="mobile-chat-time.js"></script>
@@ -182,8 +178,7 @@
     const agentDirectory = document.getElementById("agent-directory");
     const agentRefresh = document.getElementById("agent-refresh");
     const navigation = document.getElementById("navigation");
-    const tabs = [...navigation.querySelectorAll("[data-tab]")];
-    navigation.style.setProperty("--tab-count", tabs.length);
+    const tabs = [];
     const icons = {
       box:"M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z M3.3,7 L12,12 L20.7,7 M12 22V12",
       check:"m5 12 4 4L19 6",
@@ -607,9 +602,21 @@
     });
     agentRefresh.append(icon("refresh"));
     agentRefresh.addEventListener("click", () => emit("reloadAgentServices"));
-    for (const button of tabs) {
-      button.firstElementChild.prepend(icon(button.dataset.icon));
-      button.addEventListener("click", () => navigate(button.dataset.tab));
+    // Native hosts render navigation from mobile-platform.json. A web host can pass the same catalog.
+    function configureTabs(catalog) {
+      const track = navigation.querySelector(".nav-track");
+      for (const item of catalog) {
+        const button = element("button", "");
+        button.type = "button";
+        button.dataset.tab = item.id;
+        const title = element("span","nav-label",item.label);
+        title.prepend(icon(item.id === "agent-services" ? "bot" : item.id));
+        button.append(title);
+        button.addEventListener("click", () => item.id === "assistant" ? emit(item.id) : navigate(item.id));
+        track.append(button);
+        tabs.push(button);
+      }
+      navigation.style.setProperty("--tab-count", Math.max(1,tabs.length));
     }
     window.addEventListener("scroll", () => {
       if (tab !== "messages") return;
@@ -618,6 +625,7 @@
     });
     window.renderMobileHome = next => {
       const first = !hasSnapshot;
+      if (first && !next.nativeNavigation && next.tabs) configureTabs(next.tabs);
       const nativeNavigationChanged = snapshot.nativeNavigation !== next.nativeNavigation;
       const shortcutsChanged = first || nativeNavigationChanged || !sameItems(snapshot.shortcuts, next.shortcuts)
         || JSON.stringify(snapshot.launchActions) !== JSON.stringify(next.launchActions);

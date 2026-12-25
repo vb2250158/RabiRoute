@@ -285,7 +285,7 @@
     const pending = new Set(["queued", "sending", "waiting_connection", "confirming_delivery"]);
     const standalone = new Set([...attention, ...pending]);
     const labels = {
-      queued: "发送中", sending: "发送中", waiting_connection: "等待连接恢复", host_received: "主机已接收",
+      queued: "发送中", sending: "发送中", waiting_connection: "等待连接恢复", host_received: "主机已接收", relay_received: "中转已接收",
       confirming_delivery: "正在核对送达", sent: "送达待确认", unconfirmed: "送达待确认", submitted: "回答已提交",
       desktop_unavailable: "需要处理", agent_unavailable: "需要处理", route_unavailable: "需要处理", failed: "发送失败"
     };

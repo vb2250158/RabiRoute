@@ -26,6 +26,10 @@ final class PhoneConnectionModel: ObservableObject {
     @Published private(set) var signingIn = false
     @Published private(set) var applicationChoices: [PhoneAccountApplications.Application] = []
 
+    let profile = PhoneAccountProfile()
+    let recordings = PhoneRecordingSession()
+    let health = PhoneHealthSession()
+    @Published private(set) var accountRevision = 0
     private let locationAccess = PhoneLocationAccess()
     private var connection: Task<Void, Never>?
     private var outgoingTask: Task<Void, Never>?
@@ -63,6 +67,7 @@ final class PhoneConnectionModel: ObservableObject {
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
+        recordings.scenePhaseChanged(phase)
         inBackground = phase == .background
         locationAccess.setForeground(phase == .active && login != nil)
         if phase == .background && connection != nil {
@@ -173,6 +178,9 @@ final class PhoneConnectionModel: ObservableObject {
     }
 
     func signOut(expired: Bool = false) {
+        recordings.reset()
+        profile.reset()
+        health.reset()
         disconnect()
         locationAccess.setForeground(false)
         inboxLoad?.cancel()
@@ -292,6 +300,23 @@ final class PhoneConnectionModel: ObservableObject {
         return true
     }
 
+    // A live call turn is time-sensitive. Never enqueue it for automatic replay.
+    func sendVoiceTurn(_ item: PhoneOutgoingMessage) async throws -> String {
+        guard connected, let worker, let connectionId,
+              inbox.catalogs[item.worker]?.routes.contains(where: { $0.id == item.route && $0.voiceCallProtocol == 1 }) == true
+        else { throw RelayPhoneError.disconnected }
+        let receipt = try await worker.submitMessage(item)
+        guard self.connectionId == connectionId else { throw RelayPhoneError.disconnected }
+        var sent = item
+        sent.eventId = receipt
+        sent.state = "relay_received"
+        sent.terminal = true
+        var updated = inbox
+        updated.outgoing[item.id] = sent
+        try saveInbox(updated)
+        return receipt
+    }
+
     func voiceMemoDirectory(workerId: String, route: String) -> URL? {
         guard inbox.catalogs[workerId]?.routes.contains(where: { $0.id == route }) == true else { return nil }
         return inboxStore?.voiceMemoDirectory(workerId: workerId, route: route)
@@ -336,6 +361,47 @@ final class PhoneConnectionModel: ObservableObject {
     func refreshOutgoingReceipts() {
         outgoingWakeIDs.formUnion(inbox.outgoing.values.filter { !$0.terminal }.map(\.id))
         startOutgoingTask()
+    }
+
+    /// Keep the original client ID. After acceptance updateOutgoing reads the existing receipt only.
+    func retryOutgoing(_ id: String) -> Bool {
+        guard let original = inbox.outgoing[id], original.terminal, original.state == "failed",
+              original.eventId != nil || original.localAttachment == nil || original.uploadedAttachment != nil,
+              inbox.catalogs[original.worker]?.routes.contains(where: { $0.id == original.route }) == true else {
+            return false
+        }
+        var updated = inbox
+        updated.outgoing[id]?.terminal = false
+        updated.outgoing[id]?.failure = nil
+        updated.outgoing[id]?.state = original.eventId == nil ? "queued" : "confirming_delivery"
+        do { try saveInbox(updated) } catch { return false }
+        outgoingWakeIDs.insert(id)
+        startOutgoingTask()
+        return true
+    }
+
+    func syncRoleChat(_ id: PhoneConversation.ID, role: String, access: PhoneAgentAccess) async throws {
+        guard access.current, access.workerId == id.worker, !role.isEmpty else { return }
+        let cached = inbox.syncedRoles?[id.workspaceId]
+        var ledger = cached.flatMap { $0.role == role && $0.guid == access.workerGuid ? $0 : nil }
+            ?? PhoneRoleChatLedger(role: role, guid: access.workerGuid)
+        while access.current && !Task.isCancelled {
+            let previous = ledger.cursor
+            var query = [URLQueryItem(name: "limit", value: "64")]
+            if previous > 0 { query.append(.init(name: "after", value: String(previous))) }
+            let response = try await access.api.perform(.init(path: ["roles", role, "role-chat"], query: query)).data()
+            guard access.current, !Task.isCancelled,
+                  inbox.catalogs[id.worker]?.routes.first(where: { $0.id == id.route })?.agentRoleId == role else { return }
+            let more = try ledger.merge(response)
+            guard ledger.cursor > previous else { return }
+            if let other = inbox.syncedRoles?[id.workspaceId], other.role == role,
+               other.guid == access.workerGuid, other.cursor > previous { return }
+            var updated = inbox
+            if updated.syncedRoles == nil { updated.syncedRoles = [:] }
+            updated.syncedRoles?[id.workspaceId] = ledger
+            try saveInbox(updated, workspaceContentChanged: false)
+            if !more { return }
+        }
     }
 
     private func receiveOutgoingReceipt(_ taskId: String) {
@@ -751,6 +817,9 @@ final class PhoneConnectionModel: ObservableObject {
                 }, directoryChanged: {
                     guard self.connectionId == id else { return }
                     self.reloadCatalogs(invalidated: true)
+                }, accountChanged: {
+                    guard self.connectionId == id else { return }
+                    self.accountRevision += 1
                 }, taskReceiptChanged: { taskId in
                     guard self.connectionId == id else { return }
                     self.receiveOutgoingReceipt(taskId)

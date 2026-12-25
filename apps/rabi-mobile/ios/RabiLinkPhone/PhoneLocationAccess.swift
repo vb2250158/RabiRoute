@@ -2,7 +2,7 @@
 import Foundation
 
 @MainActor
-final class PhoneLocationAccess: NSObject, CLLocationManagerDelegate {
+final class PhoneLocationAccess: NSObject, @preconcurrency CLLocationManagerDelegate {
     private struct Sample {
         let location: CLLocation
         let permission: LocationPermission

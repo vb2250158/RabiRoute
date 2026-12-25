@@ -5,10 +5,12 @@ import UniformTypeIdentifiers
 enum PhoneAttachmentSource: Sendable {
     case imported(URL)
     case recorded(URL, name: String)
+    case photo(PhoneRoleChatPhoto)
 
     var url: URL {
         switch self {
         case let .imported(url), let .recorded(url, _): return url
+        case let .photo(photo): return photo.url
         }
     }
 
@@ -16,6 +18,7 @@ enum PhoneAttachmentSource: Sendable {
         switch self {
         case let .imported(url): return url.lastPathComponent
         case let .recorded(_, name): return name
+        case let .photo(photo): return photo.url.lastPathComponent
         }
     }
 }
@@ -31,6 +34,7 @@ struct PhoneInbox: Codable, Sendable {
     private var queuedText: [String: PhoneOutgoingMessage]?
     private var savedDrafts: [String: String]?
     private var savedCatalogs: [String: PhoneCatalog]?
+    var syncedRoles: [String: PhoneRoleChatLedger]?
     private var pinnedChannels: Set<String>?
     private var readThrough: [String: Double]?
 

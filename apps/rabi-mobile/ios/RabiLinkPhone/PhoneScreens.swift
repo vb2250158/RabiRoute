@@ -20,6 +20,11 @@ enum PhoneMotion {
 
     static let distanceEnter: CGFloat = 10
     static let distanceExit: CGFloat = 6
+    static let distancePage: CGFloat = 16
+
+    static func enterCurve(_ duration: Double) -> Animation {
+        .timingCurve(0.2, 0.8, 0.2, 1, duration: duration)
+    }
     static let scalePress: CGFloat = 0.94
     static let scaleSheet: CGFloat = 0.96
 
@@ -65,15 +70,22 @@ enum PhoneLayout {
     static let minTextSize: CGFloat = 12
 }
 
-private enum PhoneAppearance: String, CaseIterable, Identifiable {
+enum PhoneAppearance: String, CaseIterable, Identifiable {
     case system, light, dark
 
     var id: Self { self }
     var title: String {
         switch self {
         case .system: return "跟随系统"
-        case .light: return "清透青"
-        case .dark: return "夜幕青"
+        case .light: return "浅色 · 清透青"
+        case .dark: return "深色 · 夜幕青"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .system: return "随手机的深色模式自动切换"
+        case .light: return "浅灰底色、白色卡片与青色强调"
+        case .dark: return "蓝灰底色、深色卡片与明亮青色强调"
         }
     }
     var colorScheme: ColorScheme? {
@@ -220,6 +232,7 @@ struct PhoneLoginScreen: View {
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .background(PhoneTheme.accent, in: RoundedRectangle(cornerRadius: PhoneLayout.cardRadius))
                         }
+                        .buttonStyle(PhonePressStyle())
                     }
                     let message = formError.isEmpty ? model.status : formError
                     if !message.isEmpty {
@@ -349,53 +362,65 @@ struct PhoneHomeScreen: View {
     @AppStorage(PhoneChatAppearance.fontSizeKey) private var chatFontSize = PhoneChatAppearance.defaultFontSize
     @Environment(\.colorScheme) private var colorScheme
     @State private var path: [Destination] = []
+    @State private var page = "home"
+    @State private var trail: [String] = []
     @State private var homeRevision = 0
     @State private var query = ""
     @State private var scrollY = 0
     @State private var menuConversation: PhoneConversation.ID?
     @State private var confirmingSignOut = false
+    @State private var agentsOpened = false
+    @State private var pageOffset: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @StateObject private var avatars = PhonePersonaAvatars()
+    @StateObject private var agents = PhoneAgentDashboardStore()
+    @ObservedObject private var profile: PhoneAccountProfile
+    @ObservedObject private var recordings: PhoneRecordingSession
+    @ObservedObject private var health: PhoneHealthSession
+
+    init(model: PhoneConnectionModel) {
+        self.model = model
+        profile = model.profile
+        recordings = model.recordings
+        health = model.health
+    }
 
     private enum Destination: Hashable {
         case conversation(PhoneConversation.ID)
         case agentServices(String, String, UUID)
-        case models
-        case appearance
-        case connection
-        case location
+        case models, appearance, connection, locationAccess, history, health
+        case account(Bool), recording(Bool), local(String), voice(String), utility(String)
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            MobileBundledView(surface: .workspace, state: workspaceState, receive: receiveWorkspace)
-                .background(PhoneTheme.surface)
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(for: Destination.self) { destination in
-                    switch destination {
-                    case let .conversation(id):
-                        PhoneConversationScreen(id: id, model: model)
-                            .toolbar(.visible, for: .navigationBar)
-                    case let .agentServices(workerId, workerGuid, connectionId):
-                        PhoneAgentServicesScreen(model: model, workerId: workerId, workerGuid: workerGuid, connectionId: connectionId)
-                            .toolbar(.visible, for: .navigationBar)
-                    case .models:
-                        PhoneModelsView(model: model) {
-                            if path.last == .models { path.removeLast() }
-                        }
-                        .toolbar(.hidden, for: .navigationBar)
-                    case .appearance:
-                        appearanceSettings
-                            .toolbar(.visible, for: .navigationBar)
-                    case .connection:
-                        connectionSettings
-                            .toolbar(.visible, for: .navigationBar)
-                    case .location:
-                        locationSettings
-                            .toolbar(.visible, for: .navigationBar)
-                    }
+            Group {
+                if let catalog = PhonePlatform.bundled {
+                    workspace(catalog)
+                } else {
+                    Text("无法加载功能目录，请重新安装应用。")
                 }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case let .local(entry):
+                    PhoneLocalAgentScreen(model: model, entry: entry)
+                case .models:
+                    PhoneModelsView(model: model) {
+                        if path.last == .models { path.removeLast() }
+                    }.toolbar(.hidden, for: .navigationBar)
+                default:
+                    detail(destination).toolbar(.visible, for: .navigationBar)
+                }
+            }
         }
         .tint(PhoneTheme.accent)
         .preferredColorScheme(appearance.colorScheme)
+        .task(id: agents.directoryKey(model)) { await agents.refresh(model: model) }
+        .task(id: model.connected) { await profile.refresh(model: model) }
+        .onChange(of: model.accountRevision) { _ in Task { await profile.refresh(model: model) } }
+        .onChange(of: model.connectionId) { _ in avatars.reset() }
         .confirmationDialog("会话操作", isPresented: Binding(get: { menuConversation != nil }, set: { if !$0 { menuConversation = nil } }),
                             presenting: menuConversation) { id in
             let pinned = model.inbox.pinned.contains(id.workspaceId)
@@ -403,13 +428,127 @@ struct PhoneHomeScreen: View {
         }
     }
 
-    private var conversations: [PhoneConversation] { model.workspaceConversations }
+    private func workspace(_ catalog: PhonePlatform) -> some View {
+        let isAgent = page == "agent-services"
+        let isSettings = page == "settings"
+        return ZStack {
+            MobileBundledView(surface: .workspace, state: workspaceState(catalog), receive: receiveWorkspace)
+                .background(PhoneTheme.surface)
+                .opacity(isAgent || isSettings ? 0 : 1)
+                .accessibilityHidden(isAgent || isSettings)
+                .allowsHitTesting(!isAgent && !isSettings)
+            if agentsOpened {
+                PhoneAgentDashboard(model: model, store: agents)
+                    .opacity(isAgent ? 1 : 0).allowsHitTesting(isAgent).accessibilityHidden(!isAgent)
+            }
+            if isSettings {
+                PhoneSettingsList(catalog: catalog, model: model, profile: profile, go: navigate) { connectionFields }
+            }
+        }
+        .offset(y: reducedMotion ? 0 : pageOffset)
+        // Home and Messages already animate inside the same shared document.
+        .onChange(of: isAgent ? "agent" : isSettings ? "settings" : "workspace") { _ in
+            guard !reducedMotion else { pageOffset = 0; return }
+            pageOffset = PhoneMotion.distancePage
+            DispatchQueue.main.async {
+                withAnimation(PhoneMotion.enterCurve(PhoneMotion.durationPage)) { pageOffset = 0 }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if catalog.tabs.contains(where: { $0.id == page }) {
+                PhoneTabBar(catalog: catalog, selected: page, unread: unread, go: navigate)
+            }
+        }
+    }
 
-    private var workspaceState: [String: Any] {
+    @ViewBuilder
+    private func detail(_ destination: Destination) -> some View {
+        switch destination {
+        case let .conversation(id):
+            PhoneConversationScreen(id: id, model: model)
+        case let .agentServices(workerId, workerGuid, connectionId):
+            PhoneAgentServicesScreen(model: model, workerId: workerId, workerGuid: workerGuid, connectionId: connectionId)
+        case .appearance: appearanceSettings
+        case .connection: connectionSettings
+        case .locationAccess: locationSettings
+        case .history: PhoneMessageHistoryScreen(model: model)
+        case .health: PhoneHealthScreen(model: model)
+        case let .account(showStatus): PhoneAccountScreen(model: model, profile: profile, showStatus: showStatus)
+        case let .recording(locationOnly): PhoneRecordingScreen(model: model, locationOnly: locationOnly)
+        case let .voice(entry):
+            PhoneVoiceAssistantScreen(model: model, workerId: nil, routeId: nil,
+                                      settings: entry == "voiceSettings", autoStart: entry == "voiceTask")
+        case let .utility(entry): PhoneUtilitiesScreen(model: model, entry: entry) { key in
+            if path.last == destination { path.removeLast() }
+            navigate(key)
+        }
+        case .local, .models: EmptyView()
+        }
+    }
+
+    private func navigate(_ key: String) {
+        switch key {
+        case "back": page = trail.popLast() ?? "home"
+        case "home", "messages", "settings", "agent-services":
+            trail.removeAll()
+            page = key
+            if key == "agent-services" {
+                if agentsOpened { Task { await agents.resume(model: model) } }
+                agentsOpened = true
+            }
+        case "devices", "roles", "all", "custom", "search":
+            guard page != key else { return }
+            trail.append(page)
+            page = key
+            if page == "devices" { model.reloadCatalogs() }
+        case "account", "status": path.append(.account(key == "status"))
+        case "appearance": path.append(.appearance)
+        case "models": path.append(.models)
+        case "connection", "manageDevices": path.append(.connection)
+        case "addDevice", "gettingStarted": path.append(.utility("gettingStarted"))
+        case "wearable": path.append(.health)
+        case "records", "location", "recordDevices": path.append(.recording(key == "location"))
+        case "locationAccess": path.append(.locationAccess)
+        case "assistant", "voiceTask", "voiceSettings": path.append(.voice(key))
+        case "history": path.append(.history)
+        case "phoneSessions", "phoneFiles", "phoneNew": path.append(.local(key))
+        case "playback", "fileAccess", "diagnostics", "tools": path.append(.utility(key))
+        default: break
+        }
+    }
+
+    private var conversations: [PhoneConversation] { model.workspaceConversations }
+    private var unread: Int {
+        conversations.reduce(0) { $0 + $1.unreadCount(after: model.inbox.readTimes[$1.id.workspaceId, default: 0]) }
+    }
+
+    private func workspaceState(_ catalog: PhonePlatform) -> [String: Any] {
         let preferences = model.homePreferencesKey.flatMap { UserDefaults.standard.dictionary(forKey: $0) } ?? [:]
+        let workers = model.agentComputers.sorted { ($0.name ?? $0.id, $0.id) < ($1.name ?? $1.id, $1.id) }
+        let directory: [[String: Any]] = workers.map { worker in
+            ["id": worker.id, "guid": worker.guid ?? "", "label": worker.name ?? worker.id,
+             "online": model.connected && model.agentDirectoryVerified && worker.online,
+             "statusKnown": model.connected && model.agentDirectoryVerified]
+        }
+        let rows: [[String: Any]] = conversations.map { conversation in
+            let key = conversation.id.workspaceId
+            var row: [String: Any] = [
+                "id": key, "title": conversation.title, "source": conversation.computer,
+                "preview": conversation.preview, "pinned": model.inbox.pinned.contains(key),
+                "unread": conversation.unreadCount(after: model.inbox.readTimes[key, default: 0]),
+                "actions": true, "time": conversation.latestTime
+            ]
+            row.merge(avatars.fields(for: conversation, model: model)) { _, new in new }
+            return row
+        }
+        var shortcuts = profile.shortcuts(fallback: accountLabel)
+        shortcuts += [["action": "devices", "label": "设备"], ["action": "history", "label": "消息记录"],
+                      ["action": "assistant", "label": "语音助手"]]
         return [
             "dark": colorScheme == .dark,
-            "launchActions": ["account", "roles", "messages", "agent-services", "models", "appearance", "location", "settings"],
+            "nativeNavigation": true,
+            "page": page,
+            "launchActions": catalog.launchActions,
             "homeRevision": homeRevision,
             "recentId": preferences["recent"] as? String ?? "",
             "homeOptions": preferences["options"] as? [String: Any] ?? [:],
@@ -417,48 +556,24 @@ struct PhoneHomeScreen: View {
             "scrollY": scrollY,
             "palette": PhoneTheme.webPalette(for: colorScheme),
             "status": [
-                "title": model.inboxError ?? (model.inboxLoading ? "正在恢复本机消息" : model.catalogLoading ? "正在更新会话" : "暂无会话"),
+                "title": model.inboxError ?? (model.inboxLoading ? "正在恢复本机消息" : model.catalogLoading ? "正在更新会话" : model.catalogError ?? "暂无会话"),
                 "detail": model.status,
-                "action": model.canRetryInboxRestore ? "reloadLocalInbox" : model.connected ? "reload" : "settings",
+                "action": model.canRetryInboxRestore ? "reloadLocalInbox" : model.connected ? "reload" : "connection",
                 "actionLabel": model.canRetryInboxRestore ? "重新读取本机消息" : model.connected ? "重新加载" : "打开设置",
-                // A read that is still running shows the shared skeleton instead of a blank list.
-                "loading": model.inboxError == nil && (model.inboxLoading || model.catalogLoading),
-            ],
-            "shortcuts": [
-                ["action": "account", "label": accountLabel],
-                ["action": "settings", "label": model.status],
-                ["action": "reload", "label": "刷新会话"],
-            ],
-            "settings": [
-                ["action": "settings", "label": "连接与电脑", "detail": model.status],
-                ["action": "models", "label": "模型服务"],
-                ["action": "appearance", "label": "皮肤与外观"],
-                ["action": "location", "label": "定位访问"],
-            ],
-            "agentStatus": [
-                "title": model.catalogError ?? (model.catalogLoading ? "正在读取电脑列表…" :
-                    model.connected ? "暂无已连接的电脑" : "请先在设置中连接 RabiLink"),
-                "detail": model.catalogError == nil ? "" : "请检查手机和电脑的连接。",
-                "action": model.connected ? "" : "settings",
-                "actionLabel": model.connected ? "" : "打开设置",
-            ],
+                "loading": model.inboxError == nil && (model.inboxLoading || model.catalogLoading)
+            ] as [String: Any],
+            "shortcuts": shortcuts,
+            "agentActivity": agents.activity,
             "agentConnected": model.connected,
             "agentRefreshing": model.catalogLoading,
-            "agentComputers": model.agentComputers.sorted { ($0.online ? 0 : 1, $0.name ?? $0.id, $0.id) <
-                ($1.online ? 0 : 1, $1.name ?? $1.id, $1.id) }.map { worker -> [String: Any] in
-                    ["id": worker.id, "guid": worker.guid ?? "", "label": worker.name ?? worker.id,
-                     "online": model.connected && model.agentDirectoryVerified && worker.online,
-                     "statusKnown": model.connected && model.agentDirectoryVerified]
-                },
-            "conversations": conversations.map { conversation -> [String: Any] in
-                let workspaceId = conversation.id.workspaceId
-                return [
-                    "id": workspaceId, "title": conversation.title, "source": conversation.computer,
-                    "preview": conversation.preview, "pinned": model.inbox.pinned.contains(workspaceId),
-                    "unread": conversation.unreadCount(after: model.inbox.readTimes[workspaceId, default: 0]),
-                    "actions": true, "time": conversation.latestTime,
-                ]
-            },
+            "agentComputers": directory,
+            "directoryPending": model.catalogLoading,
+            "directoryNotice": model.catalogError ?? "",
+            "phone": model.deviceName,
+            "phoneRecording": recordings.recordingAudio,
+            "healthAt": (health.lastSampleAt?.timeIntervalSince1970 ?? 0) * 1000,
+            "voice": ["enabled": false, "label": "语音助手已关闭"] as [String: Any],
+            "conversations": rows
         ]
     }
 
@@ -476,6 +591,7 @@ struct PhoneHomeScreen: View {
             if let options = event["options"] as? [String: Any],
                PropertyListSerialization.propertyList(options, isValidFor: .binary) {
                 updateHome(options, for: "options")
+                if page == "custom" { navigate("back") }
             }
         case "open":
             if let value = event["id"] as? String,
@@ -498,10 +614,11 @@ struct PhoneHomeScreen: View {
                model.agentComputers.contains(where: { $0.id == workerId && $0.guid == workerGuid && $0.online }) {
                 path.append(.agentServices(workerId, workerGuid, connectionId))
             }
-        case "settings", "account": path.append(.connection)
-        case "models": path.append(.models)
-        case "appearance": path.append(.appearance)
-        case "location": path.append(.location)
+        case "avatar":
+            if let id = event["id"] as? String, let ticket = event["ticket"] as? Int {
+                avatars.request(id: id, ticket: ticket, model: model)
+            }
+        case "navigate": if let next = event["page"] as? String { navigate(next) }
         case "query":
             if let value = event["value"] as? String, value.utf16.count <= 2000 {
                 query = value
@@ -509,7 +626,7 @@ struct PhoneHomeScreen: View {
             }
         case "scroll":
             if let value = event["y"] as? Int, value >= 0 { scrollY = value }
-        default: break
+        default: if let key = event["action"] as? String { navigate(key) }
         }
         return true
     }
@@ -521,36 +638,80 @@ struct PhoneHomeScreen: View {
             set: { chatFontSize = PhoneChatAppearance.clamped(Int($0.rounded())) }
         )
         let range = PhoneChatAppearance.fontSizes
-        return Form {
-            Section {
-                HStack {
-                    Text("聊天字号")
-                    Spacer()
-                    Text("\(size)").monospacedDigit().foregroundStyle(PhoneTheme.muted)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: PhoneLayout.baseSpace) {
+                Text("选择后立即生效，自动保存在这台手机。").foregroundStyle(PhoneTheme.muted).font(.subheadline)
+                VStack(spacing: PhoneLayout.snugSpace) {
+                    HStack {
+                        Text("聊天字号").font(.headline)
+                        Spacer()
+                        Text("\(size)").monospacedDigit().foregroundStyle(PhoneTheme.muted)
+                    }
+                    Slider(value: fontSize, in: Double(range.lowerBound)...Double(range.upperBound), step: 1)
+                        .accessibilityLabel(Text("聊天字号"))
+                        .accessibilityValue(Text("\(size)"))
+                        .frame(minHeight: PhoneLayout.comfortableTarget)
+                    Text("这是一条聊天消息。\n拖动滑条试试看。")
+                        .font(.system(size: CGFloat(size)))
+                        .lineSpacing(CGFloat(size) * 0.3)
+                        .padding(.horizontal, PhoneLayout.baseSpace)
+                        .padding(.vertical, PhoneLayout.snugSpace)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color("MobileInput"), in: RoundedRectangle(cornerRadius: PhoneLayout.baseSpace))
                 }
-                Slider(value: fontSize, in: Double(range.lowerBound)...Double(range.upperBound), step: 1)
-                    .accessibilityLabel(Text("聊天字号"))
-                    .accessibilityValue(Text("\(size)"))
-                Text("这是一条聊天消息。\n拖动滑条试试看。")
-                    .font(.system(size: CGFloat(size)))
-                    .lineSpacing(CGFloat(size) * 0.3)
-                    .padding(.horizontal, PhoneLayout.baseSpace)
-                    .padding(.vertical, PhoneLayout.snugSpace)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(PhoneTheme.canvas, in: RoundedRectangle(cornerRadius: PhoneLayout.baseSpace))
-            }
-            .listRowBackground(PhoneTheme.surface)
-            Picker("皮肤与外观", selection: $appearance) {
+                .padding()
+                .background(appearanceCard(selected: false))
                 ForEach(PhoneAppearance.allCases) { item in
-                    Text(item.title).tag(item)
+                    themeChoice(item)
                 }
             }
-            .pickerStyle(.segmented)
-            .listRowBackground(PhoneTheme.surface)
+            .foregroundStyle(PhoneTheme.text)
+            .padding(PhoneLayout.comfortableSpace)
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
         }
-        .scrollContentBackground(.hidden)
         .background(PhoneTheme.canvas)
         .navigationTitle("皮肤与外观")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func appearanceCard(selected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PhoneLayout.cardRadius)
+        return shape.fill(PhoneTheme.surface).overlay(shape.stroke(selected ? PhoneTheme.accent : PhoneTheme.border))
+    }
+
+    private func themeChoice(_ item: PhoneAppearance) -> some View {
+        let selected = appearance == item
+        let system = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.screen }.first
+        let scheme = item.colorScheme ?? (system?.traitCollection.userInterfaceStyle == .dark ? .dark : .light)
+        return VStack(alignment: .leading, spacing: PhoneLayout.snugSpace) {
+            Text(item.title).font(.headline)
+            Text(item.detail).font(.subheadline).foregroundStyle(PhoneTheme.muted)
+            HStack(spacing: PhoneLayout.snugSpace) {
+                ForEach(["MobileSurface", "MobileAccent", "MobileText"], id: \.self) { name in
+                    RoundedRectangle(cornerRadius: PhoneLayout.snugSpace).fill(Color(name))
+                        .frame(width: 28, height: 28)
+                        .overlay(RoundedRectangle(cornerRadius: PhoneLayout.snugSpace).stroke(PhoneTheme.border))
+                }
+                Text("消息与记录").font(.subheadline).foregroundStyle(PhoneTheme.text)
+            }
+            .padding(PhoneLayout.baseSpace)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(PhoneTheme.canvas, in: RoundedRectangle(cornerRadius: PhoneLayout.controlRadius))
+            .environment(\.colorScheme, scheme)
+            .accessibilityHidden(true)
+            Button { appearance = item } label: {
+                Text(selected ? "已选择" : "使用" + String(item.title.prefix(while: { $0 != " " })))
+                    .font(.subheadline.bold()).foregroundStyle(PhoneTheme.accent)
+                    .frame(maxWidth: .infinity, minHeight: PhoneLayout.minTarget)
+                    .background(Color("accent-surface"), in: RoundedRectangle(cornerRadius: PhoneLayout.controlRadius))
+            }
+            .buttonStyle(PhonePressStyle())
+            .accessibilityIdentifier("theme-\(item.rawValue)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
+        .padding()
+        .background(appearanceCard(selected: selected))
     }
 
     private var accountLabel: String {
@@ -558,12 +719,13 @@ struct PhoneHomeScreen: View {
         return login.username
     }
 
-    private var connectionSettings: some View {
-        Form {
+    private var connectionFields: some View {
+        Group {
             Section("我的账号") {
                 LabeledContent("账号", value: accountLabel)
-                LabeledContent("RabiLink 服务器", value: model.relayAddress)
-                    .textSelection(.enabled)
+                DisclosureGroup("服务器设置") {
+                    Text(model.relayAddress).font(.footnote).textSelection(.enabled)
+                }
                 LabeledContent("连接状态", value: model.status)
                 TextField("设备名称", text: $model.deviceName)
                     .disabled(model.connected || model.connecting)
@@ -574,6 +736,21 @@ struct PhoneHomeScreen: View {
                 }
             }
             .listRowBackground(PhoneTheme.surface)
+            Section("电脑") {
+                if model.agentComputers.isEmpty { Text("尚未连接电脑").foregroundStyle(PhoneTheme.muted) }
+                ForEach(model.agentComputers, id: \.id) { computer in
+                    Button {
+                        if let guid = computer.guid, let id = model.connectionId,
+                           model.canAccessAgent(workerId: computer.id, workerGuid: guid, connection: id) {
+                            path.append(.agentServices(computer.id, guid, id))
+                        }
+                    } label: {
+                        LabeledContent(computer.name ?? computer.id, value: model.agentDirectoryVerified ? (computer.online ? "在线" : "离线") : "待确认")
+                    }.disabled(!model.agentDirectoryVerified || !computer.online || computer.guid == nil)
+                }
+                Button("刷新设备") { model.reloadCatalogs() }.disabled(!model.connected || model.catalogLoading)
+                Button("首次连接") { path.append(.utility("gettingStarted")) }
+            }.listRowBackground(PhoneTheme.surface)
             Section {
                 Button("退出登录", role: .destructive) { confirmingSignOut = true }
             } footer: {
@@ -587,6 +764,10 @@ struct PhoneHomeScreen: View {
         } message: {
             Text("这台手机将断开连接。重新登录原账号和应用后可恢复本机消息。")
         }
+    }
+
+    private var connectionSettings: some View {
+        Form { connectionFields }
         .scrollContentBackground(.hidden)
         .background(PhoneTheme.canvas)
         .navigationTitle("连接与电脑")
@@ -595,7 +776,7 @@ struct PhoneHomeScreen: View {
     private var locationSettings: some View {
         Form {
             Section {
-                Toggle("允许读取当前位置", isOn: Binding(get: { model.location.enabled }, set: model.setLocationAccess))
+                Toggle("允许读取当前位置", isOn: Binding(get: { model.location.enabled }, set: { model.setLocationAccess($0) }))
                 Button("申请系统定位权限", action: model.requestLocationPermission)
                 Text(permissionSummary).foregroundStyle(PhoneTheme.muted)
             } footer: {
@@ -701,36 +882,121 @@ struct PhoneConversation: Identifiable, Sendable {
 private struct PhoneConversationScreen: View {
     let id: PhoneConversation.ID
     @ObservedObject var model: PhoneConnectionModel
+    @ObservedObject private var profile: PhoneAccountProfile
+    @StateObject private var avatars = PhonePersonaAvatars()
+    @AppStorage("roleChatShowProgress") private var showingProgress = false
+    @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
     @State private var sentRevision = 0
     @State private var questionDrafts: [String: String] = [:]
     @State private var deliveryHelp: String?
+    @State private var retryID: String?
+    @State private var progress: [String: PhoneRoleChatProgress] = [:]
+    @State private var progressSource: ProgressSource?
+    @State private var progressNotice: String?
+    @State private var refreshProgress = 0
+    @State private var ledgerNotice = false
+    @State private var refreshLedger = 0
+    @State private var showingProfile = false
+    @State private var showingPersona = false
+    @State private var showingVoice = false
     @State private var previewURL: URL?
     @State private var previews: [String: String] = [:]
     @State private var pendingPreviews: [String: Task<Void, Never>] = [:]
     @State private var openingAttachment: Task<Void, Never>?
     @State private var choosingAttachment = false
-    @State private var attachmentContentTypes: [UTType] = [.data]
+    @State private var choosingPhoto = false
     @State private var selectedAttachment: PhoneAttachmentSource?
     @State private var preparingAttachment = false
     @State private var attachmentError: String?
     @State private var showingVoiceMemos = false
     @State private var memoDirectory: URL?
 
+    init(id: PhoneConversation.ID, model: PhoneConnectionModel) {
+        self.id = id
+        self.model = model
+        self.profile = model.profile
+    }
+
     var body: some View {
-        MobileBundledView(surface: .thread, state: state, receive: receive)
+        let chat = conversation
+        let request = progressRequest(chat)
+        let ledgerRequest = syncRequest(chat)
+        let avatar = avatars.fields(for: chat, model: model)
+        let ticket = avatar["avatarTicket"] as? Int
+        return thread(chat, avatar: avatar["avatar"] as? String)
             .background(PhoneTheme.canvas)
-            .navigationTitle(conversation.title)
+            .navigationTitle(chat.title)
             .navigationBarTitleDisplayMode(.inline)
-            .quickLookPreview($previewURL)
-            .fileImporter(isPresented: $choosingAttachment, allowedContentTypes: attachmentContentTypes) { result in
-                do {
-                    selectedAttachment = .imported(try result.get())
-                    attachmentError = nil
-                } catch {
-                    attachmentError = error.localizedDescription
+            .toolbar { header(chat) }
+            .task(id: ticket) {
+                if let ticket { avatars.request(id: id.workspaceId, ticket: ticket, model: model) }
+            }
+            .onChange(of: model.connectionId) { _ in avatars.reset() }
+            .task(id: request) { await observeProgress(request) }
+            .task(id: ledgerRequest) { await syncLedger(ledgerRequest) }
+            .sheet(isPresented: $showingVoice) {
+                NavigationStack {
+                    PhoneVoiceAssistantScreen(model: model, workerId: id.worker, routeId: id.route, autoStart: true)
                 }
+            }
+            .sheet(isPresented: $showingPersona) {
+                if let role = route?.agentRoleId {
+                    NavigationStack {
+                        PhonePersonaScreen(model: model, workerId: route?.personaSourceWorkerId.flatMap { $0.isEmpty ? nil : $0 } ?? id.worker,
+                                           roleId: role)
+                    }
+                }
+            }
+            .sheet(isPresented: $showingProfile) {
+                NavigationStack { PhoneAccountScreen(model: model, profile: profile, showStatus: false) }
+            }
+    }
+
+    @ToolbarContentBuilder
+    private func header(_ chat: PhoneConversation) -> some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Button { showingPersona = true } label: {
+                Text(chat.title).font(.headline).foregroundStyle(PhoneTheme.heading).lineLimit(1)
+            }
+            .disabled(route?.agentRoleId?.isEmpty != false)
+            .accessibilityHint("打开角色配置")
+        }
+        ToolbarItemGroup(placement: .navigationBarTrailing) {
+            Toggle("查看过程", isOn: $showingProgress)
+                .toggleStyle(.switch).tint(PhoneTheme.accent)
+                .font(.subheadline).fixedSize()
+            Button { showingVoice = true } label: { Label("语音通话", systemImage: "phone") }
+                .disabled(route == nil)
+        }
+    }
+
+    private func thread(_ chat: PhoneConversation, avatar: String?) -> some View {
+        VStack(spacing: 0) {
+            if ledgerNotice {
+                Button("电脑消息暂未同步 · 点此重试") { refreshLedger += 1 }
+                    .font(.subheadline).foregroundStyle(PhoneTheme.muted)
+                    .frame(maxWidth: .infinity, minHeight: PhoneLayout.minTarget)
+            }
+            if showingProgress, let progressNotice {
+                Button {
+                    refreshProgress += 1
+                } label: {
+                    Text(progressNotice + " · 点此重试")
+                        .font(.subheadline).foregroundStyle(PhoneTheme.muted)
+                        .frame(maxWidth: .infinity, minHeight: PhoneLayout.minTarget)
+                }
+            }
+            MobileBundledView(surface: .thread, state: state(chat, avatar: avatar), receive: receive)
+        }
+            .quickLookPreview($previewURL)
+            .modifier(PhoneRolePhotoPicker(presented: $choosingPhoto, preparing: $preparingAttachment,
+                                           selection: $selectedAttachment, errorText: $attachmentError))
+            .fileImporter(isPresented: $choosingAttachment, allowedContentTypes: [.data]) { result in
+                guard case let .success(url) = result else { return }
+                selectedAttachment = .imported(url)
+                attachmentError = nil
             }
             .sheet(isPresented: $showingVoiceMemos) {
                 if let memoDirectory {
@@ -748,7 +1014,17 @@ private struct PhoneConversationScreen: View {
                 openingAttachment?.cancel()
                 openingAttachment = nil
             }
-            .alert("消息送达", isPresented: Binding(get: { deliveryHelp != nil }, set: { if !$0 { deliveryHelp = nil } })) {
+            .alert("消息送达", isPresented: Binding(get: { deliveryHelp != nil }, set: { if !$0 { deliveryHelp = nil; retryID = nil } })) {
+                if let retryID {
+                    Button("检查并重试") {
+                        guard let item = model.inbox.outgoing[retryID], item.worker == id.worker, item.route == id.route,
+                              model.retryOutgoing(retryID) else {
+                            attachmentError = "未能启动重试，请检查账号和当前会话。"
+                            return
+                        }
+                        attachmentError = nil
+                    }
+                }
                 Button("关闭", role: .cancel) { deliveryHelp = nil }
             } message: {
                 Text(deliveryHelp ?? "")
@@ -756,12 +1032,134 @@ private struct PhoneConversationScreen: View {
     }
 
     private var conversation: PhoneConversation {
-        PhoneConversation.one(id, in: model.inbox)
+        model.workspaceConversations.first { $0.id == id } ?? PhoneConversation.one(id, in: model.inbox)
     }
 
-    private var state: [String: Any] {
-        let conversation = conversation
+    private var route: PhoneRoute? {
+        model.inbox.catalogs[id.worker]?.routes.first { $0.id == id.route }
+    }
+
+    private struct ProgressSource: Equatable {
+        let worker: String
+        let guid: String
+        let role: String
+        let connection: UUID?
+    }
+
+    private struct ProgressRequest: Equatable {
+        let source: ProgressSource
+        let message: String
+        let delivery: String
+        let sentAt: Int64?
+        let retry: Int
+    }
+
+    private var ledger: PhoneRoleChatLedger? {
+        guard let saved = model.inbox.syncedRoles?[id.workspaceId], saved.role == route?.agentRoleId else { return nil }
+        if let guid = model.agentComputers.first(where: { $0.id == id.worker })?.guid,
+           !guid.isEmpty, saved.guid != guid { return nil }
+        return saved
+    }
+
+    private struct LedgerRequest: Equatable {
+        let role: String
+        let guid: String
+        let connection: UUID
+        let notice: String?
+        let retry: Int
+    }
+
+    private func syncRequest(_ chat: PhoneConversation) -> LedgerRequest? {
+        guard phase == .active, let connection = model.connectionId, let role = route?.agentRoleId, !role.isEmpty,
+              let guid = model.agentComputers.first(where: { $0.id == id.worker })?.guid,
+              model.canAccessAgent(workerId: id.worker, workerGuid: guid, connection: connection) else { return nil }
+        let notice = chat.messages.last(where: { $0.source == "RabiRoute role chat" })?.id
+        return LedgerRequest(role: role, guid: guid, connection: connection, notice: notice, retry: refreshLedger)
+    }
+
+    private func syncLedger(_ request: LedgerRequest?) async {
+        guard !Task.isCancelled else { return }
+        ledgerNotice = false
+        guard let request else { return }
+        let access = PhoneAgentAccess(model: model, workerId: id.worker, workerGuid: request.guid, connection: request.connection)
+        do {
+            try await model.syncRoleChat(id, role: request.role, access: access)
+        } catch {
+            if !Task.isCancelled && access.current { ledgerNotice = true }
+        }
+    }
+
+    private func progressRequest(_ chat: PhoneConversation) -> ProgressRequest? {
+        guard phase == .active, showingProgress, !showingVoice, !showingPersona, !showingProfile,
+              !chat.outgoing.isEmpty || ledger?.rows.isEmpty == false else { return nil }
+        let worker = model.agentComputers.first { $0.id == id.worker && $0.online }
+        let source = ProgressSource(worker: id.worker, guid: worker?.guid ?? "", role: route?.agentRoleId ?? "",
+                                    connection: model.connected && model.agentDirectoryVerified ? model.connectionId : nil)
+        if let last = ledger?.rows.last, last.time > chat.latestTime {
+            return ProgressRequest(source: source, message: last.localID, delivery: "",
+                                   sentAt: last.user ? Int64(last.time) : nil, retry: refreshProgress)
+        }
+        if let sent = chat.outgoing.last, Double(sent.createdAt) >= (chat.messages.last?.createdAt ?? 0) {
+            return ProgressRequest(source: source, message: sent.id, delivery: sent.state,
+                                   sentAt: sent.state == "failed" ? nil : sent.createdAt, retry: refreshProgress)
+        }
+        return ProgressRequest(source: source, message: chat.messages.last?.id ?? "", delivery: "",
+                               sentAt: nil, retry: refreshProgress)
+    }
+
+    private func observeProgress(_ request: ProgressRequest?) async {
+        guard !Task.isCancelled else { return }
+        progressNotice = nil
+        if progressSource != request?.source {
+            progressSource = request?.source
+            progress = [:]
+        }
+        guard let request else { return }
+        let source = request.source
+        guard !source.role.isEmpty else { progressNotice = "此角色暂无可查看的进展"; return }
+        guard let connection = source.connection, !source.guid.isEmpty else {
+            progressNotice = "电脑离线，暂时无法更新进展"
+            return
+        }
+        let access = PhoneAgentAccess(model: model, workerId: source.worker, workerGuid: source.guid, connection: connection)
+        var delay = 3
+        while !Task.isCancelled && access.current {
+            do {
+                let updates = try await PhoneRoleChatProgress.load(api: access.api, role: source.role)
+                guard !Task.isCancelled, access.current else { return }
+                guard let updates else { progressNotice = "此角色暂无可查看进展的会话"; return }
+                let synced = Set((ledger?.rows ?? []).filter(\.user).map(\.localID))
+                let current = updates.filter { key, _ in
+                    if synced.contains(key) { return true }
+                    guard let item = model.inbox.outgoing[key] else { return false }
+                    return item.worker == id.worker && item.route == id.route
+                }
+                if progress != current { progress = current; delay = 3 }
+                else { delay = min(delay * 2, 12) }
+                let recent = request.sentAt.map { Date().timeIntervalSince1970 - Double($0) / 1000 < 300 } ?? false
+                guard current[request.message]?.running == true || recent else { return }
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                if !Task.isCancelled && access.current { progressNotice = "暂时无法读取进展" }
+                return
+            }
+        }
+    }
+
+    private func state(_ conversation: PhoneConversation, avatar: String?) -> [String: Any] {
+        let archive = ledger?.rows ?? []
+        let archived = Set(archive.map(\.id))
+        var known = Set(conversation.outgoing.map(\.id))
+        known.formUnion(conversation.outgoing.compactMap { $0.eventId.map { "phone-" + $0 } })
         var entries: [(time: Double, id: String, row: [String: Any])] = conversation.messages.compactMap { message in
+            if let delivery = message.deliveryId {
+                if message.source == "RabiRoute role chat", delivery.hasPrefix("role-chat:"),
+                   archived.contains(String(delivery.dropFirst("role-chat:".count))) { return nil }
+                if message.source == "RabiRoute role chat reply" && !message.isQuestion {
+                    known.insert(PhoneRoleChatLedger.replyID(delivery))
+                }
+            }
+            known.insert(message.id)
             if message.text.isEmpty && !message.isQuestion { return nil }
             var row: [String: Any] = ["id": message.id, "role": "assistant", "time": message.createdAt ?? 0, "text": message.text]
             if message.isQuestion {
@@ -784,18 +1182,50 @@ private struct PhoneConversationScreen: View {
             var row: [String: Any] = [
                 "id": item.id, "role": "user", "time": item.createdAt, "text": item.text, "delivery": item.state,
             ]
-            if let file = item.localAttachment { row["attachment"] = ["label": file.fileName] }
+            if let file = item.localAttachment {
+                var attachment: [String: Any] = ["label": file.fileName]
+                if let uploaded = item.uploadedAttachment, uploaded.valid {
+                    attachment["action"] = "attachment"
+                    attachment["preview"] = imageMime(uploaded.fileName) != nil
+                    attachment["image"] = previews[item.id] ?? ""
+                }
+                row["attachment"] = attachment
+            }
             entries.append((Double(item.createdAt), item.id, row))
+        }
+        for message in archive where !known.contains(message.id) && known.insert(message.localID).inserted {
+            let direction = message.user ? "user" : "assistant"
+            if !message.text.isEmpty {
+                entries.append((message.time, message.localID, [
+                    "id": message.localID, "role": direction, "time": message.time, "text": message.text,
+                ]))
+            }
+            for (index, file) in message.files.enumerated() {
+                let key = message.text.isEmpty && index == 0 ? message.localID : "\(message.localID):attachment:\(index)"
+                let attachment: [String: Any] = [
+                    "label": file.name, "action": "attachment", "preview": imageMime(file.name) != nil,
+                    "image": previews[key] ?? "",
+                ]
+                entries.append((message.time, key, [
+                    "id": key, "role": direction, "time": message.time, "attachment": attachment,
+                ]))
+            }
         }
         let rows = entries.sorted { lhs, rhs in
             lhs.time == rhs.time ? lhs.id < rhs.id : lhs.time < rhs.time
         }.map { $0.row }
+        let me = profile.shortcuts(fallback: model.login?.username ?? "我").first { $0["action"] as? String == "account" }
+        let canSend = route != nil
         return [
             "messages": rows, "palette": PhoneTheme.webPalette(for: colorScheme),
-            "peer": ["title": conversation.title],
-            "canSend": conversation.catalog?.routes.contains(where: { $0.id == id.route }) == true,
+            "self": ["title": me?["label"] as? String ?? "我", "image": me?["avatar"] as? String ?? ""],
+            "peer": ["title": conversation.title, "image": avatar ?? ""],
+            "roleProgressScope": id.workspaceId,
+            "roleProgress": showingProgress ? progress.mapValues(\.fields) : [:],
+            "canOpenProfile": model.login != nil,
+            "canSend": canSend,
             "sentRevision": sentRevision, "draft": model.inbox.drafts[id.workspaceId, default: ""],
-            "canPickImage": true, "canAttach": true,
+            "canPickImage": canSend, "canAttach": canSend,
             "canRecordVoice": model.voiceMemoDirectory(workerId: id.worker, route: id.route) != nil,
             "selectedAttachment": selectedAttachment?.fileName ?? "",
             "preparingAttachment": preparingAttachment, "allowSubmitAgain": attachmentError != nil,
@@ -808,14 +1238,17 @@ private struct PhoneConversationScreen: View {
         let value = event["value"] as? String ?? ""
         let messageId = event["id"] as? String ?? ""
         switch action {
+        case "profile":
+            guard model.login != nil else { return false }
+            showingProfile = true
         case "read":
             if let timestamp = conversation.messages.last?.createdAt { model.markRead(id.workspaceId, through: timestamp) }
         case "draft":
             model.saveDraft(value, key: id.workspaceId)
         case "chooseImage", "chooseAttachment":
-            guard !preparingAttachment, conversation.catalog?.routes.contains(where: { $0.id == id.route }) == true else { return false }
-            attachmentContentTypes = action == "chooseImage" ? [.image] : [.data]
-            choosingAttachment = true
+            guard !preparingAttachment, route != nil else { return false }
+            if action == "chooseImage" { choosingPhoto = true }
+            else { choosingAttachment = true }
         case "voiceMemos":
             guard !preparingAttachment, let directory = model.voiceMemoDirectory(workerId: id.worker, route: id.route) else { return false }
             memoDirectory = directory
@@ -851,15 +1284,27 @@ private struct PhoneConversationScreen: View {
                url.host?.isEmpty == false { openURL(url) }
         case "delivery":
             guard let item = model.inbox.outgoing[messageId], item.worker == id.worker, item.route == id.route else { return false }
-            deliveryHelp = item.failure ?? "请检查会话所属电脑和 Agent 的连接。"
+            retryID = nil
+            switch item.state {
+            case "failed":
+                if item.eventId == nil && item.localAttachment != nil && item.uploadedAttachment == nil {
+                    deliveryHelp = "附件未能上传，请重新选择文件。"
+                } else {
+                    if route != nil { retryID = item.id }
+                    deliveryHelp = item.failure ?? "消息未能送达。已有回执的消息只核对原回执。"
+                }
+            case "desktop_unavailable": deliveryHelp = "电脑端暂时无法接收。请检查桌面应用，连接恢复后将继续核对送达。"
+            case "agent_unavailable": deliveryHelp = "Agent 暂时无法接收，请在目标电脑检查登录和连接。"
+            case "route_unavailable": deliveryHelp = "请在电脑上为当前路线绑定接收会话。"
+            default: deliveryHelp = "请检查会话所属电脑和 Agent 的连接。"
+            }
         case "preview":
             guard pendingPreviews[messageId] == nil, previews[messageId] == nil,
-                  let attachment = conversation.messages.lazy.compactMap({ message in
-                      message.downloadable.first { attachmentId(message, $0) == messageId }
-                  }).first, let mime = imageMime(attachment.fileName) else { return true }
+                  let attachment = attachment(for: messageId), attachment.size <= 4 * 1024 * 1024,
+                  let mime = imageMime(attachment.fileName) else { return true }
             pendingPreviews[messageId] = Task { @MainActor in
                 defer { pendingPreviews[messageId] = nil }
-                guard let url = try? await model.openAttachment(attachment), !Task.isCancelled else { return }
+                guard let url = try? await open(attachment), !Task.isCancelled else { return }
                 let encoded = await Task.detached { () -> String? in
                     guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
                     defer { try? file.close() }
@@ -871,13 +1316,11 @@ private struct PhoneConversationScreen: View {
                 previews[messageId] = "data:" + mime + ";base64," + encoded
             }
         case "attachment":
-            guard openingAttachment == nil, let attachment = conversation.messages.lazy.compactMap({ message in
-                message.downloadable.first { attachmentId(message, $0) == messageId }
-            }).first else { return false }
+            guard openingAttachment == nil, let attachment = attachment(for: messageId) else { return false }
             openingAttachment = Task { @MainActor in
                 defer { openingAttachment = nil }
                 do {
-                    let url = try await model.openAttachment(attachment)
+                    let url = try await open(attachment)
                     if !Task.isCancelled { previewURL = url }
                 } catch {
                     if !Task.isCancelled { deliveryHelp = "附件暂时无法打开。\(error.localizedDescription)" }
@@ -888,6 +1331,8 @@ private struct PhoneConversationScreen: View {
             if action == "questionDraft" {
                 if value.utf16.count <= 2000 { questionDrafts[messageId] = value }
             } else if action == "questionRetry" {
+                guard model.connected, model.inbox.pending[messageId] != nil,
+                      !model.sendingAnswers.contains(messageId) else { return false }
                 model.submitAnswer(messageId)
             } else {
                 guard model.answer(message, text: value, optionId: event["optionId"] as? String ?? "",
@@ -898,6 +1343,58 @@ private struct PhoneConversationScreen: View {
         default: break
         }
         return true
+    }
+
+    private enum Attachment {
+        case relay(PhoneAttachment)
+        case computer(PhoneRoleChatLedger.File, role: String, guid: String)
+
+        var fileName: String {
+            switch self {
+            case .relay(let item): return item.fileName
+            case .computer(let item, _, _): return item.name
+            }
+        }
+
+        var size: Int {
+            switch self {
+            case .relay(let item): return item.size
+            case .computer(let item, _, _): return item.size ?? 0
+            }
+        }
+    }
+
+    private func open(_ attachment: Attachment) async throws -> URL {
+        switch attachment {
+        case .relay(let item):
+            return try await model.openAttachment(item)
+        case .computer(let item, let role, let guid):
+            guard let store = model.agentInboxStore, ledger?.role == role, ledger?.guid == guid else {
+                throw RelayPhoneError.disconnected
+            }
+            let cached = item.cachedURL(store)
+            if FileManager.default.fileExists(atPath: cached.path) { return cached }
+            guard let connection = model.connectionId else { throw RelayPhoneError.disconnected }
+            let access = PhoneAgentAccess(model: model, workerId: id.worker, workerGuid: guid, connection: connection)
+            return try await item.open(role: role, access: access, guid: guid)
+        }
+    }
+
+    private func attachment(for messageID: String) -> Attachment? {
+        if let item = model.inbox.outgoing[messageID], item.worker == id.worker, item.route == id.route {
+            return item.uploadedAttachment.map(Attachment.relay)
+        }
+        if let file = conversation.messages.lazy.compactMap({ message in
+            message.downloadable.first { attachmentId(message, $0) == messageID }
+        }).first { return .relay(file) }
+        guard let ledger else { return nil }
+        for message in ledger.rows where !message.files.isEmpty {
+            for (index, file) in message.files.enumerated() {
+                let key = message.text.isEmpty && index == 0 ? message.localID : "\(message.localID):attachment:\(index)"
+                if key == messageID { return .computer(file, role: ledger.role, guid: ledger.guid) }
+            }
+        }
+        return nil
     }
 
     private func imageMime(_ name: String) -> String? {

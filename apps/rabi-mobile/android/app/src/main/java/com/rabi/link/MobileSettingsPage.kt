@@ -95,6 +95,7 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
     }
 
     private val groups = mutableListOf<Group>()
+    private val rowsById = mutableMapOf<String, Row>()
     private val account: Row
 
     init {
@@ -181,11 +182,10 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
     }
 
     fun item(
-        label: String,
+        item: MobilePlatform.Setting,
         icon: Int,
         tone: SettingsTone = SettingsTone.TEAL,
-        detail: String = "",
-        keywords: String = "",
+        detail: String = item.detail,
         panel: View? = null,
         control: View? = null,
         action: (() -> Unit)? = null,
@@ -196,7 +196,7 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
             background = RabiMobileUi.panel(context, tint, Color.TRANSPARENT, RabiLayoutTokens.CONTROL_RADIUS.toInt())
             setPadding(dp(9), dp(9), dp(9), dp(9))
         }
-        row(label, tile, keywords, detail, panel, control, action)
+        rowsById[item.id] = row(item.label, tile, item.keywords, detail, panel, control, action)
     }
 
     private fun row(
@@ -291,16 +291,14 @@ internal class MobileSettingsPage(context: Context, onAccount: () -> Unit) : Lin
         }
     }
 
-    private fun find(label: String) = groups.asSequence().flatMap { it.rows }.first { it.name.text == label && it !== account }
-
-    fun describe(label: String, value: String) {
-        find(label).describe(value)
+    fun describe(id: String, value: String) {
+        rowsById.getValue(id).describe(value)
         if (query.text.isNotBlank()) filter()
     }
 
-    fun openPanel(label: String) {
+    fun openPanel(id: String) {
         closeSearch()
-        val row = find(label)
+        val row = rowsById.getValue(id)
         if (!row.expanded) row.header.performClick() else revealHeader(row)
     }
 

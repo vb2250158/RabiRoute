@@ -64,56 +64,50 @@ internal class RabiBottomNavigation(
             setBackgroundColor(RabiMobileUi.border)
         }, LayoutParams(-1, 1).apply { topMargin = -dp(4) })
 
-        val ids = resources.getStringArray(R.array.mobile_navigation_ids)
-        val names = resources.getStringArray(R.array.mobile_navigation_names)
-        val icons = resources.obtainTypedArray(R.array.mobile_navigation_icons)
-        try {
-            ids.forEachIndexed { index, id ->
-                val symbol = RabiMobileUi.icon(context, icons.getResourceId(index, 0), RabiMobileUi.muted)
-                val name = TextView(context).apply {
-                    text = names[index]
-                    textSize = 12f
-                    gravity = Gravity.CENTER
-                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-                }
-                val button = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    isFocusable = true
-                    minimumHeight = dp(58)
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
-                    background = RippleDrawable(
-                        ColorStateList.valueOf(RabiMobileUi.accentBorder),
-                        RabiMobileUi.panel(context, Color.TRANSPARENT, Color.TRANSPARENT, 18), null,
-                    )
-                    accessibilityDelegate = object : AccessibilityDelegate() {
-                        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                            super.onInitializeAccessibilityNodeInfo(host, info)
-                            info.className = Button::class.java.name
-                        }
-                    }
-                    if (id == "assistant") {
-                        symbol.background = RabiMobileUi.panel(context, RabiMobileUi.secondary, Color.TRANSPARENT, 24)
-                        symbol.setPadding(dp(10), dp(10), dp(10), dp(10))
-                        addView(symbol, LinearLayout.LayoutParams(dp(44), dp(44)))
-                        setPadding(0, 0, 0, 0)
-                    } else addView(symbol, LinearLayout.LayoutParams(dp(21), dp(21)))
-                    addView(name, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(3) })
-                    val touchTarget = this
-                    stateListAnimator = StateListAnimator().apply {
-                        addState(intArrayOf(android.R.attr.state_pressed), pressScale(touchTarget, RabiMotionTokens.SCALE_PRESS, RabiMotionTokens.DURATION_PRESS))
-                        addState(intArrayOf(), pressScale(touchTarget, 1f, RabiMotionTokens.DURATION_EXIT))
-                    }
-                    setOnClickListener {
-                        if (id != selected) RabiMotion.haptic(touchTarget, RabiMotion.Haptic.LIGHT)
-                        onSelect(id)
-                    }
-                }
-                destinations.addView(button, LinearLayout.LayoutParams(0, -2, 1f))
-                tabs[id] = Tab(button, symbol, name)
+        MobilePlatform.load(context).tabs.forEach { tab ->
+            val id = tab.id
+            val symbol = RabiMobileUi.icon(context, tab.icon, RabiMobileUi.muted)
+            val name = TextView(context).apply {
+                text = tab.label
+                textSize = 12f
+                gravity = Gravity.CENTER
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-        } finally {
-            icons.recycle()
+            val button = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isFocusable = true
+                minimumHeight = dp(58)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                background = RippleDrawable(
+                    ColorStateList.valueOf(RabiMobileUi.accentBorder),
+                    RabiMobileUi.panel(context, Color.TRANSPARENT, Color.TRANSPARENT, 18), null,
+                )
+                accessibilityDelegate = object : AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        info.className = Button::class.java.name
+                    }
+                }
+                if (id == "assistant") {
+                    symbol.background = RabiMobileUi.panel(context, RabiMobileUi.secondary, Color.TRANSPARENT, 24)
+                    symbol.setPadding(dp(10), dp(10), dp(10), dp(10))
+                    addView(symbol, LinearLayout.LayoutParams(dp(44), dp(44)))
+                    setPadding(0, 0, 0, 0)
+                } else addView(symbol, LinearLayout.LayoutParams(dp(21), dp(21)))
+                addView(name, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(3) })
+                val touchTarget = this
+                stateListAnimator = StateListAnimator().apply {
+                    addState(intArrayOf(android.R.attr.state_pressed), pressScale(touchTarget, RabiMotionTokens.SCALE_PRESS, RabiMotionTokens.DURATION_PRESS))
+                    addState(intArrayOf(), pressScale(touchTarget, 1f, RabiMotionTokens.DURATION_EXIT))
+                }
+                setOnClickListener {
+                    if (id != selected) RabiMotion.haptic(touchTarget, RabiMotion.Haptic.LIGHT)
+                    onSelect(id)
+                }
+            }
+            destinations.addView(button, LinearLayout.LayoutParams(0, -2, 1f))
+            tabs[id] = Tab(button, symbol, name)
         }
     }
 

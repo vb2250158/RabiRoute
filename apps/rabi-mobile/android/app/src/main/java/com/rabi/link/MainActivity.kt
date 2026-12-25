@@ -720,6 +720,13 @@ class MainActivity : Activity() {
         page.resume()
     }
 
+    private fun openPhoneAgent(entry: String, id: String = "", draft: String = "") {
+        startActivityForResult(Intent(this, com.rabi.link.agent.PhoneAgentActivity::class.java)
+            .putExtra("agent_entry", entry)
+            .putExtra("phone_session_id", id)
+            .putExtra("phone_draft", draft), requestPhoneTask)
+    }
+
     private fun agentPage(): MobileAgentServices {
         val relay = RabiLinkRelaySettings.load(this)
         return mobileAgents?.takeIf { it.current() } ?: run {
@@ -727,12 +734,7 @@ class MainActivity : Activity() {
             MobileAgentServices(this, relay, managerTransport.value,
                 showing = { resumed && screen == Screen.AGENT_SERVICES },
                 openSettings = { showSettings() },
-                openPhone = { entry, id, draft ->
-                    startActivityForResult(Intent(this, com.rabi.link.agent.PhoneAgentActivity::class.java)
-                        .putExtra("agent_entry", entry)
-                        .putExtra("phone_session_id", id)
-                        .putExtra("phone_draft", draft), requestPhoneTask)
-                },
+                openPhone = ::openPhoneAgent,
                 openThread = { owner, thread, title ->
                     if (!agentLaunchPending) {
                         agentLaunchPending = true
@@ -833,6 +835,16 @@ class MainActivity : Activity() {
     private fun navigateWorkspace(key: String) {
         when (key) {
             "assistant", "voiceSettings", "voiceTask" -> return openVoice(key)
+            "phoneSessions", "phoneFiles" -> return openPhoneAgent(key)
+            "fileAccess" -> return showPhoneFileSettings()
+            "screenShare" -> return startActivity(Intent(this, com.rabi.link.phonecontrol.PhoneScreenShareActivity::class.java))
+            "wearable" -> return startActivity(Intent(this, com.rabi.link.modules.wearable.WearableHealthSettingsActivity::class.java))
+            "models" -> return startActivity(Intent(this, com.rabi.link.models.PhoneModelsActivity::class.java))
+            "location" -> return startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java))
+            "widgets" -> return openWidgetSettings()
+            "appearance" -> return RabiAppearanceActivity.open(this)
+            "records" -> return openRecordingPage("records")
+            "history" -> return showPcHistory(openList = true)
             "settings" -> {
                 if (screen != Screen.SETTINGS) showSettings()
                 return
@@ -973,25 +985,16 @@ class MainActivity : Activity() {
             "actions" -> row?.let(::showConversationActions)
             "account" -> openAccountProfile()
             "status" -> if (!accountProfileSaving && pendingAccountStatus == null) chooseAccountStatus()
-            "settings" -> showSettings()
-            "widgets" -> startActivity(Intent(this, com.rabi.link.modules.rokid.RokidGlassesActivity::class.java))
             "navigate" -> navigateWorkspace(message.optString("page"))
-            "devices" -> navigateWorkspace("devices")
             "manageDevices" -> chooseComputer()
             "addDevice" -> com.rabi.link.recording.RabiRecordingHubActivity.showAddDevice(this)
-            "wearable" -> startActivity(Intent(this, com.rabi.link.modules.wearable.WearableHealthSettingsActivity::class.java))
             "recordDevices" -> openRecordingPage("devices")
-            "records" -> openRecordingPage("records")
-            "history" -> showPcHistory(openList = true)
             "openAgentServices" -> openDeviceSessions(message)
-            "assistant", "voiceTask", "voiceSettings" -> openVoice(message.getString("action"))
-            "models" -> startActivity(Intent(this, com.rabi.link.models.PhoneModelsActivity::class.java))
-            "location" -> startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java))
             "saveHome" -> if (workspacePage == "custom") message.optJSONObject("options")?.let {
                 dashboard.save(it)
                 navigateWorkspace("back")
             }
-            "appearance" -> startActivity(Intent(this, RabiAppearanceActivity::class.java))
+            in dashboard.actions -> navigateWorkspace(message.getString("action"))
             "reload" -> {
                 val sync = MobileAgentSync.snapshot()
                 if (workspacePage == "devices" && sync != null) {
@@ -2272,7 +2275,7 @@ class MainActivity : Activity() {
         val session = MobileAgentSync.snapshot() ?: return
         val detail = session.roster?.let { online -> "${online.values.count { it.online }} 台电脑在线" }
             ?: session.notice.ifBlank { return }
-        page.describe("连接与电脑", detail)
+        page.describe("connection", detail)
     }
     private var widgetSwitch: android.widget.Switch? = null
 
@@ -2314,7 +2317,7 @@ class MainActivity : Activity() {
         showConnectionSummary()
         widgetSwitch?.isChecked = GlassWidgetLink.enabled(this)
         val selected = resources.getStringArray(R.array.mobile_theme_ids).indexOf(RabiMobileTheme.preference(this))
-        page.describe("皮肤与外观", resources.getStringArray(R.array.mobile_theme_names).getOrNull(selected).orEmpty())
+        page.describe("appearance", resources.getStringArray(R.array.mobile_theme_names).getOrNull(selected).orEmpty())
         refreshAccountProfile()
         renderSettingsAccount()
     }
@@ -2323,66 +2326,47 @@ class MainActivity : Activity() {
         val page = MobileSettingsPage(this) {
             if (RabiLinkRelaySettings.accountId(this).isBlank()) showLogin(restore = false) else openAccountProfile()
         }
-        page.group("语音与对话")
-        page.item("语音助手", R.drawable.ic_ui_voice, detail = "常驻转写、唤醒前文与语音模型",
-            keywords = "语音设置 后台转写 唤醒词 投递 Agent 双工 录音 麦克风 识别 播报 ASR TTS") {
-            openVoice("voiceSettings")
+        for (group in MobilePlatform.load(this).settings) {
+            page.group(group.title)
+            for (item in group.items) {
+                val open = { navigateWorkspace(item.id) }
+                when (item.id) {
+                    "voiceSettings" -> page.item(item, R.drawable.ic_ui_voice, action = open)
+                    "models" -> page.item(item, R.drawable.ic_settings_box, SettingsTone.INFO, action = open)
+                    "roles" -> page.item(item, R.drawable.ic_settings_messages, SettingsTone.GREEN, action = open)
+                    "playback" -> page.item(item, R.drawable.ic_ui_volume, panel = conversationCard())
+                    "appearance" -> page.item(item, R.drawable.ic_ui_palette, SettingsTone.WARM, action = open)
+                    "custom" -> page.item(item, R.drawable.ic_settings_panels, SettingsTone.INFO, action = open)
+                    "devices" -> page.item(item, R.drawable.ic_ui_devices, SettingsTone.INFO, action = open)
+                    "connection" -> {
+                        val computers = RabiComputerDirectoryCache.preview(this, saved)
+                        val detail = when {
+                            !saved.configured -> "填写服务器地址和登录码"
+                            computers.any { it.online != null } -> "${computers.count { it.online == true }} 台电脑在线"
+                            else -> item.detail
+                        }
+                        page.item(item, R.drawable.ic_ui_connection, detail = detail, panel = serverCard())
+                    }
+                    "records" -> page.item(item, R.drawable.ic_ui_mic, SettingsTone.RED, action = open)
+                    "widgets" -> page.item(item, R.drawable.ic_settings_grid, SettingsTone.INFO,
+                        control = widgetSettingsControl(), action = open)
+                    "location" -> page.item(item, R.drawable.ic_settings_location, SettingsTone.GREEN, action = open)
+                    "screenShare" -> page.item(item, R.drawable.ic_settings_screen_share, SettingsTone.INFO, action = open)
+                    "fileAccess" -> page.item(item, R.drawable.ic_settings_folder, SettingsTone.WARM, action = open)
+                    "wearable" -> page.item(item, R.drawable.ic_ui_pulse, SettingsTone.GREEN, action = open)
+                    "diagnostics" -> page.item(item, R.drawable.ic_ui_pulse, panel = conversationRuntimeCard())
+                    "tools" -> page.item(item, R.drawable.ic_ui_tools, SettingsTone.GRAY, panel = toolsCard())
+                    "gettingStarted" -> page.item(item, R.drawable.ic_settings_qr_code, panel = card().apply {
+                        addView(title("连接你的电脑"))
+                        addView(note("1. 在电脑上打开 Rabi PC，在「RabiLink / 移动端」复制登录码。"))
+                        addView(note("2. 让手机和电脑连上同一网络，点「自动检测」查找服务器，也可以手动填写地址。"))
+                        addView(note("3. 粘贴登录码，点「连接 Rabi」。连接成功后，就能在「设备」里看到电脑。"))
+                        addView(primary("前往连接与电脑") { page.openPanel("connection") })
+                    })
+                    "all" -> page.item(item, R.drawable.ic_settings_layout_grid, action = open)
+                }
+            }
         }
-        page.item("模型服务", R.drawable.ic_settings_box, SettingsTone.INFO, "在本机添加，或从电脑导入",
-            keywords = "本机模型 模型库 语音识别 语音合成 ASR TTS API 双工") {
-            startActivity(Intent(this, com.rabi.link.models.PhoneModelsActivity::class.java))
-        }
-        page.item("角色聊天", R.drawable.ic_settings_messages, SettingsTone.GREEN, keywords = "会话 人格") {
-            navigateWorkspace("roles")
-        }
-        page.item("消息与播报", R.drawable.ic_ui_volume, detail = "主动联系与自动播放",
-            keywords = "语音与消息 主动联系偏好 语音回复 声音 存储 TTS 音色 声线 保活",
-            panel = conversationCard())
-
-        page.group("外观与首页")
-        page.item("皮肤与外观", R.drawable.ic_ui_palette, SettingsTone.WARM, keywords = "主题 字号 字体 浅色 深色 夜间") {
-            RabiAppearanceActivity.open(this)
-        }
-        page.item("自定义首页", R.drawable.ic_settings_panels, SettingsTone.INFO, keywords = "主页 快捷入口 排序") {
-            navigateWorkspace("custom")
-        }
-
-        page.group("设备与连接")
-        page.item("设备", R.drawable.ic_ui_devices, SettingsTone.INFO, "电脑、手机与穿戴设备") { navigateWorkspace("devices") }
-        val computers = RabiComputerDirectoryCache.preview(this, saved)
-        val connection = when {
-            !saved.configured -> "填写服务器地址和登录码"
-            computers.any { it.online != null } -> "${computers.count { it.online == true }} 台电脑在线"
-            else -> "选择电脑或检查连接"
-        }
-        page.item("连接与电脑", R.drawable.ic_ui_connection, detail = connection,
-            keywords = "登录码 服务器地址 选择电脑 自动检测 配对 Rabi PC", panel = serverCard())
-
-        page.group("手机与穿戴")
-        page.item("全天记录", R.drawable.ic_ui_mic, SettingsTone.RED, keywords = "录音 采集 转写记录") { openRecordingPage("records") }
-        page.item("眼镜小组件", R.drawable.ic_settings_grid, SettingsTone.INFO, keywords = "桌面 布局 Rokid",
-            control = widgetSettingsControl(), action = ::openWidgetSettings)
-        page.item("位置记录", R.drawable.ic_settings_location, SettingsTone.GREEN, keywords = "定位 轨迹") {
-            startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java))
-        }
-        page.item("共享手机屏幕", R.drawable.ic_settings_screen_share, SettingsTone.INFO, keywords = "屏幕共享 远控 投屏") {
-            startActivity(Intent(this, com.rabi.link.phonecontrol.PhoneScreenShareActivity::class.java))
-        }
-        page.item("文件操作", R.drawable.ic_settings_folder, SettingsTone.WARM, keywords = "访问权限 文件夹") {
-            showPhoneFileSettings()
-        }
-
-        page.group("更多")
-        page.item("连接诊断", R.drawable.ic_ui_pulse, keywords = "消息连接 恢复 网络 队列 错误", panel = conversationRuntimeCard())
-        page.item("高级工具", R.drawable.ic_ui_tools, SettingsTone.GRAY, keywords = "配置助手 Agent 接口测试中心", panel = toolsCard())
-        page.item("首次连接", R.drawable.ic_settings_qr_code, keywords = "新手 引导 配对 登录码", panel = card().apply {
-            addView(title("连接你的电脑"))
-            addView(note("1. 在电脑上打开 Rabi PC，在「RabiLink / 移动端」复制登录码。"))
-            addView(note("2. 让手机和电脑连上同一网络，点「自动检测」查找服务器，也可以手动填写地址。"))
-            addView(note("3. 粘贴登录码，点「连接 Rabi」。连接成功后，就能在「设备」里看到电脑。"))
-            addView(primary("前往连接与电脑") { page.openPanel("连接与电脑") })
-        })
-        page.item("全部功能", R.drawable.ic_settings_layout_grid, SettingsTone.TEAL) { navigateWorkspace("all") }
         return page
     }
 
@@ -2876,7 +2860,7 @@ class MainActivity : Activity() {
             state.selectedWorker?.let { RabiLinkRelaySettings.rememberComputer(this,it.name,it.id,url,token) }
             RabiLinkRelaySettings.saveAuthenticated(this, url, token, accountId)
             if (screen == Screen.SETTINGS && RabiLinkRelaySettings.accountId(this) == accountId)
-                settingsPage?.describe("连接与电脑", "${state.workers.count { it.online }} 台电脑在线")
+                settingsPage?.describe("connection", "${state.workers.count { it.online }} 台电脑在线")
             RabiConversationService.start(this) // Message transport only.
             setUrlHelp("服务器地址验证通过，已保存到本机。", RabiGuidanceTone.SUCCESS)
             setTokenHelp("登录码验证通过，已安全保存到本机。", RabiGuidanceTone.SUCCESS)

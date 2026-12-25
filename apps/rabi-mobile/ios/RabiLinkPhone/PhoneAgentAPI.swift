@@ -22,10 +22,12 @@ extension Dictionary where Key == String, Value == Any {
 
 /// Only native request builders supply the API route. Never accept an absolute URL from the directory.
 struct PhoneAgentCall {
+    enum WriteMethod: String { case post = "POST", put = "PUT", patch = "PATCH" }
     let path: [String]
     var query: [URLQueryItem] = []
     var body: PhoneAgentObject? = nil
     var idempotencyKey: String? = nil
+    var writeMethod: WriteMethod = .post
 
     func request(in session: PhoneAgentWebSession) throws -> URLRequest {
         guard var parts = URLComponents(url: session.url, resolvingAgainstBaseURL: false),
@@ -52,7 +54,7 @@ struct PhoneAgentCall {
         request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: [session.cookie])
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
-            request.httpMethod = "POST"
+            request.httpMethod = writeMethod.rawValue
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue(origin, forHTTPHeaderField: "Origin")
             request.setValue(idempotencyKey ?? UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")

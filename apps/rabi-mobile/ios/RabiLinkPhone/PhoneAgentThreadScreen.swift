@@ -445,7 +445,7 @@ struct PhoneAgentThreadScreen: View {
 }
 
 /// Keep original bytes only for visible pictures and in the bounded, thread-local cache.
-private struct AgentPicturePreview: Identifiable {
+struct AgentPicturePreview: Identifiable {
     let picture: PhoneAgentHistory.Picture
     let data: Data
     var id: String { picture.id }
@@ -468,7 +468,7 @@ private struct AgentPicturePreview: Identifiable {
 }
 
 /// Give each image its natural share of the row. Only placeholders need an assumed ratio.
-private struct AgentPictureRow: Layout {
+struct AgentPictureRow: Layout {
     let single: Bool
     struct Ratio: LayoutValueKey { static let defaultValue: CGFloat = 16.0 / 9.0 }
 
@@ -494,7 +494,7 @@ private struct AgentPictureRow: Layout {
 }
 
 @MainActor
-private struct AgentPictureTile: View {
+struct AgentPictureTile: View {
     let picture: PhoneAgentHistory.Picture
     let read: @MainActor () async throws -> (AgentPicturePreview, UIImage)
     let open: @MainActor (AgentPicturePreview) -> Void
@@ -544,7 +544,7 @@ private struct AgentPictureTile: View {
 }
 
 @MainActor
-private struct AgentPictureViewer: View {
+struct AgentPictureViewer: View {
     let picture: AgentPicturePreview
     @Environment(\.dismiss) private var dismiss
     @State private var image: UIImage?

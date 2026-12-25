@@ -25,9 +25,18 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>连接你在局域网中配置的 RabiLink Relay。</string>
     <key>NSLocationWhenInUseUsageDescription</key>
-    <string>授权后，RabiLink 可按你的设置读取一次当前位置。</string>
+    <string>授权后可在前台读取当前位置，主动开始位置记录后可在后台继续保存轨迹。</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>你点开始录音后，RabiLink 使用麦克风保存这段会话录音。</string>
+    <string>在你启动语音助手、通话、会话录音或全天记录后，使用麦克风收音。</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>把你在语音助手和通话中说的话转成文字，发送给所选角色或电脑。</string>
+    <key>NSHealthShareUsageDescription</key>
+    <string>在你主动授权后，读取步数、心率和睡眠，在本机展示健康记录。</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>audio</string>
+        <string>location</string>
+    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

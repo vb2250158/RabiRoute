@@ -2,11 +2,17 @@
 
 # RabiLink Mobile
 
+## Sign in and get started
+
+Sign in on first launch. RabiLink uses the official Relay by default and keeps the server address collapsed. To use your own Relay, open **Server settings** and enter its HTTPS address. Signing out returns you to the sign-in screen.
+
+Android and iOS both have five bottom controls for **Home**, **Messages**, **Voice**, **Agent** and **Settings**. Find features under **Home → All features** or use **Customize Home** to change shortcuts. Search in **Settings** or tap your account at the top to edit your profile.
+
 ## Opening screens on a slow connection
 
-Android and iOS use native screens for PC Agent conversations, the Agent list and usage. The interface appears first, then requests data from the selected PC as needed. Android also has native persona settings and loads persona avatars as conversations approach the viewport.
+Home, Messages, persona chat, Agent services, the on-device Agent and model services ship with both apps. You can read saved messages offline. PC conversations, persona settings and usage require data from the selected PC.
 
-Shared screens such as the inbox, persona chat and model services ship with the app. Opening them requires no page download. For advanced tasks such as managing plugins or configuring multiple PCs, you can explicitly open a web view marked as requiring a connection.
+In **Agent**, filter conversations by device or task status. For plugin management and cross-computer settings, open **Advanced web view** from an online PC’s details. This step needs a network connection.
 
 ## Manage API connections and use models on your phone
 
@@ -23,7 +29,9 @@ Credentials are encrypted on the phone. Requests go directly to the provider, so
 
 ## Project structure
 
-This directory is the unified RabiLink mobile project candidate. Android and iOS bundle the same conversation list, settings entry points, chat thread, and question controls from `shared/`. Native hosts own app startup, credentials, local persistence, media, and platform permissions.
+Android and iOS share a [mobile feature catalog](shared/resources/web/mobile-platform.json). Android’s `MobilePlatform.kt` and iOS’s `PhonePlatform.swift` read the same navigation, Home shortcuts, settings groups and search keywords. Both apps bundle the shared pages from `shared/resources/web/`. Native hosts handle sign-in, credential storage, persistence, media and system permissions. Connect each new entry to the actions on both platforms. Use `platforms` to mark platform-specific entries.
+
+Run `node --test apps/rabi-mobile/shared/tests/mobile-platform.test.mjs` to check navigation, icons, light and dark colors, inline settings and motion. Tabs and settings rows shrink to 94% over 95 ms on press and recover over 150 ms on release. The selection indicator and panels animate for 220 ms. Native top-level pages enter over 320 ms. Reduced motion disables this movement and scaling.
 
 Messages from the same sender less than five minutes apart share a portrait and name. A new local day, a different sender or failed delivery starts a new group. Image attachments request a preview when visible. Tap the filename to open originals over 4 MiB. External image links open in the system browser.
 
@@ -32,19 +40,27 @@ Web and mobile share `ribiwebgui/src/chatMarkdown.ts`. After updating the parser
 | Directory | Purpose |
 | --- | --- |
 | [`shared/`](shared/resources/web/) | Shared conversations, search, message composer, time grouping, delivery labels, and Agent questions. |
-| [`shared/motion/`](shared/motion/motion.json) | Single source of truth for motion: durations, easing, distances, scales, and haptic tiers. |
+| [`shared/motion/`](shared/motion/motion.json) | Shared motion durations, easing, distances, scales and haptic feedback. |
 | [`android/`](android/README_en.md) | Android phone app, bundled glasses applications, and the Gradle entry point. |
 | [`ios/`](ios/README_en.md) | Native iOS app, resources, and Xcode project. |
 
-The full Android APK retains its glasses companions, recording, voice calls, attachments, device health, and configuration features. The iOS candidate includes the route directory, text chat, question replies, receipts, attachment sending and previews, foreground chat recording, and foreground location. Calls, background capture and transcription, health, and glasses integration still need iOS implementations.
+## Platform features and testing
+
+On either phone, open **All features** to reach **On-device Agent**, **Workspace** and **Message history**. Manage models, speech playback, appearance, devices and connections in **Settings**. Open **Settings → Connection diagnostics** to check the message connection and outgoing queue.
+
+- Android supports glasses widgets and phone screen sharing. These entries appear only on Android.
+- iOS uses system speech recognition and playback for foreground conversations. With permission, all-day recording supports segmented audio, location logging and on-device transcription. Apple Health provides the readings you authorize. Workspace access is limited to selected folders. [Using RabiLink on iOS](ios/README_en.md)
+- The main screens were tested on a physical Android device with build 182. Navigation in iOS 0.1.10 (build 34) was tested in the iOS 18.5 simulator. Recording, background location, voice calls and health permissions still need testing on a physical iPhone.
+
+## Messages and conversations
 
 Android shows the answer's delivery status on the original question card. If sending fails, use the card to check and retry the answer in its original queue. Answers awaiting delivery confirmation keep waiting for their original receipt.
 
 In a conversation, tap the paperclip to the left of the text field to open the available tools, such as pictures, files, or recordings. Tap the text field to close the toolbox and continue editing your draft.
 
-Tap **Agent** on Android to see sessions from the phone and your PCs. Saved sessions appear first. Each PC updates independently when a task starts, finishes or needs a reply. Tap the chart for usage on the selected PC.
+Tap **Agent** to see conversations on this phone and your PCs. Tap the chart to check usage on a selected PC. Android updates the list when PC tasks change state. iOS checks for updates when opening the page and supports manual refresh.
 
-Home, Agent and the glasses widgets share the session updates received by the phone. Devices and Message History show saved computer names while checking availability. An unverified status means the connection could not be confirmed. The phone retries when the network returns. You can also tap **Refresh**. RabiLink verifies the PC ID and instance GUID before opening a session.
+RabiLink verifies the PC ID and instance GUID before opening a session. Home, Agent and the glasses widgets on Android share session updates. If a connection is unverified, tap **Refresh** after the network returns.
 
 The mobile app retains the loaded conversations and search query when switching bottom tabs. Background updates refresh individual conversations, and returning to Messages restores the previous scroll position.
 
@@ -77,4 +93,4 @@ All three surfaces share the contract in [`shared/layout/layout.json`](shared/la
 - No surface renders text below 12px. Conversation source tags moved from 10px to 12px.
 - Radii and spacing come from the contract instead of per-call literals.
 
-Run `node --test apps/rabi-mobile/shared/tests/chat-timeline.test.mjs` to verify the shared time grouping. Switch repository entry points and retire the old project paths after both builds, an Android upgrade installation, feature verification, and iOS device acceptance pass.
+Run `node --test apps/rabi-mobile/shared/tests/chat-timeline.test.mjs` at the repository root to verify time grouping.

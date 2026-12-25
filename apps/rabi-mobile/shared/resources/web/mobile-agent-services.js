@@ -1,4 +1,4 @@
-/* The bridge supplies a read-only projection. Only opaque keys of currently offered rows go back to Android. */
+/* Both hosts supply a read-only projection and resolve the opaque keys in its actions. */
 (() => {
   'use strict';
   const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
@@ -44,7 +44,12 @@
     return node;
   };
   const link = (name, title, action) => button('link',action,svg(name),title);
-  const send = (action,fields = {}) => window.mobileAgents.postMessage(JSON.stringify({action,...fields}));
+  const send = (action,fields = {}) => {
+    const event = {action,...fields};
+    const channel = window.webkit?.messageHandlers?.mobileAgents;
+    if (channel) channel.postMessage(event);
+    else window.mobileAgents.postMessage(JSON.stringify(event));
+  };
   const matches = (needle,...words) => {
     const value = words.join(' ').toLocaleLowerCase();
     return needle.trim().toLocaleLowerCase().split(/\s+/u).every(word => value.includes(word));

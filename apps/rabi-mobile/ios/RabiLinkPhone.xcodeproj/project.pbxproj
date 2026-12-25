@@ -4,6 +4,54 @@
     classes = {};
     objectVersion = 56;
     objects = {
+        9764512B2A3CCD0D33FEA1D8 /* PhoneAccountProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E31F36F8C9DC3784DC3AA96; };
+        064D91F1BAF0557EE6973F57 /* PhoneAgentDashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA62DC669B95C18424078C3F; };
+        459BFCAF461A80427E71AE06 /* PhoneAgentDashboardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89D769B105E4A37FC0B02EB9; };
+        7E44B9AC32E233A636C70778 /* PhoneHealthScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E03BAB1EBDC18EF33D026F98; };
+        AEE824DA391769223538440C /* PhoneLocalAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D4908727AB930E4D54DD5E2; };
+        16FD611633215712985739EB /* PhoneLocalAgentMCP.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC9641D7FB29FA837B3D6BE5; };
+        9C283EEB7EC3E7C63C0D5A65 /* PhoneLocalAgentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A246378B1E2DBBE00517F61; };
+        FFABA629BE236F04CD4858D4 /* PhoneLocalAgentWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6571BF593422AD3B372F790B; };
+        68520456DF16D9D6CB0639EB /* PhoneMessageHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 001E7355F1C3914F1F4553BB; };
+        2D573CF9F70725B1166385A1 /* PhoneMessageHistoryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ECE86DF38ADC07A5C88D2D5; };
+        6FED3B2556BD7F5803D8215A /* PhonePersonaAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9F4BD64750D611F6D951CC6; };
+        FB50EB44EDD6C6962A7E4FD1 /* PhonePersonaAvatars.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD9E1A36440E43379985DBB7; };
+        81A466A52A34080DC69C9000 /* PhonePersonaScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE8285CB56FFDB5FC318D700; };
+        9D908ADD96F3AE6942AF1917 /* PhonePersonaShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = F673C3A8308ABEB61AF4F716; };
+        0F12B045420549DDF094F426 /* PhonePlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = C601804E8020200B77E4B36C; };
+        842C47C544962BC378900B88 /* PhoneRecordingScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B49B304AC88652D087F6B02; };
+        9E99486E19F962E3A0826A48 /* PhoneRecordingSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69D51407B2E68C22C2A82D94; };
+        4C8D37D02BC46933800F4823 /* PhoneRecordingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BB86375EBC4062EA0BF69F9; };
+        233F03159B4C179B54F51609 /* PhoneRoleChatLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D90472D29BFBEC09834DB89; };
+        99F5F22CD7C1A65D0B60DCE7 /* PhoneRoleChatPhoto.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F1712FF126DA711E4E9537; };
+        967EDA646AD5BC50B1B0A11E /* PhoneRoleChatProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 328D8500CC88A50A4ADD2847; };
+        B358ADC4CA92F02F83867956 /* PhoneUtilitiesScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D8B42FC693CA76C4740E46C; };
+        8278F2F4AF21B844862B1764 /* PhoneVoiceAssistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72D64E83D6BBCD0458E6A260; };
+        FF5C19285D83A69019CDE9E6 /* PhoneVoiceAssistantAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0237E98568B3B0A07EF300C0; };
+        0E31F36F8C9DC3784DC3AA96 /* PhoneAccountProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneAccountProfile.swift; sourceTree = "<group>"; };
+        BA62DC669B95C18424078C3F /* PhoneAgentDashboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneAgentDashboard.swift; sourceTree = "<group>"; };
+        89D769B105E4A37FC0B02EB9 /* PhoneAgentDashboardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneAgentDashboardStore.swift; sourceTree = "<group>"; };
+        E03BAB1EBDC18EF33D026F98 /* PhoneHealthScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneHealthScreen.swift; sourceTree = "<group>"; };
+        1D4908727AB930E4D54DD5E2 /* PhoneLocalAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLocalAgent.swift; sourceTree = "<group>"; };
+        DC9641D7FB29FA837B3D6BE5 /* PhoneLocalAgentMCP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLocalAgentMCP.swift; sourceTree = "<group>"; };
+        2A246378B1E2DBBE00517F61 /* PhoneLocalAgentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLocalAgentStore.swift; sourceTree = "<group>"; };
+        6571BF593422AD3B372F790B /* PhoneLocalAgentWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLocalAgentWorkspace.swift; sourceTree = "<group>"; };
+        001E7355F1C3914F1F4553BB /* PhoneMessageHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneMessageHistory.swift; sourceTree = "<group>"; };
+        3ECE86DF38ADC07A5C88D2D5 /* PhoneMessageHistoryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneMessageHistoryScreen.swift; sourceTree = "<group>"; };
+        B9F4BD64750D611F6D951CC6 /* PhonePersonaAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePersonaAPI.swift; sourceTree = "<group>"; };
+        FD9E1A36440E43379985DBB7 /* PhonePersonaAvatars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePersonaAvatars.swift; sourceTree = "<group>"; };
+        FE8285CB56FFDB5FC318D700 /* PhonePersonaScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePersonaScreen.swift; sourceTree = "<group>"; };
+        F673C3A8308ABEB61AF4F716 /* PhonePersonaShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePersonaShortcut.swift; sourceTree = "<group>"; };
+        C601804E8020200B77E4B36C /* PhonePlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePlatform.swift; sourceTree = "<group>"; };
+        0B49B304AC88652D087F6B02 /* PhoneRecordingScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRecordingScreen.swift; sourceTree = "<group>"; };
+        69D51407B2E68C22C2A82D94 /* PhoneRecordingSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRecordingSession.swift; sourceTree = "<group>"; };
+        9BB86375EBC4062EA0BF69F9 /* PhoneRecordingStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRecordingStore.swift; sourceTree = "<group>"; };
+        1D90472D29BFBEC09834DB89 /* PhoneRoleChatLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRoleChatLedger.swift; sourceTree = "<group>"; };
+        F1F1712FF126DA711E4E9537 /* PhoneRoleChatPhoto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRoleChatPhoto.swift; sourceTree = "<group>"; };
+        328D8500CC88A50A4ADD2847 /* PhoneRoleChatProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRoleChatProgress.swift; sourceTree = "<group>"; };
+        5D8B42FC693CA76C4740E46C /* PhoneUtilitiesScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneUtilitiesScreen.swift; sourceTree = "<group>"; };
+        72D64E83D6BBCD0458E6A260 /* PhoneVoiceAssistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneVoiceAssistant.swift; sourceTree = "<group>"; };
+        0237E98568B3B0A07EF300C0 /* PhoneVoiceAssistantAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneVoiceAssistantAudio.swift; sourceTree = "<group>"; };
         52AB72010000000000000001 /* RabiLinkPhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB72010000000000000011; };
         52AB72010000000000000002 /* RelayPhoneContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB72010000000000000012; };
         52AB72010000000000000003 /* RelayPhoneConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB72010000000000000013; };
@@ -63,7 +111,7 @@
         };
         52AB72010000000000000021 /* RabiLinkPhone */ = {
             isa = PBXGroup;
-            children = (52AB72010000000000000011, 52AB72010000000000000012, 52AB72010000000000000013, 52AB72010000000000000014, 52AB72010000000000000019, 52AB7201000000000000001A, 52AB7201000000000000001B, 52AB7201000000000000001D, 52AB7201000000000000001E, 52AB7201000000000000001F, 52AB72010000000000000023, 52AB72010000000000000024, 52AB72010000000000000070, 52AB72010000000000000071, 52AB72010000000000000072, 52AB72010000000000000073, 52AB72010000000000000074, 52AB72010000000000000075, 52AB72010000000000000076, 52AB72010000000000000077, 52AB72010000000000000078, 52AB72010000000000000015, 52AB72010000000000000017, 52AB72010000000000000018);
+            children = (52AB72010000000000000011, 52AB72010000000000000012, 52AB72010000000000000013, 52AB72010000000000000014, 52AB72010000000000000019, 52AB7201000000000000001A, 52AB7201000000000000001B, 52AB7201000000000000001D, 52AB7201000000000000001E, 52AB7201000000000000001F, 52AB72010000000000000023, 52AB72010000000000000024, 52AB72010000000000000070, 52AB72010000000000000071, 52AB72010000000000000072, 52AB72010000000000000073, 52AB72010000000000000074, 52AB72010000000000000075, 52AB72010000000000000076, 52AB72010000000000000077, 52AB72010000000000000078, 52AB72010000000000000015, 52AB72010000000000000017, 52AB72010000000000000018, 0E31F36F8C9DC3784DC3AA96, BA62DC669B95C18424078C3F, 89D769B105E4A37FC0B02EB9, E03BAB1EBDC18EF33D026F98, 1D4908727AB930E4D54DD5E2, DC9641D7FB29FA837B3D6BE5, 2A246378B1E2DBBE00517F61, 6571BF593422AD3B372F790B, 001E7355F1C3914F1F4553BB, 3ECE86DF38ADC07A5C88D2D5, B9F4BD64750D611F6D951CC6, FD9E1A36440E43379985DBB7, FE8285CB56FFDB5FC318D700, F673C3A8308ABEB61AF4F716, C601804E8020200B77E4B36C, 0B49B304AC88652D087F6B02, 69D51407B2E68C22C2A82D94, 9BB86375EBC4062EA0BF69F9, 1D90472D29BFBEC09834DB89, F1F1712FF126DA711E4E9537, 328D8500CC88A50A4ADD2847, 5D8B42FC693CA76C4740E46C, 72D64E83D6BBCD0458E6A260, 0237E98568B3B0A07EF300C0);
             path = RabiLinkPhone;
             sourceTree = "<group>";
         };
@@ -77,7 +125,7 @@
         52AB72010000000000000031 /* Sources */ = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (52AB72010000000000000001, 52AB72010000000000000002, 52AB72010000000000000003, 52AB72010000000000000004, 52AB72010000000000000007, 52AB72010000000000000008, 52AB72010000000000000009, 52AB7201000000000000000B, 52AB7201000000000000000C, 52AB7201000000000000000D, 52AB7201000000000000000E, 52AB7201000000000000000F, 52AB72010000000000000060, 52AB72010000000000000061, 52AB72010000000000000062, 52AB72010000000000000063, 52AB72010000000000000064, 52AB72010000000000000065, 52AB72010000000000000066, 52AB72010000000000000067, 52AB72010000000000000068);
+            files = (52AB72010000000000000001, 52AB72010000000000000002, 52AB72010000000000000003, 52AB72010000000000000004, 52AB72010000000000000007, 52AB72010000000000000008, 52AB72010000000000000009, 52AB7201000000000000000B, 52AB7201000000000000000C, 52AB7201000000000000000D, 52AB7201000000000000000E, 52AB7201000000000000000F, 52AB72010000000000000060, 52AB72010000000000000061, 52AB72010000000000000062, 52AB72010000000000000063, 52AB72010000000000000064, 52AB72010000000000000065, 52AB72010000000000000066, 52AB72010000000000000067, 52AB72010000000000000068, 9764512B2A3CCD0D33FEA1D8, 064D91F1BAF0557EE6973F57, 459BFCAF461A80427E71AE06, 7E44B9AC32E233A636C70778, AEE824DA391769223538440C, 16FD611633215712985739EB, 9C283EEB7EC3E7C63C0D5A65, FFABA629BE236F04CD4858D4, 68520456DF16D9D6CB0639EB, 2D573CF9F70725B1166385A1, 6FED3B2556BD7F5803D8215A, FB50EB44EDD6C6962A7E4FD1, 81A466A52A34080DC69C9000, 9D908ADD96F3AE6942AF1917, 0F12B045420549DDF094F426, 842C47C544962BC378900B88, 9E99486E19F962E3A0826A48, 4C8D37D02BC46933800F4823, 233F03159B4C179B54F51609, 99F5F22CD7C1A65D0B60DCE7, 967EDA646AD5BC50B1B0A11E, B358ADC4CA92F02F83867956, 8278F2F4AF21B844862B1764, FF5C19285D83A69019CDE9E6);
             runOnlyForDeploymentPostprocessing = 0;
         };
         52AB72010000000000000032 /* Frameworks */ = {
@@ -128,10 +176,12 @@
             name = Debug;
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                ALWAYS_SEARCH_USER_PATHS = NO;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 33;
+                CURRENT_PROJECT_VERSION = 34;
+                CODE_SIGN_ENTITLEMENTS = RabiLinkPhone/PhoneHealth.entitlements;
                 INFOPLIST_FILE = RabiLinkPhone/Info.plist;
-                MARKETING_VERSION = 0.1.9;
+                MARKETING_VERSION = 0.1.10;
                 PRODUCT_BUNDLE_IDENTIFIER = com.rabiroute.ios.phone;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -143,10 +193,12 @@
             name = Release;
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                ALWAYS_SEARCH_USER_PATHS = NO;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 33;
+                CURRENT_PROJECT_VERSION = 34;
+                CODE_SIGN_ENTITLEMENTS = RabiLinkPhone/PhoneHealth.entitlements;
                 INFOPLIST_FILE = RabiLinkPhone/Info.plist;
-                MARKETING_VERSION = 0.1.9;
+                MARKETING_VERSION = 0.1.10;
                 PRODUCT_BUNDLE_IDENTIFIER = com.rabiroute.ios.phone;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

@@ -71,6 +71,7 @@ private final class PhoneVoiceRecorder: NSObject, ObservableObject, AVAudioRecor
         requesting = false
         guard permitted else { error = "请在系统设置中允许 RabiLink 使用麦克风。"; return }
 
+        guard PhoneRecordingAudioLease.claim(self) else { error = "请先暂停正在使用麦克风的功能。"; return }
         let name = request.uuidString.lowercased() + ".m4a"
         let temporary = directory.appendingPathComponent(".recording-" + name)
         let manager = FileManager.default
@@ -115,6 +116,7 @@ private final class PhoneVoiceRecorder: NSObject, ObservableObject, AVAudioRecor
         if let priorSession { try? session.setCategory(priorSession.category, mode: priorSession.mode, options: priorSession.options) }
         self.priorSession = nil
         activated = false
+        PhoneRecordingAudioLease.release(self)
         guard let finished else { return }
         let temporary = finished.url
         guard keeping else { try? FileManager.default.removeItem(at: temporary); return }

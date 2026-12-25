@@ -13,8 +13,7 @@ import org.json.JSONObject
 internal class MobileDashboard(private val context: Context) {
     private val preferences = context.getSharedPreferences("rabi_mobile_dashboard", Context.MODE_PRIVATE)
     private val runtime = context.getSharedPreferences("rabi_conversation_runtime", Context.MODE_PRIVATE)
-    private val actions = listOf("voiceTask", "roles", "records", "messages", "agent-services", "devices",
-        "history", "voiceSettings", "models", "appearance", "location", "widgets", "settings")
+    val actions = MobilePlatform.load(context).quick
 
     fun remember(id: String) {
         val scope = RabiComputerDirectoryCache.scope(context, RabiLinkRelaySettings.load(context))

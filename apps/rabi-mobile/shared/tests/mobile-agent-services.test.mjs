@@ -64,6 +64,25 @@ test('same activity list contains phone and PC, preserves filters, and addresses
   assert.deepEqual(ids.rows.children.map(node=>node.dataset.key),['desktop']);
 });
 
+test('the WebKit bridge posts the same session, usage and draft actions once and without a serialized payload', () => {
+  const {ids,window,events} = workspace();
+  const native = [];
+  window.webkit = {messageHandlers:{mobileAgents:{postMessage: value => native.push(structuredClone(value))}}};
+  ids.rows.children[1].click();
+  ids.stats.click();
+  window.agentServicesBack();
+  ids.compose.click();
+  ids.draft.input('手机草稿');
+  ids.create.click();
+  assert.deepEqual(events,[]);
+  assert.deepEqual(native,[
+    {action:'open',key:'desktop'},
+    {action:'usage',device:'desk',days:1},
+    {action:'closeUsage'},
+    {action:'phoneNew',draft:'手机草稿'}
+  ]);
+});
+
 test('opening a computer from devices resets the previous search and retains that computer', () => {
   const {ids,render,events} = workspace();
   ids.query.input('手机');

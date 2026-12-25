@@ -10,12 +10,12 @@ const executablePath=[process.env.CHROME_PATH,chromium.executablePath(),
   '/usr/bin/chromium','/usr/bin/google-chrome','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ].find(file=>file && existsSync(file));
 const read=name=>readFileSync(new URL('../resources/web/'+name,import.meta.url),'utf8');
-// Match MobileWorkspaceView's inline document and CSP. Only the native Android boundary is replaced.
+// Exercise the inline document and CSP used by both native hosts.
 const html=read('phone-agent.html')
   .replace(/<link rel="stylesheet" href="([^"]+)">/g,(_,name)=>'<style>'+read(name)+'</style>')
   .replace(/<script src="([^"]+)"><\/script>/g,(_,name)=>'<script>'+read(name)+'</script>');
 
-function mockPhone({entry='phoneNew',draft='',dark=false,noModels=false,failSubmit=false,waiting=false}={}) {
+function mockPhone({entry='phoneNew',draft='',dark=false,noModels=false,failSubmit=false,waiting=false,ios=false}={}) {
   const permissions={workspaceWrite:true,phone:true,transcripts:true,glasses:true,mcp:false};
   const profile={id:'phone-1',model:'reason',title:'整理工作记录',provider:'开发服务 · Reason',name:'本机 Agent',role:'',worker:'',busy:false,permissions,workspace:'',mcp:'',skills:[]};
   const info={permissions,models:noModels?[]:[{id:'reason',name:'DeepSeek V3.2',service:'DeepSeek',available:true},{id:'other',name:'GPT-5 mini',service:'OpenAI',available:true}],
@@ -64,6 +64,13 @@ function mockPhone({entry='phoneNew',draft='',dark=false,noModels=false,failSubm
     }
     queueMicrotask(()=>window.phoneReply(req.requestId,true,JSON.parse(JSON.stringify(data))));
   }};
+  if (ios) {
+    info.permissions=profile.permissions={workspaceWrite:true,mcp:false};
+    info.capabilities={call:false};
+    window.webkit={messageHandlers:{phoneAgent:window.phoneAgent}};
+    delete window.phoneAgent;
+    Object.defineProperty(crypto,'randomUUID',{value:undefined});
+  }
   window.renderPhoneAgent({entry,draft,dark,sessionId:'phone-1'});
 }
 
@@ -86,6 +93,22 @@ test('phone task WebView', {skip:executablePath?false:'Set CHROME_PATH or instal
   const click=id=>page.locator('#'+id).click();
   const contains=async(id,text)=>assert.ok((await page.locator('#'+id).innerText()).includes(text));
   const visible=async id=>assert.ok(await page.locator('#'+id).isVisible());
+
+  await t.test('WebKit uses the same task protocol and offers only available permissions',async()=>{
+    await open({ios:true,draft:'继续整理'});
+    await button('任务权限');
+    assert.equal(await page.getByRole('switch').count(),2);
+    assert.equal(await page.getByText('管理手机控制授权').count(),0);
+    await page.getByRole('switch',{name:/调用 MCP/}).click();
+    await button('完成');
+    await button('新建并发送');
+    await visible('settings');
+    assert.equal(await page.locator('#call').isVisible(),false);
+    const [create]=await presses('create');
+    assert.deepEqual(create.permissions,{workspaceWrite:true,mcp:true});
+    assert.match(create.requestId,/^[0-9a-f-]{36}$/);
+    assert.equal((await presses('submit'))[0].text,'继续整理');
+  });
 
   await t.test('default task uses no persona, preserves draft until submission and continues by session ID',async()=>{
     await open({draft:'整理清单',waiting:true});

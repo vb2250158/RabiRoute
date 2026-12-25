@@ -8,6 +8,8 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
     all:["全部功能","grid","purple"],devices:["设备","devices","blue"],history:["消息记录","history","orange"],
     appearance:["皮肤与外观","palette","purple"],models:["模型服务","box","blue"],"agent-services":["Agent 服务","bot",""],
     widgets:["眼镜小组件","glasses","blue"],voiceSettings:["语音设置","sliders",""],location:["位置记录","location","orange"],
+    phoneSessions:["本机 Agent","bot","blue"],phoneFiles:["工作区","box","purple"],assistant:["语音助手","assistant",""],
+    screenShare:["共享手机屏幕","devices","blue"],fileAccess:["文件操作","grid","orange"],wearable:["健康数据","clock",""],
     settings:["设置","settings",""],search:["搜索","search","blue"],messages:["消息","messages","blue"]
   };
   const covers = ["云上山谷","远山蓝","日落湖畔","晨雾森林","湖水蓝","薰衣草"];

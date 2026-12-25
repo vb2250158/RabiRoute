@@ -6,6 +6,12 @@ English | <a href="README.md">简体中文</a>
 
 # Rabi mobile Android project
 
+### Navigation and All features (0.3.179-dev, 182)
+
+The bottom tabs are Home, Messages, Voice, Agent, and Settings. Open All features on Home to find the on-device Agent, workspace, health data, screen sharing, and file access. Use Settings → Customize Home to add shortcuts. Workspace manages local Agent files. File access controls whether authorized devices can access shared files on the phone.
+
+Android and iOS share the [mobile navigation configuration](../shared/resources/web/mobile-platform.json). It orders tabs, home shortcuts, and settings groups and identifies platform-specific entries. Android keeps its native settings panels, permissions, and system actions.
+
 ### Conversation images (0.3.177-dev, 180)
 
 In PC Codex sessions and message history, individual images keep their proportions and groups show up to three thumbnails per row. Tap a thumbnail to see the full image. Swipe left or right to switch between loaded images in the group. Tap again or close the preview to return. Enable progress to see images Codex viewed during the task. This requires Codex plugin 0.1.77 or later on the computer. Tap a failed thumbnail to retry that image.

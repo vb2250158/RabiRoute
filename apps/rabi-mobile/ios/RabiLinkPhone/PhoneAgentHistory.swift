@@ -8,31 +8,13 @@ extension PhoneAgentAPI {
         let provider = source.provider
         let tail = recentOnly && cursor == nil
         let page: PhoneAgentObject
-        if source.host && (provider == "codex" || provider == "dsh") {
+        if source.host && provider == "codex" {
+            page = try await codexHistoryPage(session: target.thread, cursor: cursor, includeProgress: includeProgress, tail: tail)
+        } else if source.host && provider == "dsh" {
             let path = ["agent", "providers", provider, "sessions", target.thread, "history"]
-            var query: [URLQueryItem]
-            if provider == "dsh" {
-                query = [.init(name: "maxMessages", value: tail ? (includeProgress ? "12" : "4") : "200")]
-                if let cursor { query.append(.init(name: "beforeSeq", value: cursor.position)) }
-            } else {
-                query = [.init(name: "view", value: "messages"), .init(name: "maxBytes", value: "2097152"),
-                         .init(name: "limit", value: tail ? "6" : "40")]
-                if cursor?.older != false { query.append(.init(name: "direction", value: "older")) }
-                if let cursor { query.append(.init(name: "cursor", value: cursor.position)) }
-                if includeProgress { query.append(.init(name: "includeProgress", value: "1")) }
-            }
-            var response = try await perform(.init(path: path, query: query))
-            if response.status == 400 && provider == "codex" && includeProgress {
-                // Keep the original page and direction on PCs without the optional progress filter.
-                query.removeAll { $0.name == "includeProgress" }
-                response = try await perform(.init(path: path, query: query))
-            }
-            if response.status == 400 && provider == "codex" && cursor == nil {
-                // Existing forward-only owners cannot interpret a backwards cursor.
-                query.removeAll { $0.name == "direction" }
-                response = try await perform(.init(path: path, query: query))
-            }
-            page = try response.data()
+            var query = [URLQueryItem(name: "maxMessages", value: tail ? (includeProgress ? "12" : "4") : "200")]
+            if let cursor { query.append(.init(name: "beforeSeq", value: cursor.position)) }
+            page = try await perform(.init(path: path, query: query)).data()
         } else {
             var history: PhoneAgentObject = ["limit": 80]
             history["cursor"] = cursor?.position
@@ -49,11 +31,39 @@ extension PhoneAgentAPI {
                                      includeProgress: includeProgress && (provider != "codex" || source.host))
     }
 
+    /// Both the interactive thread and the read-only message archive use the same PC pagination rules.
+    func codexHistoryPage(session: String, cursor: PhoneAgentHistory.Cursor?,
+                          includeProgress: Bool, tail: Bool = false) async throws -> PhoneAgentObject {
+        let path = ["agent", "providers", "codex", "sessions", session, "history"]
+        var query: [URLQueryItem] = [.init(name: "view", value: "messages"), .init(name: "maxBytes", value: "2097152"),
+                                     .init(name: "limit", value: tail ? "6" : "40")]
+        if cursor?.older != false { query.append(.init(name: "direction", value: "older")) }
+        if let cursor { query.append(.init(name: "cursor", value: cursor.position)) }
+        if includeProgress { query.append(.init(name: "includeProgress", value: "1")) }
+        var response = try await perform(.init(path: path, query: query))
+        if response.status == 400 && includeProgress {
+            // Keep the original page and direction on PCs without the optional progress filter.
+            query.removeAll { $0.name == "includeProgress" }
+            response = try await perform(.init(path: path, query: query))
+        }
+        if response.status == 400 && cursor == nil {
+            // Existing forward-only owners cannot interpret a backwards cursor.
+            query.removeAll { $0.name == "direction" }
+            response = try await perform(.init(path: path, query: query))
+        }
+        return try response.data()
+    }
+
     /// The selected PC resolves an opaque reference in this thread. Never open a file path or URL from a message.
     func historyImage(_ picture: PhoneAgentHistory.Picture, in target: PhoneAgentThread) async throws -> Data {
-        guard target.source.host, target.source.provider == "codex", let token = picture.token
+        guard target.source.host, target.source.provider == "codex"
         else { throw RelayPhoneError.attachmentUnavailable }
-        let call = PhoneAgentCall(path: ["agent", "providers", "codex", "sessions", target.thread, "history"],
+        return try await historyImage(picture, inSessionID: target.thread)
+    }
+
+    func historyImage(_ picture: PhoneAgentHistory.Picture, inSessionID session: String) async throws -> Data {
+        guard let token = picture.token else { throw RelayPhoneError.attachmentUnavailable }
+        let call = PhoneAgentCall(path: ["agent", "providers", "codex", "sessions", session, "history"],
                                   query: [.init(name: "image", value: token)])
         let response = try await perform(call).data()
         guard let value = response["image"] as? String, value.utf8.count <= 16 * 1024 * 1024,
@@ -97,13 +107,13 @@ struct PhoneAgentHistory {
         }
 
         init(id: String, user: Bool, text: String, stream: String = "", progress: Bool = false, turn: String? = nil,
-             pictures: [Picture] = []) {
+             pictures: [Picture] = [], roleChat: Bool = false) {
             self.user = user
             self.stream = stream
             self.progress = progress
             self.turn = turn
             self.pictures = pictures
-            if user, let prompt = Self.webChatEnvelope(text) {
+            if user, !roleChat, let prompt = Self.webChatEnvelope(text) {
                 self.id = prompt.0
                 self.text = prompt.1.isEmpty && pictures.isEmpty ? "[附件]" : prompt.1
             } else {
@@ -139,11 +149,12 @@ struct PhoneAgentHistory {
     private let newestFirst: Bool
     private let requestedProgress: Bool
 
-    init(page: PhoneAgentObject, provider: String, cursor: Cursor?, host: Bool = true, includeProgress: Bool = false) throws {
+    init(page: PhoneAgentObject, provider: String, cursor: Cursor?, host: Bool = true, includeProgress: Bool = false,
+         roleChat: Bool = false) throws {
         newestFirst = provider == "dsh" || (provider == "codex" && page.field("direction") == "older")
         requestedProgress = includeProgress
         if provider == "dsh" {
-            try dsh(page, cursor: cursor, includeProgress: includeProgress)
+            try dsh(page, cursor: cursor, includeProgress: includeProgress, roleChat: roleChat)
         } else {
             guard page["entries"] is [Any] else { throw RelayPhoneError.invalidResponse }
             let progress = includeProgress && provider == "codex" && page["includesProgress"] as? Bool == true
@@ -154,7 +165,8 @@ struct PhoneAgentHistory {
                 let pictures: [Picture] = host && provider == "codex" ? entry.objects("images").enumerated().map { index, item in
                     Picture(id: "\(id):\(index)", token: item.field("id"), name: item.field("name"))
                 } : []
-                guard let message = Self.extract(record, provider: provider, id: id, progress: progress, pictures: pictures)
+                guard let message = Self.extract(record, provider: provider, id: id, progress: progress, pictures: pictures,
+                                                 roleChat: roleChat)
                 else { continue }
                 if let last = messages.indices.last, messages[last].mergeMirror(message) { continue }
                 messages.append(message)
@@ -169,7 +181,7 @@ struct PhoneAgentHistory {
     }
 
     private static func extract(_ record: PhoneAgentObject, provider: String, id: String, progress: Bool,
-                                pictures: [Picture]) -> Message? {
+                                pictures: [Picture], roleChat: Bool) -> Message? {
         guard let type = record.field("type"),
               let payload = provider == "codex" ? record["payload"] as? PhoneAgentObject : record else { return nil }
         let user: Bool
@@ -195,10 +207,13 @@ struct PhoneAgentHistory {
         default: return nil
         }
         let raw = text(content, record: payload)
-        let visible = user && provider == "codex" ? visiblePrompt(raw) : raw
-        guard !pictures.isEmpty || !visible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let visible = user && provider == "codex" && !roleChat ? visiblePrompt(raw) : raw
+        if pictures.isEmpty && visible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // An empty prompt or completion still separates two turns in a shared role session.
+            return roleChat && !update ? Message(id: id, user: false, text: "") : nil
+        }
         return Message(id: id, user: user, text: visible, stream: provider == "codex" ? type : "",
-                       progress: update, turn: update ? payload.field("turn_id") : nil, pictures: pictures)
+                       progress: update, turn: update ? payload.field("turn_id") : nil, pictures: pictures, roleChat: roleChat)
     }
 
     private static func visiblePrompt(_ raw: String) -> String {
@@ -258,7 +273,7 @@ struct PhoneAgentHistory {
         return ""
     }
 
-    private mutating func dsh(_ page: PhoneAgentObject, cursor: Cursor?, includeProgress: Bool) throws {
+    private mutating func dsh(_ page: PhoneAgentObject, cursor: Cursor?, includeProgress: Bool, roleChat: Bool) throws {
         guard page["records"] is [Any] else { throw RelayPhoneError.invalidResponse }
         let events = page.objects("records").compactMap { $0["event"] as? PhoneAgentObject }
             .filter { $0.number("seq") != nil }.sorted { ($0.number("seq") ?? 0) > ($1.number("seq") ?? 0) }
@@ -270,6 +285,8 @@ struct PhoneAgentHistory {
             switch event.field("type") {
             case "turn/end":
                 if let turn, (data["reason"] as? PhoneAgentObject)?.field("kind") == "completed" { completed.insert(turn) }
+                // A role may share a session. Keep turn boundaries even when the final message was interrupted.
+                if roleChat { messages.append(Message(id: key, user: false, text: "")) }
             case "turn/start":
                 if let turn { completed.remove(turn) }
             case "assistant/message":
@@ -282,11 +299,21 @@ struct PhoneAgentHistory {
                 let text = Self.text(reply["content"], record: reply)
                 if !text.isEmpty { messages.append(Message(id: key, user: false, text: text, progress: update, turn: turn)) }
             case "user/message":
+                if roleChat {
+                    let visible = (data["source"] as? PhoneAgentObject)?.field("kind") == "user" && data["interrupted"] as? Bool != true
+                    messages.append(Message(id: key, user: true,
+                                            text: visible ? Self.text(data["content"], record: data) : "", roleChat: true))
+                    continue
+                }
                 guard (data["source"] as? PhoneAgentObject)?.field("kind") == "user", data["interrupted"] as? Bool != true
                 else { continue }
                 let text = Self.text(data["content"], record: data)
                 if !text.isEmpty { messages.append(Message(id: key, user: true, text: text)) }
             case "agent/inbox/spliced":
+                if roleChat {
+                    messages.append(Message(id: key, user: false, text: ""))
+                    continue
+                }
                 for item in data.objects("inserted").reversed() where item.field("role") == "user" {
                     guard (item["source"] as? PhoneAgentObject)?.field("kind") == "user" else { continue }
                     let message = Message(id: key, user: true, text: Self.text(item["content"], record: item))

@@ -48,14 +48,23 @@
     return node;
   }
   const pending = new Map();
+  function nextRequestId() {
+    // WKWebView's inline document can lack secure-context randomUUID.
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes=crypto.getRandomValues(new Uint8Array(16));
+    bytes[6]=(bytes[6]&15)|64;
+    bytes[8]=(bytes[8]&63)|128;
+    return [...bytes].map((n,i)=>([4,6,8,10].includes(i)?'-':'')+n.toString(16).padStart(2,'0')).join('');
+  }
   function post(action,fields={}) {
-    const data=JSON.stringify({action,requestId:fields.requestId||crypto.randomUUID(),...fields});
+    const data=JSON.stringify({action,requestId:fields.requestId||nextRequestId(),...fields});
     // MobileWorkspaceView discards oversized payloads before native dispatch.
     if (data.length>100_000) throw new Error('内容过长，请缩短后再试。');
-    window.phoneAgent.postMessage(data);
+    const bridge=window.webkit?.messageHandlers?.phoneAgent || window.phoneAgent;
+    bridge.postMessage(data);
   }
   function request(action, fields={}) {
-    const requestId = crypto.randomUUID();
+    const requestId = nextRequestId();
     return new Promise((resolve,reject)=>{
       pending.set(requestId,{resolve,reject});
       try { post(action,{...fields,requestId}); }
@@ -77,6 +86,8 @@
     ['mcp','调用 MCP 工具','仅限此任务选中的服务'],
   ];
   const initialWorkspace = {id:'',name:'应用工作区',writable:true};
+  // A missing permission is unsupported. An explicit false is a supported, disabled switch.
+  const supported = key => typeof info.permissions[key]==='boolean';
   let info, entry, profile, config, staged, persona, reading=false, sending=false, busy=false, poll;
   let infoVersion=0, chatVersion=0, history=new Map(), hasMore=false;
   const panels=[];
@@ -250,6 +261,7 @@
     panel('任务权限',()=>{
       const c=activeConfig();
       for (const [key,title,note] of permissions) {
+        if (!supported(key)) continue;
         const toggle=button('item',()=>{
           c.permissions[key]=!c.permissions[key];
           toggle.setAttribute('aria-checked',String(c.permissions[key]));
@@ -258,7 +270,7 @@
         toggle.setAttribute('aria-checked',String(c.permissions[key]));
         ui.options.append(toggle);
       }
-      ui.options.append(button('link',()=>post('control'),'管理手机控制授权'));
+      if (supported('phone')) ui.options.append(button('link',()=>post('control'),'管理手机控制授权'));
       ui.actions.append(button('primary',back,'完成'));
     });
   }
@@ -378,7 +390,7 @@
   function choices(c,includeModel=true) {
     const row=(glyph,title,detail,fn,invalid=false)=>button('',fn,icon(glyph),title,
       el('span','cut value'+(invalid?' unavailable':''),detail),icon('next'));
-    const count=permissions.filter(([key])=>c.permissions[key]).length;
+    const count=permissions.filter(([key])=>supported(key)&&c.permissions[key]).length;
     const primary=el('div','config');
     if (includeModel) primary.append(row('model','模型',model(c)?.name||'选择模型',pickModel,!model(c)));
     primary.append(row('folder','工作目录',directory(c)?.name||'目录不可用',pickDirectory,!directory(c)));
@@ -418,7 +430,8 @@
     ui.subtitle.hidden=fresh;
     ui.subtitle.textContent=fresh?'':(profile.role?profile.name:'本机 Agent')+' · '+(directory(config)?.name||'目录不可用');
     ui.files.hidden=false;
-    ui.call.hidden=ui.settings.hidden=fresh;
+    ui.settings.hidden=fresh;
+    ui.call.hidden=fresh || info.capabilities?.call===false;
     ui.composer.hidden=false;
     ui.intro.hidden=!fresh;
     ui.notice.hidden=!fresh;

@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "tabs": [
+    {
+      "id": "home",
+      "label": "首页",
+      "icon": "ic_ui_home"
+    },
+    {
+      "id": "messages",
+      "label": "消息",
+      "icon": "ic_ui_messages"
+    },
+    {
+      "id": "assistant",
+      "label": "语音",
+      "icon": "ic_ui_voice"
+    },
+    {
+      "id": "agent-services",
+      "label": "Agent",
+      "icon": "ic_ui_agent"
+    },
+    {
+      "id": "settings",
+      "label": "设置",
+      "icon": "ic_ui_settings"
+    }
+  ],
+  "quick": [
+    "voiceTask",
+    "roles",
+    "records",
+    "messages",
+    "agent-services",
+    "devices",
+    "history",
+    "voiceSettings",
+    "models",
+    "appearance",
+    "location",
+    "widgets",
+    "settings",
+    "assistant",
+    "phoneSessions",
+    "phoneFiles",
+    "wearable",
+    "screenShare",
+    "fileAccess"
+  ],
+  "settings": [
+    {
+      "title": "语音与对话",
+      "items": [
+        {
+          "id": "voiceSettings",
+          "label": "语音助手",
+          "detail": "语音输入与播报设置",
+          "keywords": "语音设置 后台转写 唤醒词 投递 Agent 双工 录音 麦克风 识别 播报 ASR TTS"
+        },
+        {
+          "id": "models",
+          "label": "模型服务",
+          "detail": "在本机添加，或从电脑导入",
+          "keywords": "本机模型 模型库 语音识别 语音合成 ASR TTS API 双工"
+        },
+        {
+          "id": "roles",
+          "label": "角色聊天",
+          "detail": "",
+          "keywords": "会话 人格"
+        },
+        {
+          "id": "playback",
+          "label": "消息与播报",
+          "detail": "语音回复与自动播放",
+          "keywords": "语音与消息 主动联系偏好 语音回复 声音 存储 TTS 音色 声线 保活"
+        }
+      ]
+    },
+    {
+      "title": "外观与首页",
+      "items": [
+        {
+          "id": "appearance",
+          "label": "皮肤与外观",
+          "detail": "",
+          "keywords": "主题 字号 字体 浅色 深色 夜间"
+        },
+        {
+          "id": "custom",
+          "label": "自定义首页",
+          "detail": "",
+          "keywords": "主页 快捷入口 排序"
+        }
+      ]
+    },
+    {
+      "title": "设备与连接",
+      "items": [
+        {
+          "id": "devices",
+          "label": "设备",
+          "detail": "电脑、手机与穿戴设备",
+          "keywords": "连接 电脑 手表"
+        },
+        {
+          "id": "connection",
+          "label": "连接与电脑",
+          "detail": "选择电脑或检查连接",
+          "keywords": "登录码 服务器地址 选择电脑 自动检测 配对 Rabi PC"
+        }
+      ]
+    },
+    {
+      "title": "手机与穿戴",
+      "items": [
+        {
+          "id": "records",
+          "label": "全天记录",
+          "detail": "",
+          "keywords": "录音 采集 转写记录"
+        },
+        {
+          "id": "widgets",
+          "label": "眼镜小组件",
+          "detail": "",
+          "keywords": "桌面 布局 Rokid",
+          "platforms": [
+            "android"
+          ]
+        },
+        {
+          "id": "location",
+          "label": "位置记录",
+          "detail": "",
+          "keywords": "定位 轨迹"
+        },
+        {
+          "id": "screenShare",
+          "label": "共享手机屏幕",
+          "detail": "",
+          "keywords": "屏幕共享 远控 投屏",
+          "platforms": [
+            "android"
+          ]
+        },
+        {
+          "id": "fileAccess",
+          "label": "文件操作",
+          "detail": "",
+          "keywords": "访问权限 文件夹"
+        },
+        {
+          "id": "wearable",
+          "label": "健康数据",
+          "detail": "",
+          "keywords": "手表 手环 步数 心率 睡眠"
+        }
+      ]
+    },
+    {
+      "title": "更多",
+      "items": [
+        {
+          "id": "diagnostics",
+          "label": "连接诊断",
+          "detail": "",
+          "keywords": "消息连接 恢复 网络 队列 错误"
+        },
+        {
+          "id": "tools",
+          "label": "高级工具",
+          "detail": "",
+          "keywords": "配置助手 Agent 接口测试中心"
+        },
+        {
+          "id": "gettingStarted",
+          "label": "首次连接",
+          "detail": "",
+          "keywords": "新手 引导 配对 登录码"
+        },
+        {
+          "id": "all",
+          "label": "全部功能",
+          "detail": "",
+          "keywords": "入口 搜索"
+        }
+      ]
+    }
+  ]
+}

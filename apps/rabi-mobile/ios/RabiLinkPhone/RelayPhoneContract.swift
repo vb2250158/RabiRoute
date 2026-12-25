@@ -179,6 +179,10 @@ struct PhoneRelayEndpoint: Sendable {
         return authorized(base.appendingPathComponent("rokid/rabilink/tasks").appendingPathComponent(eventId))
     }
 
+    func account(status: Bool = false) -> URLRequest {
+        authorized(base.appendingPathComponent(status ? "api/rabilink/mobile/account/status" : "api/rabilink/mobile/account"))
+    }
+
     func directory() -> URLRequest {
         authorized(base.appendingPathComponent("api/rabilink/mobile/state"))
     }
@@ -258,6 +262,7 @@ struct PhoneMessage: Codable, Identifiable {
     }
 
     private let relayId: String
+    let taskId: String?
     let text: String
     let deliveryId: String?
     let routeProfileId: String?
@@ -278,7 +283,7 @@ struct PhoneMessage: Codable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case relayId = "id"
-        case text, deliveryId, routeProfileId, sourceWorkerId, source, createdAt, questionOptions, questionAnswered, receiptClosed, attachments
+        case text, taskId, deliveryId, routeProfileId, sourceWorkerId, source, createdAt, questionOptions, questionAnswered, receiptClosed, attachments
     }
 }
 
@@ -465,6 +470,11 @@ struct PhoneRoute: Codable, Equatable {
     let id: String
     let name: String?
     let personaDisplayName: String?
+    let agentRoleId: String?
+    let personaSourceWorkerId: String?
+    let avatarConfigured: Bool?
+    let avatarVersion: String?
+    let voiceCallProtocol: Int?
     let enabled: Bool?
     let isPersonaOnly: Bool?
     let messageAdapters: [String]?

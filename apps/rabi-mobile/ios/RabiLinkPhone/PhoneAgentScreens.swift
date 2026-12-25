@@ -173,7 +173,7 @@ private struct AgentSessionRow: View {
 }
 
 @MainActor
-private struct PhoneAgentUsageScreen: View {
+struct PhoneAgentUsageScreen: View {
     @ObservedObject var model: PhoneConnectionModel
     let access: PhoneAgentAccess
     @State private var days = 7
@@ -182,6 +182,12 @@ private struct PhoneAgentUsageScreen: View {
     @State private var usage: PhoneAgentUsage?
     @State private var error: String?
     @State private var loading = false
+
+    init(model: PhoneConnectionModel, access: PhoneAgentAccess, days: Int = 7) {
+        self.model = model
+        self.access = access
+        _days = State(initialValue: days)
+    }
 
     var body: some View {
         Group {

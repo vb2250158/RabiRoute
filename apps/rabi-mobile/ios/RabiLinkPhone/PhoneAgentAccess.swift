@@ -50,15 +50,53 @@ final class PhoneAgentAccess: ObservableObject {
         return store.url.deletingPathExtension().appendingPathExtension("new-thread-\(suffix).json")
     }
 
+    private func authorize() async throws -> PhoneAgentWebSession {
+        try Task.checkCancellation()
+        guard current else { throw RelayPhoneError.disconnected }
+        let credential = try await credentials.session { [model, workerId, workerGuid, connection] in
+            try await model.openAgentServices(workerId: workerId, workerGuid: workerGuid, originalConnectionId: connection)
+        }
+        try Task.checkCancellation()
+        guard current else { throw RelayPhoneError.disconnected }
+        return credential
+    }
+
+    /// Only this role resource accepts or returns image bytes. Keep the same PC and cookie scope as JSON reads.
+    func personaAvatar(role: String, version: String, upload: Data? = nil) async throws -> Data {
+        let call = PhoneAgentCall(path: ["roles", role, "avatar"],
+                                  query: version.isEmpty ? [] : [.init(name: "v", value: version)],
+                                  body: upload == nil ? nil : [:], writeMethod: .put)
+        for attempt in 0...1 {
+            let credential = try await authorize()
+            var request = try call.request(in: credential)
+            if let upload {
+                guard !upload.isEmpty, upload.count <= 5 * 1024 * 1024 else { throw RelayPhoneError.attachmentSize }
+                request.setValue("image/png", forHTTPHeaderField: "Content-Type")
+                request.httpBody = upload
+            } else {
+                request.setValue("image/*", forHTTPHeaderField: "Accept")
+            }
+            let (data, response) = try await transport.data(for: request)
+            try Task.checkCancellation()
+            guard current, let url = response.url, credential.includes(url) else { throw RelayPhoneError.disconnected }
+            do {
+                let http = try PhoneRelayEndpoint.verifyResponse(response)
+                guard http.statusCode != 202, !data.isEmpty, data.count <= 5 * 1024 * 1024 else {
+                    throw RelayPhoneError.invalidResponse
+                }
+                return data
+            } catch RelayPhoneError.refused {
+                credentials.invalidate(credential)
+                if attempt == 0 && upload == nil { continue }
+                throw RelayPhoneError.refused
+            }
+        }
+        throw RelayPhoneError.refused
+    }
+
     private func run(_ call: PhoneAgentCall) async throws -> PhoneAgentResponse {
         for attempt in 0...1 {
-            try Task.checkCancellation()
-            guard current else { throw RelayPhoneError.disconnected }
-            let credential = try await credentials.session { [model, workerId, workerGuid, connection] in
-                try await model.openAgentServices(workerId: workerId, workerGuid: workerGuid, originalConnectionId: connection)
-            }
-            try Task.checkCancellation()
-            guard current else { throw RelayPhoneError.disconnected }
+            let credential = try await authorize()
             let response: PhoneAgentResponse
             do {
                 response = try await credential.perform(call, transport: transport)

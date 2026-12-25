@@ -47,7 +47,7 @@ struct RelayPhoneConnection {
         return try PhoneAgentWebSession(origin: origin, path: envelope.data.path, secret: envelope.data.secret)
     }
 
-    func run(ready: () -> Void, directoryChanged: () -> Void, taskReceiptChanged: (String) -> Void,
+    func run(ready: () -> Void, directoryChanged: () -> Void, accountChanged: () -> Void, taskReceiptChanged: (String) -> Void,
              receiveMessages: (PhoneMessagePage) throws -> Void,
              execute: (PhoneLocationClaim) async -> PhoneReply) async throws {
         let session = Self.makeSession()
@@ -62,6 +62,7 @@ struct RelayPhoneConnection {
             try Task.checkCancellation()
             guard let event = events.read(byte: byte) else { continue }
             if event.type == "peer_changed" { directoryChanged() }
+            if event.type == "mobile_account_changed" { accountChanged() }
             if event.type == PhoneRelayEndpoint.taskReceiptEvent, let taskId = event.taskId { taskReceiptChanged(taskId) }
             if event.type == "ready" || event.type == "outbox_available" {
                 let (bytes, response) = try await session.data(for: endpoint.messages(after: cursor))
