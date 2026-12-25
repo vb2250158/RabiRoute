@@ -67,9 +67,10 @@
         "0.1.6",
         "0.1.7",
         "0.1.8",
-        "0.1.9"
+        "0.1.9",
+        "0.1.10"
       ],
-      "toVersion": "0.1.10"
+      "toVersion": "0.1.11"
     },
     {
       "packageId": "io.rabiroute.agent.antigravity",
@@ -90,9 +91,10 @@
         "0.1.14",
         "0.1.15",
         "0.1.16",
-        "0.1.17"
+        "0.1.17",
+        "0.1.18"
       ],
-      "toVersion": "0.1.18"
+      "toVersion": "0.1.19"
     },
     {
       "packageId": "io.rabiroute.agent.antigravity-cli",
@@ -105,9 +107,10 @@
         "0.1.6",
         "0.1.7",
         "0.1.8",
-        "0.1.9"
+        "0.1.9",
+        "0.1.10"
       ],
-      "toVersion": "0.1.10"
+      "toVersion": "0.1.11"
     },
     {
       "packageId": "io.rabiroute.agent.astrbot",
@@ -1846,9 +1849,10 @@
         "0.1.8",
         "0.1.9",
         "0.1.10",
-        "0.1.11"
+        "0.1.11",
+        "0.1.12"
       ],
-      "toVersion": "0.1.12"
+      "toVersion": "0.1.13"
     },
     {
       "packageId": "io.rabiroute.agent.openclaw",

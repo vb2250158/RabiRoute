@@ -234,7 +234,7 @@
     {
       "id": "manager:agent-usage",
       "package": "io.rabiroute.manager.agent-usage",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "enabled": true,
       "config": {},
       "grants": []
@@ -409,7 +409,7 @@
     {
       "id": "agent:antigravity",
       "package": "io.rabiroute.agent.antigravity",
-      "version": "0.1.18",
+      "version": "0.1.19",
       "enabled": true,
       "config": {},
       "grants": []
@@ -417,7 +417,7 @@
     {
       "id": "agent:antigravity-cli",
       "package": "io.rabiroute.agent.antigravity-cli",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "enabled": true,
       "config": {},
       "grants": []
@@ -577,7 +577,7 @@
     {
       "id": "agent:minimax-code",
       "package": "io.rabiroute.agent.minimax-code",
-      "version": "0.1.12",
+      "version": "0.1.13",
       "enabled": true,
       "config": {},
       "grants": []

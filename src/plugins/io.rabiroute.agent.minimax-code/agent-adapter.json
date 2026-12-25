@@ -5,7 +5,7 @@
     { "id": "skills", "label": "Skills" }
   ],
   "agentStateReporting": true,
-  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true },
+  "agentServices": { "listSessions": true, "readMessageHistory": true, "sendMessages": true, "usageStatistics": true },
   "turnDelivery": {
     "insert": true,
     "queue": true,

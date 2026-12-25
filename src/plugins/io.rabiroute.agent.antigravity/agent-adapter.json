@@ -4,7 +4,8 @@
   "agentServices": {
     "listSessions": true,
     "readMessageHistory": true,
-    "sendMessages": true
+    "sendMessages": true,
+    "usageStatistics": true
   },
   "rabiEnhancements": [
     { "id": "hook", "label": "Hook" }

@@ -11,7 +11,7 @@ const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const modelName = value => typeof value === "string" ? value.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 160) : "";
 const moment = value => typeof value === "number" ? value < 1e11 ? value * 1000 : value : Date.parse(value);
 
-function event(key, timestamp, model, input, cached, output, cacheWrite = 0) {
+export function event(key, timestamp, model, input, cached, output, cacheWrite = 0) {
   const time = moment(timestamp);
   input = count(input);
   output = count(output);
@@ -78,7 +78,7 @@ async function* matchingLines(stream, matches) {
   }
 }
 
-async function* logEvents(file, matches, health, headOnly = false) {
+export async function* logEvents(file, matches, health, headOnly = false) {
   const stream = /\.(zst|zstd)$/.test(file)
     ? Readable.from(zstdFrames(await readFile(file)))
     : health.handle

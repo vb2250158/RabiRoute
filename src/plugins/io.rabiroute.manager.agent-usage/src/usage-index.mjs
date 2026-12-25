@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { dayFormatter, dayKey, DAY_MS, usageRefreshInterval } from "./usage-range.mjs";
 import { readBuddy, readClaude, readCodex, readDsh, readGemini, readOpenClaw, readOpenCode, readQwen } from "./usage-readers.mjs";
+import { readAntigravity } from "./usage-antigravity.mjs";
+import { readMiniMax } from "./usage-minimax.mjs";
 import { readLogUpdate } from "./usage-cursor.mjs";
 import { createUsageDays } from "./usage-days.mjs";
 
@@ -14,11 +16,19 @@ function sources(home, env) {
   const localPath = value => value === "~" ? home : /^~[\\/]/.test(value) ? join(home, value.slice(2)) : resolve(value);
   const qwen = localPath(env.QWEN_RUNTIME_DIR?.trim() || env.QWEN_HOME?.trim() || join(home, ".qwen"));
   const claw = localPath(env.OPENCLAW_STATE_DIR?.trim() || join(home, ".openclaw"));
+  const minimax = localPath(env.MINIMAX_DATA_DIR?.trim() || env.MAVIS_DATA_DIR?.trim() || join(home, ".minimax"));
+  const antigravity = (agent, ...profiles) => ({
+    agent, roots: profiles.map(profile => join(home, ".gemini", profile, "brain")),
+    folder: ".system_generated", subfolder: "logs", match: /^transcript(?:_full)?\.jsonl$/, read: readAntigravity
+  });
   const buddy = env.RABI_CODEBUDDY_HOME?.trim() || env.CODEBUDDY_CONFIG_DIR?.trim();
   const codex = new Set([join(home, ".codex"), env.CODEX_HOME, join(home, ".codex-paperclip-rabi")].filter(Boolean));
   const dsh = new Set([join(home, ".dsh"), env.DSH_HOME,
     ...["desktop", "web", "headless", "acp"].map(profile => join(home, ".dsh", "profiles", profile))].filter(Boolean));
   return [
+    antigravity("Antigravity", "antigravity", "antigravity-ide"),
+    antigravity("Antigravity CLI", "antigravity-cli"),
+    { agent: "MiniMax Code", roots: [join(minimax, "v2", "sqlite", "runtime-state.sqlite")], database: true, read: readMiniMax },
     { agent: "WorkBuddy", roots: [join(home, ".workbuddy", "projects"), join(home, ".workbuddy-ai", "projects")], match: /\.jsonl$/, read: readBuddy },
     { agent: "CodeBuddy", roots: [join(buddy ? resolve(buddy) : join(home, ".codebuddy"), "projects")], match: /\.jsonl$/, read: readBuddy },
     { agent: "OpenClaw", roots: [join(claw, "agents")], folder: "sessions", match: /\.jsonl$/, read: readOpenClaw },
@@ -31,7 +41,7 @@ function sources(home, env) {
   ];
 }
 
-async function* logFiles(root, { match, folder, archive }, coverage) {
+async function* logFiles(root, { match, folder, subfolder, archive }, coverage) {
   const pending = [{ path: root, depth: 0 }];
   while (pending.length) {
     const dirs = pending.splice(0, 32);
@@ -45,11 +55,13 @@ async function* logFiles(root, { match, folder, archive }, coverage) {
       const { path: directory, depth } = dirs[i];
       for (const entry of batch.value) {
         const path = join(directory, entry.name);
-        // Only visit <project or agent>/<chats or sessions> and the native archive.
+        // Scoped layouts only descend through the native session and log directories.
         if (entry.isDirectory() && !ignored.has(entry.name)) {
           if (!folder || depth === 0 || (depth === 1 && entry.name === folder)
-            || (depth === 2 && archive && entry.name === "archive")) pending.push({ path, depth: depth + 1 });
-        } else if ((!folder || depth >= 2) && entry.isFile() && match.test(entry.name)) yield path;
+            || (depth === 2 && (entry.name === subfolder || (archive && entry.name === "archive")))) {
+            pending.push({ path, depth: depth + 1 });
+          }
+        } else if ((!folder || depth >= (subfolder ? 3 : 2)) && entry.isFile() && match.test(entry.name)) yield path;
       }
     }
   }
@@ -83,7 +95,6 @@ export function createUsageIndex({ home = homedir(), env = process.env, filename
   }
   const catalog = sources(home, env);
   const unsupported = [
-    ["Antigravity", join(home, ".gemini", "antigravity", "conversations")],
     ["Grok", join(home, ".grok", "sessions")],
     ["GitHub Copilot", join(home, ".copilot", "session-state")]
   ];

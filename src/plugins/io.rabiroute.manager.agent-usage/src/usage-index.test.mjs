@@ -34,6 +34,63 @@ const tokenLine = (input, timestamp = "2026-03-08T08:00:00Z") => JSON.stringify(
     info: { total_token_usage: { input_tokens: input, output_tokens: 1 } } }
 }) + "\n";
 
+test("Antigravity indexes only native logs, merges IDE mirrors and keeps CLI and Gemini separate", async t => {
+  const { home } = await sandbox(t);
+  const index = createUsageIndex({ home, env: {} });
+  t.after(() => index.close());
+  const range = parseUsageRange({ from: "2026-03-08", to: "2026-03-08", timeZone: "Asia/Shanghai" });
+  const line = step => JSON.stringify({ source: "MODEL", status: "DONE", type: "PLANNER_RESPONSE",
+    step_index: step, created_at: "2026-03-07T16:00:00Z", input_tokens: 4, cache_read_tokens: 50, output_tokens: 2 }) + "\n";
+  const write = async (profile, name, step) => {
+    const file = join(home, ".gemini", profile, "brain", "session", ".system_generated", name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, line(step));
+    return file;
+  };
+  const full = await write("antigravity", "logs/transcript_full.jsonl", 1);
+  await write("antigravity", "logs/transcript.jsonl", 1);
+  await write("antigravity-ide", "logs/transcript.jsonl", 1);
+  await write("antigravity-cli", "logs/transcript.jsonl", 1);
+  await write("antigravity", "transcript.jsonl", 2);
+  await write("antigravity", "debug/transcript.jsonl", 3);
+  const first = await index.query(range);
+  assert.deepEqual(first.rows.map(row => [row.agent, row.model, row.input, row.cached, row.requests]).sort(([a], [b]) => a.localeCompare(b)), [
+    ["Antigravity", "", 54, 50, 1], ["Antigravity CLI", "", 54, 50, 1]
+  ]);
+  assert.deepEqual(first.sources.filter(s => s.agent.startsWith("Antigravity")).map(s => s.state), ["ready", "ready"]);
+  await appendFile(full, line(2) + '{"source":"MODEL","status":"DONE","step_index":3}\n');
+  const next = await index.query(range, Date.now(), undefined, true);
+  assert.equal(next.rows.find(row => row.agent === "Antigravity").requests, 2);
+  assert.equal(next.sources.find(s => s.agent === "Antigravity").state, "partial");
+});
+
+test("MiniMax Code follows the configured v2 database, including WAL updates and historical backfill", async t => {
+  const { home } = await sandbox(t);
+  const directory = join(home, "custom", "v2", "sqlite");
+  await mkdir(directory, { recursive: true });
+  const db = new DatabaseSync(join(directory, "runtime-state.sqlite"));
+  const index = createUsageIndex({ home, env: { MINIMAX_DATA_DIR: " ~/custom ", MAVIS_DATA_DIR: "~/legacy" } });
+  try {
+    db.exec("PRAGMA journal_mode=WAL; CREATE TABLE local_runtime_token_usage (id INTEGER PRIMARY KEY, ts INTEGER, model TEXT," +
+      " input_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, output_tokens INTEGER, reasoning_tokens INTEGER)");
+    const add = db.prepare("INSERT INTO local_runtime_token_usage VALUES (NULL, ?, 'example', 4, 25, 2, 3, 1)");
+    const day = "2026-03-08";
+    const range = parseUsageRange({ from: day, to: day, timeZone: "UTC" });
+    add.run(Date.parse("2026-03-01"));
+    add.run(range.start);
+    assert.equal((await index.query(range)).rows[0].requests, 1);
+    add.run(range.end - 1);
+    const next = await index.query(range, Date.now(), undefined, true);
+    assert.deepEqual(next.rows, [{ day, agent: "MiniMax Code", model: "example", input: 62, cached: 50,
+      cacheWrite: 4, output: 8, requests: 2 }]);
+    const wider = await index.query(parseUsageRange({ from: "2026-03-01", to: day, timeZone: "UTC" }));
+    assert.deepEqual(wider.rows.map(r => [r.day, r.requests]).sort(), [["2026-03-01", 1], [day, 2]]);
+  } finally {
+    index.close();
+    db.close();
+  }
+});
+
 test("Gemini, Qwen and OpenClaw use native counters without re-counting replayed messages or parent telemetry", async t => {
   const { home } = await sandbox(t);
   const index = createUsageIndex({ home, env: {
