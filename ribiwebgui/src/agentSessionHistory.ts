@@ -27,12 +27,14 @@ function visibleParts(content: unknown, files?: unknown) {
   return { text: agentMessageText(Array.isArray(content) ? text : content), ...(attachments.length ? { attachments } : {}) };
 }
 
+export type SessionImage = { id?: string; mimeType: string };
 export type AgentSessionMessage = {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   time: string;
   attachments?: ChatAttachment[];
+  images?: SessionImage[];
   instructionHeading?: string;
   commentary?: boolean;
 };
@@ -60,8 +62,14 @@ export function agentHistoryEvents(provider: string, page: JsonRecord): AgentHis
       const visible = commentary ? { role: 'assistant' as const, text: '' } : codexVisibleMessage(record);
       if (!visible) return [];
       const body = visibleParts(record.type === 'response_item' ? payload.content : visible.text, payload.images ?? payload.attachments);
-      if (!body.text.trim() && !body.attachments) return [];
+      const images: SessionImage[] = Array.isArray(row.images) ? row.images.flatMap((image: unknown) => {
+        const { id, mimeType } = object(image);
+        return typeof mimeType === 'string' && mimeType.startsWith('image/')
+          ? [{ mimeType, ...(typeof id === 'string' && id ? { id } : {}) }] : [];
+      }) : [];
+      if (!body.text.trim() && !body.attachments && !images.length) return [];
       return [{ id: `codex:${sequence}`, role:visible.role, ...body, sequence, stream: record.type, time: timestamp(record.timestamp),
+        ...(images.length ? { images } : {}),
         ...(commentary && { commentary: true }) }];
     });
   }
@@ -110,15 +118,17 @@ export function agentHistoryMessages(provider: string, events: readonly AgentHis
     if (event.boundary) continue;
     const commentary = event.commentary || (provider === 'dsh' && event.role === 'assistant' && finalByTurn.get(event.turn) !== event.id);
     if (commentary && !includeProgress) continue;
-    if (!event.text.trim() && !event.attachments) continue;
+    if (!event.text.trim() && !event.attachments && !event.images) continue;
     const previous = messages.at(-1);
     // Codex records the same user/final message in both its event and response streams.
     if (provider === 'codex' && !commentary && !previous?.commentary && previousEvent?.stream !== event.stream && previous?.role === event.role && previous.text === event.text) {
       if (event.attachments && !previous.attachments) previous.attachments = event.attachments;
+      if (event.images && !previous.images?.some(image => image.id)) previous.images = event.images;
       continue;
     }
     const instructionHeading = provider === 'codex' && event.role === 'user' ? codexInstructionHeading(event.text) : undefined;
     messages.push({ id: event.id, role: event.role, text: event.text, time: event.time, ...(commentary && { commentary: true }),
+      ...(event.images ? { images: event.images } : {}),
       ...(event.attachments ? { attachments: event.attachments } : {}), ...(instructionHeading ? { instructionHeading } : {}) });
     previousEvent = event;
   }

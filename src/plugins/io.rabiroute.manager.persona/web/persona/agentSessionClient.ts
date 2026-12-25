@@ -8,6 +8,7 @@ import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget
 import { parseWebPluginCatalogResponse, type WebPluginCatalog } from '../../../../../ribiwebgui/src/pluginCatalogClient';
 import type { AgentAdapterCapabilities, AgentAdapterManifest } from '@shared/agentAdapterCapabilities';
 import { hasManualChat } from '../agentSessionSupport';
+import { chatImageData } from '../../../../../ribiwebgui/src/chatMarkdown';
 
 export type AgentNodeKind = 'local' | 'peer' | 'instance';
 /** One selectable session source, taken from the shared computer directory. */
@@ -491,6 +492,14 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
       return {items:body.data.items as PersonaAgentTask[],nextOffset:body.data.nextOffset as number|null ?? null};
     },
     history:readHistory,
+    async historyImage(agent: PersonaSessionAgent, taskId: string, imageId: string, signal: AbortSignal) {
+      const path = '/api/agent/providers/codex/sessions/' + encodeURIComponent(taskId) + '/history?image=' + encodeURIComponent(imageId);
+      const response = await request(targetPath(agent.binding?.ownerDeviceId, path), { signal });
+      if (!response.ok) throw new Error('Image unavailable');
+      const body = await response.json();
+      if (body.code !== 0 || typeof body.data?.image !== 'string' || !chatImageData(body.data.image)) throw new Error('Invalid image');
+      return body.data.image as string;
+    },
     /**
      * The computer directory is the single source of devices, so this list matches the
      * Device control page: hosts, LAN nodes and phones share its identity, status and platform.

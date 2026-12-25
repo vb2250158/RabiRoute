@@ -18,6 +18,22 @@ import { WEBGUI_TOKEN_SESSION_KEY } from '../src/webguiAccessToken';
 const native = (sequence: number, type: string, payload: Record<string, unknown>) => ({ sequence, record: { type, payload } });
 const dsh = (seq: number, type: string, data: Record<string, unknown>) => ({ type: 'event', event: { seq, type, data } });
 
+test('Codex image-only messages survive history merging and viewed images follow progress visibility', () => {
+  const images = [{ id: 'one', mimeType: 'image/png' }, { mimeType: 'image/unknown' }];
+  const entries = [
+    { ...native(1, 'response_item', { type: 'message', role: 'user', content: [] }), images },
+    { ...native(2, 'response_item', { type: 'message', role: 'assistant', phase: 'commentary', content: [] }), images },
+    native(3, 'event_msg', { type: 'task_complete', last_agent_message: 'Done' })
+  ];
+  const events = agentHistoryEvents('codex', { includesProgress: true, entries });
+  const messages = webChatHistory('codex', events, [], true).messages;
+  const rows = sessionProgressRows(messages, false);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0]?.images, images);
+  assert.deepEqual(rows[1]?.updates?.[0]?.images, images);
+  assert.deepEqual(webChatHistory('codex', events, [], false).messages.map(row => row.text), ['', 'Done']);
+});
+
 test('only complete Codex instruction envelopes are shown as injected prompts', () => {
   const heading = '# AGENTS.md instructions for C:\\Projects\\Example';
   const envelope = `${heading}\r\n\r\n<INSTRUCTIONS>\r\n# Project setup\r\n</INSTRUCTIONS>\r\n<environment_context>\r\n  <cwd>C:\\Projects\\Example</cwd>\r\n</environment_context>`;

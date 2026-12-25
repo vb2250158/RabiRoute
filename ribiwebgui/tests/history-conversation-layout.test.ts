@@ -15,7 +15,8 @@ import { readSessionDirectory, directoryAgent, displayTask, agentNodeLabel, agen
 import { sessionState } from '../src/historySessionState';
 import { createWebChatOutbox } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatOutbox';
 import { agentSessionDraftKey } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatDrafts';
-import { dshWebChatEvents, mergeBySequence, webChatHistory, webChatTimeline } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatHistory';
+import { dshWebChatEvents, mergeBySequence, sessionProgressRows, webChatHistory, webChatTimeline } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatHistory';
+import { readSessionProgress } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache';
 import { agentAvatarPresentation } from '../src/agentAdapters/agentAvatarPresentation';
 import { peerManagerPath } from '../src/peerManagerTarget';
 
@@ -97,7 +98,7 @@ function actualLayoutHandlers(hasDetails = () => true) {
 function sfcSetup(name:string,bindings:Record<string,unknown>,expose:string) {
   bindings={defineExpose(){},onMounted(){},onBeforeUnmount(){},useRoute:()=>({query:{}}),
     shallowRef, useAgentSessionOutbox:createWebChatOutbox, useAgentSessionDrafts:()=>new Map(), agentSessionDraftKey,
-    dshWebChatEvents, mergeBySequence, webChatHistory, webChatTimeline,
+    dshWebChatEvents, mergeBySequence, sessionProgressRows, webChatHistory, webChatTimeline, readSessionProgress,
     bindChatHistoryScroll:()=>({dispose(){},restorePosition(){}}),...bindings};
   const parsed=parse(readFileSync(componentPath(name),'utf8'));assert.deepEqual(parsed.errors,[]);
   const source=ts.createSourceFile('fixture.ts',parsed.descriptor.scriptSetup!.content,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
@@ -193,7 +194,12 @@ test('returning from a child through its original session row keeps the new hist
   const reads: { id: string; signal: AbortSignal }[] = [];
   const cleanup: (() => void)[] = [];
   const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
-    reactive, computed, ref, watch, defineProps: () => ({ roleId: 'fixture', active: false }),
+    reactive, computed, ref, watch, defineProps: () => ({ roleId: 'fixture', active: true }),
+    window: new EventTarget(), document: new EventTarget(),
+    managerEventSource: () => Object.assign(new EventTarget(), { close() {} }),
+    readAgentSessionPins: () => new Set(), readAgentSessionOverview: () => undefined,
+    readAgentSessionSelection: () => undefined,
+    readSessionDirectory: () => new Promise(() => {}),
     onBeforeUnmount: (fn: () => void) => cleanup.push(fn), useI18n: () => ({ t: (text: string) => text }),
     usePersonaService: () => ({ deviceId: '' }),
     createAgentSessionClient: () => ({
@@ -354,14 +360,24 @@ test('shared details separator uses keyboard and pointer handlers and disappears
 });
 
 
-test('actual shared SFC binds the measured right width into its grid style',()=>{
+test('the shared history uses the compact Agent row height without changing other histories or pane widths',()=>{
   const detailsWidth=ref(222),scope=effectScope();
   const noop=()=>{};
-  const state=scope.run(()=>sfcSetup('HistoryConversationLayout',{computed,ref,watch,defineProps:()=>({selected:'',hasDetails:true}),defineEmits:()=>noop,
+  const props=reactive({selected:'',hasDetails:true,flatSessions:false,compact:false});
+  const state=scope.run(()=>sfcSetup('HistoryConversationLayout',{computed,ref,watch,defineProps:()=>props,defineEmits:()=>noop,
     useI18n:()=>({t:(text:string)=>text,locale:ref('en')}),qqConversationTime:()=>'', historyConversationRows:()=>[], historyDeviceRows:()=>[],
     useHistoryConversationLayout:()=>({width:ref(260),maximum:ref(420),detailsVisible:ref(true),detailsWidth,detailsMaximum:ref(420),dragging:ref(false),start:noop,move:noop,stop:noop,key:noop,reset:noop,
-      details:{dragging:ref(false),start:noop,move:noop,stop:noop,key:noop,reset:noop}})},'style'))!;
-  try {assert.equal(state.style.value['--history-details-width'],'222px');detailsWidth.value=342;assert.equal(state.style.value['--history-details-width'],'342px');}
+      details:{dragging:ref(false),start:noop,move:noop,stop:noop,key:noop,reset:noop}})},'style,rowHeight'))!;
+  try {
+    assert.equal(state.rowHeight.value,40);
+    props.compact=true;
+    assert.equal(state.rowHeight.value,30);
+    props.flatSessions=true;
+    assert.equal(state.rowHeight.value,56);
+    assert.equal(state.style.value['--history-details-width'],'222px');
+    detailsWidth.value=342;
+    assert.equal(state.style.value['--history-details-width'],'342px');
+  }
   finally{scope.stop();}
 });
 

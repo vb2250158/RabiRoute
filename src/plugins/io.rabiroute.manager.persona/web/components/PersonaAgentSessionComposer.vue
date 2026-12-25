@@ -124,7 +124,7 @@ function handleKey(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.session-composer{flex:none;min-width:0;padding:8px 16px 12px;background:rgb(var(--v-theme-background));}
+.session-composer{flex:none;min-width:0;padding:6px 12px 0;}
 /* One rounded field carries the border, the focus ring and the send action. */
 .composer-row{display:flex;align-items:flex-end;gap:4px;padding:4px 6px;border:1px solid var(--rr-border);border-radius:14px;background:rgb(var(--v-theme-surface));transition:border-color var(--rr-duration-fast) var(--rr-ease-out),box-shadow var(--rr-duration-base) var(--rr-ease-out);}
 .composer-row:focus-within{border-color:rgb(var(--v-theme-secondary));box-shadow:var(--rr-ring-accent);}

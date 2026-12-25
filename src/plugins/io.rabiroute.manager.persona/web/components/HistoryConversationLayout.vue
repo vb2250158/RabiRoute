@@ -40,7 +40,7 @@ const rows = computed(():HistoryDeviceRow[] => deviceRows.value
   ? deviceRows.value(collapsedKeys.value, { limit: previewLimit.value, expanded: expandedGroups.value, status: props.deviceStatus })
   : (historyConversationRows(items.value, Boolean(props.grouped), collapsedGroups.value,
       props.projectPreviewLimit ? { limit: props.projectPreviewLimit, expanded: expandedGroups.value } : undefined) as HistoryDeviceRow[]));
-const rowHeight = computed(() => props.flatSessions ? 72 : props.compact ? 30 : 40);
+const rowHeight = computed(() => props.flatSessions ? 56 : props.compact ? 30 : 40);
 /** A device with no loaded rows asks its owner once, then the caller streams them in. */
 function toggleDevice(row: Extract<HistoryDeviceRow,{kind:'device'}>) {
   const next = new Set(collapsedDevices.value);
@@ -361,7 +361,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 @media(max-width:1200px){.history-conversations.history-with-details{grid-template-columns:var(--history-list-width) 12px minmax(0,1fr);}.history-info,.history-info-splitter{display:none;}.history-mobile-actions{display:flex;align-items:center;flex:none;z-index:4;background:rgb(var(--v-theme-background));}}
 @media(min-width:761px){.history-mobile-actions>:first-child{display:none;}}
 @media(max-width:760px){.history-conversations,.history-conversations.history-with-details{display:flex;flex-direction:column;}.history-splitter{display:none;}.history-list{width:100%;position:static;}.history-detail{display:none;width:100%;}.history-detail-open .history-list{display:none;}.history-detail-open .history-detail{display:flex;}}
-.history-flat .history-session-scroll :deep(.history-session-row){min-height:72px;padding:8px 10px;margin-inline:5px;border-radius:var(--rr-radius-m);}
+.history-flat .history-session-scroll :deep(.history-session-row){min-height:56px;padding:5px 9px;margin:0;border-radius:var(--rr-radius-m);}
 .history-flat .history-session-row :deep(.v-list-item__prepend){margin-inline-start:0;margin-inline-end:10px;}
 .history-flat .history-session-row :deep(.v-list-item__spacer){width:0;}
 .history-flat .history-session-row .history-row-title{align-items:center;line-height:21px;font-size:var(--rr-text-md);font-weight:var(--rr-weight-strong);color:var(--rr-heading);}
@@ -370,7 +370,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 .history-flat .history-session-row.v-list-item--active::before{background:var(--rr-accent-strong);}
 .history-flat .history-session-row.v-list-item--active::after{display:none;}
 .history-flat .history-search :deep(.v-field){font-size:var(--rr-text-sm);border-radius:var(--rr-radius-m);}
-.flat-session-meta{display:flex;align-items:center;gap:5px;margin-top:5px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
+.flat-session-meta{display:flex;align-items:center;gap:5px;margin-top:2px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
 .flat-session-context{flex:1;white-space:nowrap;min-width:0;text-overflow:ellipsis;overflow:hidden;}
 .flat-session-context .v-icon{font-size:14px;}
 .flat-session-status{flex:none;font-size:var(--rr-text-xs);background:var(--rr-subtle);border-radius:var(--rr-radius-l);padding:1px 6px;}

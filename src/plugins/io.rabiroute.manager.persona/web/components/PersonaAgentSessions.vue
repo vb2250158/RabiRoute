@@ -32,6 +32,7 @@ import type { WebChatTarget } from '../persona/agentWebChatClient';
 import AgentWebChatReceipt from './AgentWebChatReceipt.vue';
 import ChatMessageBody from './ChatMessageBody.vue';
 import SessionProgressGroup from './SessionProgressGroup.vue';
+import SessionImages from './SessionImages.vue';
 import LoadOlderHistory from './LoadOlderHistory.vue';
 
 const props = defineProps<{ roleId: string; active: boolean }>();
@@ -679,6 +680,12 @@ function captureReadingPosition(more = false) {
   };
 }
 
+function loadSessionImage(id: string, signal: AbortSignal) {
+  const node = selectedEntry.value?.node, owner = agent.value, task = currentSessionId.value;
+  if (!node || owner?.provider !== 'codex' || !task) throw new Error('Session unavailable');
+  return clientFor(node).historyImage(owner, task, id, signal);
+}
+
 async function loadHistory(more = false, background = false) {
   const owner = agent.value, sessionId = currentSessionId.value, loadOlder = olderHistory.value, node = selectedEntry.value?.node;
   if (!owner || !sessionId || !node || !selectedEntry.value?.live || (more && (historyRequest || !loadOlder))) return;
@@ -865,9 +872,14 @@ onBeforeUnmount(() => {
         <header class="session-heading">
           <v-btn class="session-list-back" icon="mdi-arrow-left" size="small" variant="text" :aria-label="t('返回会话')" @click="back" />
           <AgentAvatar v-if="agent?.provider" :provider="agent.provider" :size="26" />
-          <div class="session-heading-text" data-no-i18n>
-            <h3 :title="sessionTitle(currentSession)">{{ sessionTitle(currentSession) }}</h3>
-            <div class="session-cwd" :title="sessionSubtitle">{{ sessionSubtitle }}</div>
+          <div class="session-heading-text">
+            <div class="session-heading-title">
+              <h3 data-no-i18n :title="sessionTitle(currentSession)">{{ sessionTitle(currentSession) }}</h3>
+              <span class="session-member-state" :class="taskState(currentSession)" :title="t('Agent 状态')">
+                {{ t(sessionLabels[taskState(currentSession)]) }}
+              </span>
+            </div>
+            <div class="session-cwd" data-no-i18n :title="sessionSubtitle">{{ destinationLabel }}</div>
           </div>
           <div class="session-tools">
             <v-switch v-if="progressAvailable" class="session-progress" :model-value="showProgress"
@@ -936,10 +948,12 @@ onBeforeUnmount(() => {
               :provider="agent?.provider" :time="message.time ? timeFormat.format(new Date(message.time)) : undefined"
               :previous="grouping.joinsPrevious.has(message.id)" :next="grouping.joinsNext.has(message.id)">
               <SessionProgressGroup v-if="message.updates" :updates="message.updates" :running="message.running"
+                :load-image="loadSessionImage"
                 :open="expanded.has(progressKey(message.updates))" :expanded="expanded"
                 @toggle="toggle(progressKey(message.updates))" @body="toggle" />
               <ChatMessageBody v-if="!message.commentary" :class="{ 'session-progress-final': message.updates }" :expanded="expanded.has(message.id)" @toggle="toggle(message.id)">
                 <ChatContent :text="message.text" :attachments="message.attachments" />
+                <SessionImages v-if="message.images" :images="message.images" :load-image="loadSessionImage" />
               </ChatMessageBody>
               <template v-if="message.progress" #actions>
                 <AgentWebChatReceipt :progress="message.progress" :enabled="!!composerTarget" :refreshing="refreshing"
@@ -956,12 +970,7 @@ onBeforeUnmount(() => {
         <div v-if="unread" class="new-messages">
           <v-btn size="small" color="secondary" variant="flat" prepend-icon="mdi-arrow-down" @click="showLatest">{{ t('回到最新消息') }}</v-btn>
         </div>
-        <div v-if="(composerTarget || manualKey) && currentSession" class="session-destination">
-          <v-icon icon="mdi-monitor" size="17" aria-hidden="true" />
-          <span :title="destinationLabel" data-no-i18n>{{ destinationLabel }}</span>
-          <span v-if="manualKey">{{ t('请在原会话粘贴并发送') }}</span>
-          <span v-else>{{ t('Agent 状态') }} · {{ t(sessionLabels[taskState(currentSession)]) }}</span>
-        </div>
+        <p v-if="manualKey && currentSession" class="session-manual-note">{{ t('请在原会话粘贴并发送') }}</p>
         <PersonaAgentSessionComposer :target="composerTarget" :manual-key="manualKey" :enqueue="enqueue" />
       </template>
       <template v-if="membersAvailable" #details>
@@ -971,15 +980,14 @@ onBeforeUnmount(() => {
         </div>
         <v-alert v-if="memberError" type="error" variant="tonal" density="compact">{{ memberError }}</v-alert>
         <v-list v-else density="compact" class="session-member-list">
-          <v-virtual-scroll :items="members" :item-height="104" renderless><template #default="{item,itemRef}:{item:PersonaAgentTask;itemRef?:VNodeRef}">
+          <v-virtual-scroll :items="members" :item-height="62" renderless><template #default="{item,itemRef}:{item:PersonaAgentTask;itemRef?:VNodeRef}">
             <v-list-item :ref="itemRef" :key="item.id" :active="selectedMember?.id===item.id" class="session-member" @click="chooseMember(item)">
               <div class="session-member-top">
-                <AgentAvatar :provider="agent?.provider" :size="20" />
-                <span data-no-i18n>{{ agent?.label || (agent && providerLabel(agent.provider)) }}</span>
+                <AgentAvatar :provider="agent?.provider" :size="18" />
+                <strong data-no-i18n :title="sessionTitle(item)">{{ sessionTitle(item) }}</strong>
+                <span class="session-member-state" :class="taskState(item)">{{ t(sessionLabels[taskState(item)]) }}</span>
               </div>
-              <strong data-no-i18n :title="sessionTitle(item)">{{ sessionTitle(item) }}</strong>
               <div v-if="item.preview || item.agentRole" class="session-member-note" data-no-i18n :title="item.preview || item.agentRole">{{ item.preview || item.agentRole }}</div>
-              <span class="session-member-state" :class="taskState(item)">{{ t(sessionLabels[taskState(item)]) }}</span>
             </v-list-item>
           </template></v-virtual-scroll>
         </v-list>
@@ -996,14 +1004,14 @@ onBeforeUnmount(() => {
 .agent-session-history{--rr-ease-spring:cubic-bezier(.34,1.56,.64,1);--rr-stagger:24ms;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;}
 /* Scope these differences to the flat Agent view. Other histories keep their own layout. */
 .agent-session-history :deep(.history-list){background:transparent;padding-inline-end:6px;}
-.agent-session-history :deep(.history-search){padding:12px 0 8px;}
+.agent-session-history :deep(.history-search){padding:6px 0 4px;}
 .agent-session-history :deep(.history-search .v-text-field){min-width:0;}
 .agent-session-history :deep(.history-search .v-field){background:var(--rr-surface);box-shadow:inset 0 0 0 1px var(--rr-border);}
 .agent-session-history :deep(.history-search .v-field--focused){box-shadow:inset 0 0 0 1px var(--rr-accent-strong);}
 .agent-session-history :deep(.history-list-meta:not(:has(.history-list-state))){position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);}
 .agent-session-history :deep(.history-list-meta){padding-inline:4px;color:var(--rr-muted);}
 .agent-session-history :deep(.history-session-scroll){background:transparent;scrollbar-gutter:auto;}
-.agent-session-history :deep(.history-session-scroll .history-session-row.v-list-item){margin:0;padding:10px 9px;min-height:72px;border-radius:0;border-bottom:1px solid var(--rr-border-faint);}
+.agent-session-history :deep(.history-session-scroll .history-session-row.v-list-item){border-radius:0;border-bottom:1px solid var(--rr-border-faint);}
 .agent-session-history :deep(.history-session-row .agent-avatar){margin-inline-end:0;}
 .agent-session-history :deep(.history-session-scroll .history-session-row.v-list-item--active),
 .agent-session-history :deep(.history-session-scroll .history-session-row:is(:hover,:focus-visible)){
@@ -1015,20 +1023,21 @@ onBeforeUnmount(() => {
 }
 .agent-session-history :deep(.history-session-row.v-list-item--active::before){display:none;}
 .agent-session-history :deep(.history-mobile-actions){display:none;}
-.agent-session-history :deep(.history-info){padding:8px 0 0 6px;}
+.agent-session-history :deep(.history-info){padding:0 0 0 6px;}
 .session-members-heading,.session-info-title,.session-member-top,.session-parent-link,.session-tools{display:flex;align-items:center;}
-.session-members-heading{padding:2px 0 8px;gap:2px;color:var(--rr-heading);font-size:var(--rr-text-md);}
+.session-members-heading{padding:6px 0;gap:2px;color:var(--rr-heading);font-size:var(--rr-text-md);}
 .session-members-heading strong{flex:1;min-width:0;overflow-wrap:anywhere;}
 .session-member-list.v-list{background:transparent;padding:0;}
 .session-member-list .session-member.v-list-item{
-  min-height:104px;padding:10px 12px;margin-bottom:10px;background:var(--rr-subtle);border:1px solid var(--rr-border-faint);
+  min-height:62px;padding:7px 8px;border-bottom:1px solid var(--rr-border-faint);
   border-radius:var(--rr-radius-m);color:var(--rr-text);font-size:var(--rr-text-sm);
 }
 .session-member-list .session-member.v-list-item--active{box-shadow:inset 0 0 0 1px var(--rr-accent-strong);}
-.session-member-top{gap:7px;margin-bottom:6px;}
-.session-member-top,.session-member-note{font-size:var(--rr-text-xs);color:var(--rr-muted);}
-.session-member strong,.session-member-note,.session-member-top span,.session-parent-link span{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.session-member-state{display:inline-block;margin-top:6px;padding:1px 7px;border-radius:var(--rr-radius-l);font-size:var(--rr-text-xs);background:var(--rr-surface);color:var(--rr-muted);}
+.session-member-top{gap:6px;}
+.session-member-top strong{flex:1;}
+.session-member-note{margin-top:4px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
+.session-member strong,.session-member-note,.session-parent-link span{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.session-member-state{flex:none;white-space:nowrap;padding:1px 6px;border-radius:var(--rr-radius-l);font-size:var(--rr-text-xs);background:var(--rr-subtle);color:var(--rr-muted);}
 .session-member-state.running{background:var(--rr-accent-surface);color:var(--rr-accent-text);}
 .session-member-state.waiting{background:var(--rr-warning-surface);color:var(--rr-warning-text);}
 .session-member-state.done{background:var(--rr-success-surface);color:var(--rr-success-text);}
@@ -1037,7 +1046,7 @@ onBeforeUnmount(() => {
 .session-swap-leave-active{transition:opacity var(--rr-duration-exit) var(--rr-ease-in);}
 .session-swap-enter-from{opacity:0;transform:translateY(var(--rr-motion-distance));}
 .session-swap-leave-to{opacity:0;}
-.session-body{min-width:0;}
+.session-body{min-width:0;container:session-body / inline-size;}
 .session-message.has-receipt{animation:none;}
 .session-message.has-receipt :deep(.line){flex-direction:column;align-items:flex-end;gap:3px;}
 .session-message.has-receipt :deep(.bubble){max-width:100%;background:var(--rr-accent-surface);}
@@ -1045,10 +1054,11 @@ onBeforeUnmount(() => {
 .new-messages .v-btn{position:absolute;bottom:8px;box-shadow:var(--rr-shadow-card);}
 .session-parent-link{gap:6px;margin:6px 12px 12px;color:var(--rr-muted);font-size:var(--rr-text-xs);}
 .session-remote-note{margin:0 12px 14px;}
-/* The heading floats over the messages: content scrolls beneath a blurred bar. */
-.session-heading{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:clamp(6px, .7vw, 10px);padding:14px clamp(6px, .8vw, 12px);margin-bottom:8px;background:var(--rr-canvas);}
+/* Keep the destination and state visible while reading earlier messages. */
+.session-heading{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:clamp(6px, .7vw, 10px);padding:6px clamp(6px, .8vw, 12px);margin-bottom:8px;background:var(--rr-canvas);border-bottom:1px solid var(--rr-border-faint);}
+.session-heading-title{display:flex;align-items:center;gap:8px;}
 .session-heading-text{min-width:0;flex:1 1 128px;}
-.session-heading{flex-wrap:wrap;}
+.session-heading{flex-wrap:wrap;row-gap:0;}
 .session-tools{margin-inline-start:auto;}
 .session-progress{flex:none;margin-inline-end:8px;}
 .session-progress :deep(.v-label){font-size:var(--rr-text-sm);white-space:nowrap;color:var(--rr-heading);opacity:1;}
@@ -1057,9 +1067,7 @@ onBeforeUnmount(() => {
 .session-heading h3,.session-cwd{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .session-heading h3{font-size:clamp(var(--rr-text-md), 1.2vw, 17px);font-weight:var(--rr-weight-strong);line-height:1.35;color:var(--rr-heading);}
 .session-cwd{margin-top:2px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
-.session-destination{display:flex;flex:none;min-width:0;align-items:center;gap:8px;padding:9px 12px;margin:0 16px;border-radius:var(--rr-radius-m);background:var(--rr-subtle);color:var(--rr-muted);font-size:var(--rr-text-xs);}
-.session-destination>span:first-of-type{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.session-destination>span:last-child{color:var(--rr-accent-text);}
+.session-manual-note{margin-inline:12px;color:var(--rr-accent-text);font-size:var(--rr-text-xs);}
 .session-loading{margin:-8px 0 8px;height:2px;}
 .session-list-back.v-btn{display:none;}
 .session-info-title{justify-content:space-between;}
@@ -1071,11 +1079,18 @@ onBeforeUnmount(() => {
 .session-placeholder p{margin:0;font-size:13px;}
 .session-placeholder-icon{display:inline-flex;animation:session-float var(--rr-duration-pulse) var(--rr-ease-in-out) infinite alternate;}
 @keyframes session-float{from{transform:translateY(-3px);}to{transform:translateY(3px);}}
-.session-messages{padding:0 16px 8px;min-width:0;}
+.session-messages{padding:0 12px;min-width:0;}
+.session-message.rr-chat-row:not(.next){padding-bottom:10px;}
+.session-message:not(.has-updates) :deep(.bubble){padding-block:6px;}
+.session-message.mine :deep(.portrait){display:none;}
+.session-message.mine :deep(.stack){display:flex;gap:8px;align-items:flex-end;max-width:90%;}
+.session-message.mine :deep(.sender){flex:none;margin-bottom:8px;}
+.session-message.mine :deep(.sender bdi){max-width:6em;}
+.session-message.mine :deep(.line){min-width:0;}
 /* Messages rise in sequence when a session opens; later ones share the last step. */
 .session-message{animation:session-rise var(--rr-duration-base) var(--rr-ease-out) both;animation-delay:calc(var(--message-index,0) * var(--rr-stagger));}
 @keyframes session-rise{from{opacity:0;transform:translateY(var(--rr-motion-distance));}}
-.session-day{display:flex;align-items:center;gap:12px;margin:4px 0 20px;font-size:11px;color:rgba(var(--v-theme-on-surface),.5);}
+.session-day{display:flex;align-items:center;gap:12px;margin:4px 0 10px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
 .session-day::before,.session-day::after{content:'';flex:1;height:1px;background:var(--rr-border-faint);}
 .session-day>span{flex:none;}
 .markdown-preview{font-size:.9375rem;line-height:1.5;}
@@ -1107,14 +1122,21 @@ onBeforeUnmount(() => {
 .active-session-filters{display:flex;gap:4px;padding:6px 0;flex-wrap:wrap;}
 .active-session-filters :deep(.v-chip__content){min-width:0;}
 .active-session-filters span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+@container session-body (max-width: 560px) {
+  .session-heading{padding:4px;column-gap:5px;}
+  .session-heading-title{gap:4px;}
+  .session-heading .v-btn{width:34px;height:36px;}
+  .session-progress{margin-inline-end:2px;}
+}
 @media(max-width:760px){
   .agent-session-history :deep(.history-list){padding-inline-end:0;}
   .session-messages{padding:0 4px;}
   .session-progress-final{padding-inline:11px;}
   .session-list-back.v-btn{display:inline-grid;}
-  .session-heading{padding:8px 0;gap:4px;}
+  .session-heading{padding:4px 0;gap:2px 4px;}
+  .session-message.mine :deep(.stack){display:block;max-width:92%;}
+  .session-message.mine :deep(.sender){margin-bottom:2px;}
   .session-heading .v-btn{width:clamp(32px, 9vw, 36px);height:36px;}
-  .session-destination{margin-inline:0;padding:5px 8px;}
   .agent-session-history :deep(.session-composer){padding-inline:0;}
 }
 @media(prefers-reduced-motion:reduce){
