@@ -38,6 +38,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.265 - 2026-12-26
 
+- Developer builds retain the installed component list during a switch and package the matching built-in MCP and tracked plugin files.
 - The node release store reuses verified archive manifests and checks each file’s size and digest when read. It rechecks the selected version before committing a switch.
 - In role chat, `io.rabiroute.manager.core` 0.1.216 updates only the composer as you type. Switching between roles preserves unsent text and attachments on the page. Removing an attachment keeps the next one visible.
 - Role chat shows a loading placeholder and offers a retry after a load failure. Ctrl+Enter and Command+Enter no longer send a message while an input method is composing text.

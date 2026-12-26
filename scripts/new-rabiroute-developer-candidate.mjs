@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 
 import { assertDeveloperLocksCompatible } from "./lib/developer-lock-compatibility.mjs";
+import { isPluginRuntimeInput } from "../plugins/contracts/plugin-sdk/public-source.mjs";
 
 import { writeManifest } from "./create-windows-release-manifest.mjs";
 
@@ -17,6 +19,17 @@ const sharedRuntimeFiles = Object.freeze([
   "packages/rabilink-agent-contract/profile.mjs",
   "packages/rabilink-agent-contract/state.mjs",
   "packages/rabilink-agent-contract/persona.mjs",
+  "apps/rabi-mcp/knowledge-mcp.mjs",
+  "apps/rabi-mcp/package.json",
+  "apps/rabi-mcp/lib/operation-tools.mjs",
+  "apps/rabi-mcp/lib/api-tools.mjs",
+  "apps/rabi-mcp/lib/manager-client.mjs",
+  "apps/rabi-mcp/lib/host-endpoint.mjs",
+  "apps/rabi-mcp/lib/manager-discovery.mjs",
+  "apps/rabi-mcp/lib/endpoint-session.mjs",
+  "apps/rabi-mcp/lib/knowledge-mcp-server.mjs",
+  "apps/rabi-mcp/lib/computer-handoff.mjs",
+  "apps/rabi-mcp/lib/knowledge-http-server.mjs",
   "apps/rabi-mcp/lib/knowledge-tools.mjs",
   "apps/rabi-mcp/lib/knowledge-receipt.mjs"
 ]);
@@ -62,6 +75,55 @@ function replaceDirectory(source, destination, filter) {
   fs.rmSync(destination, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.cpSync(source, destination, { recursive: true, dereference: false, errorOnExist: false, filter });
+}
+
+// Match the public source selection of the Windows installer. Never traverse
+// untracked plugin directories or inherit a deleted module from the base.
+function pluginSourceList(buildRoot, manifestPath) {
+  let files;
+  if (manifestPath) {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8").replace(/^\uFEFF/, ""));
+    if (manifest.version !== 1 || !Array.isArray(manifest.files)) throw new Error("Invalid tracked source manifest.");
+    files = manifest.files.filter(entry => entry.path.startsWith("src/plugins/"));
+  } else if (fs.existsSync(path.join(buildRoot, ".git"))) {
+    const names = execFileSync("git", ["-C", buildRoot, "ls-files", "-z", "--", "src/plugins/"], { encoding: "utf8", windowsHide: true });
+    files = names.split("\0").filter(Boolean).map(name => ({ path: name }));
+  } else {
+    // A compiled-only overlay has no repository ownership of plugin sources.
+    return;
+  }
+  const seen = new Set();
+  const entries = files.filter(({ path: name, sha256 }) => {
+    const key = name.toLowerCase();
+    if (!name.startsWith("src/plugins/") || name.split("/").length < 4 || /[\\:\x00-\x1f\x7f]/.test(name)
+      || name.split("/").some(p => !p || /[. ]$/.test(p)) || seen.has(key)
+      || (manifestPath && !/^[a-f0-9]{64}$/i.test(sha256))) throw new Error("Invalid or duplicate tracked plugin source.");
+    seen.add(key);
+    return isPluginRuntimeInput(name) && !/(^|\/)(?:\.env[^/]*|data|logs|recordings|transcripts)(?:\/|$)/i.test(name);
+  });
+  if (!entries.length) throw new Error("Empty tracked plugin source list.");
+  return entries;
+}
+
+function copyPluginInputs(buildRoot, stagingRoot, entries) {
+  const checked = new Set();
+  if (fs.lstatSync(buildRoot).isSymbolicLink()) throw new Error("Linked plugin source root.");
+  for (const { path: name, sha256 } of entries) {
+    let source = buildRoot;
+    for (const segment of name.split("/")) {
+      source = path.join(source, segment);
+      if (checked.has(source)) continue;
+      if (fs.lstatSync(source).isSymbolicLink()) throw new Error("Linked plugin source: " + name);
+      checked.add(source);
+    }
+    const bytes = fs.readFileSync(source);
+    if (sha256 && createHash("sha256").update(bytes).digest("hex") !== sha256.toLowerCase()) {
+      throw new Error("Tracked plugin source hash mismatch: " + name);
+    }
+    const target = path.join(stagingRoot, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, bytes, { flag: "wx" });
+  }
 }
 
 function assertWebPluginEntries(root, resourceOwnerRoot = root) {
@@ -148,11 +210,14 @@ function createDeveloperCandidate(options) {
   const relayRuntimeFiles = readRelayRuntimeFiles(buildRoot);
   for (const relative of developerMaintenanceFiles) requireFile(buildRoot, relative);
   assertWebPluginEntries(buildRoot);
+  const pluginSources = pluginSourceList(buildRoot, options.trackedManifest);
 
   fs.mkdirSync(versionsRoot, { recursive: true });
   const stagingRoot = path.join(versionsRoot, `.developer-staging-${randomUUID()}`);
   try {
-    fs.cpSync(baseRoot, stagingRoot, { recursive: true, dereference: false, errorOnExist: true });
+    const basePlugins = path.join(baseRoot, "src", "plugins");
+    fs.cpSync(baseRoot, stagingRoot, { recursive: true, dereference: false, errorOnExist: true,
+      filter: input => !pluginSources || input !== basePlugins });
     fs.rmSync(path.join(stagingRoot, "release-manifest.json"), { force: true });
     for (const name of ["package.json", "package-lock.json"]) {
       fs.copyFileSync(path.join(buildRoot, name), path.join(stagingRoot, name));
@@ -161,24 +226,32 @@ function createDeveloperCandidate(options) {
     replaceDirectory(path.join(buildRoot, "ribiwebgui", "dist"), path.join(stagingRoot, "ribiwebgui", "dist"));
     replaceDirectory(path.join(buildRoot, "assets"), path.join(stagingRoot, "assets"));
     replaceDirectory(path.join(buildRoot, "packages/rabi-companion"), path.join(stagingRoot, "packages/rabi-companion"));
-    // Overlay the shared owner and compatibility wrappers even if the immutable base contains older MCP code.
+    // Keep the embedded MCP server, card, package metadata and shared contracts on one build.
     for (const relative of sharedRuntimeFiles) {
       const destination = path.join(stagingRoot, ...relative.split("/"));
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(requireFile(buildRoot, relative), destination);
     }
     const speechRelative = "src/plugins/rabi-speech";
+    if (pluginSources) {
+      copyPluginInputs(buildRoot, stagingRoot, pluginSources);
+      const native = path.join(speechRelative, "runtime", "RabiSpeech.exe");
+      if (fs.existsSync(path.join(baseRoot, native))) {
+        fs.mkdirSync(path.join(stagingRoot, path.dirname(native)), { recursive: true });
+        fs.copyFileSync(path.join(baseRoot, native), path.join(stagingRoot, native), fs.constants.COPYFILE_EXCL);
+      }
+    }
     if (fs.existsSync(path.join(baseRoot, speechRelative, "rabispeech"))) {
       const baseRequirements = fs.readFileSync(requireFile(baseRoot, `${speechRelative}/requirements.txt`));
       const nextRequirements = fs.readFileSync(requireFile(buildRoot, `${speechRelative}/requirements.txt`));
       if (baseRequirements.toString("utf8").replace(/\r\n/g,"\n") !== nextRequirements.toString("utf8").replace(/\r\n/g,"\n")) throw new Error("Speech dependency changes require a full release");
-      const speechTarget = path.join(stagingRoot, speechRelative, "rabispeech");
-      fs.rmSync(speechTarget, {recursive:true,force:true});
-      fs.cpSync(path.join(buildRoot, speechRelative, "rabispeech"), speechTarget, {
-        recursive:true, dereference:false,
-        filter: source => path.basename(source) !== "__pycache__" && !source.endsWith(".pyc")
-      });
-      replaceDirectory(path.join(buildRoot, speechRelative, "scripts"), path.join(stagingRoot, speechRelative, "scripts"));
+      if (!pluginSources) {
+        replaceDirectory(path.join(buildRoot, speechRelative, "rabispeech"), path.join(stagingRoot, speechRelative, "rabispeech"),
+          source => path.basename(source) !== "__pycache__" && !source.endsWith(".pyc"));
+        replaceDirectory(path.join(buildRoot, speechRelative, "scripts"), path.join(stagingRoot, speechRelative, "scripts"));
+      }
+      requireFile(stagingRoot, speechRelative + "/requirements.txt");
+      requireFile(stagingRoot, speechRelative + "/rabispeech/all_day_capture.py");
     }
     if (fs.statSync(path.join(buildRoot, "apps", "rabi-agent"), { throwIfNoEntry: false })?.isDirectory()) {
       const agentSource = path.join(buildRoot, "apps", "rabi-agent");
@@ -254,6 +327,7 @@ function parseArgs(argv) {
   return {
     baseRoot: values.get("--base"),
     buildRoot: values.get("--build"),
+    trackedManifest: values.get("--tracked-manifest"),
     traySourceRoot: values.get("--tray"),
     hostCoreRoot: values.get("--host-core"),
     versionsRoot: values.get("--versions"),

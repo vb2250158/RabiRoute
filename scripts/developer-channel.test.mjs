@@ -58,6 +58,9 @@ function Get-HostStatus($HostExe) {
     } }
 }
 function Wait-Ready($HostExe, $CurrentPath, $ExpectedReleaseId, $TimeoutSeconds) {
+    if ($env:RABI_FIXTURE_SCENARIO -eq "rollback" -and $ExpectedReleaseId -eq "1.0.1-bbbbbbbbbbbb") {
+        throw "fixture rejected candidate"
+    }
     $status = (Get-HostStatus $HostExe).Response
     $packageRoot = $CandidateRoot
     if ($env:RABI_FIXTURE_SCENARIO -eq "different") { $packageRoot += "-different" }
@@ -72,7 +75,12 @@ function Wait-Ready($HostExe, $CurrentPath, $ExpectedReleaseId, $TimeoutSeconds)
     }
     [pscustomobject]@{ Status = $status; HostPid = 10; ManagerCommandLine = $commandLine }
 }
-function Stop-HostGeneration($HostExe, $Status) { throw "fixture reached fenced apply" }
+function Stop-HostGeneration($HostExe, $Status) {
+    if ($env:RABI_FIXTURE_SCENARIO -notin @("switch", "rollback")) { throw "fixture reached fenced apply" }
+}
+function Start-Process($FilePath, $WorkingDirectory, $WindowStyle) {
+    if ($env:RABI_FIXTURE_SCENARIO -notin @("switch", "rollback")) { throw "unexpected fixture launch" }
+}
 `;
   const fixture = path.join(root, "apply-fixture.ps1");
   fs.writeFileSync(fixture, source.replace(main, stubs + main));
@@ -111,8 +119,35 @@ function Stop-HostGeneration($HostExe, $Status) { throw "fixture reached fenced 
   assert.notEqual(concurrent.status, 0);
   assert.match(concurrent.stderr, /generation changed during readback/);
   assert.equal(fs.readFileSync(path.join(root, "current.json"), "utf8"), pointer);
+
+  const pointerFile = path.join(root, "current.json");
+  const invalid = JSON.stringify({ ...JSON.parse(pointer), componentsInstalled: ["core"] });
+  fs.writeFileSync(pointerFile, invalid);
+  const rejected = run("different", "healthy", nextCandidate);
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /Recorded component selection is invalid/);
+  assert.equal(fs.readFileSync(pointerFile, "utf8"), invalid);
+  for (const selection of [{}, { componentsInstalled: "core,desktop,agent-codex" }]) {
+    const previous = JSON.stringify({ ...JSON.parse(pointer), ...selection });
+    fs.writeFileSync(pointerFile, previous);
+    const rollback = run("rollback", "healthy", nextCandidate);
+    assert.notEqual(rollback.status, 0);
+    assert.match(rollback.stderr, /fixture rejected candidate/);
+    assert.equal(fs.readFileSync(pointerFile, "utf8"), previous);
+    const switched = run("switch", "healthy", nextCandidate);
+    assert.equal(switched.status, 0, switched.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(pointerFile, "utf8")), {
+      schemaVersion: 1, appId: manifest.appId, releaseId: nextReleaseId,
+      versionPath: `versions/${nextReleaseId}`, payloadSha256: "b".repeat(64), ...selection
+    });
+  }
 });
 
+// Use the Windows delivery list as an independent check on the Developer overlay.
+const windowsMcpFiles = Array.from(
+  fs.readFileSync(new URL("./build-windows-release.ps1", import.meta.url), "utf8").matchAll(/^\s*"(apps\/rabi-mcp\/[^"]+)"/gm),
+  match => match[1]
+);
 const knowledgeRuntimeFiles = [
   "packages/rabi-knowledge-contract/schema.mjs",
   "packages/rabi-knowledge-contract/tools.mjs",
@@ -122,8 +157,7 @@ const knowledgeRuntimeFiles = [
   "packages/rabilink-agent-contract/profile.mjs",
   "packages/rabilink-agent-contract/state.mjs",
   "packages/rabilink-agent-contract/persona.mjs",
-  "apps/rabi-mcp/lib/knowledge-tools.mjs",
-  "apps/rabi-mcp/lib/knowledge-receipt.mjs"
+  ...windowsMcpFiles
 ];
 const homeAssistantRuntimeFiles = [
   'scripts/windows/home-assistant/Install-HomeAssistantOs.ps1',
@@ -180,6 +214,9 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     write(base, "release-manifest.json", "old manifest\n");
     write(base, "apps/rabi-mcp/lib/knowledge-tools.mjs", "throw new Error('retired MCP owner');\n");
     write(base, "apps/rabi-mcp/lib/knowledge-receipt.mjs", "throw new Error('retired receipt owner');\n");
+    assert.ok(windowsMcpFiles.includes("apps/rabi-mcp/lib/computer-handoff.mjs"));
+    write(base, "apps/rabi-mcp/package.json", '{"version":"0.0.1"}');
+    write(base, "apps/rabi-mcp/lib/computer-handoff.mjs", "throw new Error('old card');\n");
     write(base, "packages/rabi-knowledge-contract/tools.mjs", "throw new Error('retired shared owner');\n");
     write(base, 'scripts/rabilink-relay-server.mjs', "throw new Error('retired Relay entry');\n");
     write(base, 'scripts/rabilink-knowledge-grant.mjs', 'retired grant owner\n');
@@ -226,7 +263,20 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     }
     write(build, "apps/rabi-agent/data/route/private.json", "private fixture excluded\n");
 
+    write(base, "src/plugins/rabi-speech/runtime/RabiSpeech.exe", "native host\n");
+    write(base, "src/plugins/sample/removed.ts", "obsolete\n");
+    write(build, "src/plugins/sample/main.ts", "new module\n");
+    write(build, "src/plugins/sample/main.test.ts", "test only\n");
+    write(build, "src/plugins/sample/untracked.ts", "local only\n");
+    const trackedManifest = path.join(root, "tracked.json");
+    const files = [
+      "src/plugins/sample/main.ts", "src/plugins/sample/main.test.ts",
+      "src/plugins/rabi-speech/requirements.txt", "src/plugins/rabi-speech/scripts/start.ps1",
+      "src/plugins/rabi-speech/rabispeech/all_day_capture.py"
+    ].map(relative => ({ path: relative, sha256: createHash("sha256").update(fs.readFileSync(path.join(build, relative))).digest("hex") }));
+    fs.writeFileSync(trackedManifest, JSON.stringify({ version: 1, files }));
     const result = createDeveloperCandidate({
+      trackedManifest,
       baseRoot: base,
       buildRoot: build,
       traySourceRoot: tray,
@@ -235,6 +285,17 @@ test("developer candidate overlays only built runtime layers and leaves the immu
       packageVersion: "0.2.2-dev.20260901T120000Z"
     });
 
+    assert.equal(fs.readFileSync(path.join(result.packageRoot, "src/plugins/sample/main.ts"), "utf8"), "new module\n");
+    assert.equal(fs.readFileSync(path.join(result.packageRoot, "src/plugins/rabi-speech/runtime/RabiSpeech.exe"), "utf8"), "native host\n");
+    assert.deepEqual(fs.readdirSync(path.join(result.packageRoot, "src/plugins/sample")), ["main.ts"]);
+    assert.equal(fs.readFileSync(path.join(base, "src/plugins/sample/removed.ts"), "utf8"), "obsolete\n");
+    const frozen = { trackedManifest, baseRoot: base, buildRoot: build, traySourceRoot: tray, hostCoreRoot: host, versionsRoot: versions, packageVersion: "0.2.2-dev.source" };
+    fs.writeFileSync(trackedManifest, JSON.stringify({ version: 1, files: [...files, { ...files[0], path: "src/plugins/sample/../escaped.ts" }] }));
+    assert.throws(() => createDeveloperCandidate(frozen), /Invalid or duplicate tracked plugin source/);
+    fs.writeFileSync(trackedManifest, JSON.stringify({ version: 1, files: [...files, files[0]] }));
+    assert.throws(() => createDeveloperCandidate(frozen), /Invalid or duplicate tracked plugin source/);
+    fs.writeFileSync(trackedManifest, JSON.stringify({ version: 1, files: [{ ...files[0], sha256: "0".repeat(64) }] }));
+    assert.throws(() => createDeveloperCandidate(frozen), /Tracked plugin source hash mismatch/);
     assert.equal(fs.existsSync(path.join(tray, trayCache)), true);
     assert.equal(fs.existsSync(path.join(result.packageRoot, "desktop-runtime", trayCache)), false);
     assert.ok(!result.manifest.files.some(entry => entry.path === `desktop-runtime/${trayCache}`));
@@ -252,6 +313,7 @@ test("developer candidate overlays only built runtime layers and leaves the immu
       assert.ok(result.manifest.files.some(entry => entry.path === relative));
     }
     assert.equal(fs.readFileSync(path.join(base, "apps/rabi-mcp/lib/knowledge-tools.mjs"), "utf8"), "throw new Error('retired MCP owner');\n");
+    assert.equal(fs.readFileSync(path.join(base, "apps/rabi-mcp/lib/computer-handoff.mjs"), "utf8"), "throw new Error('old card');\n");
     const wrapperUrl = pathToFileURL(path.join(result.packageRoot, "apps/rabi-mcp/lib/knowledge-tools.mjs")).href;
     const imported = spawnSync(process.execPath, ["--input-type=module", "--eval", `const module = await import(${JSON.stringify(wrapperUrl)}); const tools = module.createKnowledgeTools({client:{invoke:async()=>({})},allowedRoles:['fixture'],allowWrites:true}); if(tools.list().length!==10) throw new Error('Incomplete shared tool catalog');`], { encoding: "utf8" });
     assert.equal(imported.status, 0, imported.stderr || imported.stdout);

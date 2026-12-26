@@ -295,21 +295,26 @@ try {
     $previousPointerBytes = [IO.File]::ReadAllBytes($currentPath)
     $previousPointerToken = Get-ContentToken $previousPointerBytes
     $previousReleaseId = Get-CurrentPointerReleaseId $currentPath
+    $previousPointer = [Text.UTF8Encoding]::new($false).GetString($previousPointerBytes) | ConvertFrom-Json
     $nextPointer = [ordered]@{
         schemaVersion = 1
         appId = "io.rabiroute.windows"
         releaseId = [string]$manifest.releaseId
         versionPath = "versions/$([string]$manifest.releaseId)"
         payloadSha256 = [string]$manifest.payloadSha256
-    } | ConvertTo-Json
-    $nextPointerBytes = [Text.UTF8Encoding]::new($false).GetBytes($nextPointer + "`n")
+    }
+    # Setup owns component selection. A Developer switch only replaces the release.
+    if ($previousPointer.PSObject.Properties["componentsInstalled"]) {
+        if ($previousPointer.componentsInstalled -isnot [string]) { throw "Recorded component selection is invalid." }
+        $nextPointer["componentsInstalled"] = $previousPointer.componentsInstalled
+    }
+    $nextPointerBytes = [Text.UTF8Encoding]::new($false).GetBytes(($nextPointer | ConvertTo-Json) + "`n")
     $candidatePointerToken = Get-ContentToken $nextPointerBytes
 
     $previousStatus = Get-HostStatus $hostExe
     if ($previousStatus.ExitCode -ne 0 -or $previousStatus.Response.ok -ne $true) {
         throw "Cannot query the current Host before Developer activation."
     }
-    $previousPointer = [Text.UTF8Encoding]::new($false).GetString($previousPointerBytes) | ConvertFrom-Json
     $expectedVersionPath = "versions/$([string]$manifest.releaseId)"
     $expectedCandidateRoot = Join-Path $versionsRoot ([string]$manifest.releaseId)
     $pointerMatches = $previousReleaseId -ceq $manifest.releaseId -and $previousPointer.versionPath -ceq $expectedVersionPath -and

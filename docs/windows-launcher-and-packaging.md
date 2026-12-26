@@ -268,6 +268,12 @@ Developer Channel 将 Qt 依赖的临时构建放在本机 `%TEMP%/rabi-qt-<唯�
 
 已有不可变候选时，可先用 `Invoke-RabiRouteDeveloperApply.ps1 -CandidateRoot <路径> -Preview` 读取当前应用代际、Manager PID、组件差异及 Host Core 是否变化。预览只读。兼容性与遗留补丁检查仍从各自规定入口取得结果。
 
+开发版切换会保留安装程序写入 `current.json` 的 `componentsInstalled` 组件清单。原来没有清单的安装仍沿用默认行为。清单格式无效时，脚本会在停止现有 Host 前报错。切换失败时，回退会恢复完整的原版本指针。
+
+开发版封装时会从同一次构建复制完整的内置 MCP 运行文件，包括版本信息、服务入口和电脑卡片。独立安装的 MCP 仍使用各自客户端配置的入口。
+
+从 Git 工作区封装时，开发版按 Windows 安装包的公开文件规则更新 `src/plugins`，移除已退役源文件，保留语音服务原生程序。使用独立源码快照时，给 `new-rabiroute-developer-candidate.mjs` 传入 `--tracked-manifest <文件>`，使用 Windows 构建的版本 1 清单，包含所有受管插件源码的 `path` 和 `sha256`。没有 Git 和清单的纯编译产物仍沿用基底的源码副本。插件运行版本以当前 Manager 加载的包及其哈希为准。
+
 Developer Channel 只在本机执行增量 build，以当前不可变版本为基底生成带完整 manifest 的新候选版本，然后通过唯一 Host 做 fenced quit、原子切换 `current.json`、启动完整新 application generation，并核对 Host→Manager/Tray、动态 URL 与 `/meta` 身份。失败时指针自动回滚并恢复上一版本。它不从 NAS 运行代码、不直接启动 Manager/Tray，也不生成发行压缩包；`package-lock.json`、根 Bootstrap 或依赖运行时变化仍必须走完整发行流程。默认会重新构建托盘 Desktop runtime 与 Host Core，避免候选版本夹带基底中的陈旧二进制；只有明确复用已安装构建时才传 `-RebuildDesktopRuntime:$false` 或 `-RebuildHostCore:$false`。
 
 复用已安装的托盘运行时时，候选包跳过 Python 启动后生成的 `__pycache__`，避免把可变缓存写入发布清单。托盘源码随候选包交付。
