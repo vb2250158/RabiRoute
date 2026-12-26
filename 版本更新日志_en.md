@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Aligned the update-center compatibility declarations with the shipped versions: io.rabiroute.manager.core 0.1.218, io.rabiroute.manager.desktop 0.1.28, io.rabiroute.manager.persona 0.1.212, io.rabiroute.manager.video 0.2.233 and io.rabiroute.manager.voice-assistant 1.1.118 `plugins/updates` declarations now match, fixing the signed update catalog failure caused by mismatched declaration versions.
+
 - Host and Core `io.rabiroute.manager.core` 0.1.218 keep the Manager responsive while verifying large updates for individual nodes. Before saving, the Manager checks the original connection, authorization and selection again. If the selection was saved but notification is unconfirmed, check the node’s current status before retrying.
 
 - QQ endpoint `io.rabiroute.endpoint.napcat` 0.1.50 keeps the original group video delivery unconfirmed when sender IDs disagree or the video segment has neither a file reference nor a URL.
