@@ -16,6 +16,21 @@ function managedAttachment(data: Readonly<Record<string, unknown>>, kind: "image
                     fileSha256: string;
                 }) }] };
 }
+// Only agent.send owns send_group_msg. Do not register a second raw OneBot operation.
+export const napcatVideoVariant: MessageEndpointSendVariant = Object.freeze({
+    type: "napcat.video", contractVersion: 1, operation: "sendGroupVideo", receiptMode: "message", allowEmptyText: true,
+    description: "向指定 QQ 群发送一条原生视频。先上传视频，使用 data.attachment 的 fileId 和 fileSha256。沿用文件发送规则，回读原群视频消息后返回消息 ID。",
+    paramsSchema: { type: "object", additionalProperties: false, required: ["target", "groupId", "instanceId"], properties: {
+        target: { const: "group" }, groupId: numericId, instanceId: { type: "string", pattern: "^\\S+$", maxLength: 256 }
+    } },
+    dataSchema: { type: "object", additionalProperties: false, required: ["attachment"], properties: {
+        attachment: { ...attachmentSchema, properties: {
+            fileId: { type: "string", pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$" },
+            fileSha256: { type: "string", pattern: "^[0-9a-f]{64}$" }
+        } }
+    } },
+    readText: () => "", readMedia: data => managedAttachment(data, "file")
+});
 const families: Readonly<Record<NativeEgressFamily, FamilyDefinition>> = {
     notice: {
         description: `Text-only group notice. ${acknowledgement}`, receiptMode: "ack-only",

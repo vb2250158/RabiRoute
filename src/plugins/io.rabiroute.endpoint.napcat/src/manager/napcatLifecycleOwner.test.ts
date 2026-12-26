@@ -52,6 +52,44 @@ test("one Route may own several QQ instances but duplicate instance ids are reje
   ]), /重复绑定/);
 });
 
+test("unchanged empty ownership snapshots do no synchronous file work after initialization", async t => {
+  const f = fixture(t);
+  await f.owner.reconcile([]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.options.statePath, "utf8")), { schemaVersion: 1, records: [], removals: [] });
+  const operations = [
+    t.mock.method(fs, "renameSync"), t.mock.method(fs, "mkdirSync"), t.mock.method(fs, "statSync"),
+    t.mock.method(fs, "existsSync"), t.mock.method(fs, "openSync"), t.mock.method(fs, "readFileSync")
+  ];
+  await f.owner.reconcile([]);
+  await f.owner.reconcile([]);
+  for (const operation of operations) assert.equal(operation.mock.callCount(), 0, operation.name);
+});
+
+test("ownership refresh retries a failed write and preserves the updated account and endpoints on restart", async t => {
+  const f = fixture(t);
+  const original = f.binding("a");
+  f.setProcesses([f.process(10, "a")]);
+  await f.owner.reconcile([original]);
+  await f.own("a", 10);
+  const saved = () => JSON.parse(fs.readFileSync(f.options.statePath, "utf8")).records[0];
+  const next = { ...original, botUserId: "10000", httpUrl: "http://localhost:3002", webuiUrl: "http://localhost:6100/webui" };
+  t.mock.method(fs, "renameSync", () => { throw new Error("fixture write failed"); }, { times: 1 });
+  await assert.rejects(f.owner.reconcile([next]), /fixture write failed/);
+  assert.deepEqual(saved().binding, original);
+  const writes = t.mock.method(fs, "renameSync");
+  await f.owner.reconcile([next]);
+  await f.owner.reconcile([{ ...next }]);
+  assert.equal(writes.mock.callCount(), 1);
+  assert.deepEqual(saved().binding, next);
+  assert.equal(saved().processes[0].pid, 10);
+  const restarted = new NapcatLifecycleOwner(f.options);
+  await restarted.reconcile([next]);
+  assert.equal(writes.mock.callCount(), 2);
+  await restarted.reconcile([{ ...next, botUserId: "20000" }]);
+  assert.deepEqual(f.stopped, [10]);
+  assert.equal(saved(), undefined);
+});
+
 test("correcting management endpoints and first account binding preserve the signed-in process", async t => {
   const f = fixture(t);
   f.setProcesses([f.process(10, "a")]);

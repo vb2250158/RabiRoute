@@ -86,6 +86,7 @@ export class NapcatLifecycleOwner {
   private changes = new KeyedAsyncLock();
   private operations = new KeyedAsyncLock();
   private initialized = false;
+  private lastPersistedSnapshot?: string;
   private launchChildren = new Map<string, ChildProcess>();
   private closing = false;
   private retirement?: Promise<void>;
@@ -104,9 +105,13 @@ export class NapcatLifecycleOwner {
     }
   }
 
-  private persist(): void {
-    fs.mkdirSync(path.dirname(this.options.statePath), { recursive: true });
-    atomicWriteFileSync(this.options.statePath, JSON.stringify({ schemaVersion: 1, records: [...this.records.values()], removals: [...this.removals] }));
+  private persist(mode: "always" | "ifChanged" = "always"): void {
+    const snapshot = JSON.stringify({ schemaVersion: 1, records: [...this.records.values()], removals: [...this.removals] });
+    if (mode === "ifChanged" && snapshot === this.lastPersistedSnapshot) return;
+    // Only a completed atomic write can justify skipping a later catalog refresh.
+    this.lastPersistedSnapshot = undefined;
+    atomicWriteFileSync(this.options.statePath, snapshot);
+    this.lastPersistedSnapshot = snapshot;
   }
 
   private updateRecordBinding(record: NapcatOwnedProcess, binding: NapcatBinding): void {
@@ -297,7 +302,7 @@ export class NapcatLifecycleOwner {
         && [...desired].every(([key, binding]) => this.bindings.has(key) && sameBinding(this.bindings.get(key)!, binding))) {
         this.bindings = desired;
         for (const [key, record] of this.records) if (desired.has(key)) this.updateRecordBinding(record, desired.get(key)!);
-        this.persist();
+        this.persist("ifChanged");
         return;
       }
       for (const [key, binding] of this.bindings) {

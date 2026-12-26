@@ -9,8 +9,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- QQ endpoint `io.rabiroute.endpoint.napcat` 0.1.50 keeps the original group video delivery unconfirmed when sender IDs disagree or the video segment has neither a file reference nor a URL.
+
 - Role chat `io.rabiroute.manager.core` 0.1.217 shortens long filenames on narrow screens. Scroll the attachment list to reach any file. The Remove and Send buttons stay in view and files retain their full names when sent.
 - Workbench `io.rabiroute.manager.video` 0.2.233 fixes an update that could stall while the previous version waited for an unresponsive Codex default model check.
+
+- QQ endpoint `io.rabiroute.endpoint.napcat` 0.1.49 adds `napcat.video` for native QQ group videos. It reads back the message to verify the group, sender and video segment. Group file uploads retain their existing behavior.
 
 - `io.rabiroute.manager.core` 0.1.215 pins and marks the current desktop login under **Model Services → Codex API → Account quotas**. After confirmation, `io.rabiroute.agent.codex` 0.1.78 waits for Codex for Windows to exit, lets `io.rabiroute.manager.voice-assistant` 1.1.118 switch the sign-in, then reopens Codex with the configured launcher. Older grants can be renewed from the same list.
 
@@ -45,6 +49,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Desktop settings `io.rabiroute.manager.desktop` 0.1.28 centralizes the screenshot text preview palette. The light, dark and busy sample backgrounds stay consistent across app themes.
 - Global search keeps your keyboard selection as conversations and devices load. If the selected result disappears, Enter no longer opens a different destination.
 - Node heartbeats update the last seen time in memory, avoiding repeated synchronous writes of the task file. The Manager saves the time on disconnection, normal shutdown or the next durable change.
+- The QQ endpoint `io.rabiroute.endpoint.napcat` 0.1.48 skips redundant writes of process ownership records when rechecking the same bindings.
 - The Manager keeps a ten-minute startup profile and summarizes it on a stall or at the end of the window, avoiding periodic pauses from restarting the CPU profiler.
 - Google Antigravity `io.rabiroute.agent.antigravity` 0.1.20 reads the conversation directory in a scan worker, keeping slow index queries off the Manager thread.
 

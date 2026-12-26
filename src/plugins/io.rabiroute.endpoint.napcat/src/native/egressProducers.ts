@@ -1,4 +1,5 @@
-import { napcatNativeEgressDefinitions, nativeEgressVariant } from "./egressDefinitions.js";
+import { napcatNativeEgressDefinitions, napcatVideoVariant, nativeEgressVariant } from "./egressDefinitions.js";
+import { sendManagedGroupVideo } from "./groupVideo.js";
 import type { IncomingMessage } from "node:http";
 import type { MessageEndpointSendVariant, MessageEndpointVariantSendInput, MessageEndpointVariantSendOutcome } from "@rabiroute/plugin-sdk";
 import { compileApiContract, type ApiOperationContract } from "@rabiroute/host-api/manager/apiOperationContract";
@@ -35,6 +36,70 @@ export type NapcatNativeEgressContext = Omit<NapcatApiTransportContext, "local">
         release(): void | Promise<void>;
     }>;
 };
+function prepareEgress(context: NapcatNativeEgressContext, variant: MessageEndpointSendVariant) {
+    const { operation, paramsSchema, dataSchema } = variant;
+    const guardContract: ApiOperationContract = {
+        operationId: `napcat.internal.${operation}`, contractVersion: "1.0.0", method: "POST", pathTemplate: `/internal/${operation}`,
+        exposure: "internal", transport: "http", description: "Compile-only closed egress parameter validation; this operation is never registered as an HTTP API.",
+        effects: { mode: "write", description: "Original agent.send owns outgoing text policy, media policy, authorization and durable receipts." },
+        recovery: { strategy: "original-receipt", description: "Only the original outbox decides whether the same business intent can execute." },
+        validators: [{ id: "napcat.egress.closed-input", description: "The selected native producer validates the closed original public data and target schemas." }],
+        request: { path: empty, query: empty, headers: { type: "object" }, body: {
+                kind: "json", maxBytes: qqReadSettings.jsonBytes, schema: { type: "object", additionalProperties: false, required: ["params", "data"], properties: {
+                        params: paramsSchema, data: dataSchema
+                    } }
+            } }, responses: { "200": { mediaType: "application/json", schema: {} } }
+    };
+    const validator = compileApiContract({ contract: guardContract }).bodyValidator!;
+    return (input: MessageEndpointVariantSendInput) => {
+        if (!validator({ params: input.target, data: input.data })) {
+            throw new NapcatApiError(400, "QQ_NATIVE_EGRESS_INPUT_INVALID");
+        }
+        const target = input.target.target;
+        const groupId = input.target.groupId;
+        const userId = input.target.userId;
+        if (target === "group" ? !groupId || userId !== undefined : !userId || groupId !== undefined) {
+            throw new NapcatApiError(400, "QQ_NATIVE_EGRESS_TARGET_INVALID");
+        }
+        const route = context.route(input.gatewayId);
+        const assertEgressCurrent = () => {
+            context.assertCurrent?.();
+            const currentRoute = context.route(input.gatewayId);
+            const profile = currentRoute?.routeProfiles?.find(value => value.id === input.routeId);
+            const ownsRoute = profile ? profile.enabled !== false
+                : (currentRoute?.routeProfiles?.length ?? 0) <= 1 && [currentRoute?.id, currentRoute?.configName].includes(input.routeId);
+            if (!currentRoute || currentRoute !== route || !ownsRoute) {
+                throw new NapcatApiError(409, "QQ_NATIVE_EGRESS_ROUTE_CHANGED");
+            }
+            const policy = messageAdapterPolicyFor(currentRoute, "napcat");
+            const media = variant.readMedia?.(input.data);
+            const mediaKinds = [...(media?.kinds ?? []), ...(media?.attachments?.map(attachment => attachment.kind) ?? [])];
+            const requiredOutputs = [...mediaKinds, ...(variant.readText(input.data) ? ["text" as const] : [])];
+            if (!policy.outputEnabled || requiredOutputs.some(kind => !policy.supportedOutputs.includes(kind))) {
+                throw new NapcatApiError(403, "QQ_NATIVE_EGRESS_OUTPUT_DISABLED");
+            }
+        };
+        assertEgressCurrent();
+        const internalContext: NapcatApiTransportContext = { ...context, local: () => true, assertCurrent: assertEgressCurrent };
+        const request = { headers: {} } as IncomingMessage;
+        const signal = AbortSignal.timeout(getTimeoutMs("qq.nativeEgress", 60000));
+        const selection = selectNapcatApiInstance(internalContext, request, input.gatewayId, String(input.target.instanceId), signal);
+        return { target, groupId, userId, internalContext, signal, selection };
+    };
+}
+
+export function createNapcatVideoProducer(context: NapcatNativeEgressContext) {
+    const variant = napcatVideoVariant;
+    const prepare = prepareEgress(context, variant);
+    return {
+        variant,
+        async send(input: MessageEndpointVariantSendInput) {
+            const { groupId, internalContext, signal, selection } = prepare(input);
+            return sendManagedGroupVideo(input, String(groupId), internalContext, selection, signal);
+        }
+    };
+}
+
 /** Only the original SDK egress owner invokes these methods, after text/media policy and durable intent admission. */
 export function createNapcatNativeEgressProducers(context: NapcatNativeEgressContext): readonly Producer[] {
     return napcatNativeEgressDefinitions.map(definition => {
@@ -46,55 +111,11 @@ export function createNapcatNativeEgressProducers(context: NapcatNativeEgressCon
         const sourceForward = family === "source-forward";
         const flash = family === "flash";
         const variant = nativeEgressVariant(definition);
-        const { operation, paramsSchema, dataSchema } = variant;
-        const guardContract: ApiOperationContract = {
-            operationId: `napcat.internal.${operation}`, contractVersion: "1.0.0", method: "POST", pathTemplate: `/internal/${operation}`,
-            exposure: "internal", transport: "http", description: "Compile-only closed egress parameter validation; this operation is never registered as an HTTP API.",
-            effects: { mode: "write", description: "Original agent.send owns outgoing text policy, media policy, authorization and durable receipts." },
-            recovery: { strategy: "original-receipt", description: "Only the original outbox decides whether the same business intent can execute." },
-            validators: [{ id: "napcat.egress.closed-input", description: "The selected native producer validates the closed original public data and target schemas." }],
-            request: { path: empty, query: empty, headers: { type: "object" }, body: {
-                    kind: "json", maxBytes: qqReadSettings.jsonBytes, schema: { type: "object", additionalProperties: false, required: ["params", "data"], properties: {
-                            params: paramsSchema, data: dataSchema
-                        } }
-                } }, responses: { "200": { mediaType: "application/json", schema: {} } }
-        };
-        const validator = compileApiContract({ contract: guardContract }).bodyValidator!;
+        const prepare = prepareEgress(context, variant);
         return {
             action, variant,
             async send(input) {
-                if (!validator({ params: input.target, data: input.data })) {
-                    throw new NapcatApiError(400, "QQ_NATIVE_EGRESS_INPUT_INVALID");
-                }
-                const target = input.target.target;
-                const groupId = input.target.groupId;
-                const userId = input.target.userId;
-                if (target === "group" ? !groupId || userId !== undefined : !userId || groupId !== undefined) {
-                    throw new NapcatApiError(400, "QQ_NATIVE_EGRESS_TARGET_INVALID");
-                }
-                const route = context.route(input.gatewayId);
-                const assertEgressCurrent = () => {
-                    context.assertCurrent?.();
-                    const currentRoute = context.route(input.gatewayId);
-                    const profile = currentRoute?.routeProfiles?.find(value => value.id === input.routeId);
-                    const ownsRoute = profile ? profile.enabled !== false
-                        : (currentRoute?.routeProfiles?.length ?? 0) <= 1 && [currentRoute?.id, currentRoute?.configName].includes(input.routeId);
-                    if (!currentRoute || currentRoute !== route || !ownsRoute) {
-                        throw new NapcatApiError(409, "QQ_NATIVE_EGRESS_ROUTE_CHANGED");
-                    }
-                    const policy = messageAdapterPolicyFor(currentRoute, "napcat");
-                    const media = variant.readMedia?.(input.data);
-                    const mediaKinds = [...(media?.kinds ?? []), ...(media?.attachments?.map(attachment => attachment.kind) ?? [])];
-                    const requiredOutputs = [...mediaKinds, ...(variant.readText(input.data) ? ["text" as const] : [])];
-                    if (!policy.outputEnabled || requiredOutputs.some(kind => !policy.supportedOutputs.includes(kind))) {
-                        throw new NapcatApiError(403, "QQ_NATIVE_EGRESS_OUTPUT_DISABLED");
-                    }
-                };
-                assertEgressCurrent();
-                const internalContext: NapcatApiTransportContext = { ...context, local: () => true, assertCurrent: assertEgressCurrent };
-                const request = { headers: {} } as IncomingMessage;
-                const signal = AbortSignal.timeout(getTimeoutMs("qq.nativeEgress", 60000));
-                const selection = selectNapcatApiInstance(internalContext, request, input.gatewayId, String(input.target.instanceId), signal);
+                const { target, groupId, userId, internalContext, signal, selection } = prepare(input);
                 const identity = await verifyNapcatApiIdentity(internalContext, selection, signal);
                 const destination = target === "group" ? { group_id: groupId } : { user_id: userId };
                 let parameters: Record<string, unknown>;

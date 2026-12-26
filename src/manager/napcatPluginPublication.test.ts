@@ -4,11 +4,14 @@ import path from "node:path";
 import test from "node:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import type { MessageEndpointEgressProvider } from "@rabiroute/plugin-sdk";
+import { agentSendVariantDescriptions } from "../agentSendVariant.js";
 import type { NapcatManagerResources } from "../plugins/io.rabiroute.endpoint.napcat/src/integrations/napcat/managerOwner.js";
 import { NapcatLifecycleOwner, type NapcatBinding } from "../plugins/io.rabiroute.endpoint.napcat/src/manager/napcatLifecycleOwner.js";
 import { readNapcatApiManifest } from "../plugins/io.rabiroute.endpoint.napcat/src/manager/napcatApiManifest.js";
 import { napcatWebuiApiReadSpecs } from "../plugins/io.rabiroute.endpoint.napcat/src/manager/napcatWebuiApiOperations.js";
 import { napcatWebuiManagementDescriptors } from "../plugins/io.rabiroute.endpoint.napcat/src/manager/napcatWebuiManagementContracts.js";
+import { compilePluginDataSchema } from "./apiOperationContract.js";
 import { napcatEndpointFixture } from "./napcatEndpointPlugin.fixture.js";
 
 // Additional native WebUI operations introduced by the current endpoint contract.
@@ -78,24 +81,44 @@ const expectedWebuiOperations = [
   "agent.qq.webui.management.receipt.read",
   ...additionalWebuiOperations
 ].sort();
-const expectedOperationCount = 23 + readNapcatApiManifest().actions.length + 2 + expectedWebuiOperations.length + 1;
+const expectedOperationCount = 24 + readNapcatApiManifest().actions.length + 2 + expectedWebuiOperations.length + 1;
 
 function assertPublishedNapcatOperations(f: Awaited<ReturnType<typeof napcatEndpointFixture>>) {
   assert.equal(f.operations.snapshot().reduce((count, entry) => count + entry.routeCount, 0), expectedOperationCount);
-  const actualWebuiOperations = f.operations.catalogSnapshot().operations.map(entry => entry.contract.operationId)
-    .filter(id => id.startsWith("agent.qq.webui.")).sort();
+  const operationIds = f.operations.catalogSnapshot().operations.map(entry => entry.contract.operationId);
+  assert.ok(operationIds.includes("manager.napcat.pool.list"));
+  const actualWebuiOperations = operationIds.filter(id => id.startsWith("agent.qq.webui.")).sort();
   assert.deepEqual(actualWebuiOperations, expectedWebuiOperations);
-  const egress = f.kernel.current().services.services.get("endpoint.napcat.egress@1")?.value as
-    { sendVariants: Record<string, { type: string; operation: string }> } | undefined;
-  assert.ok(egress);
+  const egress = f.kernel.current().services.services.get("endpoint.napcat.egress@1")?.value as MessageEndpointEgressProvider | undefined;
+  assert.ok(egress?.sendVariants);
   assert.deepEqual(Object.keys(egress.sendVariants), [
     "napcat.group-forward", "napcat.native-_send_group_notice", "napcat.native-send_group_ai_record",
     "napcat.native-send_forward_msg", "napcat.native-send_private_forward_msg", "napcat.native-send_group_forward_msg",
     "napcat.native-forward_friend_single_msg", "napcat.native-forward_group_single_msg", "napcat.native-send_flash_msg",
     "napcat.native-do_group_album_comment", "napcat.native-send_online_file", "napcat.native-send_online_folder",
-    "napcat.native-upload_image_to_qun_album", "napcat.quick-reply"
+    "napcat.native-upload_image_to_qun_album", "napcat.quick-reply", "napcat.video"
   ]);
   assert.equal(egress.sendVariants["napcat.group-forward"]?.operation, "sendGroupForwardVariant");
+  const video = agentSendVariantDescriptions("napcat", egress).find(item => item.type === "napcat.video");
+  assert.ok(video);
+  assert.equal(video.receiptMode, "message");
+  assert.equal(video.allowEmptyText, true);
+  const validateTarget = compilePluginDataSchema(video.paramsSchema);
+  const target = { target: "group", groupId: "123", instanceId: "fixture-qq" };
+  assert.ok(validateTarget(target));
+  assert.equal(validateTarget({ groupId: "123", instanceId: "fixture-qq" }), false);
+  assert.equal(validateTarget({ ...target, target: "private" }), false);
+  assert.equal(validateTarget({ target: "group", groupId: "123" }), false);
+  assert.equal(validateTarget({ target: "group", instanceId: "fixture-qq" }), false);
+  const validateData = compilePluginDataSchema(video.dataSchema);
+  const attachment = { fileId: "12345678-1234-4123-8123-123456789abc", fileSha256: "a".repeat(64) };
+  assert.ok(validateData({ attachment }));
+  assert.equal(validateData({ attachment: { ...attachment, fileId: "invalid" } }), false);
+  assert.equal(validateData({ attachment: { ...attachment, fileSha256: "A".repeat(64) } }), false);
+  assert.equal(validateData({}), false);
+  assert.equal(validateData({ attachment: { fileSha256: attachment.fileSha256 } }), false);
+  assert.equal(validateData({ attachment: { fileId: attachment.fileId } }), false);
+  assert.equal(validateData({ attachment, text: "caption" }), false);
 }
 
 test("NapCat management publishes the new mirror operation alongside its existing operations", () => {

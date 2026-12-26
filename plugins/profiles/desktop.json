@@ -289,7 +289,7 @@
     {
       "id": "endpoint:napcat",
       "package": "io.rabiroute.endpoint.napcat",
-      "version": "0.1.47",
+      "version": "0.1.50",
       "enabled": true,
       "config": {},
       "grants": []

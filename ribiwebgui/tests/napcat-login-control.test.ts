@@ -80,7 +80,14 @@ test("QQ history opens just the selected sign-in card, then restores multi-accou
   const script = compileScript(sfc, { id: "editor" });
   const code = transformSync(script.content, { loader: "ts", format: "cjs", target: "es2022" }).code;
   const module = { exports: {} as any };
-  const store = { ensureRouteConfig: async () => {}, saving: false };
+  const first = { gatewayId: "one", instanceId: "one", adapter: "napcat", name: "Demo" };
+  const target = { ...first, instanceId: "two" };
+  const other = { ...target, gatewayId: "other" };
+  const store = {
+    ensureRouteConfig: async () => {},
+    saving: false,
+    gateways: [{ id: first.gatewayId }, { id: other.gatewayId }]
+  };
   new Function("module", "exports", "require", code)(module, module.exports, (id: string) => {
     if (id === "vue") return vue;
     if (id.endsWith("messageServiceSelection")) return selection;
@@ -90,9 +97,6 @@ test("QQ history opens just the selected sign-in card, then restores multi-accou
     if (id.endsWith("messageEndpointCatalog")) return { messageEndpointCatalog: () => [{ type: "napcat" }] };
     return {};
   });
-  const first = { gatewayId: "one", instanceId: "one", adapter: "napcat", name: "Demo" };
-  const target = { ...first, instanceId: "two" };
-  const other = { ...target, gatewayId: "other" };
   const props = { instances: [first, target, other] };
   const events: unknown[][] = [];
   const scope = vue.effectScope();

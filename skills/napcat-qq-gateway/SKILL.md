@@ -76,6 +76,12 @@ $payload=@{group_id=[long]$env:QQ_GROUP_ID; message=$msg; auto_escape=$false}|Co
 Invoke-RestMethod -Uri 'http://127.0.0.1:3000/send_group_msg' -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($payload)) -ContentType 'application/json; charset=utf-8'
 ```
 
+## QQ 群视频
+
+用户要求在群内直接播放视频时，查 `GET /api/agent/send/capabilities` 的 `data.variants` 是否包含 `napcat.video`。用 `PUT /api/agent/uploads/:uploadId` 上传视频，保留回执的 `data.id` 和 `data.sha256`。向 `/api/agent/send` 提交 `channel=napcat`、`params={target:"group",groupId,instanceId}` 和 `payload={type:"napcat.video",data:{attachment:{fileId,fileSha256}}}`。文件发送规则仍生效。仅用于主动发往指定群，引用回复沿用原有规则。
+
+`sent` 与 `sentMessageId` 表示插件已在原群回读该账号的 `video` 消息段。客户端播放效果需另验。结果待确认时查原 `deliveryId`，保留已返回的消息编号。群文件使用 `type=file`，仅在用户需要附件时选择。
+
 ## QQ 表情
 
 - QQ 系统小表情沿用文字中的 `[CQ:face,id=<表情 ID>]`。

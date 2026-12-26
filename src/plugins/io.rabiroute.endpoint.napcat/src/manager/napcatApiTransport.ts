@@ -250,10 +250,12 @@ export async function callNapcatManagedAttachment(context: NapcatApiTransportCon
 
 /** Actual installed upload_file_stream protocol. Chunk acknowledgements never substitute for the final native SHA/size proof. */
 export async function uploadNapcatManagedFileStream(context: NapcatApiTransportContext, selection: NapcatApiSelection,
-  target: { streamId: string; chunkBytes: number; fileRetentionMs: number }, attachment: ManagedNativeAttachment,
+  target: { streamId: string; chunkBytes: number; fileRetentionMs: number; fileExtension?: string }, attachment: ManagedNativeAttachment,
   signal: AbortSignal): Promise<{ nativePath: string; bytes: number; sha256: string }> {
   const maxChunkBytes = Math.max(1, Math.floor((qqReadSettings.jsonBytes - 4096) * 3 / 4));
+  const extension = target.fileExtension ?? ".bin";
   if (!/^[a-f0-9]{64}$/.test(target.streamId) || !Number.isSafeInteger(target.chunkBytes) || target.chunkBytes < 1 || target.chunkBytes > maxChunkBytes
+    || !/^\.[a-zA-Z0-9]{1,10}$/.test(extension)
     || !Number.isSafeInteger(target.fileRetentionMs) || target.fileRetentionMs < 0 || !/^[a-fA-F0-9]{64}$/.test(attachment.sha256)) {
     throw new NapcatApiError(400, "QQ_NATIVE_UPLOAD_STREAM_INPUT_INVALID");
   }
@@ -291,7 +293,7 @@ export async function uploadNapcatManagedFileStream(context: NapcatApiTransportC
       const response = await callNapcatApi(context, selection, "upload_file_stream", {
         stream_id: target.streamId, file_retention: target.fileRetentionMs, chunk_data: bytes.toString("base64"),
         chunk_index: index, total_chunks: totalChunks, file_size: stat.size, expected_sha256: expectedHash,
-        filename: target.streamId + ".bin"
+        filename: target.streamId + extension
       }, actions, signal);
       const acknowledgement = response as Record<string, unknown> | null;
       if (acknowledgement?.type !== "stream" || acknowledgement.stream_id !== target.streamId || acknowledgement.status !== "chunk_received"

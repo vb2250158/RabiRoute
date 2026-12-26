@@ -80,6 +80,7 @@ export const activate = definePlugin({ async activate(context) {
   };
   const nativeProducers = implementation.createNapcatNativeEgressProducers(nativeEgressContext);
   const quickReply = implementation.createNapcatQuickReplyProducer(nativeEgressContext);
+  const video = implementation.createNapcatVideoProducer(nativeEgressContext);
   const failureBinding = args => {
     const endpoint = args[1];
     const variant = args[0];
@@ -108,8 +109,9 @@ export const activate = definePlugin({ async activate(context) {
       ["sendGroupMessage", "sendPrivateMessage", "uploadGroupFile", "uploadPrivateFile"].includes(name) ? diagnoseSend(operation) : operation])),
     sendGroupForwardVariant: diagnoseSend(groupForward.sendGroupForwardVariant),
     ...Object.fromEntries(nativeProducers.map(producer => [producer.variant.operation, diagnoseSend(producer.send)])),
-    [quickReply.variant.operation]: diagnoseSend(quickReply.send)
-  }, sendVariants: [groupForward.variant, ...nativeProducers.map(producer => producer.variant), quickReply.variant],
+    [quickReply.variant.operation]: diagnoseSend(quickReply.send),
+    [video.variant.operation]: diagnoseSend(video.send)
+  }, sendVariants: [groupForward.variant, ...nativeProducers.map(producer => producer.variant), quickReply.variant, video.variant],
     async dispose() {
       await dispose();
       if (published && host.managers.current("napcat")?.resources !== owner.resources) await owner.stopResources();

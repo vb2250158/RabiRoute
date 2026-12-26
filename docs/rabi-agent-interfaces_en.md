@@ -1528,6 +1528,26 @@ For authenticated remote sends and thread delegation, source attribution uses th
 
 
 
+### QQ group video
+
+Look for `napcat.video` in `data.variants` from `GET /api/agent/send/capabilities`. Upload the video with `PUT /api/agent/uploads/:uploadId`, then use the receipt's `data.id` and lowercase `data.sha256` in this request to `POST /api/agent/send`. The Route must allow file output. This variant posts one standalone video to an explicit group without a caption or quoted reply.
+
+```json
+{
+  "deliveryId": "group-video-example-001",
+  "sender": { "agentType": "codex", "sessionId": "<full-session-id>" },
+  "routeId": "<route-id>",
+  "channel": "napcat",
+  "params": { "target": "group", "groupId": "<group-id>", "instanceId": "<napcat-instance-id>" },
+  "payload": {
+    "type": "napcat.video",
+    "data": { "attachment": { "fileId": "<upload-data.id>", "fileSha256": "<upload-data.sha256>" } }
+  }
+}
+```
+
+The plugin uses `upload_file_stream` to upload chunks, verifies the size and digest, then sends a native `video` segment. A `sent` receipt with `sentMessageId` confirms the group, sender and video type on readback. Client playback needs separate verification. If the outcome is uncertain, check the original `deliveryId` and retain any message ID before considering a retry. Use `type=file` for group files.
+
 ### QQ stickers
 
 
@@ -2514,7 +2534,7 @@ Minimal send example: complete the upload and verify its receipt first, then sup
 
 - `payload.text` is optional. Ordinary group sends may omit `replyToMessageId` or use an empty string; quoted replies use a concrete source message ID. Actual `message_processing` group replies still require a valid source reference. Existing reference-review and tracking requirements remain unchanged.
 
-- `fileId` is limited to `channel=napcat`, `target=group`, `type=file` and is mutually exclusive with `path`/`url`/`fileName`. It cannot send images, voice, or another channel. The display filename (`displayName`) comes from upload metadata, not a send-request override.
+- Top-level `payload.fileId` is limited to `channel=napcat`, `target=group`, `type=file` and is mutually exclusive with `path`/`url`/`fileName`. The display filename (`displayName`) comes from upload metadata. [QQ group video](#qq-group-video) uses `payload.data.attachment`.
 
 - Manager's internal trusted resolver rechecks authorization, ownership, integrity and TTL per request, holding an inflight lease against cleanup. Ordinary local `path` sends still check existence, ordinary-file type and readability without a directory allowlist.
 

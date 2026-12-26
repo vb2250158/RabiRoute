@@ -1616,6 +1616,26 @@ QQ 群文本示例：
 
 
 
+### QQ 群视频
+
+在 `GET /api/agent/send/capabilities` 的 `data.variants` 中找到 `napcat.video`。先通过 `PUT /api/agent/uploads/:uploadId` 上传视频，再把回执中的 `data.id` 和小写 `data.sha256` 填到下方请求，提交到 `POST /api/agent/send`。Route 需要允许文件输出。此形态用于主动发往指定群，每次一条视频，无附言或引用。
+
+```json
+{
+  "deliveryId": "group-video-example-001",
+  "sender": { "agentType": "codex", "sessionId": "<full-session-id>" },
+  "routeId": "<route-id>",
+  "channel": "napcat",
+  "params": { "target": "group", "groupId": "<group-id>", "instanceId": "<napcat-instance-id>" },
+  "payload": {
+    "type": "napcat.video",
+    "data": { "attachment": { "fileId": "<upload-data.id>", "fileSha256": "<upload-data.sha256>" } }
+  }
+}
+```
+
+插件通过 `upload_file_stream` 分块上传，核对大小和摘要，再发送原生 `video` 消息段。返回 `sent` 和 `sentMessageId` 时，已回读原群、该账号和视频类型。客户端播放效果需另验。结果不确定时按原 `deliveryId` 查回执，保留已返回的消息编号，避免重复发送。需要群文件时选择 `type=file`。
+
 ### QQ 表情
 
 
@@ -2694,7 +2714,7 @@ node rabi-agent.mjs --api GET /api/agent/uploads/<UUID> --agent-type codex --id 
 
 - `payload.text` 可省略；普通群发送可省略 `replyToMessageId` 或填空字符串；引用回复使用具体来源消息 ID，`message_processing` 的实际群回复仍必须提供有效来源引用，原引用核对和 tracking 要求不变。
 
-- `fileId` 仅用于 `channel=napcat`、`target=group`、`type=file`，与 `path`/`url`/`fileName` 互斥；不能借此发送图片、语音或其它渠道。显示文件名（`displayName`）取自上传元数据，不由发送请求另行覆盖。
+- 顶层 `payload.fileId` 仅用于 `channel=napcat`、`target=group`、`type=file`，与 `path`/`url`/`fileName` 互斥。显示文件名（`displayName`）取自上传元数据。[QQ 群视频](#qq-群视频) 使用 `payload.data.attachment`。
 
 - Manager 内部可信 resolver 每次请求重新核对授权、归属、完整性和 TTL，并持有 inflight lease 防止在途文件被清理；普通本地 `path` 发送仍核对文件存在、类型和可读性，不设目录白名单。
 

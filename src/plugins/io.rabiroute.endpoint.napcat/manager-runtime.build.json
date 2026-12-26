@@ -157,6 +157,10 @@
       "source": "src/plugins/io.rabiroute.endpoint.napcat/src/native/egressProducers.ts"
     },
     {
+      "name": "createNapcatVideoProducer",
+      "source": "src/plugins/io.rabiroute.endpoint.napcat/src/native/egressProducers.ts"
+    },
+    {
       "name": "createNapcatFileResourceOperations",
       "source": "src/plugins/io.rabiroute.endpoint.napcat/src/native/fileResourceOperations.ts"
     },
