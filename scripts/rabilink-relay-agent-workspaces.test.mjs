@@ -110,6 +110,13 @@ test('relay isolates two logged-in accounts, permits mobile membership and sends
   assert.equal(shared.sessions.length, 1);
   assert.ok(!JSON.stringify(shared).includes('private'));
   const ref = { threadKey, spaceId, grantId: shared.sessions[0].access[0].grantId };
+  const current = await call(B.mobile, { action: 'list' });
+  const waiting = call(B.mobile, { action: 'watch', cursor: current.cursor });
+  await call(B.mobile, { action: 'activity', grantIds: [ref.grantId] }, 403);
+  await call(A.token, { action: 'activity', grantIds: [ref.grantId] });
+  const change = await waiting;
+  assert.deepEqual(Object.keys(change), ['cursor']);
+  assert.notEqual(change.cursor, current.cursor);
   const text = 'continue';
   const delivery = await serve(call(B.mobile, { action: 'send', ...ref, requestId: randomUUID(), prompt: text }), 'send', req => {
     assert.deepEqual(req.scope, pick);
@@ -117,10 +124,13 @@ test('relay isolates two logged-in accounts, permits mobile membership and sends
     return { state: 'accepted' };
   });
   assert.equal(delivery.state, 'accepted');
+  const sent = await call(B.mobile, { action: 'watch', cursor: change.cursor });
+  assert.notEqual(sent.cursor, change.cursor);
   const seen = await serve(call(A.token, { action: 'read', ...ref }), 'read', () =>
     ({ messages: [{ id: '1', role: 'user', text, deliveryId: delivery.deliveryId }], canSend: true }));
   assert.equal(seen.messages[0].sender.name, 'shared-test-b');
   assert.equal(seen.messages[0].sender.mine, false);
   await call(A.token, { action: 'removeMember', spaceId, memberId: me.spaces[0].members.find(m => !m.mine).id });
+  assert.notEqual((await call(B.mobile, { action: 'watch', cursor: sent.cursor })).cursor, sent.cursor);
   await call(B.mobile, { action: 'read', ...ref }, 403);
 });
