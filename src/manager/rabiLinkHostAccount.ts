@@ -79,6 +79,48 @@ export class RabiLinkHostAccount {
 
   status() { return { account: this.session()?.account ?? null }; }
 
+  // No prompt, thread key or device data is sent to the relay on changes.
+  notifyWorkspaceActivity(grantIds: string[]) {
+    const relay = this.relay();
+    if (!relay || !grantIds.length) return;
+    void (this.options.request ?? fetch)(relay.url + '/api/rabilink/agent-workspaces', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+      headers: { 'content-type': 'application/json', 'x-rabilink-token': relay.token },
+      body: JSON.stringify({ action: 'activity', grantIds })
+    }).then(response => response.body?.cancel()).catch(() => {
+      // The next foreground refresh also reconciles the original directory.
+    });
+  }
+
+  // Credentials stay in the host. Only a verified hop on this login's worker
+  // can redeem a ticket. A browser request can never choose the worker action.
+  async requestWorkspace(request: IncomingMessage, body: Record<string, unknown>, signal: AbortSignal | undefined,
+    authorizeWebgui: () => boolean, currentWorker: (relay: RabiLinkRelayGlobalConfig) => boolean) {
+    const relay = this.relay();
+    const error = (status: number, errorCode: string) => ({ status, body: { code: -1, errorCode } });
+    if (!relay) return error(401, 'WORKSPACE_LOGIN_REQUIRED');
+    const check = () => {
+      if (body.action === 'activity' || this.relay()?.token !== relay.token || hasTrustedLanAgentPrincipal(request)) return false;
+      return body.action === 'claim' ? currentWorker(relay)
+        : !rabiLinkTransportAssertionPresent(request) && (localIdentitySettingsRequest(request) || authorizeWebgui());
+    };
+    if (!check()) return error(403, 'WORKSPACE_ACCESS_DENIED');
+    try {
+      const timeout = AbortSignal.timeout(body.action === 'send' ? 50000 : 25000);
+      const response = await (this.options.request ?? fetch)(relay.url + '/api/rabilink/agent-workspaces', {
+        method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        headers: { 'content-type': 'application/json', 'x-rabilink-token': relay.token }, body: JSON.stringify(body)
+      });
+      const result = await response.json() as { code?: unknown; data?: unknown; errorCode?: string };
+      if (!check()) return error(403, 'WORKSPACE_ACCESS_DENIED');
+      if (response.ok && result.code === 0 && result.data && typeof result.data === 'object') {
+        return { status: 200, body: { code: 0, data: result.data } };
+      }
+      if (result.errorCode && /^WORKSPACE_[A-Z_]+$/.test(result.errorCode)) return error(response.status, result.errorCode);
+      return error(503, 'WORKSPACE_UNAVAILABLE');
+    } catch { return error(503, 'WORKSPACE_UNAVAILABLE'); }
+  }
+
   private async handleAvatar(request: IncomingMessage, json: (status: number, body: unknown) => void, readOnly: boolean, authorize: () => boolean) {
     const method = request.method;
     if (method !== "GET" && method !== "POST") return json(405, {});

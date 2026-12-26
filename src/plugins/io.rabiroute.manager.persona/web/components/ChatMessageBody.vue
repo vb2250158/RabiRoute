@@ -1,18 +1,62 @@
+<script lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, type Ref } from 'vue';
+
+// All mounted messages share the same viewport and ResizeObserver delivery.
+// Reading the supplied height avoids one extra layout read per row per frame.
+const heights = new Map<Element, Ref<number>>();
+const pendingHeights = new Map<Element, number>();
+const collapseLimit = ref(288);
+let observer: ResizeObserver | undefined;
+let frame = 0;
+function updateLimit() {
+  collapseLimit.value = Math.max(120, Math.min(288, window.innerHeight * .38));
+}
+function applyHeights() {
+  frame = 0;
+  for (const [element, value] of pendingHeights) {
+    const height = heights.get(element);
+    if (height) height.value = value;
+  }
+  pendingHeights.clear();
+}
+function observeBody(element: HTMLElement, height: Ref<number>) {
+  if (!observer) {
+    updateLimit();
+    window.addEventListener('resize', updateLimit);
+    observer = new ResizeObserver(entries => {
+      // Adding a disclosure button changes the observed ancestor's height.
+      // Apply all toggles together outside the current resize delivery.
+      for (const entry of entries) pendingHeights.set(entry.target, entry.contentRect.height);
+      if (!frame) frame = requestAnimationFrame(applyHeights);
+    });
+  }
+  heights.set(element, height);
+  observer.observe(element);
+  return () => {
+    heights.delete(element);
+    pendingHeights.delete(element);
+    observer?.unobserve(element);
+    if (!heights.size) {
+      observer?.disconnect();
+      observer = undefined;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      window.removeEventListener('resize', updateLimit);
+    }
+  };
+}
+</script>
+
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 const props=defineProps<{expanded:boolean;truncated?:boolean;loading?:boolean}>();
 defineEmits<{toggle:[]}>();
 const {t}=useI18n();
-const content=ref<HTMLElement>(),height=ref(0),limit=ref(288);
+const content=ref<HTMLElement>(),height=ref(0),limit=collapseLimit;
 const collapsible=computed(()=>Boolean(props.truncated)||height.value>limit.value+1);
-let observer:ResizeObserver|undefined,frame=0;
-function measure(){
-  cancelAnimationFrame(frame);
-  frame=requestAnimationFrame(()=>{limit.value=Math.max(120,Math.min(288,window.innerHeight*.38));height.value=content.value?.getBoundingClientRect().height??0;});
-}
-onMounted(()=>{measure();observer=new ResizeObserver(measure);if(content.value)observer.observe(content.value);window.addEventListener('resize',measure);});
-onBeforeUnmount(()=>{observer?.disconnect();cancelAnimationFrame(frame);window.removeEventListener('resize',measure);});
+let stop: (() => void) | undefined;
+onMounted(() => { if (content.value) stop = observeBody(content.value, height); });
+onBeforeUnmount(() => stop?.());
 </script>
 <template>
   <div class="chat-message-body" :class="{'chat-message-collapsed':!expanded}" :style="{'--chat-collapse-height':`${limit}px`}">

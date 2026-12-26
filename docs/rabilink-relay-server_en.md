@@ -46,6 +46,14 @@ When disk space is limited, use `-ReusePrivateStateBackup code-YYYYMMDD-HHMMSS` 
 
 The bundle includes `rollback-rabilink-relay.ps1 -Root <service-directory> -BackupRoot <that backups/code-... snapshot>`. It verifies snapshot hashes before restoring original code and scheduled tasks and removing files introduced by that deployment. Live data created after deployment is preserved. Private data snapshots support separate investigation and explicitly authorized data recovery, never automatic code rollback. Recheck local/public `/health`, original account/task IDs and connection directories afterward.
 
+## Shared workspaces
+
+Use **Agent services → Shared workspaces** to create, join and manage workspaces. See the [session guide](user-guide/agents-and-sessions_en.md). Update the relay, clients and computers providing sessions. Each person signs in with their own account on the same relay.
+
+`POST /api/rabilink/agent-workspaces` identifies each caller by their login. The relay gives the original computer a single-use ticket. That computer checks the grant and session before reading or sending. Change notifications carry only a cursor. The next request checks membership again. Contributors choose read-only or permission to send. Sending lets other members ask the original Agent to act with its existing permissions.
+
+Include `agent-workspaces.json` and `agent-workspace-receipts/` when backing up the relay data directory. Both are private. The catalog contains membership, grants and invitation digests. Receipts contain sender identity, delivery status and message digests. Workspace storage keeps no conversation text. History and sending require the original computer to be online. Include the workspace module listed in the relay runtime manifest when updating the server. Windows deployment verifies the registered task entry points and backs up their XML.
+
 ## Website
 
 Caddy serves the [official website](https://rabiroute.cottongame.com/) as a static page. The browser selects Simplified Chinese, English, or Japanese from its language preferences. Visitors can override the selection. Windows downloads follow the latest stable GitHub release and use the verified release assets linked in the page if discovery is unavailable.

@@ -46,6 +46,14 @@ Windows 部署使用 `scripts/deploy-rabilink-relay-windows.ps1`。`scripts/rabi
 
 回滚包提供 `rollback-rabilink-relay.ps1 -Root <服务目录> -BackupRoot <该次 backups/code-...>`。该脚本先核验代码快照哈希，恢复原代码和计划任务，移除该次新增文件；保留部署后产生的实时数据。data 私有快照只供单独调查和明确授权的数据恢复，不随代码回滚覆盖。回滚后重新读取本地/公网 `/health`、原账号/任务 ID 和连接目录。
 
+## 共享工作区
+
+在「Agent 服务 → 共享工作区」中创建、加入和管理工作区，操作见[会话指南](user-guide/agents-and-sessions.md)。网页版、手机和提供会话的电脑需使用支持共享工作区的版本，并登录同一个中转上的各自账号。
+
+`POST /api/rabilink/agent-workspaces` 通过登录凭据识别账号。中转只把一次性请求凭据交给原电脑，原电脑核对授权范围和会话后读取或发送。变更通知只携带游标，重新取数时再次核验成员权限。只读、可发言由来源提供者选择。允许发言意味着成员可让原 Agent 在其已有权限内执行任务。
+
+备份中转数据目录时一并保留 `agent-workspaces.json` 和 `agent-workspace-receipts/`。前者保存工作区、成员、来源和邀请码摘要，后者保存发言人、投递状态及消息摘要，均为私有数据。工作区存储不保存会话正文。原电脑离线时无法读取历史或发言。服务端更新需包含运行时文件清单中的工作区模块。Windows 部署会核对现有计划任务入口并备份任务 XML。
+
 ## 官网
 
 [官网](https://rabiroute.cottongame.com/)由 Caddy 提供静态页面。浏览器按语言偏好选择简体中文、英语或日语，访客可以手动切换。Windows 下载使用 GitHub 的最新正式发行，发行查询失败时使用页面保留的已验证发行包。

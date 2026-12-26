@@ -271,9 +271,10 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
   // Only source owners refresh. API consumers never start work on a device.
   const changes = new Map<string, ThreadState>();
   let notification: ReturnType<typeof setTimeout> | undefined;
+  let workspaceChange: (() => void) | undefined;
   function notify() {
     if (notification || !ports.changed || stop.signal.aborted) return;
-    notification = setTimeout(() => { notification = undefined; ports.changed?.(); }, 40).unref();
+    notification = setTimeout(() => { notification = undefined; ports.changed?.(); workspaceChange?.(); }, 40).unref();
   }
   function changed(a?: Source, b?: Source) {
     return !a || !b || a.state !== b.state || a.complete !== b.complete ||
@@ -520,7 +521,9 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
       nextOffset: offset + threads.length < rows.length || (!query && !source.complete && threads.length === limit) ? offset + threads.length : null } };
   }
 
-  return { snapshot, start, cachedRequest, authorize: ports.authorize, peerRequest: ports.peerRequest, exportLocal: () => {
+  return { snapshot, start, cachedRequest, onWorkspaceChange: (listener: () => void) => { workspaceChange = listener; },
+    target: (source: Source) => ports.targets().find(target => target.provider === source.provider && sourceKey(target) === sourceKey(source)),
+    authorize: ports.authorize, peerRequest: ports.peerRequest, exportLocal: () => {
     const result = snapshot(true);
     return { ready: result.ready, sources: result.sources.map(({ sourceId: _id, ...source }) => ({ ...source,
       observedAt: source.observedAt === null ? null : now() - source.observedAt })) };

@@ -2,6 +2,7 @@
 import { createAgentThreadControlOwner } from "./src/manager/agentThreadControlRoutes.js";
 import { createAgentThreadControlOperations } from "./src/manager/agentThreadControlOperations.js";
 import { providerInventory, createAgentThreadDirectory, createAgentThreadDirectoryOperations } from "./src/manager/agentThreadDirectory.js";
+import { createWorkspaceOperations } from "./src/manager/agentWorkspaces.js";
 import { createPeerAgentOperations } from "./src/manager/peerAgentOperations.js";
 import { createPeerRouteDeliveryOperations } from "./src/manager/peerRouteDeliveryOperations.js";
 import { readCallerCreationLookup } from "@rabiroute/host-api/callerCreationMetadata";
@@ -31,7 +32,9 @@ export function createOwnedRuntime(ports) {
                         requestSignal: signal, requestAuthority: () => signal.throwIfAborted()
                     })),
                 changed: () => ports.publishManagerEvent("agent_thread_directory_changed", {}) });
-            return { operations: createAgentThreadDirectoryOperations(owner), start: owner.start, cachedRequest: owner.cachedRequest };
+            return { operations: createAgentThreadDirectoryOperations(owner),
+                workspaceOperations: control => ports.agentThreadDirectory.workspaceRequest
+                    ? createWorkspaceOperations(owner, control, ports.agentThreadDirectory) : [], start: owner.start, cachedRequest: owner.cachedRequest };
         },
         readEndpointDeliveryOptions: (remoteSource, requestAuthority, deviceSource) => ports.agentEndpointDelivery?.options(remoteSource, requestAuthority, deviceSource),
         handleAgentThreadRequest: ports.handleAgentThreadRequest,

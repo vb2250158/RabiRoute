@@ -1,10 +1,29 @@
+import { webChatEnvelope } from '@shared/agentWebChat';
 import { agentMessageText, agentMessageTime } from '@shared/agentSessionMessages';
 import { agentHistoryMessages, type AgentHistoryEvent, type AgentSessionMessage } from '../../../../../ribiwebgui/src/agentSessionHistory';
 import type { ChatAttachment } from '../../../../../ribiwebgui/src/chatMarkdown';
 import type { Outgoing, WebChatProgress } from './agentWebChatOutbox';
 
-type WebMessage = AgentSessionMessage & { progress?: WebChatProgress; turn?: number };
+export type SessionQuestionReply = { question?: string; answer: string };
+type WebMessage = AgentSessionMessage & { progress?: WebChatProgress; turn?: number; replies?: SessionQuestionReply[] };
 type SessionRow = WebMessage & { updates?: WebMessage[]; running?: boolean };
+
+// Only a complete native reply is a form. Keep examples, pasted code and incomplete records intact.
+function codexQuestionReplies(text: string): SessionQuestionReply[] | undefined {
+  const match = /^(?:## My request:\r?\n)?<send_user_message_question_reply>([\s\S]*)<\/send_user_message_question_reply>\s*$/.exec(text);
+  if (!match) return;
+  let items: unknown;
+  try { items = JSON.parse(match[1]!); }
+  catch { return; }
+  if (!Array.isArray(items) || !items.length) return;
+  const replies: SessionQuestionReply[] = [];
+  for (const item of items) {
+    if (typeof item?.answer !== 'string' || !item.answer.trim()) return;
+    if (item.question != null && typeof item.question !== 'string') return;
+    replies.push({ question: item.question?.trim(), answer: item.answer });
+  }
+  return replies;
+}
 
 // Preserve the original timeline for receipts, unread checks and outgoing message anchors.
 // Codex exposes visible messages in order. DSH can start another turn without a user row.
@@ -40,25 +59,7 @@ type QueueEvent =
   | { sequence: number; type: 'end'; success: boolean; timeout: boolean; connectionRefused: boolean }
   | { sequence: number; type: 'splice'; target: string; start: number; count: number; length: number; time: string; items: Insertion[] };
 
-// Only the transport header identifies an outgoing message. Body text and timestamps are not keys.
-export function webChatEnvelope(raw: string): Envelope | undefined {
-  if (!raw.startsWith('## 消息源\n') && !raw.startsWith('## 消息源\r\n')) return;
-  const source = raw.replace(/\r\n/g, '\n');
-  const divider = '\n\n## 消息内容\n';
-  const end = source.indexOf(divider);
-  if (end < 0) return;
-  const header = source.slice(0, end);
-  if (!/^- 消息端：WebChat$/m.test(header) || !/^- 会话类型：agent_session$/m.test(header)) return;
-  const deliveryId = /^- 消息 ID：(webchat-[a-f0-9]{32})$/m.exec(header)?.[1];
-  if (!deliveryId) return;
-  const [text, ...blocks] = source.slice(end + divider.length).split(/\n\n(?=\[(?:相关上下文|WebChat 附件|回传参数)\](?:\n|$))/);
-  const files = blocks.find(block => block.startsWith('[WebChat 附件]\n'));
-  const attachments = files?.split('\n').slice(1).flatMap(line => {
-    const match = /^- (.+) · (\d+) B · /.exec(line);
-    return match ? [{ name: match[1], size: Number(match[2]), kind: 'file' }] : [];
-  });
-  return { deliveryId, text: text!.trimEnd(), ...(attachments?.length ? { attachments } : {}) };
-}
+export { webChatEnvelope } from '@shared/agentWebChat';
 
 /** Keep queue offsets, turn boundaries and WebChat payloads only. Other inbox content stays private. */
 export function dshWebChatEvents(page: Record<string, any>): QueueEvent[] {
@@ -106,9 +107,12 @@ function sameRecord<T extends { sequence: number }>(before: T, after: T) {
   });
 }
 
-export function mergeBySequence<T extends { sequence: number }>(previous: T[], incoming: T[]) {
+export function mergeBySequence<T extends { sequence: number }>(previous: T[], incoming: T[], replace = false) {
   const offset = previous.length - incoming.length;
-  if (offset >= 0 && incoming.every((event, index) => sameRecord(previous[offset + index]!, event))) return previous;
+  // Revalidating a preview can reuse an identical page, but never preserve
+  // deleted rows when the authoritative page shrinks or changes.
+  if ((replace ? offset === 0 : offset >= 0) && incoming.every((event, index) => sameRecord(previous[offset + index]!, event))) return previous;
+  if (replace) return incoming;
   const merged = new Map(previous.map(event => [event.sequence, event]));
   for (const event of incoming) merged.set(event.sequence, event);
   return [...merged.values()].sort((a, b) => a.sequence - b.sequence);
@@ -192,13 +196,17 @@ function trackQueue(events: readonly QueueEvent[], native: Map<number, Envelope>
 }
 
 export function webChatHistory(provider: string, events: AgentHistoryEvent[], queue: QueueEvent[], includeProgress = false) {
-  const history = agentHistoryMessages(provider, events, includeProgress);
+  const history: WebMessage[] = agentHistoryMessages(provider, events, includeProgress);
   const byId = new Map(events.map(event => [event.id, event]));
   const native = new Map<number, Envelope>();
   for (const message of history) {
     if (message.role !== 'user') continue;
     const body = webChatEnvelope(message.text);
     if (body) native.set(byId.get(message.id)!.sequence, body);
+    else if (provider === 'codex') {
+      const replies = codexQuestionReplies(message.text);
+      if (replies) message.replies = replies;
+    }
   }
   const tracked = trackQueue(queue, native);
   const confirmed = new Set<string>();

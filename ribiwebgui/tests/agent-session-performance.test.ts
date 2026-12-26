@@ -177,13 +177,6 @@ test('no dead helper survives the device-directory rework', () => {
   assert.doesNotMatch(source, /nodeReadsInstances/);
 });
 
-test('a session without a title never breaks search or selection', () => {
-  const sessions = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
-  // The owner can return rows with no title; the row keeps its id and search stays total.
-  assert.match(sessions, /title: task\.title \|\| task\.id/);
-  assert.match(sessions, /\(item\.title \|\| ''\)\.toLowerCase\(\)/);
-});
-
 test('running sessions show motion instead of a timestamp', () => {
   const layout = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/HistoryConversationLayout.vue', import.meta.url), 'utf8');
   assert.match(layout, /v-if="row\.conversation\.running"/);

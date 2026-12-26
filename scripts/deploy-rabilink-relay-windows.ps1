@@ -540,12 +540,12 @@ param([Parameter(Mandatory=`$true)][string]`$Root, [Parameter(Mandatory=`$true)]
 `$ErrorActionPreference = 'Stop'
 $relayLayoutFunctions
 $relayServiceFunctions
-`$task = Get-ScheduledTask -TaskName 'RabiLinkRelay' -ErrorAction SilentlyContinue
-`$caddyTask = Get-ScheduledTask -TaskName 'RabiLinkCaddy' -ErrorAction SilentlyContinue
+`$task = Get-RelayServiceTask -Name 'RabiLinkRelay'
+`$caddyTask = Get-RelayServiceTask -Name 'RabiLinkCaddy'
 Assert-RelayScheduledTaskRoot -Task `$task -Root `$Root -Launcher 'start-rabilink-relay.ps1'
 Assert-RelayScheduledTaskRoot -Task `$caddyTask -Root `$Root -Launcher 'start-caddy.ps1'
-if (`$task) { Stop-ScheduledTask -TaskName 'RabiLinkRelay' -ErrorAction SilentlyContinue }
-if (`$caddyTask) { Stop-ScheduledTask -TaskName 'RabiLinkCaddy' -ErrorAction SilentlyContinue }
+if (`$task) { `$task.Registration.Stop(0) }
+if (`$caddyTask) { `$caddyTask.Registration.Stop(0) }
 Stop-RelayServiceProcesses -Root `$Root -Role relay
 Stop-RelayServiceProcesses -Root `$Root -Role caddy
 Restore-RelayRuntimeLayout -Root `$Root -BackupRoot `$BackupRoot
@@ -615,10 +615,10 @@ New-Item -ItemType Directory -Force -Path `$remoteRoot | Out-Null
 New-Item -ItemType Directory -Force -Path `$backupRoot | Out-Null
 `$runtimeFiles = @($relayRuntimeLiteral)
 `$legacyRuntimeFiles = @(Get-LegacyRelayRuntimeFiles -Root `$remoteRoot -RuntimeFiles `$runtimeFiles)
-`$previousTask = Get-ScheduledTask -TaskName 'RabiLinkRelay' -ErrorAction SilentlyContinue
-if (`$previousTask) { Export-ScheduledTask -TaskName 'RabiLinkRelay' | Set-Content -LiteralPath (Join-Path `$backupRoot 'relay-task.xml') -Encoding UTF8 }
+`$previousTask = Get-RelayServiceTask -Name 'RabiLinkRelay'
+if (`$previousTask) { `$previousTask.Xml | Set-Content -LiteralPath (Join-Path `$backupRoot 'relay-task.xml') -Encoding UTF8 }
 `$taskName = "RabiLinkRelay"
-`$previousCaddyTask = Get-ScheduledTask -TaskName 'RabiLinkCaddy' -ErrorAction SilentlyContinue
+`$previousCaddyTask = Get-RelayServiceTask -Name 'RabiLinkCaddy'
 foreach (`$row in @(@{task=`$previousTask; script='start-rabilink-relay.ps1'}, @{task=`$previousCaddyTask; script='start-caddy.ps1'})) {
     Assert-RelayScheduledTaskRoot -Task `$row.task -Root `$remoteRoot -Launcher `$row.script
 }
@@ -629,10 +629,10 @@ if (`$runtimeOnly -and `$previousCaddyTask) {
     else { `$caddyTemplateMigration = ConvertTo-RelayCaddyTemplate (Get-Content -LiteralPath (Join-Path `$remoteRoot 'Caddyfile') -Raw) }
     if (-not `$caddyTemplateMigration.Contains('__RABILINK_RELAY_UPSTREAM__')) { throw 'Existing Caddy template requires explicit migration.' }
 }
-if (`$previousCaddyTask) { Export-ScheduledTask -TaskName 'RabiLinkCaddy' | Set-Content -LiteralPath (Join-Path `$backupRoot 'caddy-task.xml') -Encoding UTF8 }
-Stop-ScheduledTask -TaskName `$taskName -ErrorAction SilentlyContinue
+if (`$previousCaddyTask) { `$previousCaddyTask.Xml | Set-Content -LiteralPath (Join-Path `$backupRoot 'caddy-task.xml') -Encoding UTF8 }
+if (`$previousTask) { `$previousTask.Registration.Stop(0) }
 Stop-RelayServiceProcesses -Root `$remoteRoot -Role relay
-if (`$previousCaddyTask) { Stop-ScheduledTask -TaskName 'RabiLinkCaddy' -ErrorAction SilentlyContinue }
+if (`$previousCaddyTask) { `$previousCaddyTask.Registration.Stop(0) }
 Stop-RelayServiceProcesses -Root `$remoteRoot -Role caddy
 `$codeFiles = @(@($deploymentArtifactLiteral) + `$runtimeFiles + `$legacyRuntimeFiles + @('rabilink-relay-runtime-files.json', 'scripts/rabilink-relay-runtime-files.json', 'start-rabilink-relay.ps1', 'health-check.ps1', 'Caddyfile', 'Caddyfile.template', 'start-caddy.ps1', 'package.json'))
 `$wsDirectory = Resolve-RelayLayoutPath -Root `$remoteRoot -Relative 'node_modules/ws'
@@ -643,8 +643,8 @@ try {
     Backup-RelayPrivateState -Root `$remoteRoot -BackupRoot `$backupRoot -ReuseRoot `$reuseRoot
     Backup-RelayRuntimeLayout -Root `$remoteRoot -BackupRoot `$backupRoot -Files `$codeFiles
 } catch {
-    if (`$previousTask) { Start-ScheduledTask -TaskName 'RabiLinkRelay' -ErrorAction SilentlyContinue }
-    if (`$previousCaddyTask) { Start-ScheduledTask -TaskName 'RabiLinkCaddy' -ErrorAction SilentlyContinue }
+    if (`$previousTask) { `$previousTask.Registration.Run(`$null) | Out-Null }
+    if (`$previousCaddyTask) { `$previousCaddyTask.Registration.Run(`$null) | Out-Null }
     throw
 }
 `$codeLayout = @{ version = 1; files = @(); absent = @() }
@@ -697,7 +697,8 @@ if (-not (Test-Path -LiteralPath `$caddyExe)) {
 }
 }
 
-Unregister-ScheduledTask -TaskName `$taskName -Confirm:`$false -ErrorAction SilentlyContinue
+`$keepRelayTask = `$runtimeOnly -and `$previousTask
+if (-not `$keepRelayTask) { Unregister-ScheduledTask -TaskName `$taskName -Confirm:`$false -ErrorAction SilentlyContinue }
 `$removedLegacyFiles = @(Remove-LegacyRelayRuntimeLayout -Root `$remoteRoot -LegacyFiles `$legacyRuntimeFiles)
 @{ timestamp = [DateTime]::UtcNow.ToString('o'); entry = 'scripts/rabilink-relay-server.mjs'; backupRoot = `$backupRoot; removedLegacyFiles = `$removedLegacyFiles } |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path `$remoteRoot 'logs/relay-layout-migration.json') -Encoding UTF8
@@ -706,8 +707,12 @@ Unregister-ScheduledTask -TaskName `$taskName -Confirm:`$false -ErrorAction Sile
 `$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument `$relayTaskArguments
 `$trigger = New-ScheduledTaskTrigger -AtStartup
 `$serviceTaskSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
+if (`$keepRelayTask) {
+    `$previousTask.Registration.Run(`$null) | Out-Null
+} else {
 Register-ScheduledTask -TaskName `$taskName -Action `$action -Trigger `$trigger -Settings `$serviceTaskSettings -User "SYSTEM" -RunLevel Highest -Description "RabiLink relay Node.js service" -Force | Out-Null
 Start-ScheduledTask -TaskName `$taskName
+}
 
 `$localHealth = `$null
 `$endpoint = `$null
@@ -729,6 +734,9 @@ if (-not `$runtimeOnly -or `$previousCaddyTask) {
 if (-not (Test-Path -LiteralPath `$caddyExe)) { throw "Managed Caddy executable is missing." }
 Stop-RelayServiceProcesses -Root `$remoteRoot -Role caddy
 `$caddyTaskName = "RabiLinkCaddy"
+if (`$runtimeOnly -and `$previousCaddyTask) {
+    `$previousCaddyTask.Registration.Run(`$null) | Out-Null
+} else {
 Stop-ScheduledTask -TaskName `$caddyTaskName -ErrorAction SilentlyContinue
 Unregister-ScheduledTask -TaskName `$caddyTaskName -Confirm:`$false -ErrorAction SilentlyContinue
 `$caddyStartScript = Join-Path `$remoteRoot "start-caddy.ps1"
@@ -737,6 +745,7 @@ Unregister-ScheduledTask -TaskName `$caddyTaskName -Confirm:`$false -ErrorAction
 `$caddyTrigger = New-ScheduledTaskTrigger -AtStartup
 Register-ScheduledTask -TaskName `$caddyTaskName -Action `$caddyAction -Trigger `$caddyTrigger -Settings `$serviceTaskSettings -User "SYSTEM" -RunLevel Highest -Description "RabiLink Caddy reverse proxy" -Force | Out-Null
 Start-ScheduledTask -TaskName `$caddyTaskName
+}
 Start-Sleep -Seconds 5
 }
 

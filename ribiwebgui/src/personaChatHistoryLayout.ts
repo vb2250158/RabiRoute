@@ -32,17 +32,24 @@ export function chatHistoryViewport(scroller: HTMLElement): { top: number; botto
   return { top: bounds.top, bottom: bounds.bottom };
 }
 
-/** Read one older page when the reader reaches the top of their message pane. */
+/** Only an upward crossing can prefetch. Mounting or restoring a short page never chains reads. */
 export function bindChatHistoryLoadOlder(
-  scroller: HTMLElement, load: () => void, scrollTarget: EventTarget = scroller
+  scroller: HTMLElement, load: () => void, scrollTarget: EventTarget = scroller, prefetch = false
 ): () => void {
   const topThreshold = 2;
   let previousTop = scroller.scrollTop;
   const onScroll = () => {
     const top = scroller.scrollTop;
-    const reachedTop = top <= topThreshold && previousTop > topThreshold;
+    const from = previousTop;
     previousTop = top;
-    if (reachedTop && scroller.clientHeight > 0) load();
+    if (top >= from) return;
+    const height = scroller.clientHeight;
+    if (!height) return;
+    // Leave room for an upward gesture even if the latest page barely overflows.
+    const threshold = prefetch
+      ? Math.max(topThreshold, Math.min(height, scroller.scrollHeight - height) / 2)
+      : topThreshold;
+    if (top <= threshold && from > threshold) load();
   };
   const onWheel = (event: Event) => {
     if ((event as WheelEvent).deltaY < 0 && scroller.scrollTop <= topThreshold && scroller.clientHeight > 0) load();
@@ -60,20 +67,27 @@ export function bindChatHistoryLoadOlder(
 export function bindChatHistoryScroll(scroller: HTMLElement, content: HTMLElement): { dispose(): void; restorePosition(top: number): void } {
   let followBottom = true;
   let lastScrollTop = scroller.scrollTop;
-  let frame = 0;
   const trackPosition = () => {
     if (!scroller.clientHeight) return;
     const top = scroller.scrollTop;
-    if (top > lastScrollTop && scroller.scrollHeight - top - scroller.clientHeight <= 1) followBottom = true;
+    if (top !== lastScrollTop) {
+      const atBottom = scroller.scrollHeight - top - scroller.clientHeight <= 1;
+      if (top < lastScrollTop && !atBottom) followBottom = false;
+      else if (top > lastScrollTop && atBottom) followBottom = true;
+    }
     lastScrollTop = top;
   };
-  const interrupt = () => { followBottom = false; lastScrollTop = scroller.scrollTop; };
+  const interrupt = (event: Event) => {
+    if (event.type === 'wheel' && (event as WheelEvent).deltaY >= 0) return;
+    followBottom = false;
+    lastScrollTop = scroller.scrollTop;
+  };
   const observer = new ResizeObserver(() => {
     if (!followBottom || !scroller.clientHeight) return;
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      if (followBottom && scroller.clientHeight) scroller.scrollTop = scroller.scrollHeight;
-    });
+    // ResizeObserver runs after layout, before paint. Deferring to the next frame
+    // would briefly leave the newest line offscreen on every streamed resize.
+    const bottom = scroller.scrollHeight - scroller.clientHeight;
+    if (bottom - scroller.scrollTop > 1) scroller.scrollTop = bottom;
   });
   observer.observe(scroller);
   observer.observe(content);
@@ -83,14 +97,12 @@ export function bindChatHistoryScroll(scroller: HTMLElement, content: HTMLElemen
   return {
     restorePosition(top: number) {
       followBottom = false;
-      cancelAnimationFrame(frame);
       scroller.scrollTop = top;
       lastScrollTop = scroller.scrollTop;
       followBottom = scroller.scrollHeight - lastScrollTop - scroller.clientHeight <= 1;
     },
     dispose() {
       observer.disconnect();
-      cancelAnimationFrame(frame);
       scroller.removeEventListener('scroll', trackPosition);
       for (const event of events) scroller.removeEventListener(event, interrupt);
     }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onActivated, onDeactivated, onMounted, onScopeDispose, shallowRef, watch } from "vue";
+import { computed, provide, defineAsyncComponent, onActivated, onDeactivated, onMounted, onScopeDispose, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
@@ -7,6 +7,8 @@ import { isWebPageRouteActive, onTrustedWebPageRegistrationChange, registeredWeb
 import AgentAdapterCapabilitiesDialog from "../components/AgentAdapterCapabilitiesDialog.vue";
 import AgentEndDirectory from "../components/AgentEndDirectory.vue";
 import PersonaAgentSessions from "../components/PersonaAgentSessions.vue";
+import SharedAgentSessions from "../components/SharedAgentSessions.vue";
+import { sharedDirectoryKey, useSharedDirectory } from "../persona/sharedAgentWorkspaces";
 import { provideAgentSessionDrafts } from "../persona/agentWebChatDrafts";
 import { providePersonaService } from "../persona/personaServiceClient";
 
@@ -47,11 +49,15 @@ const usageView = computed(() => {
 });
 const tab = computed(() => {
   const value = route.query.tab;
-  return value === "usage" || value === "agents" ? value : "sessions";
+  return value === "usage" || value === "agents" || value === "shared" ? value : "sessions";
 });
+const visible = shallowRef(true);
+onActivated(() => { visible.value = true; });
+onDeactivated(() => { visible.value = false; });
+provide(sharedDirectoryKey, useSharedDirectory(() => visible.value && (tab.value === "sessions" || tab.value === "shared")));
 function selectTab(value: unknown) {
-  if ((value !== "sessions" && value !== "usage" && value !== "agents") || value === tab.value) return;
-  void router.replace({ query: { ...route.query, tab: value === "sessions" ? undefined : value, agent: undefined } });
+  if ((value !== "sessions" && value !== "usage" && value !== "agents" && value !== "shared") || value === tab.value) return;
+  void router.replace({ query: { ...route.query, tab: value === "sessions" ? undefined : value, agent: undefined, sharedThread: undefined, thread: undefined, sessionSource: undefined } });
 }
 function selectAgent(agent: string | undefined) {
   if (tab.value === "agents") void router.replace({ query: { ...route.query, agent } });
@@ -62,11 +68,12 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
 </script>
 
 <template>
-  <div class="page-shell agent-services-page" :class="{ 'agent-services-page--sessions': tab === 'sessions' }">
+  <div class="page-shell agent-services-page" :class="{ 'agent-services-page--sessions': tab === 'sessions' || tab === 'shared' }">
     <Teleport :to="topbar || 'body'" :disabled="!topbar">
       <div class="agent-services-toolbar">
         <v-tabs :model-value="tab" color="primary" density="compact" :aria-label="t('Agent服务')" @update:model-value="selectTab">
           <v-tab id="agent-services-tab-sessions" value="sessions" aria-controls="agent-services-panel-sessions">{{ t('Agent 会话') }}</v-tab>
+          <v-tab id="agent-services-tab-shared" value="shared" aria-controls="agent-services-panel-shared">{{ t('共享工作区') }}</v-tab>
           <v-tab id="agent-services-tab-usage" value="usage" aria-controls="agent-services-panel-usage">{{ t('用量统计') }}</v-tab>
           <v-tab id="agent-services-tab-agents" value="agents" aria-controls="agent-services-panel-agents">{{ t('Agent端列表') }}</v-tab>
         </v-tabs>
@@ -76,6 +83,9 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
     <section v-if="tab === 'sessions'" id="agent-services-panel-sessions" class="agent-services-panel" role="tabpanel" aria-labelledby="agent-services-tab-sessions">
       <PersonaAgentSessions v-if="roleId" :role-id="roleId" :active="true" />
       <v-alert v-else type="info" variant="tonal">{{ t('请选择或新建角色。') }}</v-alert>
+    </section>
+    <section v-else-if="tab === 'shared'" id="agent-services-panel-shared" class="agent-services-panel" role="tabpanel" aria-labelledby="agent-services-tab-shared">
+      <SharedAgentSessions />
     </section>
     <section v-else-if="tab === 'usage'" id="agent-services-panel-usage" class="agent-services-panel" role="tabpanel" aria-labelledby="agent-services-tab-usage">
       <component :is="usageView" v-if="usageView" embedded />

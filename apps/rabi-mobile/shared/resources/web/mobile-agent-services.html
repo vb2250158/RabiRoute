@@ -15,6 +15,12 @@
       <button id="stats" class="icon" aria-label="用量统计" data-icon="chart"></button>
       <button id="compose" class="icon" aria-label="新建会话" data-icon="compose"></button>
     </header>
+    <nav id="shareTabs" aria-label="Agent 服务页面" hidden>
+      <button id="allSessions" aria-pressed="true">Agent 会话</button>
+      <button id="sharedOnly" aria-pressed="false">共享工作区</button>
+    </nav>
+    <div id="sharedTools" hidden></div>
+    <button id="shareNotice" hidden></button>
     <div class="filter">
       <label class="search">
         <span data-icon="search"></span>
@@ -33,6 +39,20 @@
       <div id="notice" role="status"></div>
       <div id="rows" aria-label="会话列表"></div>
       <div id="footer" class="tools"></div>
+    </div>
+  </section>
+  <section id="shareThread" hidden>
+    <header>
+      <button class="icon" id="shareBack" data-icon="back" aria-label="返回会话"></button>
+      <div id="shareHead" class="share-head"></div>
+      <button class="icon" id="shareReload" data-icon="refresh" aria-label="刷新消息"></button>
+    </header>
+    <button id="shareOlder" class="link" hidden>加载更早消息</button>
+    <div id="shareMessages" class="scroll" aria-live="polite"></div>
+    <p class="hint" id="shareRead" role="status"></p>
+    <div class="share-line" id="shareWrite" hidden>
+      <textarea rows="2" id="shareDraft" maxlength="12000" placeholder="向原会话发送消息" aria-label="发送消息"></textarea>
+      <button class="primary" id="shareSend" disabled>发送</button>
     </div>
   </section>
   <section id="usage" hidden>
@@ -77,6 +97,12 @@
   <label class="search" id="sheetFind"><span data-icon="search"></span><input id="sheetQuery" type="search" aria-label="筛选选项" autocomplete="off"></label>
   <div id="options" class="scroll"></div>
 </dialog>
+<dialog id="shareSheet" aria-labelledby="shareTitle">
+  <header><h1 id="shareTitle"></h1><button class="icon" id="shareClose" aria-label="关闭" data-icon="close"></button></header>
+  <div id="shareProblem" role="status"></div>
+  <div id="shareOptions" class="scroll"></div>
+</dialog>
+<script src="mobile-agent-workspaces.js"></script>
 <script src="mobile-agent-services.js"></script>
 </body>
 </html>

@@ -142,6 +142,7 @@
   }
   window.agentServicesBack = () => {
     if (sheet) closeSheet();
+    else if (shared?.back()) return true;
     else if (page !== 'sessions') pageTo('sessions');
     else if (ui.query.value) {
       ui.query.value = '';
@@ -222,6 +223,7 @@
     return [changed && '会话更新 '+changed, observed && '上次同步 '+observed].filter(Boolean).join(' · ');
   }
   function openRow(row,pc) {
+    if (row.shared) return shared.open(row.shared);
     if (row.live) send('open',{key:row.key});
     else popup(pc.name,()=>{
       const current = tasks.get(row.key);
@@ -261,7 +263,7 @@
           const {row,pc} = entry;
           return [
             label(row.title,[row.project,row.preview,times(row)].filter(Boolean).join(' · ')),
-            ...(row.live ? [item(logo('','pin'),row.pinned?'取消置顶':'置顶会话','',()=>{closeSheet();send('pin',{key:row.key})})] : []),
+            ...(row.live && !row.shared ? [item(logo('','pin'),row.pinned?'取消置顶':'置顶会话','',()=>{closeSheet();send('pin',{key:row.key})})] : []),
             row.live ? item(logo('','history'),'打开原会话',pc.name+' · '+row.agent,()=>{closeSheet();openRow(entry.row,entry.pc)}) :
               link('refresh','更新列表',()=>{closeSheet();send('refresh')}),
           ];
@@ -343,7 +345,8 @@
   function renderFeed(refresh = false) {
     const chosen = selected(device);
     if (!chosen && !state.loading) device = '';
-    const pcs = chosen ? [chosen] : state.devices;
+    const primary = chosen ? [chosen] : state.devices;
+    const pcs = shared?.devices(chosen,primary) ?? primary;
     const q = ui.query.value.trim();
     ui.clear.hidden = !ui.query.value;
     write(ui.deviceName,chosen?.name || '全部设备');
@@ -374,7 +377,7 @@
       || Number(!!b.row.pinned)-Number(!!a.row.pinned)
       || b.row.updated-a.row.updated);
     const query = !!q || filter !== 'all' || !!device;
-    const alert = feedIssue(pcs,chosen);
+    const alert = shared?.active ? '' : feedIssue(primary,chosen);
     const syncing = pcs.some(pc=>pc.sync === 'syncing');
     // Keep the task under the reader's finger still when a newer task appears above it.
     const anchor = refresh && ui.feed.scrollTop > 0 && [...ui.rows.children].find(node =>
@@ -396,7 +399,8 @@
     const focus = document.activeElement?.dataset.key;
     const contents = list.map(({row,pc})=>task(row,pc,!!history));
     if (!list.length) {
-      if (state.loading && !query) contents.push(blank('history','正在读取会话','进行中的会话排在前面。'));
+      if (shared?.active && !query) contents.push(shared.empty());
+      else if (state.loading && !query) contents.push(blank('history','正在读取会话','进行中的会话排在前面。'));
       else if (state.signIn) contents.push(blank('monitor','连接 RabiLink','先登录并连接你的设备。',link('monitor','打开设置',()=>send('settings'))));
       else if (partial) {
         const heading = q ? '没有匹配的会话' : filter === 'all' ? '暂无会话' : '暂无'+status[filter]+'的会话';
@@ -624,6 +628,9 @@
     if (page==='new') renderCompose();
     updateSheet(true);
   }
+  const shared = window.createMobileAgentShares?.({ui,send,el,button,span,svg,label,logo,when,matches,
+    render:()=>{if(page==='sessions')renderFeed(true);},
+    reset:()=>{device='';filter='all';ui.query.value='';ui.feed.scrollTop=0;}});
   for (const node of document.querySelectorAll('[data-icon]')) node.prepend(svg(node.dataset.icon));
   for (const node of document.querySelectorAll('.back')) node.addEventListener('click',window.agentServicesBack);
   ui.devices.addEventListener('click',()=>chooseDevice());
@@ -692,6 +699,7 @@
   window.renderAgentServices = data => {
     const prior = selected(usageKey)?.online;
     state = data;
+    shared?.connect(data.sharedWorkspaces === true);
     if (data.selectDevice) {
       device = data.selectDevice;
       filter = 'all';
@@ -705,6 +713,7 @@
       // Refresh open details even if a state change removes the row from this filter.
       if (row.key === sheetTask && tasks.has(row.key)) Object.assign(tasks.get(row.key),{row,pc});
     }
+    for (const key of shared?.keys || []) present.add(key);
     for (const key of tasks.keys()) if (!present.has(key)) tasks.delete(key);
     const root = document.documentElement;
     root.dataset.dark = String(data.dark === true);

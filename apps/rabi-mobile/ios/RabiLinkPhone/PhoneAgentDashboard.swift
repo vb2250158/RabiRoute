@@ -53,8 +53,11 @@ private struct PhoneAgentSurface: UIViewRepresentable {
             else { return nil }
             return try? String(contentsOf: url, encoding: .utf8)
         }
-        guard let html = read("html"), let css = read("css"), let script = read("js") else { return nil }
+        guard let html = read("html"), let css = read("css"), let script = read("js"),
+              let sharedURL = Bundle.main.url(forResource: "mobile-agent-workspaces", withExtension: "js", subdirectory: "web"),
+              let shared = try? String(contentsOf: sharedURL, encoding: .utf8) else { return nil }
         return html.replacingOccurrences(of: #"<link rel="stylesheet" href="mobile-agent-services.css">"#, with: "<style>\(css)</style>")
+            .replacingOccurrences(of: #"<script src="mobile-agent-workspaces.js"></script>"#, with: "<script>\(shared)</script>")
             .replacingOccurrences(of: #"<script src="mobile-agent-services.js"></script>"#, with: "<script>\(script)</script>")
     }()
 
@@ -106,6 +109,7 @@ private struct PhoneAgentSurface: UIViewRepresentable {
         func render(_ page: WKWebView) {
             guard ready else { return }
             var data = view.store.snapshot
+            data["sharedWorkspaces"] = view.store.canShare(view.model)
             data["dark"] = view.scheme == .dark
             data["palette"] = PhoneTheme.webPalette(for: view.scheme)
             guard let bytes = try? JSONSerialization.data(withJSONObject: data, options: .sortedKeys),
@@ -117,6 +121,35 @@ private struct PhoneAgentSurface: UIViewRepresentable {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard ready, message.frameInfo.isMainFrame, message.name == "mobileAgents",
                   let page = message.webView, let event = message.body as? PhoneAgentObject else { return }
+            if event["action"] as? String == "sharedWorkspace" {
+                guard let login = view.model.login, view.store.canShare(view.model),
+                      let id = event["id"] as? String, id.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
+                      let body = event["body"] as? PhoneAgentObject,
+                      let action = body["action"] as? String,
+                      ["list", "watch", "catalog", "sessions", "read", "send", "receipt", "create", "preview", "join",
+                       "invite", "revokeInvite", "add", "removeSource", "removeMember", "delete", "leave"].contains(action),
+                      let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 250_000 else { return }
+                let scope = view.model.homePreferencesKey
+                Task { @MainActor [weak self, weak page] in
+                    var reply: PhoneAgentObject = ["code": -1, "errorCode": "WORKSPACE_UNAVAILABLE"]
+                    do {
+                        let endpoint = try PhoneRelayEndpoint(address: login.address, token: login.token, phoneId: PhoneConnectionIdentity.id, secret: "")
+                        let session = RelayPhoneConnection.makeSession()
+                        defer { session.invalidateAndCancel() }
+                        let (result, response) = try await session.data(for: endpoint.agentWorkspace(data, sending: action == "send"))
+                        if let value = try JSONSerialization.jsonObject(with: result) as? PhoneAgentObject {
+                            if (response as? HTTPURLResponse)?.statusCode == 200, let projection = value["data"] as? PhoneAgentObject {
+                                reply = ["code": 0, "data": projection]
+                            } else if let error = value["errorCode"] as? String { reply["errorCode"] = error }
+                        }
+                    } catch { /* A missing receipt is uncertain. The client never replays a send. */ }
+                    guard let self, let page, self.ready, self.view.model.homePreferencesKey == scope,
+                          self.view.model.login?.token == login.token,
+                          let bytes = try? JSONSerialization.data(withJSONObject: [id, reply] as [Any]) else { return }
+                    page.evaluateJavaScript("window.agentWorkspaceReply(...\(String(decoding: bytes, as: UTF8.self)))", completionHandler: nil)
+                }
+                return
+            }
             view.store.action(event, model: view.model) { [weak page] text, done, review in
                 guard let page, let bytes = try? JSONSerialization.data(withJSONObject: [text, done, review] as [Any])
                 else { return }

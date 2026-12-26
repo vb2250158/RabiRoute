@@ -7,6 +7,8 @@ import net from 'node:net';
 import { once } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { PC_PAIRING_CLIENT_FILES } from './rabilink-pc-pairing-ui.mjs';
+const modelHistoryAssets = ['index.html', 'app.css', 'app.mjs'];
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const relayRuntimePathRules = JSON.parse(await fs.readFile(path.join(root, 'scripts/lib/rabilink-relay-runtime-paths.json'), 'utf8'));
 const relayRuntimePath = new RegExp(relayRuntimePathRules.runtime, 'i');
@@ -81,9 +83,11 @@ test('Relay manifest includes imports and its actually served pairing client', a
   const files = JSON.parse(await fs.readFile(path.join(root, 'scripts/rabilink-relay-runtime-files.json'), 'utf8'));
   assert.equal(new Set(files).size, files.length);
   const found = await closure('scripts/rabilink-relay-server.mjs', new Set(files));
-  const server = await fs.readFile(path.join(root, 'scripts/rabilink-relay-server.mjs'), 'utf8');
-  assert(server.includes("'/api/rabilink/pc-pairings/client/rabilink-pair-pc.mjs': 'rabilink-pair-pc.mjs'"));
-  for (const file of await closure('scripts/rabilink-pair-pc.mjs', new Set(files))) found.add(file);
+  assert(PC_PAIRING_CLIENT_FILES.includes('rabilink-pair-pc.mjs'));
+  for (const name of PC_PAIRING_CLIENT_FILES) {
+    for (const file of await closure('scripts/' + name, new Set(files))) found.add(file);
+  }
+  for (const name of modelHistoryAssets) found.add('scripts/model-history/' + name);
   assert.deepEqual([...found].sort(), files.slice().sort());
   const missing = new Set(files); missing.delete('scripts/lib/rabilink-tunnel-broker.mjs');
   await assert.rejects(closure('scripts/rabilink-relay-server.mjs', missing), /Missing runtime module/);
@@ -186,6 +190,15 @@ test('staged repo-layout Relay imports its shared contract and actually serves h
       await new Promise(resolve => setTimeout(resolve, 30));
     }
     assert.equal(health?.ok, true, output);
+    const assets = [
+      ...PC_PAIRING_CLIENT_FILES.map(name => ['pc-pairings/client/' + name, name]),
+      ...modelHistoryAssets.map(name => ['model-history/' + (name === 'index.html' ? '' : name), 'model-history/' + name])
+    ];
+    for (const [url, file] of assets) {
+      const response = await fetch(`http://127.0.0.1:${port}/api/rabilink/${url}`);
+      assert.equal(response.status, 200, url);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), await fs.readFile(path.join(directory, 'scripts', file)), url);
+    }
     for (const file of ['scripts/rabilink-knowledge-grant.mjs', 'scripts/rabilink-knowledge-grant-ui.mjs', 'rabilink-relay-server.mjs']) {
       await assert.rejects(fs.access(path.join(directory, file)), { code: 'ENOENT' });
     }

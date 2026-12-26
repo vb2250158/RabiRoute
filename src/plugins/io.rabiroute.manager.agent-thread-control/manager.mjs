@@ -50,7 +50,8 @@ export const activate = definePlugin({
         });
         ctx.effect(async () => {
             const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId,
-                [...runtime.createAgentThreadControlOperations(owner), ...(directory?.operations ?? [])], context.lifecycle.signal);
+                [...runtime.createAgentThreadControlOperations(owner), ...(directory?.operations ?? []),
+                    ...(directory?.workspaceOperations?.(owner) ?? [])], context.lifecycle.signal);
             const stopDirectory = directory?.start();
             return async () => {
                 try { await registration.dispose(); } finally { await stopDirectory?.(); }

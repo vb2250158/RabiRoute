@@ -190,7 +190,7 @@ internal class MobileWorkspaceView(
                     .replace("<script src=\"chat-markdown.js\"></script>", "<script>$markdown</script>")
                 val parts = when (surface) {
                     Surface.WORKSPACE -> listOf("mobile-dashboard.css", "mobile-illustrations.js", "mobile-dashboard.js")
-                    Surface.AGENT -> listOf("mobile-agent-services.css", "mobile-agent-services.js")
+                    Surface.AGENT -> listOf("mobile-agent-services.css", "mobile-agent-workspaces.js", "mobile-agent-services.js")
                     Surface.PHONE -> listOf("mobile-agent-services.css", "phone-agent.css", "phone-agent.js")
                     Surface.THREAD -> emptyList()
                 }

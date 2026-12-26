@@ -285,11 +285,12 @@ test('the Agent capabilities dialog belongs to the shared toolbar, not any tab p
   assert.equal([...source.matchAll(/<AgentAdapterCapabilitiesDialog\b/g)].length, 1);
 });
 
-test('compact Agent navigation keeps three labeled tabs and an accessible capabilities button', () => {
+test('compact Agent navigation keeps four labeled tabs and an accessible capabilities button', () => {
   const web = new URL('../../src/plugins/io.rabiroute.manager.persona/web/', import.meta.url);
   const page = fs.readFileSync(new URL('pages/RoleAgentSessionsPage.vue', web), 'utf8');
   const dialog = fs.readFileSync(new URL('components/AgentAdapterCapabilitiesDialog.vue', web), 'utf8');
-  assert.equal([...page.matchAll(/<v-tab\s[^>]*aria-controls="agent-services-panel-[^"]+"/g)].length, 3);
+  assert.equal([...page.matchAll(/<v-tab\s[^>]*aria-controls="agent-services-panel-[^"]+"/g)].length, 4);
+  assert.match(page, /id="agent-services-tab-shared" value="shared"/);
   assert.doesNotMatch(page, /<v-tabs\b[^>]*\bshow-arrows\b/);
   assert.match(page, /container:\s*agent-toolbar\s*\/\s*inline-size/);
   assert.match(page, /@container agent-toolbar[\s\S]*?\.v-tab\)[^}]*min-width:\s*0/);

@@ -222,7 +222,7 @@ internal class MobileAgentServices(
         }
         val issues = listOfNotNull(model?.notice, model?.phoneIssue).filter { it.isNotBlank() }.joinToString(" ")
         val value = JSONObject().put("brands", brands).put("loading", signedIn && cold)
-            .put("signIn", !signedIn).put("usage", usage)
+            .put("signIn", !signedIn).put("sharedWorkspaces", signedIn).put("usage", usage)
             .put("notice", issues).put("moreLoading", nodes.any { it.paging })
         preparing?.cancel()
         preparing = rendering.launch {
@@ -260,6 +260,16 @@ internal class MobileAgentServices(
         val computer = computers[device]
         val worker = computer?.takeIf { it.online }?.worker
         when (action) {
+            "sharedWorkspace" -> {
+                val id = message.optString("id")
+                val body = message.optJSONObject("body") ?: return false
+                if (!MobileSharedWorkspaces.valid(id, body)) return false
+                read({ MobileSharedWorkspaces.request(relay, body) }) { result ->
+                    val reply = result.getOrElse { JSONObject().put("code", -1).put("errorCode", "WORKSPACE_UNAVAILABLE") }
+                    val args = JSONArray().put(id).put(reply)
+                    if (current()) view.evaluateJavascript("window.agentWorkspaceReply?.(...$args)", null)
+                }
+            }
             "refresh" -> refresh()
             "phoneNew", "phoneFiles", "phoneSessions" -> {
                 if (phone == null) return stale()

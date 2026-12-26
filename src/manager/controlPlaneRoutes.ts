@@ -9712,6 +9712,22 @@ get readJsonBody() { return readJsonBody; },
 get rootDir() { return rootDir; } }) }),
     Object.freeze({ capability: "host.manager.agent-thread-control@2", value: Object.freeze({ ...managerFeatureHostPorts, get agentRequests() { return agentRequests; },
 agentThreadDirectory: Object.freeze({
+  workspaceActivity: (grantIds: string[]) => rabiLinkHostAccount.notifyWorkspaceActivity(grantIds),
+  workspaceRequest(request: http.IncomingMessage, url: URL, body: Record<string, unknown>, signal?: AbortSignal) {
+    if (managerReadOnly && !['list', 'watch', 'sessions', 'read', 'receipt', 'preview'].includes(String(body.action))) {
+      return { status: 403, body: { code: -1, errorCode: 'WORKSPACE_READ_ONLY' } };
+    }
+    return rabiLinkHostAccount.requestWorkspace(request, body, signal,
+      () => isWebguiLanAccountRequestAuthorized(request, url, rabiGlobalConfig.read().webguiLan),
+      relay => rabiLinkTrustedTransport(request, managerHostIdentity?.applicationGenerationId ?? managerInstanceId,
+        rabiLinkConnectionScope(relay)));
+  },
+  readCodexMessages(id: string, cursor: string | undefined, signal?: AbortSignal) {
+    const query = new URLSearchParams({ view: 'messages', direction: 'older', limit: '80', maxBytes: '2097152',
+      ...(cursor ? { cursor } : {}) });
+    return rabiLinkRequestLocal('/api/agent/providers/codex/sessions/' + encodeURIComponent(id) + '/history?' + query,
+      'GET', undefined, {}, signal).then(rabiLinkReadResponse);
+  },
   targets: () => {
     const generation = publishedPluginGeneration();
     if (!generation) throw new Error("Agent providers have not been published.");

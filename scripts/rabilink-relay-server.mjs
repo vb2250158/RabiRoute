@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { attachTunnelBroker } from "./lib/rabilink-tunnel-broker.mjs";
 import { modelHistoryCors, serveModelHistory, validModelApiQuery } from "./rabilink-model-history.mjs";
+import { createAgentWorkspaceService } from "../src/plugins/io.rabiroute.manager.agent-thread-control/relay/rabilink-agent-workspaces.mjs";
 import { createHtmlShareRelay } from "../src/plugins/io.rabiroute.manager.html-shares/relay/rabilink-html-shares.mjs";
 import { createPcPairingService, findPcCredential, assertPcPairingCsrf } from './rabilink-pc-pairing.mjs';
 import { PC_PAIRING_CLIENT_FILES, pcPairingPanelHtml, pcPairingBrowserScript } from './rabilink-pc-pairing-ui.mjs';
@@ -2031,10 +2032,11 @@ function webguiRequestForResponse(request) {
     method: request.method,
     path: request.path,
     headers: request.headers,
-    bodyBase64: request.externalModel ? "" : request.bodyBase64 || "",
+    bodyBase64: request.externalModel || request.workspace ? "" : request.bodyBase64 || "",
     error: request.error || "",
     ...(request.singleAttempt ? { singleAttempt: true, remainingBudgetMs: Math.max(0, Math.floor(request.searchDeadlineAt - performance.now())) } : {}),
     ...(request.publicApiTransport === true ? { publicApiTransport: true } : {}),
+    ...(request.workspace ? { nonReplayable: true } : {}),
     ...(request.deviceApi ? { nonReplayable: request.nonReplayable === true, connectionIdentity: { appId: request.deviceApi.appId, deviceId: request.deviceApi.bindingId, authenticatedAt: request.deviceApi.authenticatedAt } } : {}),
     ...(request.accountForward ? { nonReplayable: request.nonReplayable, connectionIdentity: { appId: request.accountForward.sourceAppId, deviceId: request.accountForward.sourceDeviceId, authenticatedAt: request.createdAt } } : {})
   };
@@ -2071,6 +2073,7 @@ function canWorkerClaimWebguiRequest(request, appId = "", deviceId = "", deviceG
   if (appId && request.appId !== appId) return false;
   if (request.accountForward && request.accountForward.targetGuid !== deviceGuid) return false;
   if (request.externalModel && request.externalModel.targetGuid !== deviceGuid) return false;
+  if (request.workspace && request.workspace.targetGuid !== deviceGuid) return false;
   if (!workerIdentityMatchesTarget(request.targetDeviceId, { deviceId, deviceGuid }, request.appId)) return false;
   return true;
 }
@@ -2094,6 +2097,7 @@ function claimWebguiRequests(limit, deviceId, appId = "", deviceGuid = "", pcCre
     if (result.length >= limit) break;
     if (!canWorkerClaimWebguiRequest(request, appId, deviceId, deviceGuid)) continue;
     if (request.externalModel && pcCredential?.credentialHash !== request.externalModel.credentialHash) continue;
+    if (request.workspace && pcCredential?.credentialHash !== request.workspace.credentialHash) continue;
     if (request.status === "leased" && !request.singleAttempt && request.leaseUntil <= now) {
       if (request.nonReplayable) { request.status = 'failed'; request.error = 'API_OUTCOME_UNCERTAIN'; finishWebguiWaiters(request); continue; }
       request.status = "queued";
@@ -2116,7 +2120,7 @@ function claimWebguiRequests(limit, deviceId, appId = "", deviceGuid = "", pcCre
     request.updatedAt = now;
     request.leaseUntil = now + leaseMs;
     request.attempts += 1;
-    result.push(request.externalModel ? {
+    result.push(request.workspace ? { ...webguiRequestForResponse(request), bodyBase64: request.bodyBase64 } : request.externalModel ? {
       ...webguiRequestForResponse(request), bodyBase64: request.bodyBase64, externalModelAuthorization: request.externalModel.authorization,
       externalModelCallerIp: request.externalModel.callerIp
     } : webguiRequestForResponse(request));
@@ -2305,7 +2309,7 @@ function createWebguiRequest(req, target, localPath, rawBody, externalModel) {
   return request;
 }
 
-function createMobileWebguiRequest(app, worker, method, localPath, body = null, mutationHeaders = {}, timeoutMs = webguiRequestWaitMs) {
+function createMobileWebguiRequest(app, worker, method, localPath, body = null, mutationHeaders = {}, timeoutMs = webguiRequestWaitMs, workspace) {
   if (localPath.startsWith('/__rabilink/')) { const error = new Error('Reserved transport path'); error.statusCode = 403; throw error; }
   const now = Date.now();
   const bodyBuffer = body == null ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body), "utf8");
@@ -2320,6 +2324,7 @@ function createMobileWebguiRequest(app, worker, method, localPath, body = null, 
     appId: app.id,
     appName: app.name || "",
     targetDeviceId: worker.id,
+    ...(workspace ? { workspace, nonReplayable: true } : {}),
     method: String(method || "GET").toUpperCase(),
     path: localPath,
     headers: {
@@ -3869,6 +3874,9 @@ function handleWorkerWebguiResponse(req, url, res, body) {
     return sendJson(res, 403, { code: -1, ok: false, message: "Forbidden" });
   }
   requireWorkerOwnsTarget(request.targetDeviceId, body, "WebGUI request", request.appId);
+  if (request.workspace && auth.pcCredential?.credentialHash !== request.workspace.credentialHash) {
+    return sendJson(res, 403, { code: -1, ok: false, message: "Forbidden" });
+  }
   if (request.externalModel && auth.pcCredential?.credentialHash !== request.externalModel.credentialHash) {
     return sendJson(res, 403, { code: -1, ok: false, message: "Forbidden" });
   }
@@ -5637,6 +5645,69 @@ function recordPeerSignalResult(fields, finished, relayStatus, startedAt, reason
   }, relayStatus >= 400 ? "warn" : "info");
 }
 
+// Dedicated account path. Legacy PC credentials and device bindings do not
+// authorize account membership. Only the original computer can redeem a lease.
+function workspaceActor(req, url) {
+  if (!req.headers['x-rabilink-token'] || url.search) return;
+  const auth = authorizeRabiLinkRequest(req, url);
+  if (!auth.ok || auth.deviceBinding || !auth.app.ownerAccountId ||
+      Boolean(auth.pcCredential) !== Boolean(isHostAccountScope(auth.app))) return;
+  const accounts = new Map(readAppStore().accounts.map(account => [account.id, account]));
+  const account = accounts.get(auth.app.ownerAccountId);
+  if (!account || account.enabled === false) return;
+  return { id: account.id, credentialHash: auth.pcCredential?.credentialHash, profile: id => accounts.get(id) };
+}
+
+function workspaceDevices(owner) {
+  const store = readAppStore();
+  const app = store.apps.find(item => item.enabled !== false && item.ownerAccountId === owner && isHostAccountScope(item));
+  if (!app || !store.accounts.some(user => user.id === owner && user.enabled !== false)) return [];
+  return accountHostTargets(store, app, workerCanProcessMobileRequests).flatMap(({ app: targetApp, worker }) => {
+    if (targetApp.id !== app.id || !worker.guid) return [];
+    const credential = app.pcCredentials.find(row => row.deviceId === worker.id && row.deviceGuid === worker.guid &&
+      row.appTokenHash === sha256(app.token) && row.enabled !== false);
+    if (!credential) return [];
+    return [{ app, worker, address: sha256(JSON.stringify([app.id, worker.id, worker.guid])).slice(0, 32),
+      credentialHash: credential.credentialHash, name: worker.name || worker.id, online: workerOnline(worker) }];
+  });
+}
+
+const agentWorkspaces = createAgentWorkspaceService({
+  file: path.join(dataDir, 'agent-workspaces.json'),
+  devices: workspaceDevices,
+  async dispatch(pc, ticket, timeout) {
+    const request = createMobileWebguiRequest(pc.app, pc.worker, 'POST', '/api/agent/shared-workspaces/owner',
+      { ticket }, {}, timeout, { targetGuid: pc.worker.guid, credentialHash: pc.credentialHash });
+    try {
+      const finished = await waitForWebguiRequest(request, Math.max(1, request.expiresAt - Date.now()));
+      if (finished.status !== 'done' || !finished.response?.bodyBase64) return;
+      const reply = JSON.parse(Buffer.from(finished.response.bodyBase64, 'base64').toString('utf8'));
+      return reply.code === 0 ? reply.data : { errorCode: reply.errorCode || 'WORKSPACE_OWNER_UNAVAILABLE' };
+    } finally {
+      webguiRequests.delete(request.id);
+    }
+  }
+});
+
+async function handleAgentWorkspaces(req, url, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  const principal = () => workspaceActor(req, url);
+  if (!principal()) return sendJson(res, 401, { code: -1, errorCode: 'WORKSPACE_LOGIN_REQUIRED' });
+  try {
+    const body = await readBody(req, { maxBytes: 250000, label: 'Shared workspace' });
+    const waiting = body?.action === 'watch' ? new AbortController() : undefined;
+    if (waiting) res.once('close', () => waiting.abort());
+    const data = await agentWorkspaces.execute(principal, body, waiting?.signal);
+    if (res.destroyed) return;
+    return sendJson(res, 200, { code: 0, data });
+  } catch (error) {
+    if (typeof error?.code === 'string' && /^WORKSPACE_[A-Z_]+$/.test(error.code)) {
+      return sendJson(res, error.status, { code: -1, errorCode: error.code });
+    }
+    return sendJson(res, error?.statusCode || 503, { code: -1, errorCode: 'WORKSPACE_UNAVAILABLE' });
+  }
+}
+
 async function handleAccountPeerSignal(req, url, res) {
   const auth = authorizeRabiLinkRequest(req, url);
   if (!auth.ok || !auth.pcCredential || !isHostAccountScope(auth.app)) return sendRabiLinkAuthError(res, auth);
@@ -6229,6 +6300,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/rabilink/mobile/web-session') return await issueMobileSettingsSession(req, url, res);
     if (url.pathname.startsWith('/mobile-settings/')) return await handleMobileSettings(req, url, res);
     if (req.method === "OPTIONS") return sendJson(res, 204, {});
+    if (req.method === 'POST' && url.pathname === '/api/rabilink/agent-workspaces') return await handleAgentWorkspaces(req, url, res);
     if (req.method === 'POST' && url.pathname === '/api/rabilink/peer/account-signal') return await handleAccountPeerSignal(req, url, res);
     if (url.pathname.startsWith("/manage/") && manageWebguiMatch(url)) {
       return await handleManageWebgui(req, url, res);

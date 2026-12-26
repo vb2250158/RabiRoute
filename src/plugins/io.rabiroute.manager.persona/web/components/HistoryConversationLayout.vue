@@ -36,10 +36,22 @@ const items = computed(() => props.items);
 /** Device and project collapse share one key set so the tree filters both levels. */
 const collapsedKeys = computed(() => new Set([...collapsedDevices.value, ...collapsedGroups.value]));
 const deviceRows = computed(() => props.devices && createHistoryDeviceRows(items.value, props.devices));
-const rows = computed(():HistoryDeviceRow[] => deviceRows.value
-  ? deviceRows.value(collapsedKeys.value, { limit: previewLimit.value, expanded: expandedGroups.value, status: props.deviceStatus })
-  : (historyConversationRows(items.value, Boolean(props.grouped), collapsedGroups.value,
-      props.projectPreviewLimit ? { limit: props.projectPreviewLimit, expanded: expandedGroups.value } : undefined) as HistoryDeviceRow[]));
+const rows = computed<HistoryDeviceRow[]>(previous => {
+  if (props.flatSessions) {
+    // Vuetify drops every measured offset when its items change. Keep the
+    // virtual rows while their keys stay in order, reading fresh data on paint.
+    const current = items.value;
+    if (previous?.length === current.length && current.every((item, i) => previous[i]!.key === item.key)) return previous;
+    return current.map(({ key }, index) => ({
+      kind: 'conversation' as const, key,
+      get conversation() { return items.value[index]!; }
+    }));
+  }
+  return deviceRows.value
+    ? deviceRows.value(collapsedKeys.value, { limit: previewLimit.value, expanded: expandedGroups.value, status: props.deviceStatus })
+    : historyConversationRows(items.value, Boolean(props.grouped), collapsedGroups.value,
+        props.projectPreviewLimit ? { limit: props.projectPreviewLimit, expanded: expandedGroups.value } : undefined) as HistoryDeviceRow[];
+});
 const rowHeight = computed(() => props.flatSessions ? 56 : props.compact ? 30 : 40);
 /** A device with no loaded rows asks its owner once, then the caller streams them in. */
 function toggleDevice(row: Extract<HistoryDeviceRow,{kind:'device'}>) {
@@ -54,6 +66,7 @@ function deviceExpanded(key:string) { return !collapsedDevices.value.has(key); }
 const seededProjects = new Set<string>();
 const OPEN_PROJECTS_PER_DEVICE = 0;
 watch(rows, list => {
+  if (props.flatSessions) return;
   const next = new Set(collapsedGroups.value);
   const opened = new Map<string, number>();
   let changed = false;
@@ -86,13 +99,38 @@ const vReveal = {
 const focusedKey = ref('');
 const sessionRows = computed(() => rows.value.filter((row): row is Extract<HistoryDeviceRow,{kind:'conversation'}> => row.kind === 'conversation'));
 watch(() => props.selected, value => { focusedKey.value = value; }, { immediate: true });
-function moveFocus(step: number) {
+async function moveFocus(step: number) {
   const list = sessionRows.value;
   if (!list.length) return;
   const index = list.findIndex(row => row.key === (focusedKey.value || props.selected));
   const next = index === -1 ? (step > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, index + step));
   focusedKey.value = list[next]!.key;
-  conversationList.value?.scrollToIndex(rows.value.findIndex(row => row.key === focusedKey.value));
+  if (props.flatSessions) {
+    const key = focusedKey.value;
+    await nextTick();
+    if (key !== focusedKey.value) return;
+    const selector = key === props.selected ? '.history-session-row.v-list-item--active' : '.history-session-row.is-focused';
+    const row = root.value?.querySelector<HTMLElement>(selector);
+    if (row) {
+      row.focus({ preventScroll:true });
+      row.scrollIntoView({ block:'nearest', inline:'nearest' });
+      return;
+    }
+  }
+  const indexInList = rows.value.findIndex(row => row.key === focusedKey.value);
+  if (indexInList >= 0) conversationList.value?.scrollToIndex(indexInList);
+}
+function searchEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  emit('search');
+}
+function flatListKey(event: KeyboardEvent) {
+  if (!props.flatSessions || !['ArrowDown','ArrowUp','Enter'].includes(event.key)) return;
+  if (event.key === 'Enter' && !focusedKey.value) return;
+  // The virtual list owns focus, including rows outside Vuetify's mounted window.
+  event.stopPropagation();
+  listKey(event);
 }
 function listKey(event: KeyboardEvent) {
   if (event.key === 'ArrowDown') { event.preventDefault(); moveFocus(1); }
@@ -100,6 +138,9 @@ function listKey(event: KeyboardEvent) {
   else if (event.key === 'Enter' && focusedKey.value && sessionRows.value.some(row => row.key === focusedKey.value)) { event.preventDefault(); choose(focusedKey.value); }
 }
 const conversationList = ref<{scrollToIndex(index: number): void}>();
+watch(() => props.flatSessions && props.search.trim(), needle => {
+  if (needle) conversationList.value?.scrollToIndex(0);
+});
 const selectedItem = computed(() => props.revealSelected ? items.value.find(item => item.key === props.selected) : undefined);
 watch([() => selectedItem.value?.key, () => selectedItem.value?.device?.key, () => selectedItem.value?.group?.key], async ([key, device, project]) => {
   if (!key || !device || project === undefined) return;
@@ -143,16 +184,16 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 <template>
   <div ref="root" class="history-conversations" :class="{'history-project-view':grouped,'history-compact':compact,'history-flat':flatSessions,'history-tree':Boolean(devices),'history-with-details':hasDetails,'history-detail-open':detailOpen,'history-dragging':dragging||details.dragging.value}" :style="style">
     <aside class="history-list" :aria-label="t(listLabel || '会话列表')">
-      <div class="history-search"><v-text-field :model-value="search" @update:model-value="emit('update:search',$event||'')" @keydown.enter.prevent="emit('search')" :placeholder="t(searchLabel || (flatSessions ? '搜索会话' : '搜索会话或任务'))" :aria-label="t(searchLabel || '搜索会话或任务')" prepend-inner-icon="mdi-magnify" density="compact" variant="solo-filled" flat clearable hide-details /><slot name="list-actions" /></div>
+      <div class="history-search"><v-text-field :model-value="search" @update:model-value="emit('update:search',$event||'')" @keydown.enter="searchEnter" :placeholder="t(searchLabel || (flatSessions ? '搜索会话' : '搜索会话或任务'))" :aria-label="t(searchLabel || '搜索会话或任务')" prepend-inner-icon="mdi-magnify" density="compact" variant="solo-filled" flat clearable hide-details /><slot name="list-actions" /></div>
       <div class="history-list-meta">
         <span class="history-list-count">{{ conversationCount ?? items.length }} {{ t(countLabel || '个会话') }}</span>
         <span v-if="loading" class="history-list-state">{{ t('正在加载') }}</span>
-        <span v-else-if="search.trim()" class="history-list-state">{{ t('按搜索词筛选') }}</span>
+        <span v-else-if="!flatSessions && search.trim()" class="history-list-state">{{ t('按搜索词筛选') }}</span>
         <span v-else-if="devices" class="history-list-state">{{ devices.length }} {{ t('个节点') }} · {{ projectCount }} {{ t('个项目') }}</span>
       </div>
       <v-progress-linear v-if="loading && items.length" indeterminate :aria-label="t('正在加载历史记录')" />
       <slot name="list-notice" />
-      <v-list class="history-session-scroll" bg-color="transparent" tabindex="0" @keydown="listKey">
+      <v-list class="history-session-scroll" bg-color="transparent" tabindex="0" @keydown.capture="flatListKey" @keydown="!flatSessions && listKey($event)">
         <slot name="list">
         <template v-if="loading && !items.length">
           <div role="status" :aria-label="t('正在加载历史记录')"><RrSkeleton variant="list" :lines="6" /></div>
@@ -188,7 +229,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
         <v-list-item v-else-if="row.kind==='more'" v-reveal :ref="itemRef" :key="row.key" class="history-project-more-row" :aria-label="t('展开其余')+' '+row.title" @click="expandGroup(row.groupKey)">
           <v-list-item-title class="history-more-label">{{ t('展开其余') }} {{ row.remaining }}</v-list-item-title>
         </v-list-item>
-        <v-list-item v-else v-reveal :ref="itemRef" :key="row.key" class="history-session-row" :class="{'is-focused':focusedKey===row.conversation.key&&row.conversation.key!==selected}" :active="row.conversation.key===selected" @click="choose(row.conversation.key)">
+        <v-list-item v-else v-reveal :ref="itemRef" :key="row.key" class="history-session-row" :class="{'is-focused':focusedKey===row.key&&row.key!==selected}" :active="row.key===selected" @focus="flatSessions && (focusedKey=row.key)" @click="choose(row.key)">
           <template #prepend><AgentAvatar v-if="row.conversation.agentProvider !== undefined" :provider="row.conversation.agentProvider" :size="flatSessions ? 25 : compact ? 18 : 22" /><span v-else class="history-avatar" aria-hidden="true">{{ row.conversation.title.slice(0,1) }}</span></template>
           <v-list-item-title class="history-row-title"><span class="history-row-name" data-no-i18n>{{row.conversation.title}}</span>
             <span v-if="row.conversation.running" class="history-row-running-dot" role="img" :aria-label="t('运行中')"></span>
@@ -360,7 +401,18 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 .history-mobile-actions{display:none;}
 @media(max-width:1200px){.history-conversations.history-with-details{grid-template-columns:var(--history-list-width) 12px minmax(0,1fr);}.history-info,.history-info-splitter{display:none;}.history-mobile-actions{display:flex;align-items:center;flex:none;z-index:4;background:rgb(var(--v-theme-background));}}
 @media(min-width:761px){.history-mobile-actions>:first-child{display:none;}}
-@media(max-width:760px){.history-conversations,.history-conversations.history-with-details{display:flex;flex-direction:column;}.history-splitter{display:none;}.history-list{width:100%;position:static;}.history-detail{display:none;width:100%;}.history-detail-open .history-list{display:none;}.history-detail-open .history-detail{display:flex;}}
+@media(max-width:760px){
+  .history-conversations,.history-conversations.history-with-details{display:flex;flex-direction:column;}
+  .history-splitter{display:none;}
+  .history-list{width:100%;position:static;}
+  .history-detail{display:none;width:100%;}
+  .history-detail-open .history-list{display:none;}
+  .history-detail-open .history-detail{display:flex;}
+  /* Keep the virtual list measurable behind the conversation. A display:none
+     ancestor reports zero-height rows and corrupts offsets on return. */
+  .history-flat.history-detail-open{position:relative;}
+  .history-flat.history-detail-open > .history-list{display:flex;position:absolute;inset:0;visibility:hidden;pointer-events:none;}
+}
 .history-flat .history-session-scroll :deep(.history-session-row){min-height:56px;padding:5px 9px;margin:0;border-radius:var(--rr-radius-m);}
 .history-flat .history-session-row :deep(.v-list-item__prepend){margin-inline-start:0;margin-inline-end:10px;}
 .history-flat .history-session-row :deep(.v-list-item__spacer){width:0;}

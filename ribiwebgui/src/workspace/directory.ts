@@ -4,6 +4,7 @@ import { managerAccessToken, managerEventSource } from "../managerApi";
 import { userFacingError } from "../userFacingError";
 import { useRoleStore } from "../stores/roleStore";
 import { pluginCatalogStore } from "../pluginCatalogStore";
+import { sharedQuery, useSharedDirectory, type SharedSession } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/sharedAgentWorkspaces";
 import { agentAvatarPresentation } from "../agentAdapters/agentAvatarPresentation";
 import { previewAccessDenied } from "../readPreviewCache";
 import { workspaceKey } from "./navigation";
@@ -20,7 +21,7 @@ import type { ComputerTarget } from "../../../src/plugins/io.rabiroute.manager.c
 
 export type SessionRow = {
   key: string; thread: string; title: string; source: string; entry: string;
-  provider: string; device: string; project: string; status: SessionStatus; updated: string;
+  provider: string; device: string; project: string; status: SessionStatus; updated: string; shared?: SharedSession;
 };
 export type { ComputerTarget };
 
@@ -70,7 +71,8 @@ export function useWorkspace() {
     const resolved = router.resolve(link.to);
     return { path: resolved.path, query: { ...resolved.query, ...query } };
   };
-  const sessionLink = (row: SessionRow) => target("role.agent-sessions", { sessionSource: row.source, thread: row.thread });
+  const sessionLink = (row: SessionRow) => target("role.agent-sessions", row.shared
+    ? sharedQuery(row.shared) : { sessionSource: row.source, thread: row.thread });
   const deviceLink = (pc?: ComputerTarget) => target("global.device-link", {
     tab: "computer", ...(pc ? { deviceId: pc.ownerDeviceId || "", instanceId: pc.instanceId, view: "remote" } : {})
   });
@@ -118,6 +120,18 @@ function createDirectory(api: Workspace) {
   const partial = ref(false);
   const agentAccess = computed(() => readers.value > 0 && api.links.value.has("role.agent-sessions"));
   const deviceAccess = computed(() => readers.value > 0 && api.links.value.has("global.device-link"));
+  const shared = useSharedDirectory(() => agentAccess.value);
+  const allSessions = computed(() => {
+    const rows = new Map(sessions.value.map(row => [row.key, row]));
+    for (const item of shared.sessions.value) {
+      const key = item.native?.local ? item.native.sourceId + "\u0000" + item.native.id : "shared:" + item.key;
+      rows.set(key, { key, source: "", entry: "", thread: item.threadKey, shared: item,
+        title: item.title, project: item.project, provider: item.provider, updated: item.updatedAt || "",
+        device: ["共享", ...item.access.map(a => a.name), item.owner, item.device].filter(Boolean).join(" · "),
+        status: sessionState(item, true, true) });
+    }
+    return newest(rows);
+  });
   const canContinue = computed(() => {
     const saved = readAgentSessionSelection(api.roles.sourceDeviceId, api.roles.selectedRoleId);
     return sessions.value.find(r => r.entry === saved?.entry && r.thread === saved?.taskId)
@@ -222,5 +236,5 @@ function createDirectory(api: Workspace) {
     discovery?.abort();
     document.removeEventListener("visibilitychange", visible);
   });
-  return { ...api, readers, sessions, devices, canContinue, loading, finding, error, deviceError, refreshThreads, refreshDevices, partial, agentAccess, deviceAccess };
+  return { ...api, readers, sessions: allSessions, devices, canContinue, loading, finding, error, deviceError, refreshThreads, refreshDevices, partial, agentAccess, deviceAccess };
 }

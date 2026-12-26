@@ -16,6 +16,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - QQ endpoint `io.rabiroute.endpoint.napcat` 0.1.49 adds `napcat.video` for native QQ group videos. It reads back the message to verify the group, sender and video segment. Group file uploads retain their existing behavior.
 
+- Persona `io.rabiroute.manager.persona` 0.1.211 improves search and switching in Agent sessions. Older messages load as you scroll up, and the down arrow takes you back to the latest message. Refresh indicators stay in the relevant pane. Codex questions appear alongside their answers.
+
 - `io.rabiroute.manager.core` 0.1.215 pins and marks the current desktop login under **Model Services → Codex API → Account quotas**. After confirmation, `io.rabiroute.agent.codex` 0.1.78 waits for Codex for Windows to exit, lets `io.rabiroute.manager.voice-assistant` 1.1.118 switch the sign-in, then reopens Codex with the configured launcher. Older grants can be renewed from the same list.
 
 - RabiLink Android 183 and iOS 35 share five navigation tabs, Home shortcuts and the settings catalog. iOS adds on-device Agent sessions, message history, persona settings, foreground voice, recording, location tracks and health readings. Glasses widgets and phone screen sharing remain Android-only. Home and sign-in use the same brand icon. The phone now recognizes bundled glasses app 0.3.14 as current.
@@ -39,6 +41,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Codex plugin io.rabiroute.agent.codex 0.1.77 loads pasted images and images viewed during progress on demand. Chat history keeps the message text and image order.
 
 - Persona (io.rabiroute.manager.persona 0.1.207) moves the Agent Services tabs into the page header and shows the destination and status alongside the conversation title. Tighter spacing fits more messages, conversations and subagents on screen. You can also preview, zoom and download images in Codex conversations and progress updates.
+
+## 0.15.266 - 2026-12-26
+
+- The desktop reloads the shared directory on account changes. Members with access to the same conversation see only their own drafts and pending messages.
+- Windows relay updates verify and back up existing scheduled tasks. Runtime-only updates keep the original relay and Caddy tasks.
+- Added Shared workspaces to Agent services. Agent thread control `io.rabiroute.manager.agent-thread-control` 0.1.28 and Persona `io.rabiroute.manager.persona` 0.1.212 support multiple source workspaces, individual sessions, single-use invitations, membership controls and per-source permissions. Messages continue the original conversation with receipt-based attribution.
+- Shared sessions appear in Agent sessions and desktop global search. Android mobile 0.3.181-dev (184), full Android 0.3.39 (42) and iOS 0.1.10 (36) use the shared mobile interface.
+- Self-hosted installations should update the RabiLink relay first, then source PCs and clients. The relay creates `agent-workspaces.json` in its data directory for membership, grants, invitation digests and delivery verification records. It stores no chat bodies. Existing personal sessions remain private by default.
 
 ## 0.15.265 - 2026-12-26
 

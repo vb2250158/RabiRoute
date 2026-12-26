@@ -18,6 +18,7 @@
   "scripts/rabilink-pc-pairing.mjs",
   "scripts/rabilink-proxy-request-queue.mjs",
   "scripts/rabilink-relay-server.mjs",
+  "src/plugins/io.rabiroute.manager.agent-thread-control/relay/rabilink-agent-workspaces.mjs",
   "src/plugins/io.rabiroute.manager.html-shares/relay/rabilink-html-shares.mjs",
   "src/plugins/io.rabiroute.manager.html-shares/assets/rabilink-html-share-client.mjs"
 ]

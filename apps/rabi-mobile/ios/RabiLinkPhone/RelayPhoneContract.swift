@@ -211,6 +211,15 @@ struct PhoneRelayEndpoint: Sendable {
                                                                 status: response.status, result: response))
     }
 
+    func agentWorkspace(_ body: Data, sending: Bool) -> URLRequest {
+        var request = authorized(base.appendingPathComponent("api/rabilink/agent-workspaces"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = sending ? 50 : 25
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        return request
+    }
+
     private func authorized(_ url: URL) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue(token, forHTTPHeaderField: "x-rabilink-token")

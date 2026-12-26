@@ -147,15 +147,7 @@ function bindableInstanceAgent(agentId: string): boolean {
   try { normalizeAgentInstanceBinding({ instanceId: 'instance', agentId }); return true; } catch { return false; }
 }
 
-/** Project identity follows the owner's working directory, including Windows extended paths. */
-export function agentSessionProject(cwd = ''): { key: string; title: string; path: string } {
-  let path = cwd.trim().replaceAll('\\', '/');
-  if (path.toLowerCase().startsWith('//?/unc/')) path = '//' + path.slice(8);
-  else if (path.startsWith('//?/')) path = path.slice(4);
-  if (path !== '/' && !/^[a-z]:\/$/i.test(path)) path = path.replace(/\/+$/, '');
-  const windowsPath = /^[a-z]:\//i.test(path) || path.startsWith('//');
-  return { key: windowsPath ? path.toLowerCase() : path, title: path.split('/').filter(Boolean).at(-1) || path, path };
-}
+export { agentSessionProject } from '@shared/agentSessionMessages';
 
 /** Use the selected persona owner's configured Routes, including disconnected saved targets. */
 export function personaSessionAgents(routes: readonly GatewayDefinition[], roleId: string): PersonaSessionAgent[] {

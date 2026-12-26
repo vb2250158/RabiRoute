@@ -233,6 +233,10 @@ final class PhoneAgentDashboardStore: ObservableObject {
         activity = active
     }
 
+    func canShare(_ model: PhoneConnectionModel) -> Bool {
+        model.login != nil && scope == model.homePreferencesKey && route == nil
+    }
+
     func action(_ event: Object, model: PhoneConnectionModel, reply: @escaping (String, Bool, Bool) -> Void) {
         guard model.login != nil, scope == model.homePreferencesKey, route == nil, let action = event.field("action") else { return }
         let device = event.field("device") ?? ""

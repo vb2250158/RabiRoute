@@ -308,3 +308,48 @@ dialog .search { flex:none; margin-bottom:10px }
   *,*::before,*::after,dialog::backdrop { animation:none !important; transition:none !important }
   button:not(:disabled):active { transform:none !important }
 }
+
+/* Shared Agent sessions, using the same theme and target sizes as the feed. */
+#shareTabs { margin:0 0 10px; display:flex; flex-shrink:0; gap:18px; border-bottom:1px solid var(--line) }
+#shareTabs button { font-size:.93rem; border-radius:0; border-bottom:2px solid transparent; color:var(--muted); padding:0 3px }
+#shareTabs button[aria-pressed=true] { color:var(--accent); border-color:currentColor; font-weight:650 }
+#sharedTools,.share-line,.share-actions,.share-head { display:flex; align-items:center; gap:10px }
+#sharedTools { flex:none; justify-content:space-between; margin-bottom:8px; gap:6px }
+#sharedTools .share-switch,.share-head { flex:1; justify-content:flex-start }
+#sharedTools .soft { min-height:40px }
+#shareNotice { color:var(--muted); font-size:.8rem; justify-content:flex-start; min-height:36px }
+#sessions:has(#sharedTools:not([hidden])) .search { width:100%; flex:1 }
+#shareSheet { color:var(--text); background:var(--surface); border:0; width:min(100%,560px); padding:0 var(--gap) max(12px,env(safe-area-inset-bottom)); max-height:88%; margin:auto auto 0; border-radius:20px 20px 0 0 }
+#shareSheet[open] { display:flex; flex-direction:column }
+#shareSheet::backdrop { background:var(--veil) }
+#shareProblem { color:var(--warn); font-size:.85rem; padding-bottom:6px }
+#shareOptions { overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding-bottom:10px }
+#shareOptions>* { flex:none }
+#shareOptions .seg { display:grid; grid-template-columns:1fr 1fr 1.3fr; align-items:stretch; width:100% }
+#shareOptions .seg button { justify-content:center; text-align:center; font-size:.87rem; padding-inline:3px }
+#shareOptions .seg button[aria-pressed=true] { color:var(--accent); font-weight:650 }
+#shareOptions .share-choices { max-height:32vh; overflow-y:auto }
+#shareOptions h2 { margin:10px 0 0; font-size:1rem }
+#shareOptions .hint { margin:0; overflow-wrap:anywhere; max-height:90px; overflow:auto }
+#shareOptions .share-line { padding:6px 0; border-bottom:1px solid var(--line); min-height:48px; font-size:.9rem }
+#shareOptions .share-line>.grow,.share-head>.grow { flex:1; display:grid; overflow-wrap:anywhere; gap:2px }
+#shareOptions .share-line input { flex:none; width:19px; height:19px; accent-color:var(--accent) }
+#shareOptions .share-actions > * { flex:1 }
+#shareOptions .share-danger { color:var(--error) }
+.share-field,#shareDraft { width:100%; background:var(--quiet); border-radius:var(--radius); padding:11px 13px; font-size:1rem }
+.share-empty { text-align:center; margin:6vh 16px; color:var(--muted) }
+.share-empty svg { width:34px; height:34px; display:block; margin-inline:auto }
+.share-head .avatar { width:30px; height:30px; flex:0 0 30px }
+.share-head .grow>span { text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
+#shareThread header { border-bottom:1px solid var(--line); margin:0; gap:3px }
+#shareMessages { flex:1; min-height:0; overflow:auto; padding:14px 1px 6px; overflow-anchor:none }
+#shareThread .hint,.share-author { color:var(--muted); font-size:.78rem }
+#shareRead { margin:5px 0; overflow-wrap:anywhere }
+.share-message { display:flex; flex-direction:column; align-items:flex-start; gap:5px; margin:0 0 18px; overflow-wrap:anywhere }
+.share-message.mine { align-items:flex-end }
+.share-message .share-bubble { border-radius:4px 15px 15px 15px; background:var(--quiet); padding:10px 13px; max-width:92%; line-height:1.6; white-space:pre-wrap; user-select:text; -webkit-user-select:text }
+.share-message.mine .share-bubble { background:var(--soft); border-radius:15px 4px 15px 15px }
+.share-message.bot .share-author { color:var(--accent); font-weight:600 }
+#shareWrite { margin-bottom:max(10px,env(safe-area-inset-bottom)); gap:8px }
+#shareWrite button { flex:none; min-width:60px }
+#shareDraft { resize:none; flex:1 }

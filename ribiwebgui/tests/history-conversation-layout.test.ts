@@ -97,6 +97,7 @@ function actualLayoutHandlers(hasDetails = () => true) {
 }
 function sfcSetup(name:string,bindings:Record<string,unknown>,expose:string) {
   bindings={defineExpose(){},onMounted(){},onBeforeUnmount(){},useRoute:()=>({query:{}}),
+    useRouter:()=>({push(){}}),sharedDirectoryKey:Symbol('sharedDirectory'),inject:(_key:unknown,fallback:unknown)=>fallback,
     shallowRef, useAgentSessionOutbox:createWebChatOutbox, useAgentSessionDrafts:()=>new Map(), agentSessionDraftKey,
     dshWebChatEvents, mergeBySequence, sessionProgressRows, webChatHistory, webChatTimeline, readSessionProgress,
     bindChatHistoryScroll:()=>({dispose(){},restorePosition(){}}),...bindings};
@@ -107,12 +108,88 @@ function sfcSetup(name:string,bindings:Record<string,unknown>,expose:string) {
   return new Function(...Object.keys(bindings),emitted+`;return {${expose}};`)(...Object.values(bindings));
 }
 
+test('shared session drafts and pending messages follow the member even when the grant and display name match', async () => {
+  const scope = effectScope();
+  const space = (id: string) => ({ id: 'space', members: [{ id, name: 'same', mine: true }], grants: [] });
+  const list = shallowRef({ me: 'same', spaces: [space('member-a')] });
+  const sessions = shallowRef([{ key: 'session', threadKey: 'thread', access: [{ spaceId: 'space', grantId: 'grant', canSend: true }] }]);
+  const state = scope.run(() => sfcSetup('SharedAgentSessions', {
+    computed, ref, nextTick, watch, onScopeDispose() {},
+    useRoute: () => ({ query: { space: 'space', sharedThread: 'session' } }),
+    useI18n: () => ({ t: (text: string) => text, locale: ref('en') }),
+    inject: () => ({ list, sessions, accountId: ref('same-host'), revision: ref(0) }),
+    workspaceRequest: async () => ({ messages: [], canSend: true })
+  }, 'composer,key,outgoing,pending'))!;
+  try {
+    await nextTick();
+    const original = state.composer.value.key;
+    state.outgoing.value.push({ key: state.key.value, text: 'pending' });
+    assert.equal(state.pending.value.length, 1);
+    list.value = { me: 'same', spaces: [space('member-b')] };
+    await nextTick();
+    await nextTick();
+    assert.notEqual(state.composer.value.key, original);
+    assert.equal(state.pending.value.length, 0);
+  } finally { scope.stop(); }
+});
+
+test('Agent timeline keeps dates stable during side reads and offers a jump back from older messages', async () => {
+  const scope = effectScope();
+  const reads: Array<{ signal: AbortSignal; finish: (page: unknown) => void }> = [];
+  const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
+    reactive, computed, ref, watch, nextTick, defineProps: () => ({ roleId: 'fixture', active: false }),
+    pluginCatalogStore: { currentCatalog: () => null }, publishedSessionManifests, peerManagerPath,
+    document: Object.assign(new EventTarget(), { hidden: false }), window: new EventTarget(),
+    useI18n: () => ({ t: (text: string) => text, locale: ref('en') }), usePersonaService: () => ({ deviceId: '' }),
+    writeAgentSessionSelection() {}, agentSessionMembersAvailable: () => true, userFacingError: () => 'unavailable',
+    createAgentSessionClient: () => ({
+      members: (_owner: unknown, _id: string, _offset: number, signal: AbortSignal) =>
+        new Promise(finish => reads.push({ signal, finish }))
+    })
+  }, 'entries,chooseRoot,events,rowTimes,query,layout,loadMembers,members,memberRead,unread,awayFromLatest,showLatest'))!;
+  try {
+    const source = 'local\u0000fixture';
+    state.entries.set(source, { node: { id: 'local' }, agent: { key: 'fixture', provider: 'crush' },
+      tasks: [{ id: 'a' }, { id: 'b' }], live: true });
+    state.chooseRoot(source + '\u0000a');
+    const pane = Object.assign(new EventTarget(), { scrollTop: 20, scrollHeight: 1600, clientHeight: 400 });
+    state.layout.value = { scrollElement: pane, restoreScroll(top: number) { pane.scrollTop = Math.min(1200, top); } };
+    await nextTick();
+    state.events.value = ['2026-06-01T10:30', '2026-06-01T10:32', '2026-06-02T09:00', ''].map((time, sequence) =>
+      ({ time, sequence, id: String(sequence), role: 'assistant', text: 'row ' + sequence }));
+    const dates = state.rowTimes.value;
+    assert.deepEqual(dates.map((row: { heading?: string }) => !!row.heading), [true, false, true, false]);
+    assert.equal(dates[3].time, undefined);
+    pane.dispatchEvent(new Event('scroll'));
+    assert.equal(state.awayFromLatest.value, true);
+    state.unread.value = true;
+    state.showLatest();
+    assert.equal(pane.scrollTop, 1200);
+    assert.equal(state.awayFromLatest.value || state.unread.value, false);
+    state.query.value = 'fixture';
+    const initial = state.loadMembers('initial');
+    assert.equal(state.memberRead.value, 'initial');
+    reads[0]!.finish({ items: [{ id: 'child' }], nextOffset: 1 });
+    await initial;
+    assert.equal(state.rowTimes.value, dates);
+    const more = state.loadMembers('more');
+    assert.equal(state.memberRead.value, 'more');
+    state.chooseRoot(source + '\u0000b');
+    await nextTick();
+    assert.equal(reads[1]!.signal.aborted, true);
+    reads[1]!.finish({ items: [{ id: 'old-child' }], nextOffset: null });
+    await more;
+    assert.deepEqual(state.members.value, []);
+    assert.equal(state.memberRead.value, '');
+  } finally { scope.stop(); }
+});
+
 test('Agent sessions render cached rows, coalesce changes, recover and discard denied or late results', async () => {
   const scope = effectScope(), props = reactive({ roleId:'fixture', active:false }), events = new EventTarget();
   const calls:string[] = [], pending:Array<(r:Response)=>void> = [], snapshots:unknown[] = [];
   const node = {id:'local', kind:'local', name:'local', online:true};
   const agent = {key:'local:codex', provider:'codex', id:'local:local:codex', routes:[]};
-  const cached = {key:'local\u0000local:codex', node, agent, tasks:[{id:'old',title:'cached'}], nextOffset:null, readAt:Date.now()};
+  const cached = {key:'local\u0000local:codex', node, agent, tasks:[{id:'old',title:'cached'},{id:'Untitled-42'}], nextOffset:null, readAt:Date.now()};
   const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
     reactive, computed, ref, watch, defineProps:()=>props, onBeforeUnmount:()=>{},
     fetch:(url:string)=>{ calls.push(url); return new Promise<Response>(d=>pending.push(d)); },
@@ -126,7 +203,7 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
     readAgentSessionOverview:()=>({nodes:[node],pages:[cached]}),
     writeAgentSessionOverview:(_s:string,_r:string,v:unknown)=>snapshots.push(v),
     previewAccessDenied:(s:number)=>s===403, userFacingError:()=> 'denied',
-  }, 'items,nodeLoading,nodeError,query,statusFilter,sourceFilter,visibleItems,syncDirectory,closeDirectory'))!;
+  }, 'items,nodeLoading,nodeError,query,statusFilter,sourceFilter,visibleItems,searchLines,chooseRoot,selected,back,syncDirectory,closeDirectory'))!;
   const flush = () => new Promise<void>(d=>setImmediate(d));
   const data = {ready:true, peerReady:true, sources:[
     {sourceId:'a', host:true, instanceId:'host', agentId:'local:codex', provider:'codex', state:'ready',
@@ -139,6 +216,14 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
     await nextTick();
     assert.equal(state.items.value[0].title,'cached');
     assert.equal(state.nodeLoading.value,false);
+    // A missing title must leave both search by ID and the real selection path usable.
+    state.query.value = 'untitled-42';
+    assert.equal(state.visibleItems.value.length,1);
+    assert.equal(state.visibleItems.value[0].title,'Untitled-42');
+    state.chooseRoot(state.visibleItems.value[0].key);
+    assert.equal(state.selected.value.id,'Untitled-42');
+    state.back();
+    state.query.value = '';
     events.dispatchEvent(new Event('agent_thread_directory_changed'));
     events.dispatchEvent(new Event('agent_thread_directory_changed'));
     assert.equal(calls.length,1);
@@ -164,6 +249,12 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
     state.statusFilter.value = 'all';
     state.query.value = 'codex remote';
     assert.equal(state.visibleItems.value[0].title, 'remote');
+    const lines = state.searchLines.value;
+    state.query.value = '  REMO   codEX ';
+    assert.equal(state.visibleItems.value[0].title, 'remote');
+    assert.equal(state.searchLines.value, lines, 'subsequent keystrokes reuse the same directory text');
+    state.query.value = 'codex updated';
+    assert.equal(state.visibleItems.value[0].title, 'updated');
     state.query.value = '';
     assert.equal(state.items.value.length,2);
     assert.equal(calls.length,2);
@@ -172,6 +263,7 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
     pending.shift()!(new Response(null,{status:403}));
     await denied;
     assert.equal(state.items.value.length,0);
+    assert.equal(state.searchLines.value.length,0);
     assert.equal(snapshots.at(-1),undefined);
     props.active = false;
     await nextTick();
@@ -189,12 +281,14 @@ test('Agent sessions render cached rows, coalesce changes, recover and discard d
   }
 });
 
-test('a recent conversation paints before the live read, then drops stale, late and denied content', async () => {
+function conversationReader() {
   const scope = effectScope(), cleanup: (() => void)[] = [];
+  const document = Object.assign(new EventTarget(), { hidden: false });
+  const props = reactive({ roleId: 'fixture', active: true });
   const reads: { id: string; signal: AbortSignal; resolve: (value: unknown) => void; reject: (reason: unknown) => void }[] = [];
   const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
-    reactive, computed, ref, watch, nextTick, defineProps: () => ({ roleId: 'fixture', active: true }),
-    window: new EventTarget(), document: new EventTarget(),
+    reactive, computed, ref, watch, nextTick, defineProps: () => props,
+    window: new EventTarget(), document,
     managerEventSource: () => Object.assign(new EventTarget(), { close() {} }),
     readAgentSessionPins: () => new Set(), readAgentSessionOverview: () => undefined,
     readAgentSessionSelection: () => undefined, writeAgentSessionSelection() {},
@@ -208,7 +302,7 @@ test('a recent conversation paints before the live read, then drops stale, late 
     latestAgentConversationPage: (_provider: string, read: (cursor: unknown, signal: AbortSignal) => Promise<unknown>, signal: AbortSignal) => read(undefined, signal),
     pluginCatalogStore: { currentCatalog: () => null },
     publishedSessionManifests, agentSessionMembersAvailable, peerManagerPath,
-  }, 'entries,chooseRoot,events,historyError,layout,loadHistory'))!;
+  }, 'entries,chooseRoot,events,historyError,layout,loadHistory,loadingHistory,loadingOlder,olderHistory'))!;
   const source = 'local\u0000crush';
   const choose = async (id: string) => { state.chooseRoot(source + '\u0000' + id); await nextTick(); };
   const flush = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -220,6 +314,12 @@ test('a recent conversation paints before the live read, then drops stale, late 
     node: { id: 'local', kind: 'local', online: true }, sourceId: 'first',
     agent: { key: 'crush', provider: 'crush' }, tasks: [{ id: 'a' }, { id: 'b' }], live: true
   });
+  return { state, source, document, props, choose, visible, reads, page, flush,
+    dispose() { cleanup.forEach(close => close()); scope.stop(); } };
+}
+
+test('a recent conversation paints before the live read, then drops stale, late and denied content', async () => {
+  const { state, source, choose, visible, reads, page, flush, dispose } = conversationReader();
   try {
     await choose('a');
     reads[0]!.resolve(page(1));
@@ -257,9 +357,116 @@ test('a recent conversation paints before the live read, then drops stale, late 
     await nextTick();
     assert.deepEqual(visible(), []);
   } finally {
-    cleanup.forEach(close => close());
-    scope.stop();
+    dispose();
   }
+});
+
+test('a warm switch revalidates once without rebuilding identical messages or keeping stale rows', async t => {
+  const { state, choose, visible, reads, page, flush, dispose } = conversationReader();
+  t.after(dispose);
+  await choose('a');
+  reads[0]!.resolve({ ...page(2), events: [...page(1).events, ...page(2).events] });
+  await flush();
+  const painted = state.events.value;
+  await choose('b');
+  await choose('a');
+  assert.equal(state.events.value, painted);
+  assert.equal(state.loadingHistory.value, false);
+  void state.loadHistory();
+  assert.equal(reads.length, 3);
+  const older = async () => page(0);
+  reads[2]!.resolve({ ...page(2), events: [...page(1).events, ...page(2).events], older });
+  await flush();
+  assert.equal(state.events.value, painted);
+  assert.equal(state.olderHistory.value, older);
+  await choose('b');
+  await choose('a');
+  reads[4]!.resolve(page(2));
+  await flush();
+  assert.deepEqual(visible(), [2]);
+});
+
+test('changes during an empty read or while hidden coalesce and fetch the final reply on return', async t => {
+  const { state, source, document, choose, visible, reads, page, flush, dispose } = conversationReader();
+  t.after(dispose);
+  await choose('a');
+  const task = state.entries.get(source).tasks[0];
+  task.active = true;
+  await nextTick();
+  task.active = false;
+  await nextTick();
+  assert.equal(reads.length, 1);
+  reads[0]!.resolve({ events: [], older: null, partial: false });
+  await flush();
+  assert.equal(reads.length, 2);
+  reads[1]!.resolve({ events: [], older: null, partial: false });
+  await flush();
+  document.hidden = true;
+  task.updatedAt = 'first';
+  await nextTick();
+  task.lastMessageTime = 'final';
+  await nextTick();
+  assert.equal(reads.length, 2);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(reads.length, 3);
+  reads[2]!.resolve(page(3));
+  await flush();
+  assert.deepEqual(visible(), [3]);
+  assert.equal(reads.length, 3);
+});
+
+test('obsolete reads and invalidations stay cancelled on A to B to A and when deactivated', async t => {
+  const { state, props, source, choose, visible, reads, page, flush, dispose } = conversationReader();
+  t.after(dispose);
+  await choose('a');
+  state.entries.get(source).tasks[0].updatedAt = 'changed';
+  await nextTick();
+  await choose('b');
+  await choose('a');
+  reads[2]!.resolve(page(3));
+  await flush();
+  reads[0]!.resolve(page(1));
+  reads[1]!.reject({ status: 403 });
+  await flush();
+  assert.equal(reads.length, 3);
+  assert.deepEqual(visible(), [3]);
+  assert.equal(state.historyError.value, '');
+  await choose('b');
+  assert.equal(state.loadingHistory.value, true);
+  props.active = false;
+  await nextTick();
+  assert.equal(reads[3]!.signal.aborted, true);
+  assert.equal(state.loadingHistory.value, false);
+  props.active = true;
+  await nextTick();
+  reads[4]!.resolve(page(5));
+  await flush();
+  assert.deepEqual(visible(), [5]);
+});
+
+test('automatic fill keeps an empty first screen busy continuously and clears paging on a switch', async t => {
+  const { state, choose, visible, reads, page, flush, dispose } = conversationReader();
+  t.after(dispose);
+  const pane = Object.assign(new EventTarget(), { scrollTop: 0, scrollHeight: 640, clientHeight: 640 });
+  state.layout.value = { scrollElement: pane, restoreScroll() {} };
+  const loading: boolean[] = [];
+  const stop = watch(() => state.loadingHistory.value, value => loading.push(value), { flush: 'sync' });
+  t.after(stop);
+  await choose('a');
+  let resolveOlder!: (value: unknown) => void;
+  reads[0]!.resolve({ events: [], partial: false, older: () => new Promise(resolve => { resolveOlder = resolve; }) });
+  await flush();
+  assert.deepEqual(loading, [true]);
+  assert.equal(state.loadingOlder.value, true);
+  await choose('b');
+  assert.equal(state.loadingOlder.value, false);
+  assert.equal(state.loadingHistory.value, true);
+  resolveOlder(page(1));
+  reads[1]!.resolve(page(2));
+  await flush();
+  assert.equal(state.loadingHistory.value, false);
+  assert.deepEqual(visible(), [2]);
 });
 
 test('returning from a child through its original session row keeps the new history read active', async () => {
@@ -346,6 +553,46 @@ test('actual shared layout keeps controlled mobile list/info state during backgr
     state.choose('qq-live:key');assert.equal(state.detailOpen.value,true);
     state.back();assert.equal(state.detailOpen.value,false);assert.ok(events.some(row=>row[0]==='back'));
   }finally{scope.stop();}
+});
+
+test('flat sessions retain virtual offsets across status updates, move focus locally and respect IME confirmation',async()=>{
+  const session = (key:string, title = key) => ({key, title, preview:'', time:''});
+  const props = reactive({items:[session('a'),session('b')], flatSessions:true, selected:'a', search:''});
+  const scope = effectScope(), events:string[] = [], offsets:number[] = [], reveal:unknown[] = [];
+  const state = scope.run(()=>sfcSetup('HistoryConversationLayout', {
+    computed,ref,watch,nextTick,defineProps:()=>props,defineEmits:()=>((name:string)=>events.push(name)),
+    useI18n:()=>({t:(x:string)=>x,locale:ref('en')}),
+    useHistoryConversationLayout:()=>({width:ref(260),maximum:ref(420),detailsVisible:ref(false),dragging:ref(false)}),
+  },'rows,searchEnter,root,conversationList,moveFocus,focusedKey'))!;
+  try {
+    const original = state.rows.value;
+    const title = computed(()=>state.rows.value[0].conversation.title);
+    assert.equal(title.value,'a');
+    props.items = [session('a','renamed'),session('b')];
+    await nextTick();
+    assert.equal(state.rows.value,original);
+    assert.equal(title.value,'renamed');
+    state.root.value = {querySelector:()=>({focus(){},scrollIntoView:(options:unknown)=>reveal.push(options)})};
+    state.conversationList.value = {scrollToIndex:(i:number)=>offsets.push(i)};
+    await state.moveFocus(1);
+    assert.equal(state.focusedKey.value,'b');
+    assert.deepEqual(offsets,[]);
+    assert.deepEqual(reveal,[{block:'nearest',inline:'nearest'}]);
+    props.items = [session('b'),session('a')];
+    assert.notEqual(state.rows.value,original);
+    assert.deepEqual(state.rows.value.map((row:{key:string})=>row.key),['b','a']);
+    state.root.value = {querySelector:()=>null};
+    await state.moveFocus(1);
+    assert.deepEqual(offsets,[1]);
+    props.search = 'renamed';
+    await nextTick();
+    assert.deepEqual(offsets,[1,0]);
+    state.searchEnter({isComposing:true});
+    state.searchEnter({keyCode:229});
+    assert.ok(!events.includes('search'));
+    state.searchEnter({preventDefault(){}});
+    assert.equal(events.filter(name=>name==='search').length,1);
+  } finally { scope.stop(); }
 });
 
 test('actual QQ handlers preserve members and pane position across a canonical key alias, then close on a different source',async()=>{

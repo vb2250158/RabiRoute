@@ -92,6 +92,29 @@ public static class RabiRelayCommandLine {
     catch { return $false }
 }
 
+# Some Windows Task Scheduler CIM providers return E_INVALIDARG when reading
+# a live task. Read the exact root registration and keep its original XML
+# together with the actions checked by Assert-RelayScheduledTaskRoot.
+function Get-RelayServiceTask {
+    param([ValidateSet('RabiLinkRelay', 'RabiLinkCaddy')][string]$Name)
+    $scheduler = New-Object -ComObject 'Schedule.Service'
+    $scheduler.Connect()
+    $folder = $scheduler.GetFolder('\')
+    try { $task = $folder.GetTask($Name) }
+    catch {
+        if ($_.Exception.GetBaseException().HResult -eq -2147024894) { return $null }
+        throw
+    }
+    if ($null -eq $task -or $task.Path -ine ('\' + $Name)) { throw 'Cannot verify the relay task registration.' }
+    $xml = [string]$task.Xml
+    $doc = [xml]$xml
+    $actions = @($doc.Task.Actions.ChildNodes | Where-Object { $_.NodeType -eq 'Element' } | ForEach-Object {
+        if ($_.LocalName -ne 'Exec') { throw 'Unexpected scheduled task action.' }
+        [pscustomobject]@{ Execute = [string]$_.Command; Arguments = [string]$_.Arguments }
+    })
+    [pscustomobject]@{ Actions = $actions; Xml = $xml; Registration = $task }
+}
+
 function Assert-RelayScheduledTaskRoot {
     param($Task, [string]$Root, [string]$Launcher)
     if ($null -eq $Task) { return }

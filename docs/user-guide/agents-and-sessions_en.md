@@ -51,6 +51,28 @@ The message adapter decides where an event enters. The Agent adapter decides whi
 
 Maturity in the selector comes from the current scan. Installed does not mean authenticated, and authenticated does not mean bound to the correct task.
 
+## Shared workspaces
+
+Open **Agent services → Shared workspaces**. Sign in with separate accounts on the same RabiLink server. Computers providing sessions must stay online and run a version that supports sharing. The existing Workbench and personal session view remain available.
+
+1. Select **+** to create a workspace. Create several and use the searchable selector to switch between them. On a phone, tap the workspace name to switch, create or join.
+2. The creator selects **Invite** to generate a single-use code and sends it to a friend. On a phone, use **Manage** to invite someone. The friend selects **Join**, pastes the code and verifies the workspace and creator before confirming. Each workspace has one outstanding code. Using, revoking or replacing it invalidates the old code.
+3. Any member can choose **Add sources** and select a computer and Agent endpoint from their own account. Combine multiple workspaces, endpoints and individual sessions on one computer in one selection. Repeat for other computers.
+4. Access starts as view only. Enable **Allow members to send messages** when appropriate. A message instructs the Agent on the original computer and may use the tools, credentials and quota available to that session. Review its history and execution privileges before granting access to trusted members.
+5. Search within the workspace or use the original **Agent sessions** search field to find titles, projects, computers, Agent endpoints and shared workspace names. Desktop global search also opens shared results. Search covers session metadata. Message bodies are excluded.
+
+| Source | What members can access |
+| --- | --- |
+| Workspace | Existing and future sessions at the selected endpoint with the exact normalized working directory. Identically named folders and subdirectories remain separate. |
+| Single session | Only the selected session. Other sessions in its project and separate subagents stay outside this grant. |
+| Entire Agent endpoint | All current and future sessions the endpoint can list and expose as readable history. |
+
+Overlapping grants produce one result per original session. Members can send if any applicable grant allows it. Check for overlapping grants before revoking access. Choosing a folder scopes sessions and grants no file browser, desktop or terminal access.
+
+The shared view includes past and future user messages, Agent replies and verified sender names. Earlier messages without reliable attribution are labeled **Original session user**. Text messages continue the original conversation. For an uncertain delivery, use **Check receipt** or wait for history to refresh before sending again. Check **Manage** when the source computer is offline or the session leaves the selected scope.
+
+Creators can remove members and sources or dissolve a workspace. Members can withdraw their own sources or leave. Leaving withdraws that member’s contributions and invalidates the outstanding invitation. Revocation blocks further requests. Previously viewed data, submitted messages and original files remain intact. Manage tasks that have already started at their original Agent.
+
 ## Select the Primary Agent
 
 A Route may retain local Codex, DSH, and multiple remote Codex targets together, but matched messages go to only one Primary Agent. Select the specific local or remote Agent above the handler list. Other project, task, and service settings remain saved without receiving default deliveries. Adding a remote target neither replaces a local card of the same provider nor changes the primary.

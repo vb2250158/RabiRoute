@@ -30,6 +30,39 @@ test("older history loads on arrival at the top or an upward scroll there", () =
   assert.equal(getEventListeners(pane, "wheel").length, 0);
 });
 
+test("agent history prefetches once per upward crossing and cannot drain short pages", () => {
+  const pane = Object.assign(new EventTarget(), { scrollTop: 0, clientHeight: 600, scrollHeight: 600 });
+  const element = pane as unknown as HTMLElement;
+  let reads = 0;
+  const dispose = bindChatHistoryLoadOlder(element, () => reads++, pane, true);
+  const moveTo = (top: number) => { pane.scrollTop = top; pane.dispatchEvent(new Event("scroll")); };
+  moveTo(0);
+  pane.scrollHeight += 120;
+  moveTo(120);
+  moveTo(100);
+  assert.equal(reads, 0, "mounting, restoring and small gestures on a short page leave it alone");
+  moveTo(55);
+  moveTo(0);
+  assert.equal(reads, 1);
+  pane.scrollHeight += 1200;
+  moveTo(1200);
+  moveTo(301);
+  assert.equal(reads, 1, "restoring an anchor does not immediately request another page");
+  moveTo(295);
+  moveTo(180);
+  moveTo(1);
+  assert.equal(reads, 2, "another upward gesture fetches before the top only once");
+  pane.clientHeight = 0;
+  moveTo(400);
+  moveTo(200);
+  assert.equal(reads, 2);
+  dispose();
+  pane.clientHeight = 600;
+  moveTo(500);
+  moveTo(0);
+  assert.equal(reads, 2);
+});
+
 test("a paused layout frame is released on abort, hiding, or completion", async () => {
   const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
   const originalRequest = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
@@ -109,7 +142,10 @@ test('virtual row resize follows the bottom and preserves an active reading posi
   let binding:ReturnType<typeof bindChatHistoryScroll>|undefined;
   try {
     binding=bindChatHistoryScroll(pane as unknown as HTMLElement,{} as HTMLElement);
-    resized();flush();assert.equal(pane.scrollTop,300);
+    resized();assert.equal(pane.scrollTop,300,'follow before paint without deferring to a second layout frame');
+    pane.dispatchEvent(new Event('scroll'));
+    pane.dispatchEvent(Object.assign(new Event('wheel'),{deltaY:100}));
+    pane.scrollHeight=700;resized();assert.equal(pane.scrollTop,400,'scrolling down at the end keeps follow enabled');
     pane.scrollHeight=1000;pane.dispatchEvent(new Event('scroll'));resized();flush();assert.equal(pane.scrollTop,700,'late virtual measurements retain the bottom');
     pane.dispatchEvent(new Event('wheel'));pane.scrollTop=200;pane.dispatchEvent(new Event('scroll'));
     pane.scrollHeight=1200;resized();flush();assert.equal(pane.scrollTop,200,'a reader browsing older messages stays in place');
@@ -118,6 +154,10 @@ test('virtual row resize follows the bottom and preserves an active reading posi
     pane.clientHeight=300;pane.scrollHeight=1600;resized();flush();assert.equal(pane.scrollTop,1300,'restoring a hidden pane retains bottom-following');
     binding.restorePosition(300);pane.scrollHeight=2000;pane.dispatchEvent(new Event('scroll'));resized();flush();
     assert.equal(pane.scrollTop,300,'an explicitly restored reading position remains anchored');
+    binding.restorePosition(1700);
+    pane.scrollTop=1300;pane.dispatchEvent(new Event('scroll'));
+    pane.scrollHeight=2100;resized();
+    assert.equal(pane.scrollTop,1300,'scrollbar and assistive navigation can also interrupt follow');
     for(const event of ['wheel','touchstart','pointerdown','keydown']) {
       binding.restorePosition(pane.scrollHeight-pane.clientHeight);
       pane.dispatchEvent(new Event(event));pane.dispatchEvent(new Event('scroll'));pane.scrollTop-=8;pane.dispatchEvent(new Event('scroll'));
