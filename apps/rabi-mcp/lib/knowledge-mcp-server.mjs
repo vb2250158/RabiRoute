@@ -22,8 +22,8 @@ export function createKnowledgeMcpServer({ tools, readHandoff } = {}) {
     const resource = { uri: COMPUTER_HANDOFF_URI, name: 'Rabi computer handoff', mimeType: COMPUTER_HANDOFF_MIME };
     server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [resource] }));
     server.setRequestHandler(ReadResourceRequestSchema, async ({ params }) => {
-      if (params.uri !== resource.uri) throw new McpError(ErrorCode.InvalidParams, 'Unknown Rabi resource.');
-      return { contents: [{ uri: resource.uri, mimeType: resource.mimeType, text: computerHandoffHtml }] };
+      if (params.uri !== resource.uri && params.uri !== 'ui://rabiroute/computer-handoff/v1.html') throw new McpError(ErrorCode.InvalidParams, 'Unknown Rabi resource.');
+      return { contents: [{ uri: params.uri, mimeType: resource.mimeType, text: computerHandoffHtml }] };
     });
   }
   server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -47,7 +47,9 @@ export function createKnowledgeMcpServer({ tools, readHandoff } = {}) {
     try {
       if (readHandoff && request.params.name === computerHandoffTool.name) {
         const result = await readHandoff(request.params.arguments ?? {}, context.signal);
-        return { isError: !result.ok, structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
+        const content = [{ type: 'text', text: JSON.stringify(result) }];
+        if (result.ok) content.push({ type: 'text', text: result.markdown });
+        return { isError: !result.ok, structuredContent: result, content };
       }
       // The contract owns operation validation and the user's configured policy.
       const receipt = await tools.call(request.params.name, request.params.arguments ?? {}, { signal: context.signal });

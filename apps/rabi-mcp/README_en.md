@@ -18,7 +18,9 @@ The ten existing knowledge tool names remain callable for compatibility. New plu
 
 ## Computer handoff in chat
 
-When a user needs to inspect a screen or perform a manual step, identify the exact instance and owner in the computer directory, then call the stdio tool `rabi_computer_handoff`. MCP Apps hosts can show the computer name, operating system, connection status and a Remote control button. The tool also returns a Markdown link. WebGUI locates the computer so the user can start remote control there.
+When a user needs to inspect a screen or perform a manual step, identify the exact instance and owner in the computer directory, then call the stdio tool `rabi_computer_handoff`. Always include the returned Markdown link in your reply. The card shows the computer name, operating system and last observed status. Choose Open device page, sign in if prompted, then select Remote control on the highlighted computer. Opening the link does not start control.
+
+If the page does not appear, use Copy link and paste the URL into your browser. The card suggests this if the app declines the request or does not respond within four seconds. Select the URL manually if clipboard access is unavailable. An acknowledgement only confirms that the app handled the request.
 
 Other agents can call `manager.lan-agent.computer-handoff.read` and resolve `data.webPath` against the Rabi WebGUI origin available to the user. The status reflects the time of the read. WebGUI applies its existing sign-in and device permissions.
 

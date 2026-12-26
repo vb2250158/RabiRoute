@@ -25,6 +25,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - RabiLink mobile for Android 0.3.176-dev (179) and iOS 0.1.9 (31) shows pasted screenshots and progress images in PC Codex sessions. Tap a thumbnail to enlarge it or retry an individual failed image.
 
 - Usage statistics io.rabiroute.manager.agent-usage 0.1.11 deduplicates Antigravity logs by session and step and counts MiniMax Code requests from conversations and subtasks. Desktop and IDE usage share a row. CLI usage appears separately.
+- Rabi MCP 0.2.11 updates the process launcher, WebSocket and HTTP server dependencies. Computer cards still support opening or copying the link manually.
+- Rabi MCP 0.2.10 keeps a copyable device link on the computer card and explains how to continue if the app declines or does not respond. Start Remote control manually after signing in.
 - io.rabiroute.agent.antigravity 0.1.19, io.rabiroute.agent.antigravity-cli 0.1.11 and io.rabiroute.agent.minimax-code 0.1.13 now advertise usage statistics in Agent services.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.77 loads pasted images and images viewed during progress on demand. Chat history keeps the message text and image order.
