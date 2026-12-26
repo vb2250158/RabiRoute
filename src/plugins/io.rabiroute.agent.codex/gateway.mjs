@@ -19,6 +19,10 @@ export const activate=definePlugin({async activate(context){
       const model = configuration.agentModel?.trim() || undefined;
       return { model, reasoningEffort: model ? configuration.agentReasoningEffort : undefined };
     }},dispose:disposeOnce});
+    // Manager and Gateway publish the same manifest. Only the local Manager owns Desktop.
+    context.services.provide("manager.codex.desktop@1", Object.freeze({
+      async restartForAccountSwitch() { throw new Error("MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE"); }
+    }));
   } catch(error) {
     try { await disposeOnce(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Agent activation and cleanup failed."); }
     throw error;

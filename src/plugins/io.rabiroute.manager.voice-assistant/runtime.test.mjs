@@ -48,8 +48,10 @@ test('local, Workbench, shared and external catalogues restore the same persiste
     const published={...row,invocation:'generate-text'};
     await f.restart();
     const external=createExternalInferenceModels(f.owner,{models:async()=>[],status:async()=>({})},task=>task());
-    const [local, workbench, shared, denied, publicApi]=await Promise.all([
-      f.owner.modelServices('subscriptions'), f.owner.modelServices('workbench'),
+    // Read the cold cache before Workbench starts its background account-name refresh.
+    const local=await f.owner.modelServices('subscriptions');
+    const [workbench, shared, denied, publicApi]=await Promise.all([
+      f.owner.modelServices('workbench'),
       f.owner.sharedModelServices('llm',(_kind,id)=>id==='api:'+row.id),
       f.owner.sharedModelServices('llm',()=>false), external.catalog(()=>{}),
     ]);

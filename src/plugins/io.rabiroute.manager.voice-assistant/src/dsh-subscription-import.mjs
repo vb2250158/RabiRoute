@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { refreshSubscriptionAccount, subscriptionTokenUsername } from './subscription-oauth.mjs';
+import { createCodexDesktopAccount } from './codex-desktop-account.mjs';
 
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const live = session => session?.expiresAt > Date.now() + 60_000;
@@ -95,6 +96,7 @@ function providerAccounts(provider, document, catalog) {
       id: digest(identity + '\0' + key),
       ...(typeof username === 'string' && username.trim() ? { username: username.trim() } : {}),
       ...(provider === 'codex' ? { accountId: session.accountId } : {}),
+      ...(provider === 'codex' && text(session.idToken) ? { idToken: session.idToken } : {}),
       ...(provider === 'grok' && text(session.subject) ? { subject: session.subject } : {}),
       accessToken: session.accessToken,
       ...(typeof session.refreshToken==='string'&&session.refreshToken?{refreshToken:session.refreshToken}:{}),
@@ -111,6 +113,7 @@ export function createDshSubscriptionAccountSource({
   provider,
   dshHome = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'),
   snapshotFile, protect, unprotect, assertWritable, lifecycleSignal, refresh=refreshSubscriptionAccount, manage=false,
+  codexDesktop, codexHome,
 } = {}) {
   if (provider !== 'codex' && provider !== 'grok') throw Error('MODEL_SERVICE_DSH_SUBSCRIPTION_INVALID_PROVIDER');
   const source = join(dshHome, 'plugins', 'subscriptions');
@@ -194,15 +197,16 @@ export function createDshSubscriptionAccountSource({
       } : sourceAccount;
       accounts.set(current.id,proxyUrl?{...current,proxyUrl}:current);
     }
-    return { accounts, discovered: discovered.map(account => proxyUrl ? { ...account, proxyUrl } : account) };
+    const desktopId = await read.desktop?.syncActive(accounts);
+    return { accounts, desktopId, discovered: discovered.map(account => proxyUrl ? { ...account, proxyUrl } : account) };
   }
 
   async function scan() {
-    const { accounts } = await readAccounts();
+    const { accounts, desktopId } = await readAccounts();
     // Persistence is required before refreshing a grant that its provider may rotate.
     if(snapshotFile && assertWritable())await persist([...accounts.values()]);
     for (const [id,account] of accounts) {
-      if(live(account)||!snapshotFile||!assertWritable()||!account.refreshToken||refreshBackoff.get(id)>Date.now())continue;
+      if(id===desktopId||live(account)||!snapshotFile||!assertWritable()||!account.refreshToken||refreshBackoff.get(id)>Date.now())continue;
       const signal=AbortSignal.any([AbortSignal.timeout(15000),lifecycleSignal].filter(Boolean));
       if(signal.aborted)break;
       let updated;
@@ -212,13 +216,17 @@ export function createDshSubscriptionAccountSource({
       refreshBackoff.delete(id);
       await persist([...accounts.values()]);
     }
-    return [...accounts.values()].filter(live);
+    return [...accounts.values()];
   }
 
-  const read = () => {
+  const scanAll = () => {
     flight ??= enqueue(scan).finally(() => { flight = undefined; });
     return flight;
   };
+  const read = async () => (await scanAll()).filter(live);
+  if (provider === 'codex' && manage) read.quotaAccounts = async () =>
+    (await scanAll()).map(account => live(account) ? account :
+      { id: account.id, username: codexUsername(account), authorizationRequired: true });
   read.catalogAccounts = async () => [...(await readAccounts()).accounts.values()].filter(live);
   read.transferAccounts = () => enqueue(async () => {
     const { accounts } = await readAccounts(true);
@@ -256,6 +264,12 @@ export function createDshSubscriptionAccountSource({
   });
   if (manage) {
     if (provider === 'codex') {
+      read.desktop = createCodexDesktopAccount({
+        desktop: codexDesktop, home: codexHome, snapshotFile, protect, enqueue, readAccounts, persist,
+        matches: sameCodexLogin, refresh: account => refresh(provider, account,
+          AbortSignal.any([AbortSignal.timeout(15000), lifecycleSignal].filter(Boolean))),
+        renewed: id => refreshBackoff.delete(id), assertWritable,
+      });
       read.saveLogin = (grant, authorize, expectedId) => enqueue(async () => {
         const guard = () => {
           authorize();
@@ -285,6 +299,9 @@ export function createDshSubscriptionAccountSource({
         accounts.set(id, {
           id, accountId: grant.accountId, directLogin: true, username,
           accessToken: grant.accessToken, expiresAt: grant.expiresAt,
+          ...(text(grant.idToken) ? { idToken: grant.idToken } : {}),
+          ...(text(grant.loginOwnerId) ? { loginOwnerId: grant.loginOwnerId } : {}),
+          ...(grant.oauthProvenance ? { oauthProvenance: grant.oauthProvenance } : {}),
           ...(grant.refreshToken ? { refreshToken: grant.refreshToken } : {}),
           plan: text(grant.plan) ? grant.plan : null, models: previous?.models ?? [],
         });
@@ -300,10 +317,11 @@ export function createDshSubscriptionAccountSource({
     // renewal with roster edits, and never rotate a grant after removal.
     read.renewRejected = (rejected, signal) => enqueue(async () => {
       if (!snapshotFile || !assertWritable() || signal.aborted) return;
-      const { accounts } = await readAccounts(true);
+      const { accounts, desktopId } = await readAccounts(true);
       const account = accounts.get(rejected.id);
       if (!account || account.accountId !== rejected.accountId) return;
       if (account.accessToken !== rejected.accessToken) return live(account) ? account : undefined;
+      if (account.id === desktopId) return;
       if (!account.refreshToken || refreshBackoff.get(account.id) > Date.now()) return;
       if (!await persist([...accounts.values()]) || signal.aborted) return;
       refreshBackoff.set(account.id, Date.now() + 60000);

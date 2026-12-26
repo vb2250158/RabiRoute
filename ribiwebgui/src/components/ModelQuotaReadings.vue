@@ -2,11 +2,19 @@
 import { computed } from "vue";
 import { useI18n } from "../i18n/index";
 import type { QuotaAccount } from "./modelQuotaPresentation";
+import type { DesktopAccountView } from "./codexDesktopAccount";
+import RrStatusBadge from "./ui/RrStatusBadge.vue";
 
-const props = defineProps<{ accounts: QuotaAccount[]; now: number; codex: boolean; detailed?: boolean; canManage?: boolean }>();
-const emit = defineEmits<{ signin: [id?: string] }>();
+const props = defineProps<{ accounts: QuotaAccount[]; now: number; codex: boolean; detailed?: boolean; canManage?: boolean; desktop?: DesktopAccountView }>();
+const emit = defineEmits<{ signin: [id?: string]; switch: [account: QuotaAccount] }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
+const accountName = (account: QuotaAccount) => account.username || label("账号 ", "Account ") + account.number;
+const orderedAccounts = computed(() => {
+  const id = props.desktop?.currentId;
+  const current = id && props.accounts.find(account => account.id === id);
+  return current ? [current, ...props.accounts.filter(account => account !== current)] : props.accounts;
+});
 const locale = computed(() => isEnglish.value ? "en" : "zh-CN");
 const percent = computed(() => new Intl.NumberFormat(locale.value, { style: "percent", maximumFractionDigits: 1 }));
 const points = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }));
@@ -44,9 +52,16 @@ function quotaTone(remainingPercent: number): "empty" | "low" | "normal" {
 </script>
 
 <template>
-  <div class="quota-readings" :class="{ 'quota-detail': detailed }">
-    <section v-for="account in accounts" :key="account.id ?? account.number" class="model-quota-account">
-      <strong v-if="codex" class="model-quota-account-name">{{ account.username || label("账号 " + account.number, "Account " + account.number) }}</strong>
+  <div class="quota-readings" :class="{ 'quota-detail': detailed, 'quota-with-desktop': desktop?.supported || desktop?.currentId }">
+    <div v-if="desktop?.message" role="status" class="desktop-notice" :class="{ 'text-warning': desktop.error }">
+      <v-progress-circular v-if="desktop.busy" indeterminate size="16" width="2" color="primary" />
+      <span>{{ desktop.message }}</span>
+      <v-btn v-if="desktop.retryLogin" size="small" color="primary" variant="text" @click="emit('signin', desktop.retryLogin)">
+        {{ label("重新登录", "Sign in again") }}
+      </v-btn>
+    </div>
+    <section v-for="account in orderedAccounts" :key="account.id ?? account.number" class="model-quota-account">
+      <strong v-if="codex" class="model-quota-account-name">{{ accountName(account) }}</strong>
       <strong v-else-if="detailed" class="model-quota-account-name">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
       <div class="account-windows">
         <p v-if="account.authorizationRequired" class="model-quota-unavailable">
@@ -86,6 +101,14 @@ function quotaTone(remainingPercent: number): "empty" | "low" | "normal" {
           </p>
         </div>
       </div>
+      <div v-if="desktop && account.id && (desktop.supported || account.id === desktop.currentId)" class="quota-desktop-action">
+        <RrStatusBadge v-if="account.id === desktop.currentId && !desktop.busy" tone="success" :label="label('当前使用', 'In use')" />
+        <v-btn v-else-if="desktop.supported && !account.authorizationRequired && account.id !== desktop.retryLogin" size="small" color="secondary" variant="tonal" prepend-icon="mdi-swap-horizontal"
+          :aria-label="label('切换到 ', 'Switch to ') + accountName(account)"
+          :disabled="desktop.busy" :loading="desktop.pending === account.id" @click="emit('switch', account)">
+          {{ label("切换", "Switch") }}
+        </v-btn>
+      </div>
     </section>
   </div>
 </template>
@@ -102,6 +125,16 @@ function quotaTone(remainingPercent: number): "empty" | "low" | "normal" {
   padding-block: 12px;
 }
 .quota-detail .model-quota-account + .model-quota-account { border-top: 1px solid var(--rr-border); }
+.desktop-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-block: 8px; overflow-wrap: anywhere; }
+.quota-detail .desktop-notice { position: sticky; top: 0; z-index: 1; background: var(--rr-surface); }
+.quota-detail.quota-with-desktop .model-quota-account { grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) 108px; }
+.quota-desktop-action { display: flex; justify-content: flex-end; }
+.quota-readings:not(.quota-detail) .quota-desktop-action { margin-top: 6px; justify-content: flex-start; }
+@container (max-width: 580px) {
+  .quota-detail.quota-with-desktop .model-quota-account { grid-template-columns: minmax(0, 1fr) auto; }
+  .quota-with-desktop .quota-desktop-action { grid-column: 2; grid-row: 1; }
+  .quota-with-desktop .account-windows { grid-column: 1 / -1; }
+}
 @container (max-width: 510px) {
   .quota-detail .model-quota-account { grid-template-columns: minmax(0, 1fr); }
 }

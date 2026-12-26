@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- `io.rabiroute.manager.core` 0.1.215 pins and marks the current desktop login under **Model Services → Codex API → Account quotas**. After confirmation, `io.rabiroute.agent.codex` 0.1.78 waits for Codex for Windows to exit, lets `io.rabiroute.manager.voice-assistant` 1.1.118 switch the sign-in, then reopens Codex with the configured launcher. Older grants can be renewed from the same list.
+
 - RabiLink Android 183 and iOS 35 share five navigation tabs, Home shortcuts and the settings catalog. iOS adds on-device Agent sessions, message history, persona settings, foreground voice, recording, location tracks and health readings. Glasses widgets and phone screen sharing remain Android-only. Home and sign-in use the same brand icon. The phone now recognizes bundled glasses app 0.3.14 as current.
 - Workbench io.rabiroute.manager.video 0.2.232 groups workflow titles with their cards, highlights Run and keeps ports visible. Fit to canvas leaves room for the minimap and toolbar without changing saved views.
 - Refresh the day and night homepage art, character sheets, README banner and community poster. The night animation overlays the still image and respects reduced motion. Align desktop, web, phone and glasses icons. Rabi Agent 0.4.70, RabiLink Android 182/41 and glasses 25, legacy Android 102/20 and glasses 11, iOS 34.

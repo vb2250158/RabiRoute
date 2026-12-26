@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.manager.voice-assistant",
-  "version": "1.1.117",
+  "version": "1.1.118",
   "displayName": "语音助手",
   "description": "Rabi PC 内置模型、人格与工具的实时语音助手",
   "icon": "mdi-microphone-message",
@@ -31,6 +31,7 @@
     "host.manager.voice-assistant@2"
   ],
   "optional": [
+    "manager.codex.desktop@1",
     "host.manager.rabilink-relay@2",
     "manager.desktop-pet@1"
   ],

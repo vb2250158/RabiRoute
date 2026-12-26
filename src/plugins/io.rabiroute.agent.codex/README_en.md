@@ -2,6 +2,12 @@
 
 # Codex
 
+### 0.1.78 Switch accounts from Model Services
+
+On Windows, choose another Codex account in the local Model Services page and confirm. Rabi closes Codex, switches the login and reopens the app. Active tasks may be interrupted. If you enabled the direct connection, Rabi reuses your approved launcher.
+
+If Rabi cannot confirm that the original window and backend exited, it keeps the previous login. If reopening fails, Rabi restores the previous login and tries again only after confirming that Codex is still closed. If the result is uncertain, check the Codex window and the current account before trying again.
+
 ### 0.1.77 Conversation images
 
 Click or tap a pasted screenshot in WebGUI or on mobile to enlarge it. Enable progress to see images Codex viewed during a task. The session keeps the images even when temporary clipboard files are gone.

@@ -12,6 +12,7 @@ export const activate=definePlugin({async activate(context){
   const managerEndpoint=managerPort.endpoint;let agentSender;
   const implementation=createImplementation(host);
   const owner=await implementation.createVoiceAssistantOwner({identity:context.identity,stateRoot:host.environment.RABIROUTE_STATE_ROOT,speech,managerEndpoint,signal:context.lifecycle.signal,readOnly:host.manager.readOnly,
+    codexDesktop:()=>context.services.optional('manager.codex.desktop@1'),
     publish:host.manager.publishManagerEvent,publishDesktopPresentation:managerPort.publishDesktopPresentation,
     publishCompanionPlayback:managerPort.publishCompanionPlayback,
     prepareCompanionContext:managerPort.prepareCompanionContext,

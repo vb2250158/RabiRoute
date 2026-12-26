@@ -54,6 +54,7 @@ test("tray repair checks the lifecycle identity from its own Manager listener", 
     localInstanceId: "device-not-manager" };
   let readOnly = true;
   const automatic = createCodexDesktopRepairOperations({ pluginDirectory: ".", signal: new AbortController().signal,
+    withDesktopChange: work => work(),
     desktopReady: async () => { throw new Error("Read-only requests must not probe Desktop"); }, readOnly: () => readOnly })
     .find(operation => operation.contract.operationId.endsWith(".before-delivery"))!;
   const server = createServer(async (request, response) => {

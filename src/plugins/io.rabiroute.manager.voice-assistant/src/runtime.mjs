@@ -103,7 +103,7 @@ function mobileProviderObservation(values){
   }
   return Object.keys(observation).length?observation:undefined;
 }
-export async function createVoiceAssistantOwner({identity,stateRoot,speech,publish,publishDesktopPresentation,publishCompanionPlayback,prepareCompanionContext,wakeCompanion,readWakeCompanionContext,wakePersonaAliases,activeCompanionRole,prepareCompanionExit,signal,hostOptions={},clientFactory,deviceFactory,runtimeEntry,recognitionSampleUrl,createModel,modelCatalog=listProviderModels,customProviderFactory=createSpeechProviders,managerEndpoint,sendAgent,readOnly=()=>false}){
+export async function createVoiceAssistantOwner({identity,stateRoot,speech,publish,publishDesktopPresentation,publishCompanionPlayback,prepareCompanionContext,wakeCompanion,readWakeCompanionContext,wakePersonaAliases,activeCompanionRole,prepareCompanionExit,signal,hostOptions={},clientFactory,deviceFactory,runtimeEntry,recognitionSampleUrl,createModel,modelCatalog=listProviderModels,customProviderFactory=createSpeechProviders,managerEndpoint,sendAgent,readOnly=()=>false,codexDesktop}){
   const directory=join(stateRoot,'data','voice-assistant');await mkdir(directory,{recursive:true});
   let profile={personaId:'',asrSource:'host',ttsSource:'host',mobileLocalFallback:true},closed=false,runtime,opening,client,clientOpening,profileRevision=0,lastHostError=null;
   let profileSwap;
@@ -224,6 +224,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     canWrite:()=>!readOnly()&&!signal?.aborted});
   const workBuddyServices=workBuddyHttpServices({lifecycleSignal:signal,resolveDesktopAuthorization:workBuddyAuthorization,snapshots:quotaSnapshots});
   const importAccounts=provider=>createDshSubscriptionAccountSource({provider,dshHome:hostOptions.dshHome,manage:provider==='codex',
+    codexDesktop,
     snapshotFile:process.platform==='win32' && process.arch==='x64' ? join(connectionDirectory,provider+'-dsh-authorization.json') : undefined,
     protect:value=>transformWindowsSecret(value),unprotect:value=>transformWindowsSecret(value,true),lifecycleSignal:signal,
     assertWritable:()=>!closed&&!readOnly()&&!signal?.aborted});
@@ -1237,6 +1238,15 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const roster = await workBuddyAuthorization.update(change.action, change.id, () => { assertWritable(); authorize(); });
       cachedSubscriptionModels.invalidate();
       return roster;
+    },
+    async codexDesktopAccount(change, authorize) {
+      assertCurrent();
+      if (!change) return codexAccounts.desktop.status();
+      try {
+        return await codexAccounts.desktop.switchAccount(change, () => { assertWritable(); authorize(); });
+      } finally {
+        codexServices.invalidate();
+      }
     },
     async codexSubscriptionAccounts() {
       assertCurrent();

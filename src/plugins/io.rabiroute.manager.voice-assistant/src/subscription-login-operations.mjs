@@ -11,6 +11,9 @@ const errors = {
   MODEL_SERVICE_LOGIN_SAVE_FAILED: 503, MODEL_SERVICE_CODEX_CLI_UNAVAILABLE: 503,
   MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH: 409, MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND: 409,
   MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED: 409, MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE: 503,
+  MODEL_SERVICE_CODEX_DESKTOP_BUSY: 409, MODEL_SERVICE_CODEX_DESKTOP_CHANGED: 409,
+  MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE: 503, MODEL_SERVICE_CODEX_DESKTOP_EXIT_FAILED: 409,
+  MODEL_SERVICE_CODEX_DESKTOP_ROLLED_BACK: 409, MODEL_SERVICE_CODEX_DESKTOP_UNCONFIRMED: 503,
 };
 const login = {
   ...empty, required: ['provider', 'action'], properties: {
@@ -22,12 +25,19 @@ const login = {
 const accountUpdate = {
   ...empty, required: ['action', 'id'], properties: { action: { enum: ['activate', 'remove'] }, id },
 };
+const desktopSwitch = {
+  ...empty, required: ['id', 'expectedCurrentId', 'confirmRestart'], properties: {
+    id, expectedCurrentId: { ...id, type: ['string', 'null'] }, confirmRestart: { type: 'boolean', const: true },
+  },
+};
 
 export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
   const routes = [
     ['subscription-login', 'update', '登录并添加订阅账号', 'Start, poll or cancel an interactive Codex or WorkBuddy sign-in on this computer.', login],
     ['workbuddy-accounts', 'read', '读取 WorkBuddy 账号', 'List saved WorkBuddy accounts and the active selection.'],
     ['workbuddy-accounts', 'update', '管理 WorkBuddy 账号', 'Select or remove a saved WorkBuddy account.', accountUpdate],
+    ['codex-desktop-account', 'read', '读取 Codex 桌面当前账号', 'Match the current desktop login to a saved Codex account.'],
+    ['codex-desktop-account', 'switch', '切换账号并重启 Codex', 'After confirmation, close Codex Desktop, switch the local ChatGPT login and reopen Codex. Running tasks may be interrupted.', desktopSwitch],
   ];
   return routes.map(([name, action, title, description, schema]) => ({
     discovery: { title, category: { id: 'model-services', title: '模型服务' }, provider: 'voice-assistant' },
@@ -65,7 +75,9 @@ export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
               throw Error('MODEL_SERVICE_LOGIN_INVALID');
             data = await owner.subscriptionLogin(body, guard, input.signal);
           } else {
-            const roster = await owner.workBuddyAccounts(schema ? body : undefined, guard);
+            const roster = name === 'codex-desktop-account'
+              ? await owner.codexDesktopAccount(schema ? body : undefined, guard)
+              : await owner.workBuddyAccounts(schema ? body : undefined, guard);
             data = { ...roster, identity: { applicationGenerationId: identity.applicationGenerationId, managerInstanceId: identity.managerInstanceId } };
           }
           guard();

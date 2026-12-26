@@ -58,6 +58,7 @@ async function currentTrayManager(input: ApiOperationInput): Promise<boolean> {
 }
 
 export function createCodexDesktopRepairOperations(options: {
+  withDesktopChange<T>(work: () => Promise<T>): Promise<T>;
   pluginDirectory: string;
   desktopReady: () => Promise<boolean>;
   readOnly: () => boolean;
@@ -104,7 +105,7 @@ export function createCodexDesktopRepairOperations(options: {
         () => options.signal.throwIfAborted(), approvedDirectory);
       return { original, installation };
     },
-    async activate({ original, installation }) {
+    activate: ({ original, installation }) => options.withDesktopChange(async () => {
       options.signal.throwIfAborted();
       if (options.readOnly()) throw new Error("This RabiRoute installation is read-only.");
       const launchId = randomUUID();
@@ -131,7 +132,7 @@ export function createCodexDesktopRepairOperations(options: {
         }
         throw new Error(`Codex 窗口已恢复，补丁未通过验证。 ${reason}`, { cause: error });
       }
-    }
+    })
   });
 
   const manual: ApiOperationDefinition[] = (["GET", "POST"] as const).map(method => ({

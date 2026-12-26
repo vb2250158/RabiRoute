@@ -26,6 +26,9 @@ async function readGrant(directory) {
   const username = subscriptionTokenUsername(idToken) || subscriptionTokenUsername(accessToken);
   return {
     accountId, accessToken, expiresAt: claims.exp * 1000,
+    ...(typeof idToken === 'string' && idToken && { idToken }),
+    ...(tokens.login_owner_id && { loginOwnerId: tokens.login_owner_id }),
+    ...(tokens.oauth_provenance && { oauthProvenance: tokens.oauth_provenance }),
     ...(username && { username }),
     ...(typeof refreshToken === 'string' && refreshToken && { refreshToken }),
     ...(typeof info?.chatgpt_plan_type === 'string' && { plan: info.chatgpt_plan_type }),

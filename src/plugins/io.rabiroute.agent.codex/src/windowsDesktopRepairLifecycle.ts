@@ -13,7 +13,7 @@ import { activeDesktopRepairDirectory } from "./windowsDesktopRepairState.js";
 const run = promisify(execFile);
 const shell = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
-export type WindowsCodexDesktopTarget = DesktopRepairTarget;
+export type WindowsCodexDesktopTarget = DesktopRepairTarget & { readonly relayPids?: readonly number[] };
 
 const discoverDesktop = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -33,18 +33,34 @@ if (!$roots.Count) { return }
 $desktop = $roots[0]
 $owner = Invoke-CimMethod -InputObject $desktop -MethodName GetOwnerSid
 if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $sid) { return }
+$repair = if ($env:RABI_CODEX_SWITCH_LAUNCHER) { $env:RABI_CODEX_SWITCH_LAUNCHER | ConvertFrom-Json }
 $bin = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin'
 $backends = @($rows | Where-Object {
   $_.SessionId -eq $session -and $_.ParentProcessId -in $desktops.ProcessId -and $_.CommandLine -match '\bapp-server\b' -and
-  $_.ExecutablePath -and ((Split-Path -Parent (Split-Path -Parent $_.ExecutablePath)) -eq $bin -or $_.ExecutablePath -eq (Join-Path $app 'resources\codex.exe'))
+  $_.ExecutablePath -and ((Split-Path -Parent (Split-Path -Parent $_.ExecutablePath)) -eq $bin -or
+    $_.ExecutablePath -eq (Join-Path $app 'resources\codex.exe') -or $_.ExecutablePath -eq $repair.launcher)
 })
 if ($backends.Count -gt 1) { [Console]::Write('multiple'); return }
 if (!$backends.Count) { return }
 $parent = $desktops | Where-Object { $_.ProcessId -eq $backends[0].ParentProcessId }
 if (!$parent -or $parent.CreationDate -lt $desktop.CreationDate -or $backends[0].CreationDate -lt $parent.CreationDate) { return }
+$relayPids = @()
+if ($repair -and $backends[0].ExecutablePath -eq $repair.launcher) {
+  $launcher = $backends[0]
+  $relays = @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $launcher.ProcessId) | Where-Object {
+    $_.ExecutablePath -eq $repair.runtime -and $_.SessionId -eq $session -and $_.CreationDate -ge $launcher.CreationDate
+  })
+  if ($relays.Count -ne 1) { return }
+  $relayPids = @($launcher.ProcessId, $relays[0].ProcessId)
+  $backends = @($rows | Where-Object {
+    $_.SessionId -eq $session -and $_.ParentProcessId -eq $relays[0].ProcessId -and $_.CreationDate -ge $relays[0].CreationDate -and
+    $_.ExecutablePath -eq $repair.original -and $_.CommandLine -match '\bapp-server\b'
+  })
+  if ($backends.Count -ne 1) { return }
+}
 $backendOwner = Invoke-CimMethod -InputObject $backends[0] -MethodName GetOwnerSid
 if ($backendOwner.ReturnValue -ne 0 -or $backendOwner.Sid -ne $sid) { return }
-[pscustomobject]@{packageId=$package.PackageFullName; processId=$desktop.ProcessId; started=$desktop.CreationDate.ToUniversalTime().ToString('o'); desktop=$desktop.ExecutablePath; backendPid=$backends[0].ProcessId; backendStarted=$backends[0].CreationDate.ToUniversalTime().ToString('o'); original=$backends[0].ExecutablePath; bundled=(Join-Path $app 'resources\codex.exe'); needsRestart=$true} | ConvertTo-Json -Compress
+[pscustomobject]@{packageId=$package.PackageFullName; processId=$desktop.ProcessId; started=$desktop.CreationDate.ToUniversalTime().ToString('o'); desktop=$desktop.ExecutablePath; backendPid=$backends[0].ProcessId; backendStarted=$backends[0].CreationDate.ToUniversalTime().ToString('o'); original=$backends[0].ExecutablePath; bundled=(Join-Path $app 'resources\codex.exe'); needsRestart=$true; relayPids=$relayPids} | ConvertTo-Json -Compress
 `;
 
 async function sha256(file: string): Promise<string> {
@@ -54,13 +70,28 @@ async function sha256(file: string): Promise<string> {
 }
 
 export async function discoverWindowsCodexDesktopForRepair(): Promise<WindowsCodexDesktopTarget | undefined> {
+  return discoverRunningDesktop();
+}
+
+/** An account switch may reuse an approved launcher. Repair installation only targets the original app. */
+export async function discoverWindowsCodexDesktopForSwitch(): Promise<WindowsCodexDesktopTarget | undefined> {
   if (process.platform !== "win32") return undefined;
-  const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", discoverDesktop], { timeout: 10_000, windowsHide: true });
+  const directory = await activeDesktopRepairDirectory();
+  return discoverRunningDesktop(directory ? await readApprovedLauncher(directory) : undefined, 20_000);
+}
+
+async function discoverRunningDesktop(repair?: Awaited<ReturnType<typeof readApprovedLauncher>>, timeout = 10_000): Promise<WindowsCodexDesktopTarget | undefined> {
+  if (process.platform !== "win32") return undefined;
+  const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", discoverDesktop], {
+    env: { ...process.env, RABI_CODEX_SWITCH_LAUNCHER: repair && JSON.stringify(repair) }, timeout, windowsHide: true
+  });
   if (stdout.trim() === "multiple") throw new Error("检测到多个运行中的 Codex 实例或后端，无法确定目标，已停止修复。");
   if (!stdout.trim()) return undefined;
   const { bundled, ...target } = JSON.parse(stdout) as Omit<WindowsCodexDesktopTarget, "backendDigest"> & { bundled: string };
-  const [bundledHash, backendDigest] = await Promise.all([sha256(bundled), sha256(target.original)]);
-  if (bundledHash !== backendDigest) return undefined;
+  const [bundledHash, backendDigest] = await Promise.all([
+    sha256(bundled), target.original === repair?.original ? repair.originalHash : sha256(target.original)
+  ]);
+  if (bundledHash !== backendDigest || (repair && repair.originalHash !== bundledHash)) return undefined;
   return { ...target, backendDigest };
 }
 
@@ -112,12 +143,42 @@ try {
 } finally { [void][Rabi.CodexDesktopRestart]::RmEndSession($handle) }
 `;
 
-/** Only call with the exact process approved by the repair guide. */
+/** Only call for the exact Desktop process covered by the user's confirmation. */
 export async function closeConfirmedWindowsCodexDesktop(target: WindowsCodexDesktopTarget): Promise<void> {
   const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", closeDesktop], {
     env: { ...process.env, RABI_CODEX_RESTART_TARGET: JSON.stringify(target) }, timeout: 46_000, windowsHide: true
   });
   if (stdout.trim() !== "exited") throw new Error("Windows did not confirm the original Codex Desktop exited.");
+}
+
+const confirmStopped = String.raw`
+$ErrorActionPreference = 'Stop'
+$target = $env:RABI_CODEX_RESTART_TARGET | ConvertFrom-Json
+$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+$package = Get-AppxPackage -Name OpenAI.Codex | Where-Object { $_.PackageFullName -eq $target.packageId -and $_.SignatureKind -eq 'Store' }
+if (!$package -or $session -eq 0) { return }
+$app = Join-Path $package.InstallLocation 'app'
+$executables = @((Join-Path $app 'ChatGPT.exe'), (Join-Path $app 'Codex.exe'))
+$tracked = @($target.processId, $target.backendPid) + @($target.relayPids)
+$until = [DateTime]::UtcNow.AddSeconds(6)
+do {
+  $pending = @(Get-Process -Id $tracked -ErrorAction SilentlyContinue)
+  if (!$pending.Count) {
+    $running = @(Get-CimInstance Win32_Process -Filter "SessionId=$session AND (Name='ChatGPT.exe' OR Name='Codex.exe')" |
+      Where-Object { !$_.ExecutablePath -or $_.ExecutablePath -in $executables })
+    if (!$running.Count) { [Console]::Write('stopped') }
+    return
+  }
+  Start-Sleep -Milliseconds 200
+} while ([DateTime]::UtcNow -lt $until)
+`;
+
+/** Confirm both sides of the original connection exited, and rule out a concurrent Desktop launch. */
+export async function confirmWindowsCodexDesktopStopped(target: WindowsCodexDesktopTarget): Promise<boolean> {
+  const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", confirmStopped], {
+    env: { ...process.env, RABI_CODEX_RESTART_TARGET: JSON.stringify(target) }, timeout: 18_000, windowsHide: true
+  });
+  return stdout.trim() === "stopped";
 }
 
 const verifyExplorer = String.raw`
@@ -214,8 +275,13 @@ try {
 const recoverThroughExplorer = verifyExplorer + String.raw`
 $package = Get-AppxPackage -Name OpenAI.Codex | Where-Object { $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and $_.SignatureKind -eq 'Store' } | Select-Object -First 1
 if (!$package) { throw 'The Store installation of Codex Desktop is unavailable.' }
-$desktop.Document.Application.ShellExecute(('shell:AppsFolder\' + $package.PackageFamilyName + '!App'), '', '', 'open', 1)
 $app = Join-Path $package.InstallLocation 'app'
+if ($env:RABI_CODEX_ONLY_IF_STOPPED -eq '1') {
+  $running = Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='Codex.exe'" |
+    Where-Object { $_.SessionId -eq $session -and $_.ExecutablePath -in (Join-Path $app 'ChatGPT.exe'),(Join-Path $app 'Codex.exe') } | Select-Object -First 1
+  if ($running) { throw 'Codex Desktop started concurrently.' }
+}
+$desktop.Document.Application.ShellExecute(('shell:AppsFolder\' + $package.PackageFamilyName + '!App'), '', '', 'open', 1)
 $until = [DateTime]::UtcNow.AddSeconds(8)
 do {
   $visible = Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object {
@@ -228,8 +294,9 @@ throw 'Windows did not confirm that the Codex Desktop window reopened.'
 `;
 
 /** Use the normal Store activation to bring back the existing window or open a new one. */
-export async function recoverWindowsCodexDesktop(signal?: AbortSignal): Promise<void> {
+export async function recoverWindowsCodexDesktop(signal?: AbortSignal, options?: { onlyIfStopped?: boolean }): Promise<void> {
   const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", recoverThroughExplorer], {
+    env: { ...process.env, RABI_CODEX_ONLY_IF_STOPPED: options?.onlyIfStopped ? "1" : undefined },
     timeout: 18_000, windowsHide: true, signal
   });
   if (stdout.trim() !== "opened") throw new Error("Windows did not confirm that the Codex Desktop window reopened.");
@@ -250,32 +317,39 @@ $running = @(Get-CimInstance Win32_Process -Filter "Name='ChatGPT.exe' OR Name='
 `;
 
 /** Cold start using the already approved launcher; leave any running Desktop owner in place. */
-export async function startConfiguredWindowsCodexDesktop(signal?: AbortSignal): Promise<void> {
+export async function startConfiguredWindowsCodexDesktop(signal?: AbortSignal, options?: { onlyIfStopped?: boolean }): Promise<void> {
   const approvedDirectory = await activeDesktopRepairDirectory();
-  if (!approvedDirectory) return recoverWindowsCodexDesktop(signal);
+  if (!approvedDirectory) return recoverWindowsCodexDesktop(signal, options);
   const directory = approvedDirectory;
   const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", readConfiguredLaunchTarget], {
-    timeout: 10_000, windowsHide: true, signal
+    timeout: options?.onlyIfStopped ? 20_000 : 10_000, windowsHide: true, signal
   });
   const target = JSON.parse(stdout) as { desktop: string; running: boolean; backend: string };
+  if (target.running && options?.onlyIfStopped) throw new Error("Codex Desktop started concurrently.");
   if (target.running) return recoverWindowsCodexDesktop(signal);
+  const [{ launcher, originalHash }, installedHash] = await Promise.all([readApprovedLauncher(directory), sha256(target.backend)]);
+  if (originalHash !== installedHash || !path.isAbsolute(target.desktop) || !path.isAbsolute(target.backend)) {
+    throw new Error("The approved Codex Desktop launcher no longer matches the current application.");
+  }
+  await launchAndWaitForRepairedCodexDesktop(target.desktop, directory, { launcher, launchId: randomUUID(), onlyIfStopped: true }, signal);
+}
+
+async function readApprovedLauncher(directory: string) {
   const launcher = path.join(directory, "codex.exe");
   const [info, manifest, config] = await Promise.all([
     lstat(launcher), readFile(path.join(directory, "repair.json"), "utf8"), readFile(path.join(directory, "launcher.json"), "utf8")
   ]);
   const approved = JSON.parse(manifest) as { revision: string; launcher: string };
-  const prepared = JSON.parse(config) as { original: string };
+  const prepared = JSON.parse(config) as { original: string; runtime: string };
   if (!info.isFile() || approved.revision !== path.basename(directory).slice("repair-".length)
-    || !path.isAbsolute(prepared.original) || !path.isAbsolute(target.desktop) || !path.isAbsolute(target.backend)) {
+    || !path.isAbsolute(prepared.original) || !path.isAbsolute(prepared.runtime)) {
     throw new Error("The approved Codex Desktop launcher is unavailable for this installation.");
   }
-  const [launcherHash, originalHash, installedHash] = await Promise.all([
-    sha256(launcher), sha256(prepared.original), sha256(target.backend)
-  ]);
-  if (launcherHash !== approved.launcher || originalHash !== installedHash) {
+  const [launcherHash, originalHash] = await Promise.all([sha256(launcher), sha256(prepared.original)]);
+  if (launcherHash !== approved.launcher) {
     throw new Error("The approved Codex Desktop launcher no longer matches the current application.");
   }
-  await launchAndWaitForRepairedCodexDesktop(target.desktop, directory, { launcher, launchId: randomUUID(), onlyIfStopped: true }, signal);
+  return { launcher, original: prepared.original, runtime: prepared.runtime, originalHash };
 }
 
 export async function launchAndWaitForRepairedCodexDesktop(

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.codex",
-  "version": "0.1.77",
+  "version": "0.1.78",
   "displayName": "Codex",
   "description": "把消息交给 Codex / ChatGPT Desktop 中绑定的任务，沿用原任务的工具和权限。",
   "icon": "mdi-robot-outline",
@@ -20,7 +20,8 @@
     }
   },
   "provides": [
-    "agent.adapter.codex@1"
+    "agent.adapter.codex@1",
+    "manager.codex.desktop@1"
   ],
   "requires": [
     "host.agent-adapters@1"

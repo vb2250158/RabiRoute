@@ -104,11 +104,19 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
 
   async function quota(signal, preview) {
     const current = revision;
-    const accounts = await importedAccounts();
-    const result = await readSubscriptionQuotas(accounts, readAccountQuota, signal, lifecycleSignal, {
+    const accounts = await (importedAccounts.quotaAccounts ?? importedAccounts)();
+    const result = await readSubscriptionQuotas(accounts.filter(account => !account.authorizationRequired), readAccountQuota, signal, lifecycleSignal, {
       snapshots, provider: 'codex', preview,
       accountIdentity: account => ({ id: account.id, username: account.username || subscriptionTokenUsername(account.accessToken) || null }),
     });
+    // Keep the desktop marker and sign-in action visible even when a saved
+    // account no longer has credentials suitable for a provider quota request.
+    for (const account of accounts) {
+      if (account.authorizationRequired) result.accounts.push({
+        number: result.accounts.length + 1, id: account.id, username: account.username ?? null,
+        buckets: [], authorizationRequired: true,
+      });
+    }
     return current === revision ? result : quota(signal, preview);
   }
 

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
 import { peerManagerPath } from "../peerManagerTarget";
+import { useCodexDesktopAccount } from "./codexDesktopAccount";
 import { isMediaQuotaSource, type ModelQuotaSource } from "./modelLibraryPresentation";
 
 import ModelQuotaReadings from "./ModelQuotaReadings.vue";
@@ -28,6 +29,9 @@ const failed = ref(false);
 const configurationRequired = ref(false);
 const unsupportedHost = ref(false);
 const detailsOpen = ref(false);
+const desktopVisible = computed(() => canManage.value && props.source === "codex-subscription" &&
+  (detailsOpen.value || accounts.value.length === 1));
+const { desktop, refreshDesktop, switchDesktop } = useCodexDesktopAccount(desktopVisible, label);
 const filter = ref<AccountStatus>();
 const groups = computed(() => groupQuotaAccounts(accounts.value));
 const statusLabels = computed<Record<AccountStatus, string>>(() => ({
@@ -77,6 +81,7 @@ function resetCountdown(resetsAt: string, expires = false) {
 
 async function load(preload = false) {
   if (!props.source || request) return;
+  if (!preload) void refreshDesktop();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort("timeout"), 45_000);
   request = controller;
@@ -181,7 +186,7 @@ onBeforeUnmount(() => {
           {{ item.label }} <b>{{ item.count }}</b>
         </span>
       </div>
-      <v-dialog v-model="detailsOpen" scrollable max-width="760" :aria-label="detailsTitle" @after-leave="filter = undefined">
+      <v-dialog v-model="detailsOpen" scrollable :max-width="desktop ? 864 : 760" :aria-label="detailsTitle" @after-leave="filter = undefined">
         <template #activator="{ props: activator }">
           <div class="account-links">
           <v-btn v-bind="activator" color="primary" size="small" variant="text" class="quota-details" append-icon="mdi-chevron-right">
@@ -201,7 +206,8 @@ onBeforeUnmount(() => {
             </v-btn>
           </div>
           <v-card-text :key="filter" class="quota-scroll">
-            <ModelQuotaReadings :accounts="visibleAccounts" :now="quotaClock" :codex="source === 'codex-subscription'" detailed :can-manage="canManage" @signin="manage" />
+            <ModelQuotaReadings :accounts="visibleAccounts" :now="quotaClock" :codex="source === 'codex-subscription'" detailed :can-manage="canManage"
+              :desktop="desktop" @switch="switchDesktop" @signin="manage" />
           </v-card-text>
           <v-card-actions>
             <v-btn prepend-icon="mdi-refresh" :loading="loading" @click="load()">{{ refreshLabel }}</v-btn>
@@ -212,7 +218,8 @@ onBeforeUnmount(() => {
         </v-card>
       </v-dialog>
     </template>
-    <ModelQuotaReadings v-else :accounts="accounts" :now="quotaClock" :codex="source === 'codex-subscription'" :can-manage="canManage" @signin="manage" />
+    <ModelQuotaReadings v-else :accounts="accounts" :now="quotaClock" :codex="source === 'codex-subscription'" :can-manage="canManage"
+      :desktop="desktop" @switch="switchDesktop" @signin="manage" />
     <v-btn v-if="canManage && accounts.length <= 1" class="quota-details" color="primary" size="small" variant="text"
       prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
     <a v-if="showQuotaLink" :href="fallbackUrl" target="_blank" rel="noreferrer" class="model-quota-link">

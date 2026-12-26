@@ -2,6 +2,8 @@
 
 [中文](README.md)
 
+Open [Codex API account quotas in Model services](../../../docs/model-service-api_en.md) to see the current login or switch accounts and restart Codex for Windows. Save your work first. Model services manages the credentials and the Codex plugin handles the restart.
+
 Codex subscription search, text generation and quota checks prefer the account proxy. Without one, they respect `NO_PROXY` and `HTTPS_PROXY` / `HTTP_PROXY`. Windows processes that lack proxy variables also check the current user's `HTTPS_PROXY`. Search requires a complete answer and sources.
 
 For a full repository build, run `npm ci` at the root, then `npm run build`. This repository is not an npm workspace: root dev dependencies and the root lockfile supply React and React DOM for Web compilation, alongside Vue/Vite, at the versions declared by this plugin. Its own dependencies still describe the standalone package. Existing local `node_modules` do not replace clean root-lockfile validation.

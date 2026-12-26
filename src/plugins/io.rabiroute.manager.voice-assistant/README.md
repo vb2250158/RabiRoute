@@ -2,6 +2,8 @@
 
 [English](README_en.md)
 
+在[模型服务的 Codex API 账号额度](../../../docs/model-service-api.md)中查看本机登录，或切换账号并重启 Windows 版 Codex。切换前请先保存工作。模型服务保管账号，Codex 插件负责退出与重新启动。
+
 Codex 订阅搜索、文本生成和额度查询优先使用账号代理。未配置时遵循 `NO_PROXY` 和 `HTTPS_PROXY` / `HTTP_PROXY`，Windows 进程未继承这些代理变量时再读取当前用户的 `HTTPS_PROXY`。联网搜索等到完整回答和来源返回后才算成功。
 
 Rabi PC 左侧「语音助手」，路径 `/voice-assistant`。插件自己拥有模型会话，不要求先启动 Codex、DSH 或角色路由。模型、语音和设置界面复用网页助手的公共实现；优先使用本机 WorkBuddy 官方国内登录。

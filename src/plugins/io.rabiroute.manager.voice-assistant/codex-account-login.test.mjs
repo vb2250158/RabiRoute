@@ -72,7 +72,7 @@ test('Codex defaults to browser sign-in without a device code, DSH or existing c
   cli.complete(true);
   assert.deepEqual(await completion, {
     accountId: 'account-1', username: 'test@example.invalid', accessToken: access,
-    refreshToken: 'private-refresh', expiresAt: exp * 1000, plan: 'plus',
+    refreshToken: 'private-refresh', idToken: tokens.id_token, expiresAt: exp * 1000, plan: 'plus',
   });
   assert.equal(existsSync(cli.cwd), false);
 });

@@ -61,6 +61,8 @@ async function activateReadOnlyPackage(directory: string, packageRoot: string) {
       "manager.model-services.api-models.save",
       "manager.model-services.assistant-selection.save",
       "manager.model-services.autodl-speech",
+      "manager.model-services.codex-desktop-account.read",
+      "manager.model-services.codex-desktop-account.switch",
       "manager.model-services.codex-subscription-accounts.add",
       "manager.model-services.codex-subscription-accounts.read",
       "manager.model-services.codex-subscription-accounts.remove",

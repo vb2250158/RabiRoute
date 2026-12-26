@@ -16,6 +16,14 @@ A PC import includes the saved connection and manually added models. The destina
 
 The destination stores its own encrypted copy of the API key or selected Codex or Grok grant. It can make calls while the source is offline. Changes and removals do not sync. Importing an identical connection or an existing account leaves it unchanged. Provider token rotation may require a new sign-in. Desktop-only logins and local endpoints are unavailable for import. If confirmation is lost, refresh the destination list before retrying.
 
+## Switch the desktop Codex account from account quotas
+
+In **Model services → Services → Codex API**, open account quotas. **In use** identifies the current local Codex sign-in. Choose **Switch** on another row, check the target, then choose **Switch and restart**. Save your work first. Quitting Codex can interrupt running tasks. Rabi waits for the desktop app and its backend to exit, changes the login, reopens the app with its configured launcher and checks the account. Model and proxy settings stay in place. CLI clients using the same login file also pick up the change.
+
+This action supports a running Windows Store installation of Codex with file-based login. Sign in again if Rabi cannot renew an older grant. If it cannot confirm exit, it keeps the original login. If startup is uncertain, check the Codex window and account list before retrying.
+
+`GET /api/model-services/codex-desktop-account` returns `currentId`, `supported`, `busy` and `identity`. The ID is `null` if no saved account matches. After confirmation, send `POST` to the same path with the two Manager identity headers described below, the target `id`, the latest current ID in `expectedCurrentId`, and `confirmRestart: true`. If disconnected, read the state again to avoid a second restart.
+
 ## Add and manage subscription accounts
 
 On the model host, open **Model services → Services → Add account**. Windows x64 supports sign-in without DSH. RabiRoute encrypts the saved account locally and updates services and quotas after authorization.

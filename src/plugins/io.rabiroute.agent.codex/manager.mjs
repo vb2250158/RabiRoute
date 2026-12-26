@@ -40,6 +40,11 @@ export const activate = definePlugin({
       deviceEndpoint: owned.deviceEndpoint,
       dispose: disposeOnce
     });
+    context.services.provide("manager.codex.desktop@1", Object.freeze({
+      restartForAccountSwitch(callbacks) {
+        return provider.runAcceptedWork(() => owned.restartForAccountSwitch(callbacks));
+      }
+    }));
     context.contributions.register({ kind: "agent-adapter-settings", id: "agent.codex.card.v1", value: {
   "surface": "route.adapters",
   "hosts": [

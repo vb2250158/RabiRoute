@@ -26,6 +26,7 @@ export async function refreshSubscriptionAccount(provider, account, signal, requ
      typeof token.expires_in!=='number'||!Number.isFinite(token.expires_in)||token.expires_in<=0)
     throw Error('MODEL_SERVICE_SUBSCRIPTION_REFRESH_INVALID');
   return {...account,accessToken:token.access_token,
+    ...(provider==='codex' && typeof token.id_token==='string' && token.id_token ? {idToken:token.id_token} : {}),
     refreshToken:typeof token.refresh_token==='string'&&token.refresh_token?token.refresh_token:account.refreshToken,
     expiresAt:Date.now()+token.expires_in*1000};
 }

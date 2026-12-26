@@ -17,12 +17,15 @@ import path from 'node:path';
 import { createCodexDesktopRepairOperations } from './codexDesktopRepairOperations.js';
 import { createCodexConfiguredBindingOperations, createCodexConfiguredDesktopStartup, type ReserveConfiguredCodexSession } from './codexConfiguredBinding.js';
 import { startConfiguredWindowsCodexDesktop } from '../windowsDesktopRepairLifecycle.js';
+import { createDesktopAccountSwitch, type AccountSwitchCallbacks } from '../windowsDesktopAccountSwitch.js';
 import { desktopRepairStateDirectory, reconcileDesktopRepairActivation } from '../windowsDesktopRepairState.js';
 import type { AgentRequestStore } from '@rabiroute/host-api/agentRequests/store';
 import { commonManagerOperations, nativeOperations, createAgentScanOperations, type AgentOwnedManager } from '@rabiroute/host-api/agentAdapters/managerNativeOperations';
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
 import type { AgentManagerDescriptor } from '@rabiroute/host-api/manager/agentManagerProviders';
-export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
+export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal):
+  AgentOwnedManager & { restartForAccountSwitch(callbacks: AccountSwitchCallbacks): Promise<void> } {
+  const { restartForAccountSwitch, withDesktopChange } = createDesktopAccountSwitch(() => !signal.aborted && !options.host.readOnly());
   const runtime = createCodexRuntime({ desktopBridgeOptions: {
     onThreadActivity(threadId, active) {
       if (!signal.aborted) options.host.publishManagerEvent('codex_session_activity', { threadId, active });
@@ -38,14 +41,14 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     },
     ensureDesktop: createCodexConfiguredDesktopStartup({
       ready: () => runtime.isCodexDesktopReady(),
-      async activate(assertCurrent) {
+      activate: assertCurrent => withDesktopChange(async () => {
         if (process.platform !== "win32") return activateCodexDesktop();
         if (await reconcileDesktopRepairActivation(desktopRepairStateDirectory(), () => {
           signal.throwIfAborted();
           assertCurrent?.();
         })) return;
         await startConfiguredWindowsCodexDesktop(signal);
-      }
+      })
     }),
     awaitCreated: waitForCodexDesktopOwnerThread,
     create: runtime.createCodexThread,
@@ -67,6 +70,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
   let unsubscribe: (() => void) | undefined;
   let activity: AbortController | undefined;
   return {
+    restartForAccountSwitch,
     operations: {
       'setup.inspect': async (_, invocation) => ({ ...quota.inspect(), ...await inspect(invocation?.signal) }),
       "binding.lookup": (payload, invocation) => configuredBinding.lookup(payload, bindingInvocation(invocation)),
@@ -135,7 +139,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       codexLimit: 200, codexOffset: 0, codexQuery: null, codexCatalogTimeoutMs: null
     }, invoke), ...createCodexNativeOperations({ readActivity: runtime.readCodexSessionActivity }), createCodexDesktopActivityOperation(runtime.readActiveCodexDesktopSessions),
     createCodexQuotaOperation(requestSignal => runtime.readCodexQuota(options.host.rootDir, requestSignal), signal, quota),
-    ...createCodexDesktopRepairOperations({ pluginDirectory: path.dirname(path.dirname(options.scannerEntry)),
+    ...createCodexDesktopRepairOperations({ withDesktopChange, pluginDirectory: path.dirname(path.dirname(options.scannerEntry)),
       desktopReady: () => runtime.isCodexDesktopReady(), readOnly: () => options.host.readOnly(), signal })],
     start() {
       if (!activity) {
