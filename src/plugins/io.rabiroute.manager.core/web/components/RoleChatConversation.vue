@@ -5,7 +5,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useRoute } from "vue-router";
 import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
 import { groupAdjacentMessages, sameMessageGroupTime } from "../../../../../ribiwebgui/src/historyConversationPresentation";
-import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
+import RoleChatComposer from "./RoleChatComposer.vue";
+import { createRoleChatDraft, type RoleChatDraft } from "./roleChatDraft";
 import { copyTextToClipboard } from "../../../../../ribiwebgui/src/clipboard";
 import { notify } from "../../../../../ribiwebgui/src/components/ui/toast";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
@@ -15,11 +16,12 @@ import ChatMessageBody from "../../../io.rabiroute.manager.persona/web/component
 import SessionProgressGroup from "../../../io.rabiroute.manager.persona/web/components/SessionProgressGroup.vue";
 import { useRoleChatProgress, type RoleProgressSource } from "./roleChatProgress";
 import { providePersonaService } from "../../../io.rabiroute.manager.persona/web/persona/personaServiceClient";
-import type { RoleChatRow } from "../../../../roleChatLedger";
+import type { RoleChatAttachment, RoleChatRow } from "../../../../roleChatLedger";
 import { formatRoleChatTime } from "./roleChatPreview";
 import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 
-const props = defineProps<{ roleId: string; source: string; title: string; avatarUrl?: string }>();
+const props = defineProps<{ roleId: string; source: string; title: string; avatarUrl?: string; draft?: RoleChatDraft }>();
+const draft = props.draft ?? createRoleChatDraft();
 const { t } = useI18n();
 const service = providePersonaService(props.source);
 const archiveLocation = { path: roleMessageHistoryPath(props.roleId), query: props.source ? { source: props.source } : {} };
@@ -43,15 +45,10 @@ const messageList = ref<HTMLDivElement>();
 const expanded = ref(new Set<string>());
 let followEnd = true;
 let layout: ResizeObserver | undefined;
-const filePicker = ref<HTMLInputElement>();
-const draft = ref("");
-const files = shallowRef<File[]>([]);
 const older = ref(false);
 const loading = ref(true);
 const loadingOlder = ref(false);
-const sending = ref(false);
 const loadError = ref("");
-const sendError = ref("");
 const latestCursor = computed(() => messages.value.at(-1)?.cursor);
 let stream: EventSource | undefined;
 let read: AbortController | undefined;
@@ -239,48 +236,12 @@ async function loadOlder() {
   }
 }
 
-function selectFiles(selected: FileList | File[]) {
-  files.value = [...files.value, ...Array.from(selected)].slice(0, 8);
-  if (filePicker.value) filePicker.value.value = "";
-}
-
-let originalSend: { id: string; text: string; files: File[] } | undefined;
-
-async function send() {
-  const text = draft.value.trim();
-  const readyFiles = files.value;
-  if (sending.value || (!text && !readyFiles.length)) return;
-  sending.value = true;
-  sendError.value = "";
-  if (!originalSend || originalSend.text !== text || originalSend.files !== readyFiles) {
-    originalSend = { id: `web-${browserUuid()}`, text, files: readyFiles };
-  }
-  try {
-    const attachments = [];
-    for (const file of readyFiles) {
-      const { id } = await api<{ id: string }>("/attachments", { method: "POST",
-        headers: { "Content-Type": "application/octet-stream" }, body: file });
-      attachments.push({ id, name: file.name, kind: file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "voice" : "file" });
-    }
-    const result = await api<{ row: RoleChatRow; delivery: string }>("", { method: "POST",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: originalSend.id, text, attachments }) });
-    // A POST receipt can arrive ahead of the stream. Fetch any intervening rows in cursor order.
-    requested = true;
-    void sync();
-    if (draft.value.trim() === text) draft.value = "";
-    if (files.value === readyFiles) files.value = [];
-    originalSend = undefined;
-    if (result.delivery === "unconfirmed") sendError.value = t("消息已保存，Agent 接收状态未确认");
-  } catch (error) {
-    sendError.value = error instanceof Error ? error.message : String(error);
-  } finally {
-    sending.value = false;
-  }
-}
-
-function onPaste(event: ClipboardEvent) {
-  if (event.clipboardData?.files.length) selectFiles(event.clipboardData.files);
-}
+// A POST can finish while another conversation is open. Only the mounted role reads the receipt.
+watch(() => draft.state.receipt, receipt => {
+  if (!receipt) return;
+  requested = true;
+  void sync();
+});
 
 watch(tab, value => {
   if (value === "archive") archiveVisited.value = true;
@@ -303,6 +264,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   disposed = true;
+  if (!props.draft) draft.discard();
   document.removeEventListener("visibilitychange", onActiveChange);
   window.removeEventListener("focus", onActiveChange);
   window.removeEventListener("blur", onActiveChange);
@@ -335,7 +297,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
     <div v-show="tab === 'chat'" id="role-chat-current" class="role-chat-current rr-panel-enter" role="tabpanel" aria-labelledby="role-chat-current-tab"
-      @dragover.prevent @drop.prevent="event => event.dataTransfer && selectFiles(event.dataTransfer.files)">
+      @dragover.prevent @drop.prevent="(event: DragEvent) => event.dataTransfer && draft.addFiles(event.dataTransfer.files)">
       <div ref="viewport" class="role-chat-messages" role="log" @scroll="followEnd = nearEnd()">
         <v-btn v-if="older" variant="text" class="align-self-center" :loading="loadingOlder" @click="loadOlder">{{ t("加载更早的消息") }}</v-btn>
         <v-btn v-if="showProgress && earlierProgress" variant="text" size="small" :loading="progress.loadingOlder.value"
@@ -363,7 +325,7 @@ onBeforeUnmount(() => {
               <ChatMessageBody v-if="message.text" :expanded="expanded.has(message.id)" @toggle="toggleBody(message.id)">
                 <ChatContent :text="message.text" />
               </ChatMessageBody>
-              <ChatContent v-if="message.attachments.length" :attachments="message.attachments.map(file => ({
+              <ChatContent v-if="message.attachments.length" :attachments="message.attachments.map((file: RoleChatAttachment) => ({
                 ...file, url: file.url?.startsWith('/api/') ? service.resource(file.url) : file.url
               }))" />
             </div>
@@ -374,19 +336,7 @@ onBeforeUnmount(() => {
           </ChatRow>
         </div>
       </div>
-      <form class="role-chat-composer" @submit.prevent="send">
-        <v-alert v-if="sendError" density="compact" type="warning" variant="tonal">{{ sendError }}</v-alert>
-        <div v-if="files.length" class="d-flex flex-wrap ga-2">
-          <v-chip v-for="(file, index) in files" :key="index" :disabled="sending" closable @click:close="files = files.filter((_, i) => i !== index)">{{ file.name }}</v-chip>
-        </div>
-        <div class="d-flex align-end ga-2">
-          <input ref="filePicker" type="file" multiple hidden @change="event => selectFiles((event.target as HTMLInputElement).files ?? [])" />
-          <v-btn icon="mdi-paperclip" variant="text" :disabled="sending" :aria-label="t('添加附件')" @click="filePicker?.click()" />
-          <v-textarea v-model="draft" :placeholder="t('输入消息')" rows="1" max-rows="5" auto-grow hide-details
-            variant="outlined" density="compact" @paste="onPaste" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
-          <v-btn type="submit" color="primary" :loading="sending" :disabled="!draft.trim() && !files.length">{{ t("发送") }}</v-btn>
-        </div>
-      </form>
+      <RoleChatComposer :draft="draft" @send="draft.send(api)" />
     </div>
     <div v-show="tab === 'archive'" id="role-chat-archive" class="role-chat-archive rr-panel-enter" role="tabpanel" aria-labelledby="role-chat-archive-tab">
       <div class="role-chat-original-link">
@@ -413,5 +363,4 @@ onBeforeUnmount(() => {
 .role-chat-original-link { display: flex; justify-content: flex-end; padding: 4px 12px; }
 .role-chat-messages { min-height:0; overflow:auto; padding:16px; }
 .role-chat, .role-chat-current { grid-template-columns:minmax(0,1fr); }
-.role-chat-composer { display: grid; gap: 8px; border-top: 1px solid var(--rr-border); padding: 12px; }
 </style>

@@ -10,6 +10,8 @@ Agent nodes pick their target from three groups: local CLIs, Agents already conn
 
 Open Model Services → Language models to see supported local CLIs and their models. At startup, Manager checks their installation and startup status in the background and saves the results locally. Workbench Agent nodes use the same list. The page shows cached results when reopened in the same browser session, and Manager can reuse its disk cache after a restart. Manager rechecks when it receives a file change notification for a known CLI path and notifies open Model Services pages. Once the cache is five minutes old, the next read checks for missed changes. Use the refresh button at the top right to run a fresh check.
 
+When Workbench updates, it cancels any pending check for the default Codex model. If the probe stops responding, Workbench closes the reader and waits for the probe to exit before the new version takes over.
+
 On Windows, RabiRoute looks for existing local authorization that matches the current WorkBuddy desktop login and queries the account catalog through WorkBuddy's bundled CLI. When WorkBuddy is marked CLI startup list, the page shows the options reported at CLI startup.
 
 The Host provides `requestAccess(request)`; the plugin revalidates after asynchronous waits and before filesystem/process/network/stream dispatch. Accepted background tasks belong to the plugin lifecycle and do not retain initiating request authority. Revocation returns a sanitized 403; mutation outcomes distinguish `not_started` from `unknown` without claiming rollback.

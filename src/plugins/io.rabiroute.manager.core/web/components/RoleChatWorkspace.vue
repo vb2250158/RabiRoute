@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch, type VNodeRef } from "vue";
+import { computed, inject, ref, watch, type VNodeRef } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import HistoryConversationLayout from "../../../io.rabiroute.manager.persona/web/components/HistoryConversationLayout.vue";
 import RoleChatConversation from "./RoleChatConversation.vue";
+import { useRoleChatDrafts } from "./roleChatDraft";
 import RoleDeviceTag from "./RoleDeviceTag.vue";
 
 type ChatRole = {
@@ -22,6 +23,8 @@ const requestedDevice = computed(() => typeof route.query.device === "string" ? 
 const selected = computed(() => requestedRole.value
   ? props.roles.find(role => role.roleId === requestedRole.value && role.source === requestedDevice.value)
   : props.roles.find(role => !role.unavailable) ?? props.roles[0]);
+const profile = inject<{ accountId?: string | null } | null>("rr-chat-profile", null);
+const draft = useRoleChatDrafts(() => props.roles, () => selected.value?.key, () => profile?.accountId);
 const filtered = computed(() => {
   const query = search.value.trim().toLocaleLowerCase();
   return query ? props.roles.filter(role =>
@@ -57,7 +60,7 @@ function select(role: ChatRole) {
       </v-virtual-scroll>
       <div v-if="!filtered.length && !loading" class="pa-4 text-medium-emphasis">{{ t(search.trim() ? "没有匹配的角色" : "暂无角色") }}</div>
     </template>
-    <RoleChatConversation v-if="selected && !selected.unavailable" :key="selected.key"
+    <RoleChatConversation v-if="selected && !selected.unavailable && draft" :key="draft.key" :draft="draft"
       :role-id="selected.roleId" :source="selected.source" :title="selected.title" :avatar-url="selected.avatarUrl" />
     <v-alert v-else-if="selected" type="info" variant="tonal" class="ma-4">
       <span data-no-i18n>{{ selected.device }}</span> · {{ t(selected.unavailable) }}

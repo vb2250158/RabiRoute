@@ -1,3 +1,5 @@
+import { isComposingKey } from './keyboardInput';
+
 export const chatComposerKeys = ['Enter', 'Alt+Enter', 'Shift+Enter', 'Ctrl+Enter', 'Meta+Enter'] as const;
 type ChatComposerKey = typeof chatComposerKeys[number];
 export type ChatComposerShortcuts = { send: ChatComposerKey; newline: ChatComposerKey };
@@ -27,8 +29,12 @@ export function saveChatComposerShortcuts(value: ChatComposerShortcuts): void {
 }
 
 type EnterEvent = Pick<KeyboardEvent, 'key' | 'isComposing' | 'keyCode' | 'altKey' | 'shiftKey' | 'ctrlKey' | 'metaKey'>;
+export function isRoleChatSendShortcut(event: EnterEvent): boolean {
+  return event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !isComposingKey(event);
+}
+
 export function chatComposerAction(event: EnterEvent, shortcuts: ChatComposerShortcuts): keyof ChatComposerShortcuts | undefined {
-  if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+  if (event.key !== 'Enter' || isComposingKey(event)) return;
   const chord = [event.ctrlKey ? 'Ctrl' : '', event.altKey ? 'Alt' : '', event.shiftKey ? 'Shift' : '',
     event.metaKey ? 'Meta' : '', 'Enter'].filter(Boolean).join('+');
   if (chord === shortcuts.send) return 'send';

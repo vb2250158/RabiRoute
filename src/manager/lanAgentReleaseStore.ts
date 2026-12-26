@@ -29,6 +29,12 @@ type SigningKeyRecord = {
 };
 
 type ReleaseManifestPayload = Pick<LanAgentReleaseManifest, "version" | "platform" | "minNodeVersion" | "files">;
+type VerifiedArchive = Readonly<{
+  root: string;
+  manifest: LanAgentReleaseManifest;
+  entries: ReadonlyMap<string, LanAgentReleaseFile>;
+}>;
+type ReleaseSelection = Readonly<{ version: string; releaseDigest: string }>;
 type CommonReleaseSelection = {
   schemaVersion: 1;
   releaseDigest: string;
@@ -102,6 +108,16 @@ function freezeManifest(manifest: LanAgentReleaseManifest): void {
   Object.freeze(manifest);
 }
 
+function verifyAssetBytes(entry: LanAgentReleaseFile, bytes: Buffer): Buffer {
+  if (bytes.length !== entry.size || sha256(bytes) !== entry.sha256) throw new Error("LAN Agent release asset integrity mismatch.");
+  return bytes;
+}
+
+// Only the archive owner supplies entries, after verifying their signature and canonical paths.
+function readArchivedAsset(archive: VerifiedArchive, file: LanAgentReleaseFile): Buffer {
+  return verifyAssetBytes(file, fs.readFileSync(path.join(archive.root, "assets", ...file.path.split("/"))));
+}
+
 function readSigningKeys(filePath: string): SigningKeyRecord {
   if (fs.existsSync(filePath)) {
     const raw = readJson(filePath);
@@ -169,6 +185,7 @@ export class LanAgentReleaseStore {
   private commonSnapshot?: { fileStamp: string; signingStamp: string; selection: CommonReleaseSelection };
   private immutableVersion?: string;
   private packagedSnapshot?: { signingStamp: string; manifest: LanAgentReleaseManifest };
+  private lastArchive?: { fileStamp: string; signingStamp: string; archive: VerifiedArchive };
 
   constructor(options: { rootDir: string; agentRoot?: string; signingKeyPath?: string; pluginSourceRoot?: string; immutablePackage?: boolean; hostReleaseId?: string }) {
     this.immutablePackage = options.immutablePackage === true;
@@ -196,8 +213,7 @@ export class LanAgentReleaseStore {
     }
     // Reuse the original signature and asset-read owner once during preparation,
     // never from the input/capture RPC path. Qt stays on its current verified Host resource.
-    for (const file of files) this.readAsset(archived.manifest.version, archived.manifest.platform,
-      file.path, undefined, path.basename(archived.root));
+    for (const file of files) readArchivedAsset(archived, file);
     return Object.freeze({ version: archived.manifest.version, digest: releaseDigest,
       nativeOptions: Object.freeze({ executable: path.join(archived.root, "assets", "dist", "native", "RabiAgent.Computer.exe"), args: [] }) });
   }
@@ -360,15 +376,12 @@ export class LanAgentReleaseStore {
     if (version !== manifest.version) throw new Error(`Rabi Agent release version is not available: ${version}`);
     if (platform !== manifest.platform) throw new Error(`Rabi Agent release platform is not available: ${platform}`);
     const normalizedPath = normalizeAssetPath(assetPath);
-    const entry = manifest.files.find(file => file.path === normalizedPath);
+    const entry = archived ? archived.entries.get(normalizedPath) : manifest.files.find(file => file.path === normalizedPath);
     if (!entry) {
       throw new Error(`Rabi Agent release asset is not available: ${normalizedPath}`);
     }
-    const archiveRoot = archived?.root;
-    const bytes = archiveRoot ? fs.readFileSync(path.join(archiveRoot, "assets", ...normalizedPath.split("/")))
-      : this.readPackagedAsset(normalizedPath, common?.agentRoot, manifest);
-    if (bytes.length !== entry.size || sha256(bytes) !== entry.sha256) throw new Error("LAN Agent release asset integrity mismatch.");
-    return bytes;
+    if (archived) return readArchivedAsset(archived, entry);
+    return verifyAssetBytes(entry, this.readPackagedAsset(normalizedPath, common?.agentRoot, manifest));
   }
 
   /** Local trusted publication owner only; preserves original URLs and signed digest. */
@@ -422,7 +435,7 @@ export class LanAgentReleaseStore {
         // Validate existing immutable content before publishing a digest reference.
         const archived = this.archivedSnapshot(snapshot);
         if (sha256(Buffer.from(manifestPayload(archived.manifest))) !== releaseDigest) throw new Error("LAN Agent archived release digest mismatch.");
-        for (const file of archived.manifest.files) this.readAsset(manifest.version, manifest.platform, file.path, undefined, snapshot);
+        for (const file of archived.manifest.files) readArchivedAsset(archived, file);
         const index = path.join(this.archiveRoot(), "digests", `${releaseDigest}.json`);
         fs.mkdirSync(path.dirname(index), { recursive: true });
         atomicWriteFileSync(index, JSON.stringify({ snapshot }));
@@ -432,24 +445,66 @@ export class LanAgentReleaseStore {
   }
 
   /** Version selection, independent of connection permissions. null returns this node to the common release. */
-  assignRelease(nodeId: string, releaseDigest: string | null, expectedReleaseDigest: string): Readonly<{ version: string; releaseDigest: string }> {
+  assignRelease(nodeId: string, releaseDigest: string | null, expectedReleaseDigest: string): ReleaseSelection {
+    this.validateSelection(nodeId, releaseDigest, expectedReleaseDigest);
+    return this.commitSelection(nodeId, releaseDigest, expectedReleaseDigest);
+  }
+
+  /** The Manager can keep serving health checks while validating a large signed release.
+   * No selection lock or mutable settings cross an await. Recheck both owners before commit. */
+  async assignReleaseAsync(nodeId: string, releaseDigest: string | null, expectedReleaseDigest: string,
+    guard: () => void, signal?: AbortSignal): Promise<ReleaseSelection> {
+    this.validateSelection(nodeId, releaseDigest, expectedReleaseDigest);
+    signal?.throwIfAborted();
+    guard();
+    if (this.publication(nodeId).releaseDigest !== expectedReleaseDigest) throw new LanAgentReleaseSelectionConflictError();
+    if (releaseDigest !== null) {
+      const archived = this.archivedRelease(releaseDigest);
+      for (const file of archived.manifest.files) {
+        const bytes = await fs.promises.readFile(path.join(archived.root, "assets", ...file.path.split("/")), { signal });
+        verifyAssetBytes(file, bytes);
+      }
+    }
+    signal?.throwIfAborted();
+    guard();
+    return this.commitSelection(nodeId, releaseDigest, expectedReleaseDigest, { verifiedDigest: releaseDigest, guard });
+  }
+
+  private validateSelection(nodeId: string, releaseDigest: string | null, expectedReleaseDigest: string): void {
     if (!nodeId || nodeId !== nodeId.trim()) throw new Error("Stable nodeId is required.");
     if (!releaseHash(expectedReleaseDigest) || releaseDigest !== null && !releaseHash(releaseDigest)) throw new Error("Valid release digests are required.");
-    return withFileLockSync(path.join(this.archiveRoot(), "selection.lock"), () => {
-      const current = this.publication(nodeId);
-      if (current.releaseDigest !== expectedReleaseDigest) throw new LanAgentReleaseSelectionConflictError();
-      const archived = releaseDigest === null ? undefined : this.archivedRelease(releaseDigest);
-      const selected = archived?.manifest ?? this.manifest();
-      if (archived) for (const file of selected.files) this.readAsset(selected.version, selected.platform, file.path, undefined, path.basename(archived.root));
-      const selections = this.selections();
-      if (releaseDigest === null) delete selections[nodeId]; else Object.defineProperty(selections, nodeId, { value: releaseDigest, enumerable: true, configurable: true });
-      atomicWriteFileSync(path.join(this.archiveRoot(), "selections.json"), JSON.stringify(selections));
-      const publication = Object.freeze({ version: selected.version, releaseDigest: sha256(Buffer.from(manifestPayload(selected))) });
-      recordDataMutationAudit({ group: "lan-agent", event: "lan_agent_release_selected", owner: "lan-agent-release", action: "select-node-release",
-        target: { type: "lan-agent-node", id: nodeId }, dataSource: { kind: "file", id: "selections.json" }, outcome: "committed",
-        before: { digest: current.releaseDigest }, after: { digest: publication.releaseDigest } });
-      return publication;
-    });
+  }
+
+  private commitSelection(nodeId: string, releaseDigest: string | null, expectedReleaseDigest: string,
+    prepared?: { verifiedDigest: string | null; guard: () => void }): ReleaseSelection {
+    let committed = false;
+    try {
+      return withFileLockSync(path.join(this.archiveRoot(), "selection.lock"), () => {
+        const current = this.publication(nodeId);
+        if (current.releaseDigest !== expectedReleaseDigest) throw new LanAgentReleaseSelectionConflictError();
+        const archived = releaseDigest === null ? undefined : this.archivedRelease(releaseDigest);
+        const selected = archived?.manifest ?? this.manifest();
+        // archivedRelease rechecks the digest index under lock. Only reuse the verified bytes for the same digest.
+        if (archived && prepared?.verifiedDigest !== releaseDigest) {
+          for (const file of selected.files) readArchivedAsset(archived, file);
+        }
+        const selections = this.selections();
+        if (releaseDigest === null) delete selections[nodeId]; else Object.defineProperty(selections, nodeId, { value: releaseDigest, enumerable: true, configurable: true });
+        prepared?.guard();
+        atomicWriteFileSync(path.join(this.archiveRoot(), "selections.json"), JSON.stringify(selections));
+        committed = true;
+        const publication = Object.freeze({ version: selected.version, releaseDigest: sha256(Buffer.from(manifestPayload(selected))) });
+        recordDataMutationAudit({ group: "lan-agent", event: "lan_agent_release_selected", owner: "lan-agent-release", action: "select-node-release",
+          target: { type: "lan-agent-node", id: nodeId }, dataSource: { kind: "file", id: "selections.json" }, outcome: "committed",
+          before: { digest: current.releaseDigest }, after: { digest: publication.releaseDigest } });
+        return publication;
+      });
+    } catch (cause) {
+      if (!committed) throw cause;
+      // The pointer is durable even when auditing or releasing the lock fails.
+      throw Object.assign(new Error("Node release selection was saved. Check the selected and running versions before retrying.", { cause }),
+        { selectionCommitted: true });
+    }
   }
 
   private archiveRoot(): string { return path.join(this.rootDir, "data", "lan-agent-releases"); }
@@ -521,21 +576,34 @@ export class LanAgentReleaseStore {
     const file = path.join(this.archiveRoot(), "selections.json");
     return fs.existsSync(file) ? readJson(file) : Object.create(null);
   }
-  private archivedRelease(digest: string): { manifest: LanAgentReleaseManifest; root: string } {
+  private archivedRelease(digest: string): VerifiedArchive {
     if (!releaseHash(digest)) throw new Error("Invalid archived release digest.");
     const index = readJson(path.join(this.archiveRoot(), "digests", `${digest}.json`));
     const archived = this.archivedSnapshot(requiredString(index.snapshot, "release snapshot"));
     if (sha256(Buffer.from(manifestPayload(archived.manifest))) !== digest) throw new Error("LAN Agent archived release digest mismatch.");
     return archived;
   }
-  private archivedSnapshot(snapshot: string): { manifest: LanAgentReleaseManifest; root: string } {
+  private archivedSnapshot(snapshot: string): VerifiedArchive {
     if (!releaseHash(snapshot)) throw new Error("Invalid release snapshot.");
     const root = path.join(this.archiveRoot(), "snapshots", snapshot);
-    const manifest = readJson(path.join(root, "manifest.json")) as unknown as LanAgentReleaseManifest;
+    const filePath = path.join(root, "manifest.json");
+    // Bound the cache to one immutable archive. Every request still verifies the actual file bytes.
+    const fileStamp = this.immutablePackage ? releaseFileStamp(filePath) : undefined;
+    const signingStamp = fileStamp ? releaseFileStamp(this.signingKeyPath) : undefined;
+    const prior = this.lastArchive;
+    if (prior && prior.archive.root === root && prior.fileStamp === fileStamp && prior.signingStamp === signingStamp) return prior.archive;
+    const manifest = readJson(filePath) as unknown as LanAgentReleaseManifest;
     const publicKey = requiredString(readJson(this.signingKeyPath).publicKey, "LAN Agent release publicKey");
     if (!verifyLanAgentReleaseManifest(manifest, lanAgentReleasePublicKeySha256(publicKey))) throw new Error("LAN Agent archived release signature mismatch.");
     if (manifest.files.some(file => normalizeAssetPath(file.path) !== file.path || file.downloadUrl !== `/api/lan-agent/releases/${encodeURIComponent(manifest.version)}/node/${file.path.split("/").map(encodeURIComponent).join("/")}?release=${snapshot}`)) throw new Error("Invalid archived release asset URL.");
-    return { manifest, root };
+    const entries = new Map(manifest.files.map(file => [file.path, file]));
+    if (entries.size !== manifest.files.length) throw new Error("Duplicate LAN Agent archive asset path.");
+    const archive = { manifest, root, entries };
+    if (fileStamp && signingStamp && fileStamp === releaseFileStamp(filePath) && signingStamp === releaseFileStamp(this.signingKeyPath)) {
+      freezeManifest(manifest);
+      this.lastArchive = { fileStamp, signingStamp, archive };
+    }
+    return archive;
   }
 
   private readPackagedAsset(assetPath: string, agentRoot = this.agentRoot, manifest?: LanAgentReleaseManifest): Buffer {

@@ -452,6 +452,176 @@ test("node release selection preserves the common signed bytes, freezes candidat
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test("archive import and assignment each read one signed manifest and check every archived file", t => {
+  const root = temporaryDirectory("rabi-archive-batch-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const agentRoot = desktopFixture(root, "common", "0.4.1");
+  const candidate = desktopFixture(root, "candidate", "0.4.2");
+  for (let i = 0; i < 16; i++) fs.writeFileSync(path.join(candidate, "lib", `part-${i}.mjs`), String(i));
+  const store = new LanAgentReleaseStore({ rootDir: root, agentRoot });
+  const current = store.publication();
+  const snapshots = path.join(root, "data/lan-agent-releases/snapshots") + path.sep;
+  const reads = t.mock.method(fs, "readFileSync");
+  const batchReads = () => {
+    const files = reads.mock.calls.map(call => String(call.arguments[0])).filter(file => file.startsWith(snapshots));
+    reads.mock.resetCalls();
+    return files.sort();
+  };
+  const selected = store.importRelease(candidate);
+  const imported = batchReads();
+  store.assignRelease("test-node", selected.releaseDigest, current.releaseDigest);
+  const assigned = batchReads();
+  reads.mock.restore();
+
+  const manifest = store.manifest("test-node");
+  assert.ok(manifest.files.length >= 16);
+  const snapshot = new URL(manifest.files[0]!.downloadUrl, "http://localhost").searchParams.get("release");
+  assert.ok(snapshot);
+  const folder = path.join(snapshots, snapshot);
+  const metadata = path.join(folder, "manifest.json");
+  const count = (files: string[]) => files.filter(file => file === metadata).length;
+  assert.deepEqual({ imported: count(imported), assigned: count(assigned) }, { imported: 1, assigned: 1 });
+  const expected = [metadata, ...manifest.files.map(file => path.join(folder, "assets", file.path))].sort();
+  assert.deepEqual(imported, expected);
+  assert.deepEqual(assigned, expected);
+});
+
+function archiveSelectionFixture(root: string) {
+  const agentRoot = desktopFixture(root, "common", "0.4.1");
+  const candidate = desktopFixture(root, "candidate", "0.4.2");
+  const owner = new LanAgentReleaseStore({ rootDir: root, agentRoot });
+  const common = owner.publication();
+  const worker = "lib/worker.mjs";
+  const archive = (node: string, contents: string) => {
+    fs.writeFileSync(path.join(candidate, worker), contents);
+    const release = owner.importRelease(candidate);
+    owner.assignRelease(node, release.releaseDigest, common.releaseDigest);
+    const url = owner.manifest(node).files[0]!.downloadUrl;
+    const snapshot = new URL(url, "http://localhost").searchParams.get("release")!;
+    const directory = path.join(root, "data/lan-agent-releases/snapshots", snapshot);
+    return { ...release, snapshot, metadata: path.join(directory, "manifest.json"), asset: path.join(directory, "assets", worker) };
+  };
+  const first = archive("node-a", "first");
+  const second = archive("node-b", "other");
+  const store = new LanAgentReleaseStore({ rootDir: root, agentRoot, immutablePackage: true });
+  const lock = path.join(root, "data/lan-agent-releases/selection.lock");
+  const pointer = () => fs.readFileSync(path.join(root, "data/lan-agent-releases/selections.json"));
+  return { store, owner, common, first, second, worker, lock, pointer };
+}
+
+test("asynchronous node verification leaves the lock free and a later CAS wins", async t => {
+  const root = temporaryDirectory("rabi-release-race-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { store, owner, common, first, second, lock, pointer } = archiveSelectionFixture(root);
+  const reads = t.mock.method(fs.promises, "readFile");
+  const pending = store.assignReleaseAsync("node-a", second.releaseDigest, first.releaseDigest, () => {});
+  // We are still in this turn, before the first file read can settle.
+  assert.ok(reads.mock.callCount() > 0);
+  assert.equal(fs.existsSync(lock), false);
+  assert.deepEqual(owner.assignRelease("node-a", null, first.releaseDigest), common);
+  const winner = pointer();
+  await assert.rejects(pending, LanAgentReleaseSelectionConflictError);
+  assert.deepEqual(pointer(), winner);
+  assert.deepEqual(store.publication("node-a"), common);
+
+  const saved = await store.assignReleaseAsync("node-a", second.releaseDigest, common.releaseDigest, () => {});
+  assert.equal(saved.releaseDigest, second.releaseDigest);
+  assert.deepEqual(owner.publication("node-a"), saved);
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("lost ownership, cancellation and damaged assets cannot commit an asynchronous assignment", async t => {
+  const root = temporaryDirectory("rabi-release-guard-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { store, first, second, lock, pointer } = archiveSelectionFixture(root);
+  const original = pointer();
+  const assign = (guard: () => void, signal?: AbortSignal) =>
+    store.assignReleaseAsync("node-a", second.releaseDigest, first.releaseDigest, guard, signal);
+  let active = true;
+  const pending = assign(() => { if (!active) throw new Error("retired during verification"); });
+  active = false;
+  await assert.rejects(pending, /retired during verification/);
+  await assert.rejects(assign(() => { if (fs.existsSync(lock)) throw new Error("retired before commit"); }), /retired before commit/);
+  const controller = new AbortController();
+  const cancelled = assign(() => {}, controller.signal);
+  controller.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  fs.writeFileSync(second.asset, "wrong");
+  await assert.rejects(assign(() => {}), /integrity mismatch/);
+  assert.equal(fs.existsSync(lock), false);
+  assert.deepEqual(pointer(), original);
+});
+
+test("an unlock error after the atomic selection write reports the asynchronous assignment as committed", async t => {
+  const root = temporaryDirectory("rabi-release-unlock-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { store, owner, first, second, lock, pointer } = archiveSelectionFixture(root);
+  const expected = { ...JSON.parse(pointer().toString()), "node-a": second.releaseDigest };
+  const unlink = fs.unlinkSync;
+  let observedAtUnlock: unknown;
+  const blocked = t.mock.method(fs, "unlinkSync", (file: fs.PathLike) => {
+    if (file !== lock) return unlink(file);
+    observedAtUnlock = JSON.parse(pointer().toString());
+    throw Object.assign(new Error("selection lock busy"), { code: "EBUSY", syscall: "unlink", path: lock });
+  });
+  try {
+    await assert.rejects(store.assignReleaseAsync("node-a", second.releaseDigest, first.releaseDigest, () => {}),
+      { selectionCommitted: true });
+  } finally { blocked.mock.restore(); }
+  assert.deepEqual(observedAtUnlock, expected);
+  assert.deepEqual(JSON.parse(pointer().toString()), expected);
+  assert.equal(owner.publication("node-a").releaseDigest, second.releaseDigest);
+});
+
+test("asynchronous assignment rechecks the digest index after reading the candidate", async t => {
+  const root = temporaryDirectory("rabi-release-reindex-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { store, first, second, pointer } = archiveSelectionFixture(root);
+  const original = pointer();
+  const pending = store.assignReleaseAsync("node-a", second.releaseDigest, first.releaseDigest, () => {});
+  const index = path.join(root, "data/lan-agent-releases/digests", second.releaseDigest + ".json");
+  fs.writeFileSync(index, JSON.stringify({ snapshot: first.snapshot }));
+  await assert.rejects(pending, /archived release digest mismatch/);
+  assert.deepEqual(pointer(), original);
+});
+
+test("immutable archive cache follows one signed snapshot and rechecks assets, metadata and signer", t => {
+  const root = temporaryDirectory("rabi-archive-cache-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { store, first, second, worker } = archiveSelectionFixture(root);
+  const reads = t.mock.method(fs, "readFileSync");
+  const metadataReads = () => reads.mock.calls.filter(call =>
+    call.arguments[0] === first.metadata || call.arguments[0] === second.metadata).length;
+  const read = (release: typeof first) =>
+    store.readAsset(release.version, "node", worker, undefined, release.snapshot).toString();
+  assert.equal(read(first), "first");
+  const manifest = store.manifest("node-a");
+  assert.ok(Object.isFrozen(manifest.files[0]));
+  assert.equal(read(first), "first");
+  assert.equal(metadataReads(), 1);
+  assert.equal(first.version, second.version);
+  assert.equal(read(second), "other");
+  assert.equal(read(first), "first");
+  assert.equal(metadataReads(), 3);
+  reads.mock.restore();
+
+  fs.writeFileSync(first.asset, "wrong");
+  assert.throws(() => read(first), /integrity mismatch/);
+  fs.writeFileSync(first.asset, "first");
+  const replace = (file: string, bytes: string) => {
+    fs.writeFileSync(file + ".new", bytes);
+    fs.renameSync(file + ".new", file);
+  };
+  replace(first.metadata, JSON.stringify({ ...manifest, signature: "" }));
+  assert.throws(() => read(first), /signature mismatch/);
+  replace(first.metadata, JSON.stringify(manifest));
+  assert.equal(read(first), "first");
+  const key = path.join(root, "data/lan-agent-release-signing-key.json");
+  const { publicKey } = generateKeyPairSync("ed25519");
+  replace(key, JSON.stringify({ publicKey: publicKey.export({ type: "spki", format: "pem" }).toString() }));
+  assert.throws(() => read(first), /signature mismatch/);
+});
+
 test("a malformed release selection isolates its node while healthy nodes can list, read and update", () => {
   const root = temporaryDirectory("rabi-selected-release-local-corruption-");
   try {
@@ -488,12 +658,28 @@ test("failed release registration or signing leaves node selections and common p
     fs.writeFileSync(path.join(root, "invalid-key.json"), JSON.stringify({ publicKey: "invalid", privateKey: "invalid" }));
     assert.throws(() => bad.importRelease(candidate));
     assert.deepEqual(fs.readFileSync(path.join(root, "data/lan-agent-releases/selections.json")), pointer);
-    const entry = store.manifest("node-selected").files[0]!;
+    const manifest = store.manifest("node-selected");
+    const entry = manifest.files.at(-1)!;
     const snapshot = new URL(entry.downloadUrl, "http://localhost").searchParams.get("release")!;
-    fs.writeFileSync(path.join(root, "data/lan-agent-releases/snapshots", snapshot, "assets", entry.path), "corrupt");
+    const folder = path.join(root, "data/lan-agent-releases/snapshots", snapshot);
+    const asset = path.join(folder, "assets", entry.path);
+    const bytes = store.readAsset(selected.version, "node", entry.path, undefined, snapshot);
+    assert.ok(bytes.length);
+    const changed = Buffer.from(bytes);
+    changed[0] ^= 1;
+    fs.writeFileSync(asset, changed);
+    assert.throws(() => store.readAsset(selected.version, "node", entry.path, undefined, snapshot), /integrity/);
     assert.throws(() => store.readAsset(selected.version, "node", entry.path, "node-selected"), /integrity/);
     assert.throws(() => store.assignRelease("node-other", selected.releaseDigest, original.releaseDigest), /integrity/);
     assert.throws(() => store.importRelease(candidate), /integrity/);
+    fs.writeFileSync(asset, bytes);
+    const signature = Buffer.from(manifest.signature, "base64");
+    signature[0] ^= 1;
+    fs.writeFileSync(path.join(folder, "manifest.json"), JSON.stringify({ ...manifest, signature: signature.toString("base64") }));
+    assert.throws(() => store.readAsset(selected.version, "node", entry.path, undefined, snapshot), /signature mismatch/);
+    assert.throws(() => store.readAsset(selected.version, "node", entry.path, "node-selected"), /signature mismatch/);
+    assert.throws(() => store.assignRelease("node-other", selected.releaseDigest, original.releaseDigest), /signature mismatch/);
+    assert.throws(() => store.importRelease(candidate), /signature mismatch/);
     assert.deepEqual(fs.readFileSync(path.join(root, "data/lan-agent-releases/selections.json")), pointer);
     assert.deepEqual(store.publication("node-other"), original);
     assert.equal(fs.readdirSync(path.join(root, "data/lan-agent-releases")).some(name => name.startsWith(".prepare-")), false);

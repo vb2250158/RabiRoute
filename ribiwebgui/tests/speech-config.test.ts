@@ -149,7 +149,14 @@ test("Model Services owns the unified model library and legacy address", () => {
   assert.match(library, /v-for="item in capabilityItems"[\s\S]*?@click="selectCapability\(item\.value\)"/);
   assert.match(library, /<v-tab value="settings" aria-controls="model-settings-panel"/);
   assert.match(library, /<section v-if="settings" id="model-settings-panel"[^>]*>\s*<section class="environment-bar"/);
-  assert.match(library, /<template v-if="!servicesOpen" #navigation>[\s\S]*?class="capability-filter"[\s\S]*?<template #toolbar=[\s\S]*?class="service-actions"[\s\S]*?添加服务[\s\S]*?@click="importApi\(\)"/);
+  assert.match(library, /<template v-if="!servicesOpen" #navigation>[\s\S]*?class="capability-filter"[\s\S]*?<template #toolbar=/);
+  const toolbar = library.slice(library.indexOf("<template #toolbar="), library.indexOf("<template #default="));
+  const actions = toolbar.match(/<div v-if="servicesOpen && !deviceId" class="service-actions">([\s\S]*?)<\/div>/)?.[1];
+  assert.ok(actions, "the local services toolbar owns the service actions");
+  assert.match(actions, /@click="importApi\(\)"/);
+  assert.match(actions, /@click="openAccounts\(\)"/);
+  assert.match(actions, /添加服务/);
+  assert.match(actions, /@click="addApi\(\)"/);
   assert.match(library, /:kind="servicesOpen \? 'all' : capability"/);
   assert.doesNotMatch(library, /<v-btn[^>]*@click="openCodexAccounts/);
   assert.match(library, /<SpeechDiagnostics v-if="speechDiagnosticsOpen"/);

@@ -2,6 +2,8 @@
 
 # Google Antigravity
 
+The Manager reads the conversation index through a scan worker so it can serve other requests while the local index is slow. Search, workspace filters and pagination use the same parameters. Reading the directory never creates a session or sends a message.
+
 This package owns the Agent's settings card, discovery, session operations, and delivery implementation. Manager and Gateway use the same native plugin profile. Disabling rejects new work while admitted operations retain their original leases, sessions, and external execution owners. Package metadata declares supported capabilities and maturity.
 
 After AgentAPI responds, RabiRoute checks the original conversation transcript. An AgentAPI response alone leaves the request submitted and awaiting confirmation. Check that conversation before deciding whether to resend.

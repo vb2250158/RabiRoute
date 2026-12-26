@@ -373,6 +373,7 @@ html[data-workshop-wallpaper] .home-content section {
 .workspace-dialog-scroll h3 { font-weight: var(--rr-weight-medium); color: var(--rr-muted); font-size: var(--rr-text-sm); margin: 12px 8px 6px; }
 .workspace-dialog-scroll a, .workspace-dialog [data-quick-setup] {
   padding: 12px;
+  scroll-margin-block: 12px;
   gap: 10px;
   color: var(--rr-heading);
   border-radius: var(--rr-radius-m);

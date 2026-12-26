@@ -1,6 +1,16 @@
 import { cloneBuiltinInterfaceTheme, interfaceThemeContrastFailures, type CustomInterfaceTheme } from "@shared/interfaceThemeContract";
 import { themeResourceId, type ThemeData, type ThemePack } from "../../src/themePackage";
 
+// Sample screenshot pixels stay fixed so switching app themes doesn't change the contrast test.
+export const screenshotTextPreview = {
+  samples: [
+    { kind: "light", background: "#ffffff", color: "#142637" },
+    { kind: "dark", background: "#142637", color: "#ffffff" },
+    { kind: "busy", background: "#edf1f5", color: "#476176" }
+  ],
+  shadow: "0 1px 2px #08141c99"
+} as const;
+
 const rgb = (hex: string) => [1, 3, 5].map(n => parseInt(hex.slice(n, n + 2), 16));
 const toHex = (rgb: number[]) => "#" + rgb.map(v => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0")).join("");
 function mix(a: string, b: string, amount: number) {

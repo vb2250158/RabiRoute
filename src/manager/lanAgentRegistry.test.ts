@@ -42,6 +42,46 @@ test("authenticated connect advertises current release content without creating 
   }
 });
 
+test("heartbeats refresh live presence without rewriting the task registry and shutdown retains the latest observation", async t => {
+  const statePath = temporaryStatePath();
+  const registry = new LanAgentRegistry({ statePath });
+  const server = http.createServer();
+  registry.attach(server, { enabled: () => true, getToken: () => "fixture" });
+  const port = await listen(server);
+  let client: ConnectedClient | undefined;
+  let closed = false;
+  try {
+    client = await connectNode(port, "fixture", "alpha");
+    const original = fs.readFileSync(statePath, "utf8");
+    const start = Date.parse(registry.getNode("alpha")!.lastSeenAt!);
+    t.mock.timers.enable({ apis: ["Date"], now: start });
+    for (let beat = 1; beat <= 4; beat++) {
+      t.mock.timers.tick(15_000);
+      client.socket.send(JSON.stringify({ type: "heartbeat" }));
+      // A pong on the same socket follows processing of the preceding frame.
+      const pong = once(client.socket, "pong");
+      client.socket.ping();
+      await pong;
+      assert.equal(registry.getNode("alpha")?.lastSeenAt, new Date(start + beat * 15_000).toISOString());
+      assert.equal(registry.listNodes()[0].connected, true);
+    }
+    assert.equal(client.messages.some(message => message.type === "error"), false);
+    assert.equal(fs.readFileSync(statePath, "utf8"), original);
+    registry.close();
+    closed = true;
+    const restored = new LanAgentRegistry({ statePath });
+    try {
+      assert.equal(restored.listNodes()[0].connected, false);
+      assert.equal(restored.getNode("alpha")?.lastSeenAt, new Date(start + 60_000).toISOString());
+    } finally { restored.close(); }
+  } finally {
+    client?.socket.close();
+    if (!closed) registry.close();
+    await closeServer(server);
+    fs.rmSync(path.dirname(statePath), { recursive: true, force: true });
+  }
+});
+
 test("node aliases persist offline and survive connector reconnects without changing Agent identities", async () => {
   const statePath = temporaryStatePath();
   const registry = new LanAgentRegistry({ statePath });

@@ -9,6 +9,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Role chat `io.rabiroute.manager.core` 0.1.217 shortens long filenames on narrow screens. Scroll the attachment list to reach any file. The Remove and Send buttons stay in view and files retain their full names when sent.
+- Workbench `io.rabiroute.manager.video` 0.2.233 fixes an update that could stall while the previous version waited for an unresponsive Codex default model check.
+
 - `io.rabiroute.manager.core` 0.1.215 pins and marks the current desktop login under **Model Services → Codex API → Account quotas**. After confirmation, `io.rabiroute.agent.codex` 0.1.78 waits for Codex for Windows to exit, lets `io.rabiroute.manager.voice-assistant` 1.1.118 switch the sign-in, then reopens Codex with the configured launcher. Older grants can be renewed from the same list.
 
 - RabiLink Android 183 and iOS 35 share five navigation tabs, Home shortcuts and the settings catalog. iOS adds on-device Agent sessions, message history, persona settings, foreground voice, recording, location tracks and health readings. Glasses widgets and phone screen sharing remain Android-only. Home and sign-in use the same brand icon. The phone now recognizes bundled glasses app 0.3.14 as current.
@@ -16,6 +19,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Refresh the day and night homepage art, character sheets, README banner and community poster. The night animation overlays the still image and respects reduced motion. Align desktop, web, phone and glasses icons. Rabi Agent 0.4.70, RabiLink Android 182/41 and glasses 25, legacy Android 102/20 and glasses 11, iOS 34.
 - Core Management io.rabiroute.manager.core 0.1.214 shows full account names in Codex quota details. **Sign in again** shows the selected account in the dialog title. **Add account** leaves it out.
 - RabiLink Android 181 and iOS 33 share a sign-in layout, tagline and collapsible server settings. The official relay is preselected and can be changed or restored. iOS now requires a verified login before showing Home, supports sign-out and fixes a startup crash on systems missing the Swift WebKit library.
+- Rabi MCP 0.2.11 updates the process launcher, WebSocket and HTTP server dependencies. Computer cards still support opening or copying the link manually.
+- Rabi MCP 0.2.10 keeps a copyable device link on the computer card and explains how to continue if the app declines or does not respond. Start Remote control manually after signing in.
 - Persona io.rabiroute.manager.persona 0.1.210 shows larger single images and equal-height thumbnail rows in WebGUI. The on-screen arrows and keyboard keep working after zooming or changing images.
 
 - Mobile Android 0.3.177-dev (180) and iOS 0.1.9 (32) size conversation thumbnails to the images, remove white bars and tighten spacing under progress captions. Swipe to switch images on Android.
@@ -25,13 +30,22 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - RabiLink mobile for Android 0.3.176-dev (179) and iOS 0.1.9 (31) shows pasted screenshots and progress images in PC Codex sessions. Tap a thumbnail to enlarge it or retry an individual failed image.
 
 - Usage statistics io.rabiroute.manager.agent-usage 0.1.11 deduplicates Antigravity logs by session and step and counts MiniMax Code requests from conversations and subtasks. Desktop and IDE usage share a row. CLI usage appears separately.
-- Rabi MCP 0.2.11 updates the process launcher, WebSocket and HTTP server dependencies. Computer cards still support opening or copying the link manually.
-- Rabi MCP 0.2.10 keeps a copyable device link on the computer card and explains how to continue if the app declines or does not respond. Start Remote control manually after signing in.
 - io.rabiroute.agent.antigravity 0.1.19, io.rabiroute.agent.antigravity-cli 0.1.11 and io.rabiroute.agent.minimax-code 0.1.13 now advertise usage statistics in Agent services.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.77 loads pasted images and images viewed during progress on demand. Chat history keeps the message text and image order.
 
 - Persona (io.rabiroute.manager.persona 0.1.207) moves the Agent Services tabs into the page header and shows the destination and status alongside the conversation title. Tighter spacing fits more messages, conversations and subagents on screen. You can also preview, zoom and download images in Codex conversations and progress updates.
+
+## 0.15.265 - 2026-12-26
+
+- The node release store reuses verified archive manifests and checks each file’s size and digest when read. It rechecks the selected version before committing a switch.
+- In role chat, `io.rabiroute.manager.core` 0.1.216 updates only the composer as you type. Switching between roles preserves unsent text and attachments on the page. Removing an attachment keeps the next one visible.
+- Role chat shows a loading placeholder and offers a retry after a load failure. Ctrl+Enter and Command+Enter no longer send a message while an input method is composing text.
+- Desktop settings `io.rabiroute.manager.desktop` 0.1.28 centralizes the screenshot text preview palette. The light, dark and busy sample backgrounds stay consistent across app themes.
+- Global search keeps your keyboard selection as conversations and devices load. If the selected result disappears, Enter no longer opens a different destination.
+- Node heartbeats update the last seen time in memory, avoiding repeated synchronous writes of the task file. The Manager saves the time on disconnection, normal shutdown or the next durable change.
+- The Manager keeps a ten-minute startup profile and summarizes it on a stall or at the end of the window, avoiding periodic pauses from restarting the CPU profiler.
+- Google Antigravity `io.rabiroute.agent.antigravity` 0.1.20 reads the conversation directory in a scan worker, keeping slow index queries off the Manager thread.
 
 ## 0.15.264 - 2026-12-25
 

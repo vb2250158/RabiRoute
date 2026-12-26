@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { useI18n } from "../i18n";
 import { arrangeMenu, defaultGroups, moveLink, readMenu, saveOrder, type MenuPreferences, type NavGroup, type NavLink, type WorkspacePanel } from "./navigation";
 import { useDirectory } from "./directory";
 import { followMove, menuGap } from "./sortFeedback";
+import { searchNavigation } from "./searchNavigation";
 import AgentAvatar from "../components/AgentAvatar.vue";
 import { sessionLabels } from "../historySessionState";
 
@@ -18,7 +19,7 @@ const groups = computed(() => arrangeMenu(props.items, draft.value, true));
 const rows = computed(() => groups.value.flatMap(g => g.items.map(link => ({ g, link }))));
 const resultArea = ref<HTMLElement>();
 const search = ref("");
-const focused = ref(0);
+const keyboard = searchNavigation(() => resultArea.value);
 const dragging = ref("");
 const gap = ref<ReturnType<typeof menuGap>>();
 const q = computed(() => search.value.trim().toLocaleLowerCase());
@@ -103,28 +104,8 @@ function save() {
   emit("save", readMenu(JSON.stringify(draft.value)));
   close();
 }
-function navigate(event: KeyboardEvent) {
-  const list = [...resultArea.value?.querySelectorAll<HTMLElement>("a,[data-quick-setup]") ?? []];
-  if (!list.length || event.isComposing) return;
-  if (event.key === "Enter") list[focused.value]?.click();
-  else if (["ArrowDown", "ArrowUp"].includes(event.key)) {
-    const step = event.key === "ArrowUp" ? -1 : 1;
-    focused.value = focused.value < 0 ? (step < 0 ? list.length - 1 : 0) : (focused.value + step + list.length) % list.length;
-    list[focused.value].scrollIntoView({ block: "nearest" });
-    mark();
-  } else return;
-  event.preventDefault();
-}
-function mark() {
-  resultArea.value?.querySelectorAll("a,[data-quick-setup]").forEach((item, i) => item.classList.toggle("ws-focused", focused.value === i));
-}
-function clearFocus() {
-  if (focused.value === -1) return;
-  focused.value = -1;
-  mark();
-}
-watch([search, model], () => { focused.value = 0; if (resultArea.value) resultArea.value.scrollTop = 0; void nextTick(mark); });
-watch([sessions, devices], () => { focused.value = 0; void nextTick(mark); });
+watch([search, model], keyboard.reset, { flush: "post" });
+watch([resultArea, actions, results, computers], keyboard.refresh, { flush: "post" });
 </script>
 
 <template>
@@ -172,20 +153,20 @@ watch([sessions, devices], () => { focused.value = 0; void nextTick(mark); });
       <template v-else>
         <div class="ws-search-field">
           <v-text-field autofocus density="comfortable" hide-details type="search" prepend-inner-icon="mdi-magnify"
-            :placeholder="t('搜索功能、会话、项目或设备')" :aria-label="t('全局搜索')" v-model="search" @keydown="navigate" @focus="mark" />
+            :placeholder="t('搜索功能、会话、项目或设备')" :aria-label="t('全局搜索')" v-model="search" @keydown="keyboard.navigate" @focus="keyboard.refresh" />
         </div>
-        <div ref="resultArea" class="workspace-dialog-scroll" @pointermove="clearFocus">
+        <div ref="resultArea" class="workspace-dialog-scroll" @pointermove="keyboard.clear">
           <section v-for="group in actions" :key="group.key">
             <h3>{{ t(group.title) }}</h3>
             <div class="workspace-list">
-              <router-link v-for="item in group.items" :key="item.routeId" :to="item.to" @click="opened"><v-icon :icon="item.icon" />{{ item.title }}</router-link>
+              <router-link v-for="item in group.items" :key="item.routeId" :data-search-id="'route:' + item.routeId" :to="item.to" @click="opened"><v-icon :icon="item.icon" />{{ item.title }}</router-link>
             </div>
           </section>
-          <button v-if="matches(t('快速设置'))" type="button" data-quick-setup @click="opened(); emit('setup')"><v-icon icon="mdi-creation-outline" />{{ t("快速设置") }}</button>
+          <button v-if="matches(t('快速设置'))" type="button" data-quick-setup data-search-id="setup" @click="opened(); emit('setup')"><v-icon icon="mdi-creation-outline" />{{ t("快速设置") }}</button>
           <template v-if="model === 'search' || q">
             <section v-if="results.length">
               <h3>{{ t("最近会话") }}</h3>
-              <router-link v-for="row in results" :key="row.key" class="ws-matched" :to="sessionLink(row)" @click="opened">
+              <router-link v-for="row in results" :key="row.key" :data-search-id="'session:' + row.key" class="ws-matched" :to="sessionLink(row)" @click="opened">
                 <AgentAvatar :provider="row.provider" :size="24" />
                 <span data-no-i18n>{{ row.title }}<small>{{ [row.device, row.project, providerLabel(row.provider)].filter(Boolean).join(" · ") }}</small></span>
               </router-link>
@@ -193,7 +174,7 @@ watch([sessions, devices], () => { focused.value = 0; void nextTick(mark); });
             <section v-if="computers.length">
               <h3>{{ t("我的设备") }}</h3>
               <div class="workspace-list">
-                <router-link v-for="pc in computers" :key="pc.id" :to="deviceLink(pc)" @click="opened">
+                <router-link v-for="pc in computers" :key="pc.id" :data-search-id="'device:' + pc.id" :to="deviceLink(pc)" @click="opened">
                   <v-icon icon="mdi-monitor" /><span data-no-i18n>{{ pc.name }}</span>
                 </router-link>
               </div>

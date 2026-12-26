@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chatComposerAction, readChatComposerShortcuts, saveChatComposerShortcuts } from '../src/chatComposerShortcuts';
+import { chatComposerAction, isRoleChatSendShortcut, readChatComposerShortcuts, saveChatComposerShortcuts } from '../src/chatComposerShortcuts';
 
 const enter = { key: 'Enter', isComposing: false, keyCode: 13, altKey: false, shiftKey: false, ctrlKey: false, metaKey: false };
+
+test('role chat sends on Ctrl or Command Enter only after composition ends', () => {
+  assert.equal(isRoleChatSendShortcut(enter), false);
+  for (const key of ['ctrlKey', 'metaKey']) {
+    const modified = { ...enter, [key]: true };
+    assert.equal(isRoleChatSendShortcut(modified), true);
+    assert.equal(isRoleChatSendShortcut({ ...modified, key: 'a' }), false);
+    assert.equal(isRoleChatSendShortcut({ ...modified, isComposing: true }), false);
+    assert.equal(isRoleChatSendShortcut({ ...modified, keyCode: 229 }), false);
+  }
+});
 
 test('Agent chat defaults to Enter send and Alt+Enter newline and ignores composing Enter', () => {
   const defaults = readChatComposerShortcuts();

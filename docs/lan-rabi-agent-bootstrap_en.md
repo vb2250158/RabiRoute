@@ -271,6 +271,7 @@ A node credential alone permits enrollment diagnostics. An enabled authenticated
 - `POST /api/lan-agent/nodes/<nodeId>/tasks`: delivery requires explicit `agentId`, `targetAgent`, full `threadId` and `message`, without default-target inference; deduplicate with `idempotencyKey`.
 - `POST /api/lan-agent/nodes/<nodeId>/update`: update request.
 - `WS /api/lan-agent/connect`: `authenticate → authenticated → hello → connected → heartbeat`.
+- Heartbeats update the last seen time in memory. The Manager saves it on node or task changes, disconnection and normal shutdown. After an unexpected stop, offline devices show the last saved time. The Manager acknowledges task results only after saving them.
 
 The existing `lan-agent` connection and release API paths remain available for installed connectors to update. The unreleased `lanAgent` provider and `lanAgentNodeId` setting have been removed; routes use instance bindings and the user-facing feature is Remote Agent. Old Remote Agent v3 is a separate experimental protocol, not a delivery path or installation dependency of this adapter. Migrating it is outside this change.
 

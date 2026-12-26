@@ -73,7 +73,8 @@ export function antigravitySummariesDatabasePath(env: NodeJS.ProcessEnv = proces
 /**
  * Read the conversation index.
  *
- * Use the built-in read-only SQLite driver so inventory updates never wait for a helper process.
+ * This synchronous reader uses the built-in read-only SQLite driver. The Manager
+ * dispatches inventory pages to the plugin's existing catalog worker.
  *
  * Returns an empty array when the index does not exist yet — a host that has
  * never been run is a normal state, not an error.
@@ -200,7 +201,8 @@ function stripFileScheme(uri: string): string {
 
 /** Page through conversations, applying the workspace and text filters. */
 export function listAntigravitySessions(
-  options: AntigravitySessionStoreOptions & AntigravitySessionQuery = {}
+  options: AntigravitySessionStoreOptions & AntigravitySessionQuery = {},
+  pages: 1 | 4 = 1
 ): { sessions: AntigravitySession[]; total: number; hasMore: boolean } {
   const all = readAntigravitySessions(options);
   const query = options.query?.trim().toLocaleLowerCase() ?? "";
@@ -212,10 +214,11 @@ export function listAntigravitySessions(
 
   const limit = Math.max(1, Math.min(MAX_LIMIT, Math.floor(options.limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT));
   const offset = Math.max(0, Math.floor(options.offset ?? 0) || 0);
+  const end = offset + limit * pages;
   return {
-    sessions: filtered.slice(offset, offset + limit),
+    sessions: filtered.slice(offset, end),
     total: filtered.length,
-    hasMore: filtered.length > offset + limit
+    hasMore: filtered.length > end
   };
 }
 

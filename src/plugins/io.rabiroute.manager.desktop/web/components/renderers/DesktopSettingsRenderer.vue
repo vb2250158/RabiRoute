@@ -8,6 +8,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import type { DesktopSettings, DesktopTheme } from "@shared/desktopSettingsContract";
 import DesktopThemePicker from "./DesktopThemePicker.vue";
 import ThemeWorkshop from "../../workshop/ThemeWorkshop.vue";
+import { screenshotTextPreview } from "../../workshop/visual";
 import AppearancePanel from "../../workshop/AppearancePanel.vue";
 import type { ThemePack } from "../../workshop/market";
 import { desktopLibrary } from "../../workshop/client";
@@ -35,12 +36,6 @@ import {
 import { DEFAULT_SCREENSHOT_TEXT_STYLE, normalizeScreenshotTextStyle } from "@shared/desktopSettingsContract";
 
 const screenshotText = ref({ ...DEFAULT_SCREENSHOT_TEXT_STYLE });
-// These are sample screenshot pixels, independent of the application palette.
-const screenshotSamples = [
-  { kind: "light", background: "#ffffff", color: "#142637" },
-  { kind: "dark", background: "#142637", color: "#ffffff" },
-  { kind: "busy", background: "#edf1f5", color: "#476176" }
-] as const;
 const textFlags = [{ id: "bold", label: "加粗" }, { id: "outline", label: "对比色描边" }, { id: "shadow", label: "投影" }] as const;
 const textPreview = computed(() => {
   const { fontSize, color, bold, outline, shadow } = screenshotText.value;
@@ -48,7 +43,7 @@ const textPreview = computed(() => {
   return {
     color, fontSize: String(fontSize) + "px", fontWeight: bold ? 700 : 400,
     WebkitTextStroke: outline ? String(Math.min(4, fontSize * .15)) + "px " + edge : "0 transparent",
-    paintOrder: "stroke fill", textShadow: shadow ? "0 1px 2px #08141c99" : "none"
+    paintOrder: "stroke fill", textShadow: shadow ? screenshotTextPreview.shadow : "none"
   };
 });
 
@@ -536,7 +531,7 @@ onBeforeUnmount(() => {
               color="primary" :disabled="!loaded" density="compact" hide-details />
           </div>
           <div class="annotation-previews mb-4">
-            <span v-for="sample in screenshotSamples" :key="sample.kind" :class="sample.kind"
+            <span v-for="sample in screenshotTextPreview.samples" :key="sample.kind" :class="sample.kind"
               :style="{ backgroundColor: sample.background, color: sample.color }">
               <strong :style="textPreview">{{ translateText("检查签名失败原因") }}</strong>
             </span>

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { translateText, useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { createImmediateRouteComponent } from "../../../../../ribiwebgui/src/immediateRouteComponent";
+import RouteLoadingPage from "../../../../../ribiwebgui/src/components/RouteLoadingPage.vue";
+import RouteLoadErrorPage from "../../../../../ribiwebgui/src/components/RouteLoadErrorPage.vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { useRoleStore, type RoleSummary } from "../../../../../ribiwebgui/src/stores/roleStore";
 import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
@@ -36,7 +39,9 @@ import RoleDeviceTag from "../components/RoleDeviceTag.vue";
 import { formatRoleChatTime, type RoleChatPreviewTarget } from "../components/roleChatPreview";
 import { useRoleChatPreviews } from "../components/useRoleChatPreviews";
 
-const RoleChatWorkspace = defineAsyncComponent(() => import("../components/RoleChatWorkspace.vue"));
+const RoleChatWorkspace = createImmediateRouteComponent(
+  () => import("../components/RoleChatWorkspace.vue"), RouteLoadingPage, { errorComponent: RouteLoadErrorPage }
+);
 const route = useRoute();
 const chatOpen = computed(() => isRoleServicesChatPath(route.path));
 

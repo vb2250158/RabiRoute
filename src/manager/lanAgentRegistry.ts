@@ -1100,6 +1100,9 @@ export class LanAgentRegistry {
       return;
     }
     this.nodes.set(connection.nodeId, { ...node, connected: true, lastSeenAt: nowIso() });
+    // Heartbeats only refresh live presence. The next durable change, disconnect
+    // or shutdown captures lastSeenAt without rewriting all tasks on every beat.
+    if (type === "heartbeat") return;
     if (type === "deliveryRecovery") {
       if (typeof message.deliveryId !== "string" || !message.deliveryId.trim() || typeof message.generation !== "string" || !message.generation.trim()) {
         throw new Error("Delivery recovery requires the original deliveryId and generation.");
@@ -1151,10 +1154,6 @@ export class LanAgentRegistry {
       this.nodes.set(connection.nodeId, { ...this.requireNode(connection.nodeId), agents });
       this.persist();
       this.deliveryEvents.emit("change");
-      return;
-    }
-    if (type === "heartbeat") {
-      this.persist();
       return;
     }
     const taskId = typeof message.taskId === "string" ? message.taskId.trim() : "";

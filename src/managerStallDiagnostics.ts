@@ -1,7 +1,11 @@
 import { Session, type Profiler } from "node:inspector";
 import { performance } from "node:perf_hooks";
 
-export function summarizeCpuProfile(profile: Profiler.Profile) {
+const checkIntervalMs = 1_000;
+const stallThresholdMs = 2_000;
+const minimumWindowMs = 10_000;
+
+export function summarizeCpuProfile(profile: Profiler.Profile, recentMs = Infinity) {
   const nodes = new Map(profile.nodes.map(node => [node.id, node]));
   const parents = new Map<number, number>();
   for (const node of profile.nodes) for (const child of node.children ?? []) parents.set(child, node.id);
@@ -14,9 +18,12 @@ export function summarizeCpuProfile(profile: Profiler.Profile) {
       line: (frame?.lineNumber ?? -1) + 1 };
   };
   const totals = new Map<number, number>();
-  for (let index = 0; index < (profile.samples?.length ?? 0); index++) {
+  let remaining = recentMs * 1000;
+  for (let index = (profile.samples?.length ?? 0) - 1; index >= 0 && remaining > 0; index--) {
     const id = profile.samples![index];
-    totals.set(id, (totals.get(id) ?? 0) + (profile.timeDeltas?.[index] ?? 0));
+    const delta = profile.timeDeltas?.[index] ?? 0;
+    totals.set(id, (totals.get(id) ?? 0) + Math.min(remaining, delta));
+    remaining -= delta;
   }
   return [...totals.entries()].sort((left, right) => right[1] - left[1]).slice(0, 12).map(([id, micros]) => {
     const callers: ReturnType<typeof describe>[] = [];
@@ -44,38 +51,63 @@ export function startManagerStallDiagnostics(
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   const started = performance.now();
+  const deadline = started + Math.max(durationMs, minimumWindowMs);
+  let windowStart = started;
+  let delayedMs = 0;
   const stop = () => {
+    if (stopped) return;
     stopped = true;
     if (timer) clearTimeout(timer);
     try { session.disconnect(); } catch {}
   };
-  const next = () => {
-    if (stopped) return;
-    const expected = performance.now() + 10_000;
-    timer = setTimeout(() => {
-      if (stopped) return;
-      const elapsedMs = Math.round(performance.now() - started);
-      const delayedMs = Math.max(0, Math.round(performance.now() - expected));
-      session.post("Profiler.stop", (error, result) => {
-        if (stopped) return;
-        record({ elapsedMs, delayedMs, ...(error ? { error: error.message } : { frames: summarizeCpuProfile(result.profile) }) });
-        if (error || elapsedMs >= durationMs) { stop(); return; }
-        session.post("Profiler.start", startError => {
-          if (startError) { stop(); return; }
-          next();
-        });
-      });
-    }, 10_000);
+  // Restarting the V8 profiler repeatedly scans loaded code on the Manager thread.
+  // Check for stalls with a timer, leaving an uninterrupted profile on healthy starts.
+  function scheduleCheck() {
+    const expected = performance.now() + checkIntervalMs;
+    timer = setTimeout(() => check(expected), checkIntervalMs);
     timer.unref();
-  };
+  }
+  function check(expected: number) {
+    if (stopped) return;
+    const now = performance.now();
+    delayedMs = Math.max(delayedMs, Math.round(now - expected));
+    const stalled = delayedMs >= stallThresholdMs;
+    if (now < deadline && (!stalled || now - windowStart < minimumWindowMs)) {
+      scheduleCheck();
+      return;
+    }
+    session.post("Profiler.stop", (error, result) => {
+      if (stopped) return;
+      const elapsedMs = Math.round(now - started);
+      // Keep a late stall visible even if the preceding minutes were mostly idle.
+      const recentMs = stalled ? minimumWindowMs + delayedMs : undefined;
+      record({ elapsedMs, delayedMs, ...(error ? { error: error.message } : { frames: summarizeCpuProfile(result.profile, recentMs) }) });
+      if (error || stopped || performance.now() >= deadline) { stop(); return; }
+      // Let pending I/O run before starting the next profile.
+      timer = setTimeout(start, 0);
+      timer.unref();
+    });
+  }
+  function start() {
+    if (stopped) return;
+    if (performance.now() >= deadline) { stop(); return; }
+    session.post("Profiler.start", error => {
+      if (stopped) return;
+      if (error) {
+        record({ elapsedMs: Math.round(performance.now() - started), delayedMs: 0, error: error.message });
+        stop();
+        return;
+      }
+      windowStart = performance.now();
+      delayedMs = 0;
+      scheduleCheck();
+    });
+  }
   try {
     session.connect();
     session.post("Profiler.enable");
     session.post("Profiler.setSamplingInterval", { interval: 10_000 });
-    session.post("Profiler.start", error => {
-      if (error) { record({ elapsedMs: 0, delayedMs: 0, error: error.message }); stop(); return; }
-      next();
-    });
+    start();
   } catch (error) {
     record({ elapsedMs: 0, delayedMs: 0, error: error instanceof Error ? error.message : String(error) });
     stop();

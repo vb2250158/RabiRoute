@@ -11,7 +11,8 @@ import {
   antigravitySummariesDatabasePath,
   antigravityHostRunning,
   listAntigravitySessions,
-  listAntigravityWorkspaces
+  listAntigravityWorkspaces,
+  type AntigravitySessionStoreOptions
 } from "../antigravitySessionStore.js";
 import { resolveAntigravityCliPath } from "../antigravityBridge.js";
 import type {
@@ -35,6 +36,22 @@ export type AntigravityScanContext = {
   antigravityCliPath?: string;
   antigravityHostRunning?: () => boolean;
 };
+
+/** Index reads use the existing scan worker without performing a setup scan or swallowing a database failure. */
+export function scanAntigravitySessionIndex(
+  _ctx: AntigravityScanContext,
+  options: AntigravityScanQuery & AntigravitySessionStoreOptions & { inventory?: boolean }
+) {
+  return listAntigravitySessions({
+    databasePath: options.databasePath,
+    appDataDir: options.appDataDir,
+    includeEmpty: options.includeEmpty,
+    query: options.antigravityQuery,
+    workspace: options.antigravityWorkspace,
+    limit: options.antigravityLimit,
+    offset: options.antigravityOffset
+  }, options.inventory ? 4 : 1);
+}
 
 export function scanAntigravityAgentAdapter(
   ctx: AntigravityScanContext = {},

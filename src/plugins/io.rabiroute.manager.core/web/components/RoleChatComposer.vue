@@ -1,0 +1,57 @@
+<script setup lang="ts">
+import { ref } from "vue";
+import { isRoleChatSendShortcut } from "../../../../../ribiwebgui/src/chatComposerShortcuts";
+import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+import type { RoleChatDraft } from "./roleChatDraft";
+
+const props = defineProps<{ draft: RoleChatDraft }>();
+const emit = defineEmits<{ send: [] }>();
+const { t } = useI18n();
+const filePicker = ref<HTMLInputElement>();
+
+function pickFiles(event: Event) {
+  const input = event.target as HTMLInputElement;
+  if (input.files) props.draft.addFiles(input.files);
+  input.value = "";
+}
+
+function onPaste(event: ClipboardEvent) {
+  if (event.clipboardData?.files.length) props.draft.addFiles(event.clipboardData.files);
+}
+
+function onEnter(event: KeyboardEvent) {
+  if (!isRoleChatSendShortcut(event)) return;
+  event.preventDefault();
+  if (!event.repeat) emit("send");
+}
+</script>
+
+<template>
+  <form class="role-chat-composer" @submit.prevent="emit('send')">
+    <v-alert v-if="draft.state.error || draft.state.unconfirmed" density="compact" type="warning" variant="tonal">
+      {{ draft.state.error || t("消息已保存，Agent 接收状态未确认") }}
+    </v-alert>
+    <div v-if="draft.state.files.length" class="role-chat-files d-flex flex-wrap ga-2">
+      <!-- A closed chip must not hide the next file when Vue reuses this position. -->
+      <v-chip v-for="(file, index) in draft.state.files" :key="index" :disabled="draft.state.sending"
+        :title="file.name" :close-label="t('移除') + ' ' + file.name"
+        closable :model-value="true" @update:model-value="(visible: boolean) => !visible && draft.removeFile(index)">{{ file.name }}</v-chip>
+    </div>
+    <div class="d-flex align-end ga-2">
+      <input ref="filePicker" type="file" multiple hidden @change="pickFiles" />
+      <v-btn icon="mdi-paperclip" variant="text" :disabled="draft.state.sending" :aria-label="t('添加附件')" @click="filePicker?.click()" />
+      <v-textarea :model-value="draft.state.text" @update:model-value="draft.edit" :placeholder="t('输入消息')"
+        rows="1" max-rows="5" auto-grow hide-details variant="outlined" density="compact"
+        @paste="onPaste" @keydown.enter="onEnter" />
+      <v-btn type="submit" color="primary" :loading="draft.state.sending"
+        :disabled="!draft.state.text.trim() && !draft.state.files.length">{{ t("发送") }}</v-btn>
+    </div>
+  </form>
+</template>
+
+<style scoped>
+.role-chat-composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; border-top: 1px solid var(--rr-border); padding: 12px; }
+.role-chat-files { max-height: min(7rem, 22dvh); overflow-y: auto; overscroll-behavior: contain; }
+.role-chat-files :deep(.v-chip__content) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.role-chat-files :deep(.v-chip__close) { flex: none; min-width: 32px; min-height: 32px; justify-content: center; }
+</style>

@@ -118,6 +118,12 @@ Routine local fixes, tests, builds, and necessary local Host reloads are mainten
 
 Verify the actual plan/binding readback, target task receipt, enabled schedules, and reachable workflow references separately. Every subsequent bug still requires its own repair and original-scenario verification. Creating the maintenance entry does not prove completion of a quality review or a repair.
 
+## Manager startup stalls
+
+Match Host health probes to `startup_cpu_sample` events in `logs/manager/manager-runtime-YYYY-MM-DD.jsonl` by process ID and UTC time. The Manager profiles the first ten minutes continuously and checks the event loop once a second. A healthy start produces one summary at the end. If the timer runs at least two seconds late, the Manager writes an early summary once the segment has run for ten seconds, then continues profiling for the remaining time. A process that exits early can leave its last segment unreported.
+
+`elapsedMs` measures time since profiling started. `delayedMs` gives the largest timer delay in the segment. A stall summary covers the final ten seconds plus that delay so earlier idle time does not obscure the stall. Cross-check against operation durations in the logs. Synchronous file calls can include time spent waiting for the operating system.
+
 ## Route catalog startup recovery
 
 Windows process identity discovery requests only PID, parent PID, start time, and executable path, with a 60-second timeout. Failed discovery remains a failure; process ownership checks are not skipped.

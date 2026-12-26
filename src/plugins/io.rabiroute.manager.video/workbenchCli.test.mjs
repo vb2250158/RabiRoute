@@ -29,6 +29,37 @@ test("Codex displays the configured model ahead of the catalog default", async t
   assert.equal(await readCodexDefaultModel(command, { ...options, env: { ...process.env, WORKBENCH_TEST_MODEL: "" } }), "vendor-default");
 });
 
+test("retiring a silent Codex model probe closes its response reader and joins the child", { timeout: 20000 }, async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-codex-retire-"));
+  const controller = new AbortController();
+  t.after(async () => {
+    controller.abort();
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const script = path.join(directory, "silent.cjs");
+  await fs.writeFile(script, `
+    const lines = require("node:readline").createInterface({ input: process.stdin });
+    lines.once("line", line => {
+      if (JSON.parse(line).method !== "initialize") throw Error("unexpected request");
+      require("node:fs").writeFileSync("ready", String(process.pid));
+    });
+  `);
+  const command = { executable: process.execPath, prefix: [script] };
+  const options = { cwd: directory, env: process.env, signal: controller.signal };
+  const probe = readCodexDefaultModel(command, { ...options, timeout: 30000 });
+  const deadline = Date.now() + 10000;
+  let pid;
+  while (!pid && Date.now() < deadline) {
+    await delay(20);
+    pid = Number(await fs.readFile(path.join(directory, "ready"), "utf8").catch(() => ""));
+  }
+  assert.ok(pid, "the child received initialize");
+  controller.abort();
+  assert.equal(await probe, undefined);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  assert.equal(await readCodexDefaultModel(command, { ...options, signal: t.signal, timeout: 200 }), undefined);
+});
+
 test("a WorkBuddy text node uses the trusted desktop owner and disables tools", async () => {
   const command = { executable: process.execPath, prefix: ["trusted-workbuddy"], bundled: true };
   const auth = { resolveLauncher: async () => command, desktopAuth: async launcher => {

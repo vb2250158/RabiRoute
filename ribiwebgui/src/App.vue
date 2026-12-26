@@ -63,7 +63,7 @@ import { arrangeMenu, menuKey, readMenu, workspaceKey, type MenuPreferences, typ
 const WorkspaceDialog = defineAsyncComponent(() => import("./workspace/WorkspaceDialog.vue"));
 const HomeEditor = defineAsyncComponent(() => import("./workspace/HomeEditor.vue"));
 const store = useGatewayStore();
-provide("rr-chat-profile", reactive({ name: "", avatar: "" }));
+provide("rr-chat-profile", reactive({ name: "", avatar: "", accountId: undefined as string | null | undefined }));
 const route = useRoute();
 const router = useRouter();
 const roles = useRoleStore();

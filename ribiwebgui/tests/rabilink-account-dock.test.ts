@@ -40,7 +40,8 @@ function mountDock(fetchImpl: (path: string, init: any) => Promise<any>, relay =
   const content = load(child);
   const wrapper = load(parent, true);
   const scope = vue.effectScope();
-  const dock = vue.createApp({}).runWithContext(() => scope.run(() => {
+  const profile = vue.reactive({ name: "", avatar: "", accountId: undefined as string | null | undefined });
+  const dock = vue.createApp({}).provide("rr-chat-profile", profile).runWithContext(() => scope.run(() => {
     const render = wrapper.setup({}, { expose() {} });
     const cache: unknown[] = [];
     const vnode = render({}, cache);
@@ -55,8 +56,38 @@ function mountDock(fetchImpl: (path: string, init: any) => Promise<any>, relay =
       }
     });
   }));
-  return { dock, scope, vue };
+  return { dock, scope, vue, profile };
 }
+
+test("chat receives verified account changes even with identical names, retaining identity on request failure", async () => {
+  let user: { id: string; username: string } | null = null;
+  let available = false;
+  const { dock, scope, vue, profile } = mountDock(async path => {
+    if (path !== "/api/rabilink/host-account" || !available) return { ok: false, status: 503 };
+    return { ok: true, json: async () => ({ account: user }) };
+  });
+  async function check(expected: string | null | undefined) {
+    await dock.refreshAccount();
+    await vue.nextTick();
+    assert.equal(profile.accountId, expected);
+  }
+  try {
+    await check(undefined);
+    available = true;
+    await check(null);
+    user = { id: "first", username: "same" };
+    await check("first");
+    available = false;
+    await check("first");
+    available = true;
+    user = { id: "second", username: "same" };
+    await check("second");
+    user = null;
+    await check(null);
+  } finally {
+    scope.stop();
+  }
+});
 
 test("the account dock opens login directly or saves a missing server before login", async () => {
   let saved = false;

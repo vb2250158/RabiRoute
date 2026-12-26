@@ -4,7 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { scanAntigravityAgentAdapter } from "./agentAdapters/antigravityManagerApi.js";
+import { parseAgentAdapterPackageDescriptor } from "@rabiroute/plugin-sdk";
+import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
+import { scanAntigravityAgentAdapter, scanAntigravitySessionIndex } from "./agentAdapters/antigravityManagerApi.js";
+import { createManager } from "./agentAdapters/antigravityManagerProvider.js";
 import {
   antigravitySummariesDatabasePath,
   listAntigravitySessions,
@@ -46,6 +49,7 @@ function makeDatabase(rows: Row[]): { root: string; databasePath: string } {
     (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, project_id,
      app_data_dir, last_user_input_step_index)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  db.exec("BEGIN");
   for (const row of rows) {
     insert.run(
       row.conversation_id,
@@ -60,9 +64,164 @@ function makeDatabase(rows: Row[]): { root: string; databasePath: string } {
       row.last_user_input_step_index ?? -1
     );
   }
+  db.exec("COMMIT");
   db.close();
   return { root, databasePath };
 }
+
+function indexManager(root: string, runScan: AgentManagerImplementationOptions["host"]["runScan"]) {
+  const descriptor = parseAgentAdapterPackageDescriptor(JSON.parse(fs.readFileSync(new URL("../agent-adapter.json", import.meta.url), "utf8")));
+  const lifecycle = new AbortController();
+  const scannerEntry = path.join(root, "workers", "scan.mjs");
+  const host = {
+    rootDir: root, packageRoot: root, getRuntimes: () => [], runScan,
+    managerInstanceId: () => "fixture", readOnly: () => true, publishManagerEvent() {},
+    async registerOperations(): Promise<never> { throw new Error("Unexpected API registration"); }
+  };
+  const manager = createManager({ manifest: descriptor.manifest, capability: descriptor.capability,
+    scannerEntry, scannerExport: "scanAntigravityAgentAdapter", host }, descriptor, lifecycle.signal);
+  return { list: manager.operations["native.listAntigravitySessions"], lifecycle, scannerEntry };
+}
+
+test("native Antigravity inventory waits for the isolated index reader and never falls back to a synchronous query", async t => {
+  const { root, databasePath } = makeDatabase([{ conversation_id: "local", title: "Local", last_user_input_step_index: 0 }]);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const busy = Object.assign(new Error("worker queue is full"), { code: "busy" });
+  let submissions = 0;
+  const { list, scannerEntry } = indexManager(root, async (task, invocation) => {
+    submissions++;
+    assert.equal(task.entry, scannerEntry);
+    assert.notEqual(task.exportName, "scanAntigravityAgentAdapter");
+    assert.equal(invocation?.signal?.aborted, false);
+    assert.deepEqual(task.runtimes, []);
+    if (submissions === 1) throw busy;
+    assert.equal((task.options as { databasePath?: string }).databasePath, databasePath);
+    return scanAntigravitySessionIndex({}, task.options);
+  });
+  const input = { databasePath, offset: 0, limit: 200 };
+  const invoke = async () => list({}, { nativeArgs: [input] });
+  await assert.rejects(invoke, error => error === busy);
+  assert.equal(submissions, 1);
+  assert.deepEqual(await invoke(), listAntigravitySessions(input));
+  assert.equal(submissions, 2);
+  await assert.rejects(async () => list({ databasePath }), /native invocation arguments/);
+});
+
+test("a directory read reuses one bounded Antigravity window and never shares it with another request or filter", async t => {
+  const { root, databasePath } = makeDatabase(Array.from({ length: 803 }, (_, index) => ({
+    conversation_id: `row-${index}`, title: `Title ${index}`, last_user_input_step_index: 2,
+    last_modified_time: new Date(1_720_000_000_000 + index * 1000).toISOString(),
+    workspace_uris: JSON.stringify(["file:///C:/Work/ExampleProject"])
+  })));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const windows: number[] = [];
+  const { list } = indexManager(root, async task => {
+    assert.equal(task.exportName, "scanAntigravitySessionIndex");
+    assert.equal((task.options as { databasePath?: string }).databasePath, databasePath);
+    const result = scanAntigravitySessionIndex({}, structuredClone(task.options));
+    windows.push(result.sessions.length);
+    return result;
+  });
+  const signal = new AbortController().signal;
+  const page = async (offset: number, request = signal, query = {}) => {
+    const input = { databasePath, offset, limit: 200, ...query };
+    const actual = await list({ query: "untrusted" }, { nativeArgs: [input], signal: request });
+    assert.deepEqual(actual, listAntigravitySessions(input));
+  };
+  for (const offset of [0, 200, 400, 600, 800]) await page(offset);
+  assert.deepEqual(windows, [800, 3]);
+  await page(0);
+  await page(200, new AbortController().signal);
+  await page(200, signal, { query: "title", workspace: "c:\\work\\exampleproject" });
+  await page(0);
+  await page(400);
+  assert.deepEqual(windows, [800, 3, 800, 200, 200, 800, 200]);
+});
+
+test("index failures, changing database paths, product filters and workspace searches retain native semantics", async t => {
+  const { root, databasePath } = makeDatabase([
+    { conversation_id: "other", title: "Plan", workspace_uris: "C:/outside", last_user_input_step_index: 3 },
+    { conversation_id: "desktop", title: "Work", preview: "PLAN", workspace_uris: "C:/project", last_user_input_step_index: 1 },
+    { conversation_id: "empty", title: "Plan", workspace_uris: "C:/project", app_data_dir: "agy" }
+  ]);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bad = path.join(root, "invalid.db");
+  fs.writeFileSync(bad, "invalid database");
+  const { list } = indexManager(root, async task => {
+    assert.equal(path.dirname((task.options as { databasePath: string }).databasePath), root);
+    return scanAntigravitySessionIndex({}, task.options);
+  });
+  const signal = new AbortController().signal;
+  const input = { databasePath, workspace: "c:\\Project", query: "plan", limit: 1, offset: 0 };
+  const invoke = async (query: object) => list({}, { nativeArgs: [query], signal });
+  await assert.rejects(() => invoke({ databasePath: bad }), /Could not read the Antigravity conversation index/);
+  for (const options of [input, { ...input, appDataDir: "agy", includeEmpty: true },
+    { ...input, limit: 5000, offset: 999 }, { databasePath: path.join(root, "absent.db") }]) {
+    assert.deepEqual(await invoke(options), listAntigravitySessions(options));
+  }
+});
+
+test("Antigravity rejects cancelled and retired index reads even when a worker replies late", async () => {
+  let active: AbortSignal | undefined;
+  let release!: () => void;
+  const { list, lifecycle } = indexManager(os.tmpdir(), async (_task, invocation) => {
+    active = invocation?.signal;
+    await new Promise<void>(resolve => { release = resolve; });
+    return { sessions: [], hasMore: false, total: 0 };
+  });
+  for (const owner of [new AbortController(), lifecycle]) {
+    const invoke = async () => list({}, { nativeArgs: [{ databasePath: "fixture.db" }],
+      signal: owner === lifecycle ? undefined : owner.signal });
+    const late = invoke();
+    assert.equal(active?.aborted, false);
+    owner.abort();
+    assert.equal(active?.aborted, true);
+    release();
+    await assert.rejects(late, { name: "AbortError" });
+    await assert.rejects(invoke, { name: "AbortError" });
+  }
+});
+
+test("automatic inventory skips a missing installation and shares one slow probe across cancelled refreshes", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agy-probe-"));
+  const previous = process.env.ANTIGRAVITY_DATA_HOME;
+  process.env.ANTIGRAVITY_DATA_HOME = root;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ANTIGRAVITY_DATA_HOME;
+    else process.env.ANTIGRAVITY_DATA_HOME = previous;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const databasePath = path.join(root, "conversation_summaries.db");
+  let probes = 0, workers = 0;
+  let finishProbe!: () => void;
+  const access = fs.promises.access;
+  t.mock.method(fs.promises, "access", async (file: string) => {
+    if (file !== databasePath) return access(file);
+    if (++probes === 1) return access(file);
+    return new Promise<void>(resolve => { finishProbe = resolve; });
+  });
+  const empty = { sessions: [], total: 0, hasMore: false };
+  const { list } = indexManager(root, async task => {
+    assert.equal((task.options as { databasePath?: string }).databasePath, databasePath);
+    workers++;
+    return empty;
+  });
+  const inventory = async (signal = new AbortController().signal) =>
+    list({}, { nativeArgs: [{ offset: 0, limit: 200 }], signal });
+  assert.deepEqual(await inventory(), empty);
+  assert.equal(workers, 0);
+  const first = new AbortController();
+  const pending = inventory(first.signal);
+  first.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  const next = inventory();
+  assert.equal(probes, 2);
+  finishProbe();
+  assert.deepEqual(await next, empty);
+  assert.deepEqual(await inventory(), empty);
+  assert.equal(probes, 2);
+  assert.equal(workers, 2);
+});
 
 test("the index path follows the per-user data directory", () => {
   assert.equal(

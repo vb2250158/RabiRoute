@@ -14,7 +14,8 @@ const props = withDefaults(defineProps<{
 const copy = computed(() => accountCopy(props.language));
 const accountPath = props.endpoint;
 type Account = { id: string; username: string; nickname?: string | null };
-const account = ref<Account | null>(null);
+// The first request may still be in flight. Only a confirmed signed-out state is null.
+const account = ref<Account | null>();
 const avatar = ref("");
 const avatarUnavailable = ref("");
 const draft = ref("");
@@ -40,10 +41,11 @@ const configuredServer = computed(() => props.relay?.url?.trim() || "");
 const emit = defineEmits<{ relayChanged: [relay: { url?: string; enabled?: boolean }] }>();
 const previewAvatar = computed(() => draft.value || avatar.value);
 const displayName = computed(() => account.value?.nickname || account.value?.username || "");
-const chatProfile = inject<{ name: string; avatar: string } | null>("rr-chat-profile", null);
-if (chatProfile) watch([displayName, avatar], ([name, image]) => {
+const chatProfile = inject<{ name: string; avatar: string; accountId?: string | null } | null>("rr-chat-profile", null);
+if (chatProfile) watch([displayName, avatar, account], ([name, image, user]) => {
   chatProfile.name = name;
   chatProfile.avatar = image;
+  chatProfile.accountId = user ? user.id : user;
 }, { immediate: true });
 const initial = computed(() => Array.from(displayName.value)[0] || "?");
 const nicknameDirty = computed(() => !nameBusy.value && !nameUnavailable.value
@@ -66,7 +68,7 @@ async function refreshAccount() {
     const { account: next } = await response.json();
     if (controller.signal.aborted) return;
     if (account.value?.id !== next?.id) avatar.value = avatarUnavailable.value = "";
-    account.value = next && account.value?.id === next.id ? { ...account.value, ...next } : next;
+    account.value = next && account.value?.id === next.id ? { ...account.value, ...next } : next ?? null;
     if (!next) return;
     await Promise.allSettled([refreshAvatar(next.id, controller.signal), readProfile(next.id, controller.signal)]);
   } catch { /* Keep the last account snapshot when the local Manager is unavailable. */ }
@@ -215,7 +217,7 @@ async function submit(action: "login" | "register" | "logout") {
     });
     if (!response.ok) throw new Error(data?.message || copy.value.failure);
     if (account.value?.id !== data.account?.id) avatar.value = avatarUnavailable.value = "";
-    account.value = data.account;
+    account.value = data.account ?? null;
     dialog.value = null;
     menu.value = false;
   } catch (failure) {

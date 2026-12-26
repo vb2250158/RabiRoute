@@ -232,6 +232,9 @@ export async function readCodexDefaultModel(command, { env, cwd, timeout, signal
   child.stdin.on("error", () => child.stdout.destroy());
   const send = (method, id, params) => child.stdin.write(JSON.stringify({ method, id, params }) + "\n");
   const lines = createInterface({ input: child.stdout });
+  // Aborting the child destroys stdout without emitting end. Finish the
+  // iterator in that case so finally can join the actual process exit.
+  child.stdout.once("close", () => lines.close());
   try {
     send("initialize", 1, { clientInfo: { name: "rabiroute-workbench-catalog", version: "1.0.0" } });
     for await (const line of lines) {

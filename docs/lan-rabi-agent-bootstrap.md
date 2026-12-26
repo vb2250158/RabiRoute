@@ -272,6 +272,7 @@ WebSocket 使用原连接的 ping/pong 检测静默失联，期限到后走正�
 - `POST /api/lan-agent/nodes/<nodeId>/tasks`：投递；每次必填 `agentId`、`targetAgent`、完整 `threadId` 与 `message`，不推断默认目标。使用 `idempotencyKey` 去重。
 - `POST /api/lan-agent/nodes/<nodeId>/update`：更新请求。
 - `WS /api/lan-agent/connect`：`authenticate → authenticated → hello → connected → heartbeat`。
+- 心跳更新内存中的最近在线时间。节点信息或任务变更、断连以及 Manager 正常退出时会一起保存该时间。异常终止后，离线设备显示上次保存的时间。任务结果仍在持久化成功后才确认。
 
 保留 `lan-agent` 连接和发布 API 路径供现有安装更新；未发布的 `lanAgent` 特殊处理端类型与 `lanAgentNodeId` 配置已移除，路由统一使用实例绑定，用户入口统一称为远端 Agent。旧 Remote Agent v3 是独立实验协议，不作为本次 Agent 端的投递路径或安装依赖；其迁移不在本次范围。
 

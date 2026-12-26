@@ -4,6 +4,12 @@
 
 Role cards show a single line of plain text from the latest message. In role chats, questions and replies use Markdown. Expand or collapse long messages, or copy the original text. Attachments stay visible separately.
 
+Switch roles within the chat page and return to continue editing unsent text and attachments. Roles with the same name on different computers keep separate drafts. Drafts live in memory for the current page. Leaving or reloading the page, changing accounts or removing a role clears the affected drafts.
+
+Long attachment names appear with an ellipsis in the composer. Each file keeps its full name when sent. Scroll the attachment list to review or remove files while the message field and Send button stay in view.
+
+Press Enter for a new line and Ctrl+Enter or Command+Enter to send. While an input method is composing text, it keeps control of Enter. Chat shows a placeholder while loading and offers a retry if the page fails to load.
+
 Turn on **Show progress** in the chat header and select the update count to expand a turn. While waiting for a reply, a collapsed turn shows the latest update. Replies remain visible separately. This switch defaults to off and applies to all role chats on this site in the same browser. Agent conversations have their own preference.
 
 Updates come from a readable primary Codex or DSH session on the role's computer. Only public updates matching both the route and the original message ID appear. Use **Load earlier updates** to go further back. **Earlier messages** is unchanged.
