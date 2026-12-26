@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Host and Core `io.rabiroute.manager.core` 0.1.218 keep the Manager responsive while verifying large updates for individual nodes. Before saving, the Manager checks the original connection, authorization and selection again. If the selection was saved but notification is unconfirmed, check the node’s current status before retrying.
+
 - QQ endpoint `io.rabiroute.endpoint.napcat` 0.1.50 keeps the original group video delivery unconfirmed when sender IDs disagree or the video segment has neither a file reference nor a URL.
 
 - Role chat `io.rabiroute.manager.core` 0.1.217 shortens long filenames on narrow screens. Scroll the attachment list to reach any file. The Remove and Send buttons stay in view and files retain their full names when sent.

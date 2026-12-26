@@ -33,11 +33,16 @@ function jsonResponse(response: http.ServerResponse, statusCode: number, body: u
   response.end(payload);
 }
 
-async function startServer(verifiedConnection = false, invalidNodeId?: string, empty = false) {
+async function startServer(verifiedConnection = false, invalidNodeId?: string, empty = false, selection?: {
+  connection: () => string | undefined;
+  owner: Partial<Pick<LanAgentReleaseStore, "assignRelease" | "assignReleaseAsync">>;
+}) {
   let updateRequests = 0;
   let name = "";
   const registry = {
-    listNodes: () => empty ? [] : [{ nodeId: "node-a", connected: true }, ...(invalidNodeId ? [{ nodeId: invalidNodeId, connected: true }] : [])],
+    ...(selection?.owner.assignReleaseAsync && { computerConnectionId: (id: string) => id === "node-a" ? selection.connection() : undefined }),
+    // A replaced socket can share the same timestamp. Revocation can precede close.
+    listNodes: () => empty ? [] : [{ nodeId: "node-a", connected: true, ...(selection && { connectedAt: "2026-01-01T00:00:00.000Z" }) }, ...(invalidNodeId ? [{ nodeId: invalidNodeId, connected: true }] : [])],
     listTasks: () => [],
     listInstances: () => [{ instanceId: "node-a", name, local: false, connected: false, agents: [] }],
     setNodeName: (nodeId: string, nextName: unknown, expectedName: string) => {
@@ -53,6 +58,7 @@ async function startServer(verifiedConnection = false, invalidNodeId?: string, e
     assignTask: () => { throw new Error("not used"); }
   } as unknown as LanAgentRegistry;
   const releases = {
+    ...selection?.owner,
     commonDirectoryInfo: () => ({ version: "0.1.0", publicKeySha256: "a".repeat(64) }),
     manifest: (nodeId?: string) => {
       assert.equal(empty, false, "an empty node list must not hash the package");
@@ -153,6 +159,79 @@ test("LAN Agent management accepts the explicit WebGUI token", async () => {
     assert.equal(app.updateRequests(), 1);
   } finally {
     await app.close();
+  }
+});
+
+test("a pending node selection cannot notify a replacement connection or commit after abort", async t => {
+  for (const mode of ["selected", "replaced", "revoked", "aborted", "changed-after-commit", "failed-unlock", "legacy"] as const) {
+    await t.test(mode, async () => {
+      let connection: string | undefined = "initial";
+      let commits = 0;
+      let started!: () => void;
+      let resume!: () => void;
+      let finished!: () => void;
+      const began = new Promise<void>(resolve => { started = resolve; });
+      const prepare = new Promise<void>(resolve => { resume = resolve; });
+      const done = new Promise<void>(resolve => { finished = resolve; });
+      const version = "0.4.2", releaseDigest = "b".repeat(64), expectedReleaseDigest = "a".repeat(64);
+      const owner: Partial<Pick<LanAgentReleaseStore, "assignRelease" | "assignReleaseAsync">> = {
+        assignRelease: () => {
+          assert.equal(mode, "legacy");
+          commits++;
+          return { version, releaseDigest };
+        }
+      };
+      if (mode !== "legacy") owner.assignReleaseAsync = async (nodeId, digest, previous, check, signal) => {
+        started();
+        try {
+          assert.deepEqual([nodeId, digest, previous], ["node-a", releaseDigest, expectedReleaseDigest]);
+          if (mode === "aborted") {
+            assert.ok(signal);
+            if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+          } else await prepare;
+          check();
+          commits++;
+          if (mode === "changed-after-commit") connection = "new-session";
+          if (mode === "failed-unlock") throw Object.assign(new Error("Lock release failed"), { selectionCommitted: true });
+          return { version, releaseDigest };
+        } finally { finished(); }
+      };
+      const app = await startServer(true, undefined, false, { connection: () => connection, owner });
+      const controller = new AbortController();
+      try {
+        const pending = fetch(app.baseUrl + "/api/lan-agent/nodes/node-a/update", {
+          method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
+          body: JSON.stringify({ releaseDigest, expectedReleaseDigest })
+        });
+        if (mode !== "legacy") {
+          await Promise.race([began, pending.then(() => assert.fail("selection did not await the asynchronous owner"))]);
+          assert.equal(app.updateRequests(), 0);
+          if (mode === "replaced") connection = "new-session";
+          if (mode === "revoked") connection = undefined;
+          if (mode === "aborted") {
+            controller.abort();
+            await assert.rejects(pending, { name: "AbortError" });
+            await done;
+            assert.equal(commits, 0);
+            assert.equal(app.updateRequests(), 0);
+            return;
+          }
+          resume();
+        }
+        const response = await pending;
+        const body = await response.json();
+        const delivered = mode === "selected" || mode === "legacy";
+        assert.equal(response.status, delivered ? 202 : 400);
+        const savedWithoutNotification = mode === "changed-after-commit" || mode === "failed-unlock";
+        assert.equal(commits, delivered || savedWithoutNotification ? 1 : 0);
+        assert.equal(body.uncertain, savedWithoutNotification ? true : undefined);
+        assert.equal(app.updateRequests(), delivered ? 1 : 0);
+      } finally {
+        resume();
+        controller.abort();
+        await app.close();
+      }
+    });
   }
 });
 

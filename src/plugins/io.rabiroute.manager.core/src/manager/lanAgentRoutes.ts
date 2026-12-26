@@ -255,14 +255,30 @@ async function run(context: LanAgentRoutesContext, route: ManagementRoute | Comp
         const nodeId = input.path.nodeId!;
         let version = typeof body.version === "string" && body.version.trim() ? body.version.trim() : undefined;
         if (Object.hasOwn(body, "releaseDigest")) {
-          if (!context.registry.listNodes().some(node => node.nodeId === nodeId && node.connected)) throw new Error("Rabi Agent node is not connected.");
+          // Use the authenticated socket identity, including its credential incarnation.
+          // Only a legacy synchronous owner can complete without a connection token.
+          const currentConnection = typeof context.registry.computerConnectionId === "function"
+            ? () => context.registry.computerConnectionId(nodeId)
+            : () => typeof context.releases.assignReleaseAsync !== "function"
+              && context.registry.listNodes().some(node => node.nodeId === nodeId && node.connected);
+          const connectionId = currentConnection();
+          if (!connectionId) throw new Error("Rabi Agent node is not connected.");
           const selection = body.releaseDigest;
           if (selection !== null && typeof selection !== "string" || typeof body.expectedReleaseDigest !== "string") throw new Error("releaseDigest and expectedReleaseDigest are required for node release selection.");
           // Validate an explicit version before committing a new selection.
           if (version) throw new Error("Use releaseDigest without version when selecting a node release.");
-          guard();
-          const publication = context.releases.assignRelease(nodeId, selection, body.expectedReleaseDigest);
+          const assertCurrent = () => {
+            input.signal?.throwIfAborted();
+            guard();
+            if (currentConnection() !== connectionId) throw new Error("Rabi Agent connection changed during release verification.");
+          };
+          assertCurrent();
+          // Hosts predating async selection own the entire synchronous transaction.
+          const publication = typeof context.releases.assignReleaseAsync === "function"
+            ? await context.releases.assignReleaseAsync(nodeId, selection, body.expectedReleaseDigest, assertCurrent, input.signal)
+            : context.releases.assignRelease(nodeId, selection, body.expectedReleaseDigest);
           releaseSelectionCommitted = true;
+          assertCurrent();
           version = publication.version;
         } else if (version) {
           context.releases.selectedReleaseDigest(nodeId);
@@ -312,6 +328,9 @@ async function run(context: LanAgentRoutesContext, route: ManagementRoute | Comp
       }
     }
   } catch (error) {
+    if (route.key === "nodes.update" && (error as { selectionCommitted?: boolean })?.selectionCommitted === true) {
+      releaseSelectionCommitted = true;
+    }
     try { guard(); }
     catch { return output(403, { code: -1, message: "Connection identity changed; node request stopped.", ...(mutated || releaseSelectionCommitted ? { uncertain: true } : {}), ...(taskId ? { taskId } : {}) }); }
     if (exchange) return output(400, { code: -1, message: "Enrollment could not be completed. Keep the local recovery record; if the ticket expired, copy a fresh connection prompt. No separate Agent approval is required." });
