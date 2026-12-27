@@ -452,6 +452,17 @@ html[data-workshop-wallpaper] .home-content section, html[data-workshop-wallpape
 .workspace-dialog-scroll .ws-matched { margin-bottom: 6px; }
 .ws-matched small { margin-top: 3px; }
 .ws-search-field { padding: 0 22px 8px; }
+.ws-recovery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  color: var(--rr-muted);
+  font-size: var(--rr-text-sm);
+}
+.ws-recovery p { margin: 0; overflow-wrap: anywhere; }
+.ws-recovery .v-btn { flex: none; min-height: 40px; }
 .menu-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 305px), 1fr)); align-items: start; gap: 14px; }
 .menu-layout section { padding: 10px; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l); }
 .workspace-dialog-scroll.menu-layout section { margin: 0; }

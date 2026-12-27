@@ -14,7 +14,7 @@ import {
   type SessionDirectory, type PersonaAgentTask
 } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient";
 import {
-  readAgentSessionOverview, readAgentSessionSelection
+  readAgentSessionOverview, readAgentSessionSelection, writeAgentSessionOverview
 } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache";
 import { ComputerControlClient } from "../../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlClient";
 import type { ComputerTarget } from "../../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlPresentation";
@@ -122,6 +122,19 @@ function createDirectory(api: Workspace) {
   const agentAccess = computed(() => readers.value > 0 && api.links.value.has("role.agent-sessions"));
   const deviceAccess = computed(() => readers.value > 0 && api.links.value.has("global.device-link"));
   const shared = useSharedDirectory(() => agentAccess.value);
+  // An unavailable grant is partial data even after a successful HTTP response.
+  // Guests without a linked account have no shared directory to retry.
+  const sharedSearch = computed(() => {
+    const enabled = agentAccess.value && shared.accountId.value !== null;
+    const unavailable = new Set(shared.unavailable.value);
+    const missingGrant = unavailable.size > 0 && shared.list.value.spaces.some(space =>
+      space.grants.some(grant => unavailable.has(grant.id)));
+    return {
+      busy: enabled && shared.loading.value,
+      incomplete: enabled && (missingGrant || (!!shared.accountId.value && !!shared.error.value)),
+      refresh: () => void shared.refresh()
+    };
+  });
   const allSessions = computed(() => {
     const rows = new Map(sessions.value.map(row => [row.key, row]));
     for (const item of shared.sessions.value) {
@@ -142,6 +155,9 @@ function createDirectory(api: Workspace) {
   });
   let directory: AbortController | undefined, discovery: AbortController | undefined;
   let subscription: EventSource | undefined;
+  // The shared directory belongs to the account. A role switch can replace
+  // the stream between its disconnect and the first ready event of its successor.
+  let reconnectPending = false;
   let retry = 0, timer = 0, pending = false;
   function schedule() {
     emptySnapshot.value = false;
@@ -151,7 +167,11 @@ function createDirectory(api: Workspace) {
   }
   async function refreshThreads() {
     if (!agentAccess.value || loading.value) return;
+    // An explicit retry supersedes a scheduled partial refresh.
+    clearTimeout(timer);
+    timer = 0;
     const task = directory = new AbortController();
+    const { selectedRoleId: role, sourceDeviceId: source } = api.roles;
     loading.value = true;
     try {
       const snapshot = await readSessionDirectory(fetch, task.signal);
@@ -166,8 +186,10 @@ function createDirectory(api: Workspace) {
       error.value = "";
     } catch (e) {
       if (task.signal.aborted) return;
-      sessions.value = previewAccessDenied((e as { status?: number }).status) ? [] :
-        sessions.value.map(row => ({ ...row, status: "stale" }));
+      if (previewAccessDenied((e as { status?: number }).status)) {
+        sessions.value = [];
+        if (role) writeAgentSessionOverview(source, role, undefined);
+      } else sessions.value = sessions.value.map(row => ({ ...row, status: "stale" }));
       error.value = userFacingError(e);
     } finally {
       if (task === directory) {
@@ -177,77 +199,102 @@ function createDirectory(api: Workspace) {
     }
   }
   async function refreshDevices() {
-    if (!deviceAccess.value || finding.value) return;
+    if (!finding.value) await loadDevices();
+  }
+  async function loadDevices() {
+    if (!deviceAccess.value) return;
+    // A local preview from a failed refresh can still be in flight.
+    discovery?.abort();
     const task = discovery = new AbortController();
     const client = new ComputerControlClient(undefined, managerAccessToken());
     finding.value = true;
-    let full = false;
-    if (!devices.value.length) void client.list(task.signal, "local").then(result => {
-      if (!task.signal.aborted && !full) devices.value = result.computers;
+    const stale = (rows: ComputerTarget[]) => rows.map(pc => ({ ...pc, status: "unknown" as const }));
+    let acceptPreview = !devices.value.length;
+    if (acceptPreview) void client.list(task.signal, "local").then(result => {
+      if (!task.signal.aborted && acceptPreview) {
+        devices.value = deviceError.value ? stale(result.computers) : result.computers;
+      }
     }).catch(() => {});
     try {
       const result = await client.list(AbortSignal.any([task.signal, AbortSignal.timeout(15000)]));
       if (task.signal.aborted) return;
+      acceptPreview = false;
       devices.value = result.computers;
       deviceError.value = result.sourceErrors?.length ? "部分设备暂时无法同步" : "";
     } catch (e) {
       if (task.signal.aborted) return;
-      if (previewAccessDenied((e as { status?: number }).status)) devices.value = [];
-      else devices.value = devices.value.map(pc => ({ ...pc, status: "unknown" }));
+      if (previewAccessDenied((e as { status?: number }).status)) {
+        acceptPreview = false;
+        devices.value = [];
+      } else devices.value = stale(devices.value);
       deviceError.value = userFacingError(e);
-    } finally { full = true; if (task === discovery) finding.value = false; }
+    } finally { if (task === discovery) finding.value = false; }
   }
   function visible() {
     if (!document.hidden) { schedule(); void refreshDevices(); }
   }
   function stopThreads() {
     directory?.abort();
-    subscription?.close();
+    const previous = subscription;
+    subscription = undefined;
+    previous?.close();
     connected.value = emptySnapshot.value = false;
     loading.value = pending = partial.value = false;
     retry = 0;
     clearTimeout(timer);
     timer = 0;
   }
-  watch([agentAccess, () => api.roles.selectedRoleId, () => api.roles.sourceDeviceId], ([enabled, role, source]) => {
+  watch([agentAccess, () => api.roles.selectedRoleId, () => api.roles.sourceDeviceId, shared.accountId], ([enabled, role, source, account], previous) => {
+    if (!enabled || previous[3] !== account) reconnectPending = false;
+    const sameView = previous[0] && previous[1] === role && previous[2] === source;
+    // Resolving the initial profile must not replace a fresh local list with an older preview.
+    // A change of signed-in account drops every row until its own request completes.
+    const resolving = enabled && sameView && previous[3] === undefined;
     stopThreads();
-    sessions.value = [];
+    sessions.value = resolving ? sessions.value.filter(row => row.entry.startsWith("local\u0000")) : [];
     error.value = "";
     if (!enabled) return;
-    const cache = role && readAgentSessionOverview(source, role);
+    const cache = !sameView && role && readAgentSessionOverview(source, role);
     if (cache) {
       const rows = new Map<string, SessionRow>();
       for (const page of cache.pages) if (page.sourceId) collect(rows, page.sourceId, page.key, page.agent.provider,
         page.node.name, page.tasks, false, page.node.online);
       sessions.value = newest(rows);
     }
-    subscription = managerEventSource("/api/events");
-    subscription.addEventListener("agent_thread_directory_changed", schedule);
-    let refreshOnReady = false;
-    subscription.addEventListener("error", () => {
-      connected.value = false;
-      refreshOnReady = true;
+    const stream = managerEventSource("/api/events");
+    subscription = stream;
+    stream.addEventListener("agent_thread_directory_changed", () => {
+      if (subscription === stream) schedule();
     });
-    subscription.addEventListener("ready", () => {
-      if (refreshOnReady) {
+    stream.addEventListener("error", () => {
+      if (subscription !== stream) return;
+      connected.value = false;
+      reconnectPending = true;
+    });
+    stream.addEventListener("ready", () => {
+      if (subscription !== stream) return;
+      if (connected.value || reconnectPending) {
         schedule();
-        // Empty catalogs may have changed while their notifications were disconnected.
-        if (!sessions.value.length) {
-          void shared.refresh();
-          const local = api.roles.catalogFor("");
-          if (!role && !source && !local.items.length && !local.loading) void api.roles.loadCatalog("").catch(() => {});
+        // An interrupted request can outlive the disconnect. Replace it even if local rows exist.
+        if (!sessions.value.length || shared.loading.value || shared.error.value || sharedSearch.value.incomplete) {
+          void shared.refresh(true);
+        }
+        if (finding.value || deviceError.value) void loadDevices();
+        if (!role && !source && !sessions.value.length && !api.roles.catalogFor("").items.length) {
+          void api.roles.loadCatalog("").catch(() => {});
         }
       }
       connected.value = true;
-      refreshOnReady = true;
+      reconnectPending = false;
     });
     void refreshThreads();
   }, { immediate: true });
-  watch(deviceAccess, enabled => {
+  watch([deviceAccess, shared.accountId], ([enabled]) => {
     discovery?.abort();
     finding.value = false;
+    deviceError.value = "";
+    devices.value = [];
     if (enabled) void refreshDevices();
-    else devices.value = [];
   }, { immediate: true });
   document.addEventListener("visibilitychange", visible);
   onScopeDispose(() => {
@@ -255,5 +302,5 @@ function createDirectory(api: Workspace) {
     discovery?.abort();
     document.removeEventListener("visibilitychange", visible);
   });
-  return { ...api, readers, sessions: allSessions, noSessions, devices, canContinue, loading, finding, error, deviceError, refreshThreads, refreshDevices, partial, agentAccess, deviceAccess };
+  return { ...api, readers, sessions: allSessions, noSessions, sharedSearch, devices, canContinue, loading, finding, error, deviceError, refreshThreads, refreshDevices, partial, agentAccess, deviceAccess };
 }

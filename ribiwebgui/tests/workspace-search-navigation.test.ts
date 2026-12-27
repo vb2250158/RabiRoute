@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { searchNavigation } from "../src/workspace/searchNavigation";
+import { searchNavigation, searchRecovery } from "../src/workspace/searchNavigation";
 
 function dialog(...ids: string[]) {
   const opened: string[] = [], scrolled: string[] = [];
@@ -24,9 +24,9 @@ function dialog(...ids: string[]) {
   };
   const keyboard = searchNavigation(() => area as unknown as HTMLElement);
   keyboard.reset();
-  function press(key: string, isComposing = false, keyCode = 0) {
+  function press(key: string, isComposing = false, keyCode = 0, repeat = false) {
     let prevented = false;
-    keyboard.navigate({ key, isComposing, keyCode, preventDefault() { prevented = true; } } as KeyboardEvent);
+    keyboard.navigate({ key, isComposing, keyCode, repeat, preventDefault() { prevented = true; } } as KeyboardEvent);
     return prevented;
   }
   return {
@@ -89,4 +89,74 @@ test("typing and IME candidate selection leave the result list alone", () => {
   assert.equal(d.scans(), 0);
   assert.deepEqual(d.selected(), ["session:a"]);
   assert.deepEqual(d.opened, []);
+});
+
+test("a partial search retries only missing directories and keeps the selected device", () => {
+  const calls: string[] = [];
+  const d = dialog("device:a", "device:b");
+  d.press("ArrowDown");
+  const source = (name: string, incomplete: boolean, busy = false) => ({
+    incomplete, busy, refresh: () => { calls.push(name); }
+  });
+  const sessions = source("sessions", true);
+  const devices = source("devices", false);
+  const warning = searchRecovery([sessions], devices);
+  assert.equal(warning?.message, "未能加载全部会话");
+  warning?.retry();
+  assert.deepEqual(calls, ["sessions"]);
+  d.replace("session:new", "device:a", "device:b");
+  d.press("Enter");
+  assert.deepEqual(d.opened, ["device:b"]);
+  assert.equal(searchRecovery([source("sessions", false)], devices), undefined);
+  const failedDevices = searchRecovery([source("sessions", false)], source("devices", true));
+  assert.equal(failedDevices?.message, "未能加载全部设备");
+  failedDevices?.retry();
+  assert.deepEqual(calls, ["sessions", "devices"]);
+});
+
+test("a search retry never restarts an in-flight directory", () => {
+  const calls: string[] = [];
+  const threads = { incomplete: true, busy: true, refresh: () => { calls.push("threads"); } };
+  const devices = { incomplete: true, busy: true, refresh: () => { calls.push("devices"); } };
+  const waiting = searchRecovery([threads], devices);
+  assert.equal(waiting?.busy, true);
+  assert.equal(waiting?.message, "未能加载全部会话和设备");
+  waiting?.retry();
+  assert.deepEqual(calls, []);
+  const available = searchRecovery([threads], { ...devices, busy: false });
+  assert.equal(available?.busy, false);
+  available?.retry();
+  assert.deepEqual(calls, ["devices"]);
+});
+
+test("holding Enter after a retry does not open a result and held arrows still move", () => {
+  const d = dialog("session:a", "session:b", "device:c");
+  d.press("ArrowDown", false, 0, true);
+  assert.deepEqual(d.selected(), ["session:b"]);
+  d.keyboard.reveal();
+  assert.deepEqual(d.scrolled, ["session:b", "session:b"]);
+  assert.equal(d.press("Enter", false, 0, true), true);
+  assert.deepEqual(d.opened, []);
+  d.press("Enter");
+  assert.deepEqual(d.opened, ["session:b"]);
+});
+
+
+test("shared and native sessions share one warning but retry independently", () => {
+  const calls: string[] = [];
+  const source = (name: string, incomplete = false, busy = false) => ({
+    incomplete, busy, refresh: () => { calls.push(name); }
+  });
+  const shared = source("shared", true);
+  const devices = source("devices");
+  const warning = searchRecovery([source("native"), shared], devices);
+  assert.equal(warning?.message, "未能加载全部会话");
+  warning?.retry();
+  assert.deepEqual(calls, ["shared"]);
+  const both = searchRecovery([source("native", true), { ...shared, busy: true }], source("devices", true));
+  assert.equal(both?.message, "未能加载全部会话和设备");
+  both?.retry();
+  assert.deepEqual(calls, ["shared", "native", "devices"]);
+  assert.equal(searchRecovery([source("native"), { ...shared, busy: true }], devices)?.busy, true);
+  assert.equal(searchRecovery([source("native"), source("shared")], devices), undefined);
 });
