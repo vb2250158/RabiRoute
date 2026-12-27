@@ -1,23 +1,17 @@
 <script setup lang="ts">
-import ChatRow from '../../../../../ribiwebgui/src/components/ChatRow.vue';
-import ChatContent from '../../../../../ribiwebgui/src/components/ChatContent.vue';
+import RoleChatMessageRow from "./RoleChatMessageRow.vue";
+import { useRoleChatClock } from "./useRoleChatPreviews";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute } from "vue-router";
-import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
 import { groupAdjacentMessages, sameMessageGroupTime } from "../../../../../ribiwebgui/src/historyConversationPresentation";
 import RoleChatComposer from "./RoleChatComposer.vue";
 import { createRoleChatDraft, type RoleChatDraft } from "./roleChatDraft";
-import { copyTextToClipboard } from "../../../../../ribiwebgui/src/clipboard";
-import { notify } from "../../../../../ribiwebgui/src/components/ui/toast";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { roleConfigLocation, roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import PersonaChatHistory from "../../../io.rabiroute.manager.persona/web/components/PersonaChatHistory.vue";
-import ChatMessageBody from "../../../io.rabiroute.manager.persona/web/components/ChatMessageBody.vue";
-import SessionProgressGroup from "../../../io.rabiroute.manager.persona/web/components/SessionProgressGroup.vue";
 import { useRoleChatProgress, type RoleProgressSource } from "./roleChatProgress";
 import { providePersonaService } from "../../../io.rabiroute.manager.persona/web/persona/personaServiceClient";
-import type { RoleChatAttachment, RoleChatRow } from "../../../../roleChatLedger";
-import { formatRoleChatTime } from "./roleChatPreview";
+import type { RoleChatRow } from "../../../../roleChatLedger";
 import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 
 const props = defineProps<{ roleId: string; source: string; device?: string; title: string; avatarUrl?: string; draft?: RoleChatDraft }>();
@@ -35,6 +29,9 @@ const panel = ref<HTMLElement>();
 let archiveStream: EventSource | undefined;
 const path = `/api/roles/${encodeURIComponent(props.roleId)}/role-chat`;
 const messages = shallowRef<RoleChatRow[]>([]);
+// Keep the same clock reference for existing rows until the local date changes.
+const { now, setClockActive } = useRoleChatClock();
+const dayStart = computed(() => new Date(now.value).setHours(0, 0, 0, 0));
 const progress = useRoleChatProgress(messages, service.fetch, async signal =>
   (await api<{ progressSource?: RoleProgressSource | null }>("?progressSource=true", { signal })).progressSource ?? null);
 const { enabled: showProgress, rows: displayRows, older: earlierProgress, status: progressStatus } = progress;
@@ -68,6 +65,7 @@ async function api<T>(suffix = "", init?: RequestInit): Promise<T> {
 type Page = { messages: RoleChatRow[]; hasMore: boolean };
 
 function merge(rows: RoleChatRow[]) {
+  now.value = new Date();
   if (!rows.length) return;
   const unique = new Map(messages.value.map(row => [row.cursor, row]));
   for (const row of rows) unique.set(row.cursor, row);
@@ -108,15 +106,6 @@ function toggleBody(id: string) {
   // Keep the start of the newly revealed text in view, even on the last row.
   followEnd = false;
   expanded.value.add(id);
-}
-
-async function copyMessage(text: string) {
-  try {
-    await copyTextToClipboard(text);
-    notify(t("已复制"));
-  } catch {
-    notify(t("当前浏览器不允许自动复制，请手动选择文本复制。"), "warning");
-  }
 }
 
 async function sync() {
@@ -177,9 +166,11 @@ function syncArchiveSubscription(active: boolean) {
 
 function onActiveChange() {
   const active = visible && !document.hidden && document.hasFocus();
-  progress.setActive(active && tab.value === "chat");
+  const chatting = active && tab.value === "chat";
+  setClockActive(chatting);
+  progress.setActive(chatting);
   syncArchiveSubscription(active && tab.value === "archive");
-  if (!active || tab.value !== "chat") {
+  if (!chatting) {
     stream?.close();
     stream = undefined;
     read?.abort();
@@ -314,31 +305,9 @@ onBeforeUnmount(() => {
           <v-btn variant="text" @click="sync">{{ t("重试") }}</v-btn>
         </v-alert>
         <div ref="messageList">
-          <ChatRow v-for="message in displayRows" :key="message.id" :entry-id="message.id"
-            :class="{ 'role-with-progress': !!message.progress }"
-            :mine="message.direction === 'user'" :self="message.direction === 'user'"
-            :name="message.direction === 'assistant' ? title : undefined"
-            :time="formatRoleChatTime(new Date(message.time).toISOString(), new Date(), t('昨天'))"
-            :previous="grouping.joinsPrevious.has(message.id)" :next="grouping.joinsNext.has(message.id)">
-            <template v-if="message.direction === 'assistant'" #avatar>
-              <PersonaAvatar :role-id="title || roleId" :avatar-url="avatarUrl" :size="36" />
-            </template>
-            <SessionProgressGroup v-if="message.progress" :updates="message.progress.updates" :running="message.progress.running"
-              :open="expanded.has('turn:' + message.replyToMessageId)" :expanded="expanded"
-              @toggle="toggleBody('turn:' + message.replyToMessageId)" @body="toggleBody" />
-            <div v-if="!message.progressOnly" class="role-chat-body">
-              <ChatMessageBody v-if="message.text" :expanded="expanded.has(message.id)" @toggle="toggleBody(message.id)">
-                <ChatContent :text="message.text" />
-              </ChatMessageBody>
-              <ChatContent v-if="message.attachments.length" :attachments="message.attachments.map((file: RoleChatAttachment) => ({
-                ...file, url: file.url?.startsWith('/api/') ? service.resource(file.url) : file.url
-              }))" />
-            </div>
-            <template v-if="message.text" #actions>
-              <v-btn class="chat-actions" icon="mdi-content-copy" size="x-small" variant="text"
-                :aria-label="t('复制消息')" :title="t('复制消息')" @click="copyMessage(message.text)" />
-            </template>
-          </ChatRow>
+          <RoleChatMessageRow v-for="message in displayRows" :key="message.id" :message="message"
+            :role-id="roleId" :title="title" :avatar-url="avatarUrl" :day-start="dayStart" :expanded="expanded"
+            :previous="grouping.joinsPrevious.has(message.id)" :next="grouping.joinsNext.has(message.id)" @toggle="toggleBody" />
         </div>
       </div>
       <RoleChatComposer :draft="draft" @send="draft.send(api)" />
@@ -383,9 +352,6 @@ onBeforeUnmount(() => {
 .role-progress-switch { flex:none; font-weight:var(--rr-weight-regular); }
 .role-progress-switch :deep(.v-label) { font-size:var(--rr-text-sm); color:var(--rr-heading); opacity:1; white-space:nowrap; }
 .role-progress-note { font-size:var(--rr-text-sm); font-weight:var(--rr-weight-regular); color:var(--rr-muted); }
-.role-with-progress :deep(.bubble) { padding:0; background:transparent; }
-.role-with-progress .role-chat-body { width:fit-content; max-width:100%; margin-block-start:7px; padding:9px 13px; border-radius:inherit; background:var(--rr-surface); border:1px solid var(--rr-border); }
-@container role-chat (max-width: 760px) { .role-with-progress .role-chat-body { padding-inline:11px; } }
 .role-chat-current { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
 .role-chat-archive { min-height: 0; overflow-y: auto; }
 .role-chat-original-link { display: flex; justify-content: flex-end; padding: 4px 12px; }

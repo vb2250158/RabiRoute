@@ -69,5 +69,7 @@ test("the role chat lazy-mounts the original read-only history with the same rol
   assert.match(script, /providePersonaService\(props.source\)/);
   assert.match(script, /path: roleMessageHistoryPath\(props.roleId\), query: props.source \? \{ source: props.source \}/);
   assert.match(script, /syncArchiveSubscription\(active && tab.value === "archive"\)/);
-  assert.match(script, /if \(!active \|\| tab.value !== "chat"\)/);
+  assert.match(script, /const chatting = active && tab.value === "chat"/);
+  assert.match(script, /setClockActive\(chatting\)/);
+  assert.match(script, /if \(!chatting\)/);
 });

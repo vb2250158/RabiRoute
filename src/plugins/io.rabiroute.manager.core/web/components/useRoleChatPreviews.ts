@@ -6,14 +6,31 @@ import { readRoleChatPreview, type RoleChatPreview, type RoleChatPreviewTarget }
 type PreviewState = { latest: RoleChatPreview | null; failed?: true };
 const MAX_READS = 6;
 
+// One wake-up per visible view, scheduled from local midnight even on DST changes.
+export function useRoleChatClock() {
+  const now = ref(new Date());
+  let timer: number | undefined;
+  function tick() {
+    now.value = new Date();
+    const midnight = new Date(now.value);
+    midnight.setHours(24, 0, 0, 0);
+    timer = window.setTimeout(tick, midnight.getTime() - now.value.getTime());
+  }
+  function setClockActive(active: boolean) {
+    window.clearTimeout(timer);
+    if (active) tick();
+  }
+  onBeforeUnmount(() => window.clearTimeout(timer));
+  return { now, setClockActive };
+}
+
 export function useRoleChatPreviews(targets: Readonly<Ref<ReadonlyMap<string, RoleChatPreviewTarget | null>>>) {
   const previews = reactive(new Map<string, PreviewState>());
-  const now = ref(new Date());
+  const { now, setClockActive } = useRoleChatClock();
   const visible = new Set<string>();
   const pending = new Set<string>();
   const running = new Map<string, AbortController>();
   let stream: ReturnType<typeof managerEventSource> | undefined;
-  let midnightTimer: number | undefined;
   let mounted = false;
   let disposed = false;
   let previouslyActive = false;
@@ -88,20 +105,11 @@ export function useRoleChatPreviews(targets: Readonly<Ref<ReadonlyMap<string, Ro
     }
   }
 
-  function syncClock() {
-    window.clearTimeout(midnightTimer);
-    now.value = new Date();
-    if (!pageActive() || !visible.size) return;
-    const midnight = new Date(now.value);
-    midnight.setHours(24, 0, 0, 0);
-    midnightTimer = window.setTimeout(syncClock, midnight.getTime() - now.value.getTime());
-  }
-
   function onVisibilityChange() {
     const active = pageActive();
     if (active === previouslyActive) return;
     previouslyActive = active;
-    syncClock();
+    setClockActive(active && visible.size > 0);
     syncStream();
     if (!active) {
       pending.clear();
@@ -122,7 +130,7 @@ export function useRoleChatPreviews(targets: Readonly<Ref<ReadonlyMap<string, Ro
       pending.delete(key);
       running.get(key)?.abort();
     }
-    if (wasVisible !== (visible.size > 0)) syncClock();
+    if (wasVisible !== (visible.size > 0)) setClockActive(visible.size > 0 && pageActive());
     syncStream();
     pump();
   }
@@ -138,6 +146,7 @@ export function useRoleChatPreviews(targets: Readonly<Ref<ReadonlyMap<string, Ro
       previews.delete(key);
     }
     for (const key of visible) if (current.get(key) && !sameTarget(current.get(key), previous.get(key))) pending.add(key);
+    if (!visible.size) setClockActive(false);
     syncStream();
     pump();
   }, { flush: "sync" });
@@ -153,7 +162,6 @@ export function useRoleChatPreviews(targets: Readonly<Ref<ReadonlyMap<string, Ro
     disposed = true;
     mounted = false;
     syncStream();
-    window.clearTimeout(midnightTimer);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("focus", onVisibilityChange);
     window.removeEventListener("blur", onVisibilityChange);

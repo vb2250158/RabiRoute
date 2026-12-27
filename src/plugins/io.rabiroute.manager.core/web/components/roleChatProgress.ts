@@ -8,7 +8,7 @@ import { mergeBySequence } from "../../../io.rabiroute.manager.persona/web/perso
 export const roleProgressKey = "rabiroute:role-chat-progress:v1";
 export type RoleProgressSource = { provider: "codex" | "dsh"; sessionId: string; routeId: string };
 export type RoleProgressTurn = { updates: AgentSessionMessage[]; running: boolean };
-type DisplayRow = RoleChatRow & { progress?: RoleProgressTurn; progressOnly?: boolean };
+export type DisplayRow = RoleChatRow & { progress?: RoleProgressTurn; progressOnly?: boolean };
 
 export function readRoleProgress() {
   try { return window.localStorage.getItem(roleProgressKey) === "1"; }
