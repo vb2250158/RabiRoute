@@ -51,6 +51,8 @@ The message adapter decides where an event enters. The Agent adapter decides whi
 
 Maturity in the selector comes from the current scan. Installed does not mean authenticated, and authenticated does not mean bound to the correct task.
 
+On desktop, press **Ctrl+K** to open global search. Choose **Retry** to reload only the incomplete lists of sessions, shared sessions or devices. Your query stays in place and available matches remain selectable. When you switch accounts, search clears the previous results and loads the sessions and devices available to the current account. Interrupted lists reload when the connection returns, even if you switched roles while offline. If access is denied, the old preview for that role is removed.
+
 ## Shared workspaces
 
 Open **Agent services → Shared workspaces**. Sign in with separate accounts on the same RabiLink server. Computers providing sessions must stay online and run a version that supports sharing. The existing Workbench and personal session view remain available.

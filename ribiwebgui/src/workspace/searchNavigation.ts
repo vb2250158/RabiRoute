@@ -37,7 +37,8 @@ export function searchNavigation(area: () => HTMLElement | undefined) {
     if (event.key === "Enter") {
       if (!selected || !area()?.contains(selected)) return;
       event.preventDefault();
-      selected.click();
+      // Enter can still be held when a retry returns focus to the search field.
+      if (!event.repeat) selected.click();
       return;
     }
     const list = rows();
@@ -48,5 +49,22 @@ export function searchNavigation(area: () => HTMLElement | undefined) {
     const next = index < 0 ? (step < 0 ? list.length - 1 : 0) : (index + step + list.length) % list.length;
     highlight(list[next], next, true);
   }
-  return { clear, reset, refresh, navigate };
+  function reveal() {
+    // A new status row can shrink the list without changing an item index.
+    if (position > 0 && selected && area()?.contains(selected)) selected.scrollIntoView({ block: "nearest" });
+  }
+  return { clear, reset, refresh, navigate, reveal };
+}
+
+type SearchSource = { incomplete: boolean; busy: boolean; refresh: () => void };
+
+/** A retry belongs to the unavailable directories, never to the highlighted result. */
+export function searchRecovery(sessions: SearchSource[], devices: SearchSource) {
+  const missingSessions = sessions.some(source => source.incomplete);
+  if (!missingSessions && !devices.incomplete) return;
+  const message = missingSessions
+    ? devices.incomplete ? "未能加载全部会话和设备" : "未能加载全部会话"
+    : "未能加载全部设备";
+  const available = [...sessions, devices].filter(source => source.incomplete && !source.busy);
+  return { message, busy: !available.length, retry() { for (const source of available) source.refresh(); } };
 }

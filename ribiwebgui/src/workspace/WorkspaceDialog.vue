@@ -5,7 +5,7 @@ import { useI18n } from "../i18n";
 import { arrangeMenu, defaultGroups, moveLink, readMenu, saveOrder, type MenuPreferences, type NavGroup, type NavLink, type WorkspacePanel } from "./navigation";
 import { useDirectory } from "./directory";
 import { followMove, menuGap } from "./sortFeedback";
-import { searchNavigation } from "./searchNavigation";
+import { searchNavigation, searchRecovery } from "./searchNavigation";
 import AgentAvatar from "../components/AgentAvatar.vue";
 import { sessionLabels } from "../historySessionState";
 
@@ -23,8 +23,18 @@ const keyboard = searchNavigation(() => resultArea.value);
 const dragging = ref("");
 const gap = ref<ReturnType<typeof menuGap>>();
 const q = computed(() => (search.value ?? "").trim().toLocaleLowerCase());
-const { sessions, devices, links, drawer, providerLabel, sessionLink, deviceLink, target, error, deviceError, loading, finding } =
+const searchField = ref<{ focus(): void }>();
+const { sessions, sharedSearch, devices, links, drawer, providerLabel, sessionLink, deviceLink, target, error, deviceError,
+  loading, finding, partial, agentAccess, deviceAccess, refreshThreads, refreshDevices } =
   useDirectory(() => model.value === "search" || (model.value === "all" && !!q.value));
+const recovery = computed(() => searchRecovery([
+  { incomplete: agentAccess.value && (!!error.value || partial.value), busy: loading.value, refresh: refreshThreads },
+  sharedSearch.value
+], { incomplete: deviceAccess.value && !!deviceError.value, busy: finding.value, refresh: refreshDevices }));
+function retrySearch() {
+  recovery.value?.retry();
+  searchField.value?.focus();
+}
 const title = computed(() => t(model.value === "menu" ? "自定义菜单" : model.value === "all" ? "全部功能" : "全局搜索"));
 const actions = computed(() => {
   const extra = [
@@ -106,6 +116,7 @@ function save() {
 }
 watch([search, model], keyboard.reset, { flush: "post" });
 watch([resultArea, actions, results, computers], keyboard.refresh, { flush: "post" });
+watch(() => recovery.value?.message, message => { if (message) keyboard.reveal(); }, { flush: "post" });
 </script>
 
 <template>
@@ -152,8 +163,13 @@ watch([resultArea, actions, results, computers], keyboard.refresh, { flush: "pos
       </template>
       <template v-else>
         <div class="ws-search-field">
-          <v-text-field autofocus clearable variant="outlined" density="comfortable" hide-details type="search" prepend-inner-icon="mdi-magnify"
+          <v-text-field ref="searchField" autofocus clearable variant="outlined" density="comfortable" hide-details type="search" prepend-inner-icon="mdi-magnify"
             :placeholder="t('搜索功能、会话、项目或设备')" :aria-label="t('全局搜索')" v-model="search" @keydown="keyboard.navigate" @focus="keyboard.refresh" />
+          <div v-if="(model === 'search' || q) && recovery" class="ws-recovery">
+            <p role="status">{{ t(recovery.message) }}</p>
+            <v-btn type="button" variant="text" color="primary" prepend-icon="mdi-refresh"
+              :disabled="recovery.busy" :loading="recovery.busy" @click="retrySearch">{{ t("重试") }}</v-btn>
+          </div>
         </div>
         <div ref="resultArea" class="workspace-dialog-scroll" @pointermove="keyboard.clear">
           <section v-for="group in actions" :key="group.key">
@@ -182,11 +198,10 @@ watch([resultArea, actions, results, computers], keyboard.refresh, { flush: "pos
                 </router-link>
               </div>
             </section>
-            <p v-if="!actions.length && !results.length && !computers.length && !matches(t('快速设置'))" role="status">
-              {{ t(loading || finding ? "正在搜索…" : "没有匹配结果") }}
-              <v-btn v-if="q && !loading && !finding" size="small" variant="text" @click="search = ''">{{ t("清空搜索") }}</v-btn>
+            <p v-if="!recovery && !actions.length && !results.length && !computers.length && !matches(t('快速设置'))" role="status">
+              {{ t(loading || sharedSearch.busy || finding ? "正在搜索…" : "没有匹配结果") }}
+              <v-btn v-if="q && !loading && !finding && !sharedSearch.busy" size="small" variant="text" @click="search = ''">{{ t("清空搜索") }}</v-btn>
             </p>
-            <p v-if="error || deviceError" role="status">{{ t("部分结果暂时无法加载") }}</p>
           </template>
         </div>
       </template>
