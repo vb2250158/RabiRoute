@@ -27,7 +27,7 @@ export class CodexDesktopPromptNotSentError extends Error {
     this.name = "CodexDesktopPromptNotSentError";
   }
 }
-type PromptWriteAttempt = { promptWriteAttempted: boolean; observerGeneration: number; requestId?: string };
+type PromptWriteAttempt = { promptWriteAttempted: boolean; observerGeneration: number; requestId?: string; expectedOwner?: string };
 
 class CodexDesktopOwnerUnavailableError extends Error {}
 
@@ -723,6 +723,22 @@ function wait(delayMs: number): Promise<void> {
 const lateStartEvidenceMs = 10 * 60 * 1000;
 const lateStartAcceptances = new Map<string, number>();
 const desktopDeliverySubscribers = new Set<(event: CodexDesktopDeliveryEvent) => void>();
+// Queue ownership stays with each transport, but a recovery bridge must see
+// queued user input even when it observes the owner on a separate connection.
+const pendingDeliveries = new Map<string, number>();
+
+export function trackDesktopDelivery(threadId: string) {
+  pendingDeliveries.set(threadId, (pendingDeliveries.get(threadId) ?? 0) + 1);
+  return () => {
+    const count = pendingDeliveries.get(threadId) ?? 0;
+    if (count <= 1) pendingDeliveries.delete(threadId);
+    else pendingDeliveries.set(threadId, count - 1);
+  };
+}
+
+export function desktopDeliveryPending(threadId: string) {
+  return pendingDeliveries.has(threadId);
+}
 
 function lateStartKey(threadId: string, marker: string): string {
   return `${threadId}\0${marker}`;
@@ -1080,7 +1096,7 @@ export class CodexDesktopBridge {
     return (this.options.platform ?? process.platform) === "win32";
   }
 
-  private async threadOwner(threadId: string): Promise<string> {
+  async threadOwner(threadId: string): Promise<string> {
     const response = await this.request("thread-owner-discovery", { hostId: "local", conversationId: threadId });
     if (response.resultType !== "success" || !response.handledByClientId || !this.desktopClients.has(response.handledByClientId)) {
       throw new CodexDesktopOwnerUnavailableError("Codex Desktop IPC has no confirmed receiver for the selected chat.");
@@ -1123,6 +1139,9 @@ export class CodexDesktopBridge {
     const connection = this.socket;
     const targetClientId = promptAttempt && this.windowsDesktop()
       ? await this.threadOwner((params as { conversationId: string }).conversationId) : undefined;
+    if (promptAttempt?.expectedOwner && promptAttempt.expectedOwner !== targetClientId) {
+      throw new CodexDesktopOwnerUnavailableError("Desktop IPC owner changed after the idle snapshot.");
+    }
     await assertAuthorized?.();
     if (connection !== this.socket || (targetClientId && !this.desktopClients.has(targetClientId))) {
       throw new CodexDesktopOwnerUnavailableError("Desktop IPC receiver changed before dispatch.");
@@ -1587,6 +1606,19 @@ export class CodexDesktopBridge {
     throw new Error(`Codex Desktop 只请求打开一次任务 ${params.threadId}，但当前窗口没有加载该任务 owner（工作目录：${params.cwd}）。消息未投递，也没有启动备用 Runtime。请在 Codex Desktop 左侧手动打开目标任务后重试；如果仍停在项目层，请回到 RabiRoute 重新选择任务。原始错误：${lastError instanceof Error ? lastError.message : String(lastError)}`);
   }
 
+  /** A switch recovery must never steer, open a window, queue, or retry on a different owner. */
+  async startIdleOwner(owner: string, params: Pick<CodexDesktopTurnDelivery, "threadId" | "prompt" | "cwd"> & {
+    assertAuthorized: () => Promise<void>;
+  }): Promise<boolean> {
+    if (!owner || !this.windowsDesktop() || !this.desktopClients.has(owner)) return false;
+    const input: CodexDesktopTurnDelivery = { ...params, sandbox: "read-only" };
+    if (!this.deliveryMarker(input)) return false;
+    const confirmed = await this.start(input, {
+      promptWriteAttempted: false, observerGeneration: this.lateWatchGeneration, expectedOwner: owner
+    });
+    return confirmed || await this.deliveryReceiptConfirmed(input);
+  }
+
   async deliver(params: CodexDesktopTurnDelivery): Promise<CodexDesktopDelivery> {
     const promptAttempt: PromptWriteAttempt = { promptWriteAttempted: false, observerGeneration: this.lateWatchGeneration };
     const queuedAt = Date.now();
@@ -1599,12 +1631,14 @@ export class CodexDesktopBridge {
         return this.deliverNow(params, promptAttempt);
       });
     this.deliveryQueues.set(key, scheduled);
+    const release = trackDesktopDelivery(key);
     try {
       return await scheduled;
     } catch (error) {
       if (!promptAttempt.promptWriteAttempted) throw new CodexDesktopPromptNotSentError(error);
       throw error;
     } finally {
+      release();
       if (this.deliveryQueues.get(key) === scheduled) this.deliveryQueues.delete(key);
     }
   }

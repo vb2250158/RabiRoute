@@ -32,6 +32,16 @@ This action supports a running Windows Store installation of Codex with file-bas
 
 `GET /api/model-services/codex-desktop-account` returns `currentId`, `currentRevision`, `supported`, `busy`, `identity` and optional `verification`. The ID is `null` if no saved account matches. After confirmation, send `POST` (contract 2.0) to the same path with the two Manager identity headers described below, the target `id`, the latest `currentId` and `currentRevision` in `expectedCurrentId` and `expectedCurrentRevision`, and `confirmRestart: true`. Reload older pages before switching. If disconnected, read the state again to avoid a second restart.
 
+### Switch when the main quota runs out
+
+Open the automatic switching settings at the bottom of **Codex API → Account quotas**. Select fallback accounts and drag them or use the arrow buttons to reorder them. Saving the order alone leaves switching off. RabiRoute must keep running, but you can close the page. Changing the current login disarms the rule.
+
+Desktop quota notifications are combined before a fresh check. A periodic check covers missed events. Two live checks must confirm zero remaining in the current 5-hour or 7-day main window. Codex restarts once to switch to the first selected account with confirmed available quota. Network failures, sign-in failures and model-specific limits do not trigger a switch. The rule disarms before restarting and never retries an uncertain switch.
+
+With recovery enabled, the new account can process the original context. Select only accounts authorized for that work. RabiRoute waits for native recovery first. With a verified Desktop connection it can send one continuation to a confirmed idle task still on the same interrupted turn with no pending actions. It skips stopped, archived, superseded and approval-blocked tasks. Repairing the connection requires local confirmation and restarts Codex, interrupting active work.
+
+`GET /api/model-services/codex-desktop-auto-switch` returns the sign-in, revision, priorities, recent status and connection readiness. POST to the same endpoint with both Manager identity headers and `expectedRevision`, `expectedCurrentId`, `expectedCurrentRevision`, `order`, `targetIds`, `enabled`, `resume` and `confirmRestart`. Enabling requires restart confirmation. Only selected IDs in `order` participate. Read back the settings after a lost reply. Recovery counts indicate observed activity or confirmed delivery. Check pending tasks separately.
+
 ## Add and manage subscription accounts
 
 On the model host, open **Model services → Services → Add account**. Windows x64 supports sign-in without DSH. RabiRoute encrypts the saved account locally and updates services and quotas after authorization.

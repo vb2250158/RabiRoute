@@ -12,7 +12,7 @@ const errors = {
   MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH: 409, MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND: 409,
   MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED: 409, MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE: 503,
   MODEL_SERVICE_CODEX_REFRESH_UNAVAILABLE: 503,
-  MODEL_SERVICE_CODEX_DESKTOP_BUSY: 409, MODEL_SERVICE_CODEX_DESKTOP_CHANGED: 409,
+  MODEL_SERVICE_CODEX_DESKTOP_BUSY: 409, MODEL_SERVICE_CODEX_DESKTOP_CHANGED: 409, MODEL_SERVICE_CODEX_DESKTOP_INVALID: 400,
   MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE: 503, MODEL_SERVICE_CODEX_DESKTOP_EXIT_FAILED: 409,
   MODEL_SERVICE_CODEX_DESKTOP_ROLLED_BACK: 409, MODEL_SERVICE_CODEX_DESKTOP_UNCONFIRMED: 503,
 };
@@ -33,6 +33,26 @@ const desktopSwitch = {
     confirmRestart: { type: 'boolean', const: true },
   },
 };
+const accountIds = { type: 'array', items: id, maxItems: 128, uniqueItems: true };
+const autoSwitch = {
+  ...empty,
+  required: ['expectedRevision', 'enabled', 'targetIds', 'order', 'expectedCurrentId', 'expectedCurrentRevision', 'resume', 'confirmRestart'],
+  properties: {
+    expectedRevision: { type: 'string', pattern: '^(?:0|[a-f0-9]{32})$' },
+    enabled: { type: 'boolean' },
+    targetIds: { ...accountIds, description: 'Only selected accounts, in priority order.' },
+    order: { ...accountIds, description: 'Display order, including unselected accounts.' },
+    expectedCurrentId: { ...id, type: ['string', 'null'] },
+    expectedCurrentRevision: { ...id, type: ['string', 'null'] },
+    resume: { type: 'boolean' },
+    confirmRestart: { type: 'boolean' },
+  },
+  if: { properties: { enabled: { const: true } } },
+  then: { properties: {
+    targetIds: { type: 'array', minItems: 1 }, confirmRestart: { const: true },
+    expectedCurrentId: id, expectedCurrentRevision: id,
+  } },
+};
 
 export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
   const routes = [
@@ -41,6 +61,8 @@ export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
     ['workbuddy-accounts', 'update', '管理 WorkBuddy 账号', 'Select or remove a saved WorkBuddy account.', accountUpdate],
     ['codex-desktop-account', 'read', '读取 Codex 桌面当前账号', 'Read currentId and currentRevision together, including when the current login is not in the saved list.'],
     ['codex-desktop-account', 'switch', '切换账号并重启 Codex', 'After confirmation, close Codex Desktop, switch the local ChatGPT login and reopen Codex. Running tasks may be interrupted.', desktopSwitch],
+    ['codex-desktop-auto-switch', 'read', '读取 Codex 自动切换设置', 'Read the saved priorities, active sign-in and most recent desktop switch status.'],
+    ['codex-desktop-auto-switch', 'update', '设置 Codex 自动切换账号', 'Save account priorities and configure automatic switching when the main quota is exhausted. Enabling authorizes a desktop restart.', autoSwitch],
   ];
   return routes.map(([name, action, title, description, schema]) => ({
     discovery: { title, category: { id: 'model-services', title: '模型服务' }, provider: 'voice-assistant' },
@@ -52,7 +74,7 @@ export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
         path: empty, query: empty, headers: schema ? {
           type: 'object', required: [generation, manager], properties: { [generation]: text, [manager]: text },
         } : { type: 'object' },
-        body: schema ? { kind: 'json', maxBytes: 512, schema } : { kind: 'none' },
+        body: schema ? { kind: 'json', maxBytes: schema === autoSwitch ? 32 * 1024 : 512, schema } : { kind: 'none' },
       },
       responses: { 200: response, 400: response, 403: response, 409: response, 503: response },
       effects: { mode: schema ? 'native-model-account-update' : 'read', description },
@@ -78,9 +100,11 @@ export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
               throw Error('MODEL_SERVICE_LOGIN_INVALID');
             data = await owner.subscriptionLogin(body, guard, input.signal);
           } else {
-            const roster = name === 'codex-desktop-account'
-              ? await owner.codexDesktopAccount(schema ? body : undefined, guard)
-              : await owner.workBuddyAccounts(schema ? body : undefined, guard);
+            const change = schema ? body : undefined;
+            let roster;
+            if (name === 'codex-desktop-auto-switch') roster = await owner.codexDesktopAutoSwitch(change, guard);
+            else if (name === 'codex-desktop-account') roster = await owner.codexDesktopAccount(change, guard);
+            else roster = await owner.workBuddyAccounts(change, guard);
             data = { ...roster, identity: { applicationGenerationId: identity.applicationGenerationId, managerInstanceId: identity.managerInstanceId } };
           }
           guard();

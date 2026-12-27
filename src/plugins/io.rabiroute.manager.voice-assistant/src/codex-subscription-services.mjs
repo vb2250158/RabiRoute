@@ -120,6 +120,25 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
 
   const readAccountQuota = (account, signal) => withGrant(account, signal, grant => readQuota(grant, signal));
 
+  // Read only the selected grant. Never let a preview, retry of a rejected
+  // grant or the batch cache authorize a Desktop login change.
+  async function readLiveQuotaForSwitch(id, signal) {
+    const account = (await accountsWithStatus(true)).find(entry => entry.id === id);
+    if (!account || account.quotaIssue) throw codexFailure(account?.quotaIssue || 'refresh_unavailable');
+    const request = deadline(12_000, signal);
+    request.throwIfAborted();
+    const live = await readQuota(account, request);
+    request.throwIfAborted();
+    // Keep the list in sync without refreshing the other subscriptions. A
+    // concurrent preview or batch read must never supply the switching value.
+    const buckets = Array.isArray(live) ? live : live?.buckets;
+    if (snapshots && Array.isArray(buckets) && buckets.length) {
+      await snapshots.resolve(['codex', id], id, async () => ({ buckets }), { signal: request }).catch(() => {});
+    }
+    request.throwIfAborted();
+    return live;
+  }
+
   async function quota(signal, preview) {
     const current = revision;
     const accounts = await accountsWithStatus(preview);
@@ -255,7 +274,7 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
     throw failure ?? Error(signInRequired);
   }
 
-  return { batchRow, belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, generate, search, listSearch, searchPool, invalidate, displayList,
+  return { batchRow, belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, readLiveQuotaForSwitch, generate, search, listSearch, searchPool, invalidate, displayList,
     pending: () => Boolean(flight || restoring), displaySnapshot: () =>
     cache.expires > Date.now() ? cache.rows : restored?.expires > Date.now() ? restored.rows : [] };
 }

@@ -5,6 +5,7 @@ import {workBuddyHttpServices} from './workbuddy-http-services.mjs';
 import {createModelServiceTransfer} from './model-service-transfer.mjs';
 import {codexSubscriptionServices} from './codex-subscription-services.mjs';
 import {codexRenewalSchedule} from './codex-renewal-schedule.mjs';
+import {createCodexDesktopAutoSwitch} from './codex-desktop-auto-switch.mjs';
 import {createDshSubscriptionAccountSource} from './dsh-subscription-import.mjs';
 import {grokSubscriptionServices} from './grok-subscription-services.mjs';
 import {createQuotaSnapshots} from './quota-snapshots.mjs';
@@ -234,6 +235,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   const codexAccounts=importAccounts('codex');
   const codexRenewals=codexRenewalSchedule({source:codexAccounts,signal,readOnly,publish});
   const codexServices=codexSubscriptionServices({confirmed:confirmedModels(connectionDirectory),lifecycleSignal:signal,importedAccounts:codexAccounts,snapshots:quotaSnapshots,catalogSnapshots});
+  const autoSwitch=createCodexDesktopAutoSwitch({file:join(connectionDirectory,'codex-desktop-auto-switch.json'),
+    source:codexAccounts,service:codexServices,desktop:codexDesktop,assertWritable,signal,readOnly});
   const grokAccounts=importAccounts('grok');
   const grokServices=grokSubscriptionServices({lifecycleSignal:signal,importedAccounts:grokAccounts,snapshots:quotaSnapshots});
   const subscriptionServices=[['plan-',planServices],['wb-http-',workBuddyServices],['codex-sub-',codexServices],['grok-sub-',grokServices]];
@@ -1184,7 +1187,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       }};
     },
     videoModelService:createVideoModelService(connectionSettings,assertCurrent),
-    startCodexRenewals:codexRenewals.start,
+    startCodexRenewals(run,accepting){
+      codexRenewals.start(run,accepting);
+      autoSwitch.start(run,accepting);
+    },
     startWake(){
       clearTimeout(residentTimer);
       residentTimer=undefined;
@@ -1244,11 +1250,17 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       cachedSubscriptionModels.invalidate();
       return roster;
     },
+    async codexDesktopAutoSwitch(change, authorize) {
+      assertCurrent();
+      return autoSwitch.settings(change, authorize);
+    },
     async codexDesktopAccount(change, authorize) {
       assertCurrent();
       if (!change) return codexAccounts.desktop.status();
       try {
-        return await codexAccounts.desktop.switchAccount(change, () => { assertWritable(); authorize(); });
+        const result = await codexAccounts.desktop.switchAccount(change, () => { assertWritable(); authorize(); });
+        await autoSwitch.loginChanged(result.currentId);
+        return result;
       } finally {
         codexServices.invalidate();
       }
@@ -1727,7 +1739,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       closed=true;profileRevision++;residentRevision++;
       logins.close();
       clearTimeout(residentTimer);
-      await codexRenewals.stop();
+      await Promise.all([codexRenewals.stop(),autoSwitch.stop()]);
       await opening?.catch(()=>{});
       const retirement=retireWake();
       await stopMobileAsr();await runtime?.dispose();await retirement;await residentFlight;

@@ -8,6 +8,7 @@ import { isMediaQuotaSource, type ModelQuotaSource } from "./modelLibraryPresent
 
 import ModelQuotaReadings from "./ModelQuotaReadings.vue";
 import PelicanBatch from "./PelicanBatch.vue";
+import CodexDesktopAutoSwitch from "./CodexDesktopAutoSwitch.vue";
 import { groupQuotaAccounts, type AccountStatus, type QuotaAccount, type QuotaBucket } from "./modelQuotaPresentation";
 
 const props = defineProps<{ serviceName?: string; source?: "codex" | ModelQuotaSource; connectionId?: string; deviceId?: string; fallbackUrl?: string }>();
@@ -26,6 +27,8 @@ const percent = computed(() => new Intl.NumberFormat(locale.value, { style: "per
 const accountQuota = computed(() => !!props.source && props.source !== "codex");
 const buckets = ref<QuotaBucket[]>([]);
 const accounts = ref<QuotaAccount[]>([]);
+const quotaLoaded = ref(false);
+const switchedSource = ref<QuotaAccount>();
 const loading = ref(false);
 const failed = ref(false);
 const configurationRequired = ref(false);
@@ -63,7 +66,16 @@ const { removing, remove, removalNotice } = useCodexAccountRemoval(
 const detailsTitle = computed(() => [props.serviceName, label("账号额度", "Account quotas")].filter(Boolean).join(" · "));
 const showQuotaLink = computed(() => props.source !== "codex" && isMediaQuotaSource(props.source) && props.fallbackUrl &&
   (configurationRequired.value || failed.value || accounts.value.some(account => account.authorizationRequired || account.unavailable)));
-const refreshLabel = computed(() => failed.value || accounts.value.some(account => account.unavailable || account.stale)
+function markQuotaStale(id: string) {
+  const account = accounts.value.find(item => item.id === id);
+  if (!account) return;
+  account.stale = true;
+  switchedSource.value = account;
+  if (filter.value && !groups.value[filter.value].length) filter.value = undefined;
+}
+const refreshLabel = computed(() => switchedSource.value && accounts.value.includes(switchedSource.value)
+  ? label("需刷新额度", "Refresh quota")
+  : failed.value || accounts.value.some(account => account.unavailable || account.stale)
   ? label("重试", "Retry") : label("刷新额度", "Refresh quota"));
 let request: AbortController | undefined;
 let clockTimer: ReturnType<typeof setTimeout> | undefined;
@@ -143,6 +155,7 @@ async function load(preload = false) {
     updateQuotaClock();
     if (subscription) {
       accounts.value = body.data.accounts;
+      switchedSource.value = undefined;
       configurationRequired.value = body.data.configurationRequired === true;
     }
     else buckets.value = body.data.buckets;
@@ -158,6 +171,7 @@ async function load(preload = false) {
     if (accounts.value.length < 2) detailsOpen.value = false;
     if (request === controller) {
       loading.value = false;
+      quotaLoaded.value = true;
       request = undefined;
     }
   }
@@ -232,6 +246,9 @@ onBeforeUnmount(() => {
             <v-btn v-if="canManage" color="primary" prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
             <PelicanBatch v-if="canManage && source === 'codex-subscription'" :accounts="accounts" :quota-loading="loading" @refresh-quota="load()"
               :desktop="desktop" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
+            <CodexDesktopAutoSwitch v-if="canManage && source === 'codex-subscription'" :accounts="accounts"
+              @quota-stale="markQuotaStale"
+              :current-id="desktop?.currentId" :busy="desktop?.busy || !!removing" @refresh-desktop="refreshDesktop()" />
             <v-spacer />
             <v-btn @click="detailsOpen = false">{{ label("关闭", "Close") }}</v-btn>
           </v-card-actions>
@@ -245,6 +262,9 @@ onBeforeUnmount(() => {
       @click:close="removalNotice = undefined">{{ removalNotice.message }}</v-alert>
     <v-btn v-if="canManage && accounts.length <= 1" :disabled="!!removing" class="quota-details" color="primary" size="small" variant="text"
       prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
+    <CodexDesktopAutoSwitch v-if="quotaLoaded && canManage && source === 'codex-subscription' && accounts.length <= 1"
+      @quota-stale="markQuotaStale"
+      :accounts="accounts" :current-id="desktop?.currentId" :busy="desktop?.busy || !!removing" @refresh-desktop="refreshDesktop()" />
     <a v-if="showQuotaLink" :href="fallbackUrl" target="_blank" rel="noreferrer" class="model-quota-link">
       {{ label("查看用量", "Check usage") }} <v-icon size="12">mdi-open-in-new</v-icon>
     </a>

@@ -4,7 +4,7 @@ import { WebSocket } from "ws";
 import type { CodexDesktopDelivery, CodexDesktopReasoningEffort, CodexThreadCreateParams,
   CodexThreadCreateResult, CodexTurnSandbox } from "@rabiroute/host-api/agentAdapters/codexContracts";
 import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
-import { CodexDesktopPromptNotSentError } from "./codexDesktopBridge.js";
+import { CodexDesktopPromptNotSentError, desktopDeliveryPending, trackDesktopDelivery } from "./codexDesktopBridge.js";
 import { connectRepairedCodexOwner } from "./windowsDesktopRepairOwnerConnection.js";
 import { activeDesktopRepairDirectory } from "./windowsDesktopRepairState.js";
 import { readCodexRolloutActivity } from "./codexRolloutActivity.js";
@@ -275,6 +275,51 @@ export function createRepairedCodexDesktop({
 
   return {
     async ready() { return Boolean(await getLive().catch(() => undefined)); },
+    // A probe can identify a matching, unloaded orphan without mutating it.
+    // Only an authorized start may load that ID and must prove idle afterwards.
+    async idleAfterSwitch(threadId: string, turnId: string, start?: {
+      prompt: string; deliveryId: string; canStillResume: (options?: { loadedOriginal: true }) => Promise<boolean>; allowed: () => boolean;
+    }): Promise<boolean> {
+      return await run("switch-idle", async (rpc, connection) => {
+        const free = () => !connection.activeTurns.has(threadId) && !desktopDeliveryPending(threadId)
+          && live === connection && !disposed;
+        const read = async () => {
+          const result = await rpc("thread/read", { threadId, includeTurns: false }) as {
+            thread?: { id?: string; status?: { type?: string; activeFlags?: unknown[] }; requests?: unknown[] };
+          };
+          const thread = result?.thread;
+          const status = thread?.status;
+          if (thread?.id !== threadId || !(status?.type === "idle" || status?.type === "notLoaded")
+            || (status.activeFlags ?? []).length !== 0 || (thread.requests ?? []).length !== 0 || !free()) return;
+          return status.type;
+        };
+        const unchanged = async () => {
+          const latest = await rpc("thread/turns/list", {
+            threadId, limit: 1, sortDirection: "desc", itemsView: "notLoaded"
+          }) as { data?: { id?: string; status?: string }[] };
+          const last = latest?.data?.[0];
+          return last?.id === turnId && (last.status === "failed" || last.status === "interrupted");
+        };
+        const status = await read();
+        if (!status || !await unchanged() || !free()) return false;
+        if (!start) return true;
+        const authorized = async (expected: "idle" | "notLoaded") => start.allowed() && await connection.isCurrent()
+          && await start.canStillResume(status === "notLoaded" && expected === "idle" ? { loadedOriginal: true } : undefined)
+          && await unchanged() && await read() === expected && free() && start.allowed();
+        if (status === "notLoaded") {
+          if (!await authorized("notLoaded") || !free() || !start.allowed()) return false;
+          const result = await rpc("thread/resume", { threadId, excludeTurns: true }) as { thread?: { id?: string } };
+          if (result?.thread?.id !== threadId) return false;
+        }
+        if (!await authorized("idle") || !free() || !start.allowed()) return false;
+        // Leave sandbox, approvals, cwd, model and effort with this Desktop thread.
+        const receipt = await rpc("turn/start", {
+          threadId, clientUserMessageId: start.deliveryId, input: [{ type: "text", text: start.prompt, text_elements: [] }]
+        }) as { turn?: { id?: string } };
+        const id = receipt?.turn?.id;
+        return typeof id === "string" && id.length > 0 && id !== turnId;
+      }) === true;
+    },
     async readThreadActivity(threadId: string): Promise<"active" | "idle" | undefined> {
       return run("read-activity", async rpc => {
         const response = await rpc("thread/read", { threadId, includeTurns: false }) as {
@@ -295,7 +340,9 @@ export function createRepairedCodexDesktop({
           readActivity: readCodexRolloutActivity, waitForTurnChange: connection.waitForTurnChange
         }, connection.activeTurns)));
       deliveries.set(threadId, pending);
+      const release = trackDesktopDelivery(threadId);
       return pending.finally(() => {
+        release();
         if (deliveries.get(threadId) === pending) deliveries.delete(threadId);
       });
     },

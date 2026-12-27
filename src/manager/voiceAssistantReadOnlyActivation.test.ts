@@ -64,6 +64,8 @@ async function activateReadOnlyPackage(directory: string, packageRoot: string) {
       "manager.model-services.codex-batch",
       "manager.model-services.codex-desktop-account.read",
       "manager.model-services.codex-desktop-account.switch",
+      "manager.model-services.codex-desktop-auto-switch.read",
+      "manager.model-services.codex-desktop-auto-switch.update",
       "manager.model-services.codex-subscription-accounts.add",
       "manager.model-services.codex-subscription-accounts.note-read",
       "manager.model-services.codex-subscription-accounts.note-save",

@@ -32,6 +32,16 @@ Rabi 确认窗口与后端退出后才替换登录，将原登录保留在 Codex
 
 `GET /api/model-services/codex-desktop-account` 返回 `currentId`、`currentRevision`、`supported`、`busy`、`identity` 及可选的 `verification`。未匹配到已保存账号时，`currentId` 为 `null`。经用户确认后向同一路径发 `POST`（合同 2.0），携带下文的两个 Manager 身份头、目标账号 `id`、刚读到的 `currentId` 和 `currentRevision`（分别填入 `expectedCurrentId` 和 `expectedCurrentRevision`）及 `confirmRestart: true`。旧版页面请刷新后操作。请求断开后重新读取状态，避免重复重启。
 
+### 主额度耗尽时自动切换
+
+在「Codex API → 账号额度」底部打开「自动切换账号」，勾选可用的备用账号，拖动或用箭头调整优先级。只保存排序不会开启自动切换。开启后可关闭页面，RabiRoute 需保持运行。当前登录发生变化时，原规则会停用。
+
+桌面额度事件会触发合并复查，漏掉事件时后台也会定期核对。只有两次实时读取都确认当前账号的 5 小时或 7 天主额度为零，且选中的备用账号有可用额度，才会重启 Codex 切换一次。跳过读数不明、无额度或需要登录的目标。网络故障、授权错误和单个模型的限额不会触发切换。确认切换前即停用规则，结果不明时不再尝试下一个账号。
+
+勾选自动恢复后，原会话上下文将由新账号继续处理。请只选择有权处理这些任务的账号。重启后先等待 Codex 自行恢复。桌面直连可用时，对仍停在原轮、明确空闲且无未决操作的中断任务，最多补发一次继续。手动停止、归档、已进入新轮次及等待确认的会话会跳过。直连修复需在本机确认，重启会中断在途任务。
+
+`GET /api/model-services/codex-desktop-auto-switch` 返回当前登录、设置版本、优先级、最近检查结果和直连状态。向同一地址 POST 时带上当前 Manager 的两项身份请求头，并提交 `expectedRevision`、`expectedCurrentId`、`expectedCurrentRevision`、`order`、`targetIds`、`enabled`、`resume` 和 `confirmRestart`。启用需明确确认重启，优先级按 `order` 中被 `targetIds` 选中的账号排列。写入断线后先 GET 回读。恢复计数只代表已观察到活动或投递已确认，待确认数保留给用户核对。
+
 ## 添加和管理订阅账号
 
 在模型服务电脑上打开「模型服务 → 服务列表 → 添加账号」。Windows x64 版可独立登录，无需安装 DSH。授权成功后，账号由本机加密保存，服务和额度自动更新。

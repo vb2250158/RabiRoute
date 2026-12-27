@@ -16,8 +16,11 @@ import { autoSyncRabiSkills } from '@rabiroute/host-api/agentAdapters/agentSkill
 import path from 'node:path';
 import { createCodexDesktopRepairOperations } from './codexDesktopRepairOperations.js';
 import { createCodexConfiguredBindingOperations, createCodexConfiguredDesktopStartup, type ReserveConfiguredCodexSession } from './codexConfiguredBinding.js';
-import { discoverWindowsCodexDesktopForSwitch, startConfiguredWindowsCodexDesktop } from '../windowsDesktopRepairLifecycle.js';
+import { discoverWindowsCodexDesktopForSwitch, sameDesktopBackend, startConfiguredWindowsCodexDesktop } from '../windowsDesktopRepairLifecycle.js';
 import { createDesktopSwitchHealth } from '../desktopSwitchHealth.js';
+import { watchDesktopQuotaEvents } from '../desktopQuotaEvents.js';
+import { createDesktopSwitchRecovery } from '../desktopSwitchRecovery.js';
+import { createDesktopSwitchContinue } from '../desktopSwitchContinue.js';
 import { createDesktopAccountSwitch, type AccountSwitchCallbacks } from '../windowsDesktopAccountSwitch.js';
 import { desktopRepairStateDirectory, reconcileDesktopRepairActivation } from '../windowsDesktopRepairState.js';
 import type { AgentRequestStore } from '@rabiroute/host-api/agentRequests/store';
@@ -26,16 +29,25 @@ import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/mana
 import type { AgentManagerDescriptor } from '@rabiroute/host-api/manager/agentManagerProviders';
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal):
   AgentOwnedManager & Pick<ReturnType<typeof createDesktopSwitchHealth>, "readAccountSwitchHealth"> &
-    { restartForAccountSwitch(callbacks: AccountSwitchCallbacks): Promise<void> } {
+    { restartForAccountSwitch(callbacks: AccountSwitchCallbacks): Promise<void>;
+      watchAccountQuota(onUpdate: () => void): () => void;
+      accountRecoveryReady(): Promise<boolean>;
+      accountSwitchReady(): Promise<boolean>;
+      captureAccountSwitch: ReturnType<typeof createDesktopSwitchRecovery>["capture"];
+      recoverAccountSwitch: ReturnType<typeof createDesktopSwitchRecovery>["recover"] } {
   const runtime = createCodexRuntime({ desktopBridgeOptions: {
     onThreadActivity(threadId, active) {
       if (!signal.aborted) options.host.publishManagerEvent('codex_session_activity', { threadId, active });
     }
   } });
-  const health = createDesktopSwitchHealth({
+  const desktop = {
     signal, home: path.dirname(codexSkillDirectory()),
     activity: () => runtime.readActiveCodexDesktopSessions(signal),
     discover: discoverWindowsCodexDesktopForSwitch
+  };
+  const health = createDesktopSwitchHealth(desktop);
+  const recovery = createDesktopSwitchRecovery({
+    ...desktop, sameBackend: sameDesktopBackend, ...createDesktopSwitchContinue(runtime, signal, () => options.host.readOnly())
   });
   const { restartForAccountSwitch, withDesktopChange } = createDesktopAccountSwitch(
     () => !signal.aborted && !options.host.readOnly(), undefined, health);
@@ -79,6 +91,11 @@ export function createManager(options: AgentManagerImplementationOptions, descri
   let activity: AbortController | undefined;
   return {
     restartForAccountSwitch,
+    watchAccountQuota: onUpdate => watchDesktopQuotaEvents({ home: desktop.home, signal, onUpdate }),
+    accountRecoveryReady: () => runtime.isCodexDesktopReady(),
+    accountSwitchReady: async () => !!await discoverWindowsCodexDesktopForSwitch(),
+    captureAccountSwitch: recovery.capture,
+    recoverAccountSwitch: recovery.recover,
     readAccountSwitchHealth: health.readAccountSwitchHealth,
     operations: {
       'setup.inspect': async (_, invocation) => ({ ...quota.inspect(), ...await inspect(invocation?.signal) }),

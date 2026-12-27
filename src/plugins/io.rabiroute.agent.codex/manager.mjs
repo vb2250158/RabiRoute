@@ -42,6 +42,11 @@ export const activate = definePlugin({
     });
     context.services.provide("manager.codex.desktop@1", Object.freeze({
       readAccountSwitchHealth: () => owned.readAccountSwitchHealth(),
+      watchAccountQuota: onUpdate => owned.watchAccountQuota(onUpdate),
+      accountRecoveryReady: () => provider.runAcceptedWork(() => owned.accountRecoveryReady()),
+      accountSwitchReady: () => provider.runAcceptedWork(() => owned.accountSwitchReady()),
+      captureAccountSwitch: () => provider.runAcceptedWork(() => owned.captureAccountSwitch()),
+      recoverAccountSwitch: (snapshot, current) => provider.runAcceptedWork(() => owned.recoverAccountSwitch(snapshot, current)),
       restartForAccountSwitch(callbacks) {
         return provider.runAcceptedWork(() => owned.restartForAccountSwitch(callbacks));
       }

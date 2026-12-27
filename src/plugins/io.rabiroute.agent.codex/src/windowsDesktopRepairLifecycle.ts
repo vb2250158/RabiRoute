@@ -80,6 +80,24 @@ export async function discoverWindowsCodexDesktopForSwitch(): Promise<WindowsCod
   return discoverRunningDesktop(directory ? await readApprovedLauncher(directory) : undefined, 20_000);
 }
 
+// A full package and binary verification happens on discovery after restart.
+// Re-check that very process before each continuation without hashing the app
+// again for every task. A reused PID alone cannot satisfy this guard.
+export async function sameDesktopBackend(owner: Pick<WindowsCodexDesktopTarget, "backendPid" | "backendStarted">,
+  signal: AbortSignal): Promise<boolean> {
+  if (process.platform !== "win32" || !Number.isSafeInteger(owner.backendPid) || owner.backendPid < 1) return false;
+  const command = String.raw`
+$ErrorActionPreference = 'Stop'
+$row = Get-CimInstance Win32_Process -Filter ('ProcessId=' + [uint32]$env:RABI_CODEX_VERIFY_PID)
+if ($row -and $row.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId) {
+  [Console]::Write($row.CreationDate.ToUniversalTime().ToString('o'))
+}`;
+  const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", command], {
+    env: { ...process.env, RABI_CODEX_VERIFY_PID: String(owner.backendPid) }, windowsHide: true, timeout: 4000, signal
+  });
+  return !!owner.backendStarted && stdout.trim() === owner.backendStarted;
+}
+
 async function discoverRunningDesktop(repair?: Awaited<ReturnType<typeof readApprovedLauncher>>, timeout = 10_000): Promise<WindowsCodexDesktopTarget | undefined> {
   if (process.platform !== "win32") return undefined;
   const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", discoverDesktop], {
