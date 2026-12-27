@@ -192,10 +192,12 @@ export class WorkbenchRuns {
     this.textVersions = this.root ? new WorkbenchTextVersions(this.root) : undefined;
     this.recordIssues=[]; this.agentEventStream=undefined; this.agentEventFlight=undefined;
     this.directStarts = new Map();
+    this.recoveryPending = false;
     this.admission = this.root && new WorkbenchRunAdmission(this.root, runtime, (id, code) => this.noteRecordIssue(id, code, "runs"));
     this.agentRetryRequests = new Set();
     this.reconciliations = new Map();
     this.modelRequests = new Map();
+    this.mediaCancellations = new WeakMap();
     this.modelPreviews = new Map();
     this.modelPreviewNotices = new Map();
     this.cli = runtime.workbenchCli ?? createWorkbenchCliCatalog({
@@ -366,8 +368,10 @@ export class WorkbenchRuns {
   async atomicContent(file, content) {
     const temp = `${file}.${randomUUID()}.tmp`;
     await fs.mkdir(path.dirname(file), { recursive: true });
+    const handle = await fs.open(temp, "wx");
     try {
-      await fs.writeFile(temp, content, { flag: "wx" });
+      try { await handle.writeFile(content); }
+      finally { await handle.close(); }
       for (let attempt = 0; ; attempt++) {
         try { await fs.rename(temp, file); return; }
         catch (error) {
@@ -376,7 +380,11 @@ export class WorkbenchRuns {
           await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
         }
       }
-    } finally { await fs.unlink(temp).catch(() => {}); }
+    } catch (error) {
+      // Only remove a file we created. A successful rename already consumed that path.
+      await fs.unlink(temp).catch(() => {});
+      throw error;
+    }
   }
   file(id) { this.projects.id(id); return path.join(this.root, "runs", `${id}.json`); }
   persist(run) {
@@ -413,8 +421,13 @@ export class WorkbenchRuns {
   async initialize({ signal } = {}) {
     signal?.throwIfAborted();
     if (!this.root) return;
-    this.observeAgentEvents();
-    await this.admission.load(signal);
+    // Loading an old run for inspection does not give this activation ownership.
+    // Leave this set on failure so retirement never cancels the previous work.
+    this.recoveryPending = true;
+    // Only this initialization can reuse the previous owner's final snapshot.
+    // A preloaded admission cache never supplies stale records to another pass.
+    const recovery = new Map();
+    await this.admission.load(signal, recovery);
     signal?.throwIfAborted();
     const names = await fs.readdir(path.join(this.root, "locks")).catch(error => { if (error.code === "ENOENT") return []; throw error; });
     const activeIds = new Set(this.admission.pendingRecovery());
@@ -422,13 +435,20 @@ export class WorkbenchRuns {
       signal?.throwIfAborted();
       const directory = path.join(this.root, "locks", name);
       try {
-        const owner = JSON.parse(await fs.readFile(path.join(directory, "owner.json"), { encoding: "utf8", signal }));
+        const ownerFile = path.join(directory, "owner.json");
+        const raw = await fs.readFile(ownerFile, { encoding: "utf8", signal });
+        signal?.throwIfAborted();
+        const owner = JSON.parse(raw);
         const id = this.projects.id(owner.runId);
         if (typeof owner.resource !== "string" || hash(owner.resource) !== name) throw new Error("Invalid resource owner");
+        if (activeIds.has(id) || recovery.has(id)) { activeIds.add(id); continue; }
         const exists = await fs.stat(this.file(id)).then(() => true, error => { if (error.code !== "ENOENT") throw error; return false; });
+        signal?.throwIfAborted();
         if (exists) activeIds.add(id);
         else if (!this.runtime.readOnly && owner.machineId === this.runtime.machineId) {
-          // No run can dispatch until its canonical record is committed. Initialization follows previous-owner retirement.
+          // The reservation may have been replaced while probing the missing run.
+          if (await fs.readFile(ownerFile, { encoding: "utf8", signal }) !== raw) continue;
+          signal?.throwIfAborted();
           await this.removeAcquiredResources([directory]);
         } else throw new Error("Original run is unavailable");
       } catch (error) {
@@ -440,10 +460,14 @@ export class WorkbenchRuns {
             if (!entries || !entries.every(entry => entry.isFile() && /^owner\.json\.[a-f0-9-]{36}\.tmp$/.test(entry.name))) {
               throw new Error("Resource reservation contains unrecognized data");
             }
-            for (const entry of entries) await fs.unlink(path.join(directory, entry.name));
+            for (const entry of entries) {
+              signal?.throwIfAborted();
+              await fs.unlink(path.join(directory, entry.name));
+            }
+            signal?.throwIfAborted();
             await fs.rmdir(directory);
             continue;
-          } catch (cleanup) { if (cleanup.code === "ENOENT") continue; }
+          } catch (cleanup) { signal?.throwIfAborted(); if (cleanup.code === "ENOENT") continue; }
         }
         this.noteRecordIssue(name, "unreadable_record", "run-locks");
       }
@@ -451,12 +475,13 @@ export class WorkbenchRuns {
     for (const id of activeIds) {
       signal?.throwIfAborted();
       try{
-        await this.read(id);
+        if (!this.runtime.readOnly && this.admission.queued.has(id)) continue;
+        const run = await this.cacheRun(id, recovery.get(id));
+        recovery.delete(id);
         signal?.throwIfAborted();
-        const run = this.runs.get(id);
         if (this.runtime.readOnly) continue;
         if (run.state === "queued") continue;
-        if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) { await this.release(run); continue; }
+        if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) { await this.release(run, false, signal); continue; }
         const originalAttempts = liveAttempts(run);
         const unstarted = row => !row.startedAt && !row.jobId && !row.dispatchStarted && ["pending", "ready"].includes(row.state);
         if (!this.admission.hasUnsettled(run.id) && originalAttempts.length
@@ -473,7 +498,8 @@ export class WorkbenchRuns {
           if (stopped.state === "interrupted") stopped.state = "completed_with_errors";
           await this.persist(stopped);
           Object.assign(run, stopped);
-          if (terminalRuns.has(run.state)) await this.release(run);
+          signal?.throwIfAborted();
+          if (terminalRuns.has(run.state)) await this.release(run, false, signal);
           continue;
         }
         if (!this.admission.hasUnsettled(run.id) && isWaitingHuman(run.state)) continue;
@@ -510,7 +536,8 @@ export class WorkbenchRuns {
             throw error;
           }
         }
-        await this.reconcileRun(run, undefined, confirmedUnstarted, true);
+        signal?.throwIfAborted();
+        await this.reconcileRun(run, undefined, confirmedUnstarted, true, signal);
       }catch{signal?.throwIfAborted();this.recordIssues.push({id,scope:"runs",code:"unreadable_record"});}
     }
     signal?.throwIfAborted();
@@ -518,16 +545,24 @@ export class WorkbenchRuns {
       for (const id of this.admission.queued) {
         signal?.throwIfAborted();
         try {
-          const run = await this.readRecord(id);
+          const run = await this.readRecord(id, recovery.get(id));
+          recovery.delete(id);
+          signal?.throwIfAborted();
           // A crash can occur after acquisition and before the queued state is replaced.
-          await this.release(run, false);
+          await this.release(run, false, signal);
+          signal?.throwIfAborted();
           this.runs.set(id, run);
         } catch {
+          signal?.throwIfAborted();
           this.noteRecordIssue(id, "queued_run_recovery_failed", "runs");
         }
       }
-      this.wakeQueuedRuns();
     }
+    signal?.throwIfAborted();
+    this.observeAgentEvents();
+    signal?.throwIfAborted();
+    this.recoveryPending = false;
+    if (!this.runtime.readOnly) this.wakeQueuedRuns();
     for (const run of this.runs.values()) {
       if (!run.cancelRequested && Object.values(run.attempts).some(attempt => attempt.dispatchStarted && !attempt.completionConfirmed)) this.pump(run);
     }
@@ -535,18 +570,23 @@ export class WorkbenchRuns {
   noteRecordIssue(id, code, scope) {
     if (!this.recordIssues.some(row => row.id === id && row.code === code && row.scope === scope)) this.recordIssues.push({ id, code, scope });
   }
-  async readRecord(id) {
-    this.projects.id(id);let run=this.runs.get(id);
+  async readRecord(id, recovered) {
+    this.projects.id(id);
+    let run = this.runs.get(id) ?? recovered;
     if(!run){const raw=await fs.readFile(this.file(id),"utf8").catch(missing);if(!raw)throw new VideoError("运行记录不存在。",404);try{run=JSON.parse(raw);}catch{throw new VideoError("原运行记录损坏；已保留文件和执行锁，请恢复原证据。",409);}}
     if(!run || run.id!==id || !Array.isArray(run.snapshot?.graph?.nodes) || !run.binding?.roots || !run.attempts || typeof run.attempts!=="object")throw new VideoError("原运行记录损坏；已保留文件和执行锁，请恢复原证据。",409);
     for (const attempt of Object.values(run.attempts)) if (!this.attemptStates.has(attempt)) this.attemptStates.set(attempt, attempt.state);
     return run;
   }
-  async read(id) {
-    const run = await this.readRecord(id);
+  async cacheRun(id, recovered) {
+    const run = await this.readRecord(id, recovered);
     this.runs.set(id,run);
     const completed=[...this.runs.values()].filter(row=>terminalRuns.has(row.state));
     for(const row of completed.slice(0,Math.max(0,completed.length-32)))if(row.id!==id)this.runs.delete(row.id);
+    return run;
+  }
+  async read(id) {
+    const run = await this.cacheRun(id);
     const view=structuredClone(run),titles=new Map(run.snapshot.graph.nodes.map(node=>[node.id,node.title||node.id]));
     view.hasUnsettled = this.admission.hasUnsettled(id);
     for(const attempt of Object.values(view.attempts))attempt.title=titles.get(attempt.nodeId)||attempt.nodeId;
@@ -1458,7 +1498,7 @@ export class WorkbenchRuns {
     } catch { return; }
   }
   pump(run, previous, retryPreparedAgent = false) {
-    if (run.state === "queued") return;
+    if (this.runtime.readOnly || run.state === "queued") return;
     if (retryPreparedAgent) this.agentRetryRequests.add(run.id);
     if (this.flights.has(run.id)) {
       const wake = this.schedulerWake.get(run.id);
@@ -1471,7 +1511,7 @@ export class WorkbenchRuns {
     this.flights.set(run.id, flight); return flight;
   }
   observeAgentEvents() {
-    if(this.agentEventFlight||this.closing||!this.runtime.agentTasks?.events)return;
+    if (this.runtime.readOnly || this.agentEventFlight || this.closing || !this.runtime.agentTasks?.events) return;
     const stream=this.runtime.agentTasks.events();if(!stream)return;
     this.agentEventStream=stream;
     this.agentEventFlight=(async()=>{for await(const frame of stream.frames){
@@ -2584,7 +2624,7 @@ export class WorkbenchRuns {
     }
     catch(error){attempt.state="failed";attempt.reason=error.message;}
   }
-  async reconcileCancelledAgent(run, node, attempt, access) {
+  async reconcileCancelledAgent(run, node, attempt, access, signal) {
     const tasks = this.runtime.agentTasks;
     const target = agentTarget(node, run.binding);
     const original = await tasks?.inspect(attempt.id, target?.threadId, target?.agentAdapter);
@@ -2623,6 +2663,7 @@ export class WorkbenchRuns {
       targetProvider: target.agentAdapter,
     };
     access?.beforeMutation();
+    signal?.throwIfAborted();
     const receipt = await tasks.freezeUnsent(binding);
     if (receipt?.callerDeliveryId !== binding.callerDeliveryId || receipt.deliveryId !== binding.deliveryId
       || receipt.requestId !== binding.requestId || !Number.isFinite(Date.parse(receipt.frozenAt))) return false;
@@ -2630,7 +2671,7 @@ export class WorkbenchRuns {
     return true;
   }
 
-  async reconcileCancelledProcess(run, node, attempt) {
+  async reconcileCancelledProcess(run, node, attempt, signal) {
     const observation = this.runtime.queryWorkbenchProcess?.(attempt.id);
     if (observation?.state === "exited" && run.generation === this.runtime.generation && run.machineId === this.runtime.machineId) {
       return Boolean(attempt.leaseId && observation.leaseId === attempt.leaseId);
@@ -2643,6 +2684,7 @@ export class WorkbenchRuns {
       const identity = { generation: run.generation, machineId: run.machineId, attemptId: attempt.id,
         startedAt: attempt.startedAt, hostProcessScope: attempt.hostProcessScope };
       const proof = await this.runtime.queryWorkbenchHostProcessRetirement?.(identity);
+      signal?.throwIfAborted();
       if (proof?.kind === "host_generation_job_absent" && proof.generation === identity.generation
         && proof.machineId === identity.machineId && proof.attemptId === identity.attemptId
         && proof.startedAt === identity.startedAt
@@ -2675,31 +2717,32 @@ export class WorkbenchRuns {
     await this.admission.assertAvailable(resources);
   }
 
-  reconcileRun(run, access, changed = false, previousOwnerRetired = false) {
+  reconcileRun(run, access, changed = false, previousOwnerRetired = false, signal) {
     if (this.runtime.readOnly || run.state === "queued" || this.flights.has(run.id)) return;
     const current = this.reconciliations.get(run.id);
     if (current) return current;
-    const operation = this.reconcileRunEvidence(run, access, changed, previousOwnerRetired)
+    const operation = this.reconcileRunEvidence(run, access, changed, previousOwnerRetired, signal)
       .finally(() => this.reconciliations.delete(run.id));
     this.reconciliations.set(run.id, operation);
     return operation;
   }
 
   reconcileInBackground(run) {
-    if (this.closing || this.reconciliations.has(run.id)) return;
+    if (this.closing || this.recoveryPending || this.reconciliations.has(run.id)) return;
     void this.reconcileRun(run)?.catch(() => this.noteRecordIssue(run.id, "execution_recovery_failed", "runs"));
   }
 
-  async reconcileRunEvidence(original, access, changed, previousOwnerRetired) {
+  async reconcileRunEvidence(original, access, changed, previousOwnerRetired, signal) {
     const run = structuredClone(original);
     const nodes = new Map(run.snapshot.graph.nodes.map(node => [node.id, node]));
     for (const attempt of liveAttempts(run).filter(row => row.uncertain)) {
+      signal?.throwIfAborted();
       const node = nodes.get(attempt.nodeId);
       if (!node) continue;
       let stopped = false;
       try {
         if (node.kind === "agent" && !node.config.cli && !node.config.apiModelId && !node.config.manualContent) {
-          if (run.cancelRequested && await this.reconcileCancelledAgent(run, node, attempt, access)) {
+          if (run.cancelRequested && await this.reconcileCancelledAgent(run, node, attempt, access, signal)) {
             stopped = true;
             attempt.completionConfirmed = true;
           }
@@ -2712,7 +2755,7 @@ export class WorkbenchRuns {
             attempt.cancellationEvidence = { kind: "original_media_terminal", jobId, status: job.status };
           }
         } else if (node.kind === "command" || node.kind === "agent" && node.config.cli && !node.config.manualContent) {
-          stopped = await this.reconcileCancelledProcess(run, node, attempt);
+          stopped = await this.reconcileCancelledProcess(run, node, attempt, signal);
         } else if (previousOwnerRetired && run.machineId === this.runtime.machineId
           && (["asset", "resource", "web-search", "canvas"].includes(node.kind) || node.kind === "agent" || isSpeechStep(node))) {
           // These nodes cannot publish a Workbench result after their owner retires. A child has its own run and fence.
@@ -2720,6 +2763,7 @@ export class WorkbenchRuns {
           attempt.cancellationEvidence = { kind: "workbench_owner_retired" };
         }
       } catch {
+        signal?.throwIfAborted();
         this.noteRecordIssue(run.id, "execution_evidence_unavailable", "runs");
         continue;
       }
@@ -2729,6 +2773,7 @@ export class WorkbenchRuns {
       delete attempt.uncertain;
       changed = true;
     }
+    signal?.throwIfAborted();
     if (changed) {
       this.summarize(run);
       if (!run.cancelRequested && run.state === "interrupted"
@@ -2738,7 +2783,8 @@ export class WorkbenchRuns {
       await this.persist(run);
       Object.assign(original, run);
     }
-    if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) await this.release(run);
+    signal?.throwIfAborted();
+    if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) await this.release(run, !previousOwnerRetired, signal);
   }
 
   async refresh(id,access) {
@@ -2828,11 +2874,27 @@ export class WorkbenchRuns {
     if(this.media.catalog?.states[job.status]?.terminal || job.status==="succeeded")return Promise.resolve(job);
     return new Promise(resolve=>{const listeners=this.mediaWaiters.get(jobId)||new Map();listeners.set(attemptId,resolve);this.mediaWaiters.set(jobId,listeners);this.onMediaChanged(jobId);});
   }
-  async cancelMedia(attempt) {
+  async requestMediaCancellation(attempt, retry) {
+    // Submission and retirement can see the same job ID on either side of its
+    // durable write. Share the call per attempt, not per shared media job.
+    const current = this.mediaCancellations.get(attempt);
+    if (current?.pending) return current.pending;
+    if (current && !retry) return;
+    const cancellation = {};
+    this.mediaCancellations.set(attempt, cancellation);
+    try {
+      cancellation.pending = this.media.cancel(attempt.jobId);
+      await cancellation.pending;
+    } finally {
+      // Keep only the marker so a late automatic caller cannot repeat a 409.
+      delete cancellation.pending;
+    }
+  }
+  async cancelMedia(attempt, retry = false) {
     attempt.state = "cancelling"; attempt.uncertain = true;
     try {
       const job = this.media.jobs.get(attempt.jobId);
-      if (!this.media.catalog?.states[job?.status]?.terminal) await this.media.cancel(attempt.jobId);
+      if (!this.media.catalog?.states[job?.status]?.terminal) await this.requestMediaCancellation(attempt, retry);
     } catch { attempt.reason = "original_media_job_still_running"; }
     const job = this.media.jobs.get(attempt.jobId);
     if (this.media.catalog?.states[job?.status]?.terminal) {
@@ -3328,6 +3390,7 @@ export class WorkbenchRuns {
     access?.beforeMutation();
     const run = this.runs.get(id);
     if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) return this.read(id);
+    const retryMedia = run.cancelRequested === true && !this.closing;
     run.cancelRequested = true; run.state = "cancelling";
     for (const attempt of liveAttempts(run)) {
       const process = this.processes.get(attempt.id);
@@ -3343,7 +3406,7 @@ export class WorkbenchRuns {
       }
       else if (["pending", "ready", "waiting_human", "waiting_approval"].includes(attempt.state)) attempt.state = "cancelled";
       else if(attempt.state==="running"&&attempt.dispatchStarted){attempt.state="cancelling";attempt.uncertain=true;attempt.reason="original_agent_claim_release_required";}
-      else if (["running", "cancelling"].includes(attempt.state) && attempt.jobId) await this.cancelMedia(attempt);
+      else if (["running", "cancelling"].includes(attempt.state) && attempt.jobId) await this.cancelMedia(attempt, retryMedia);
       else if (["running", "cancelling"].includes(attempt.state) && attempt.mediaRequestStarted) {attempt.state="cancelling";attempt.uncertain=true;attempt.reason="original_media_submission_outcome_unknown";}
       else if (attempt.state === "waiting_agent") {if(!attempt.dispatchStarted)attempt.state="cancelled";else{attempt.uncertain = true; attempt.reason = "original_agent_claim_release_required";}}
       else if (this.admission.needsReconciliation(run, attempt, run.snapshot.graph.nodes.find(node => node.id === attempt.nodeId))) {
@@ -3355,11 +3418,15 @@ export class WorkbenchRuns {
     else await this.reconcileRun(run, access);
     return this.read(id);
   }
-  release(run, wakeQueue = true) {
+  release(run, wakeQueue = true, signal) {
     if(this.releases.has(run.id)) return this.releases.get(run.id);
     const flight=(async()=>{for (const resource of run.resources) {
-      const directory = path.join(this.root, "locks", hash(resource)), text=await fs.readFile(path.join(directory,"owner.json"),"utf8").catch(missing);
-      if(!text)continue;const owner=JSON.parse(text);
+      signal?.throwIfAborted();
+      const directory = path.join(this.root, "locks", hash(resource));
+      const text = await fs.readFile(path.join(directory, "owner.json"), "utf8").catch(missing);
+      signal?.throwIfAborted();
+      if (!text) continue;
+      const owner = JSON.parse(text);
       if (owner.runId !== run.id) continue;
       await fs.unlink(path.join(directory, "owner.json")).catch(missing);
       await fs.rmdir(directory).catch(missing);
@@ -3375,9 +3442,12 @@ export class WorkbenchRuns {
     this.modelPreviewNotices.clear();
     await Promise.all([
       closeStage("workbench-cli-catalog", () => this.cli.close?.()),
-      closeStage("workbench-run-cancellations", () => Promise.all(
-        [...this.runs.values()].filter(run => run.state !== "queued" && !terminalRuns.has(run.state)).map(run => this.cancel(run.id))
-      )),
+      closeStage("workbench-run-cancellations", async () => {
+        if (this.runtime.readOnly || this.recoveryPending) return;
+        await Promise.all([...this.runs.values()]
+          .filter(run => run.state !== "queued" && !terminalRuns.has(run.state))
+          .map(run => this.cancel(run.id)));
+      }),
       closeStage("workbench-agent-events", async () => {
         await this.agentEventStream?.cancel();
         await this.agentEventFlight;

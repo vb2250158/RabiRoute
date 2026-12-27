@@ -32,9 +32,9 @@ export class WorkbenchRunAdmission {
     this.queued = new Set();
   }
 
-  load(signal) { return this.loading ??= this.scan(signal); }
+  load(signal, recovery) { return this.loading ??= this.scan(signal, recovery); }
 
-  async scan(signal) {
+  async scan(signal, recovery) {
     signal?.throwIfAborted();
     const directory = path.join(this.root, "runs");
     let names;
@@ -44,18 +44,28 @@ export class WorkbenchRunAdmission {
       if (error.code !== "ENOENT") this.issue("runs", "unreadable_admission_directory");
       return;
     }
-    for (const entry of names) {
+    const records = names.filter(entry => entry.name.endsWith(".json") && recordId(entry.name.slice(0, -5)));
+    // Bound concurrent file buffers and publish in directory order. Always drain an
+    // admitted batch before propagating cancellation to the retiring owner.
+    const batchSize = 4;
+    for (let offset = 0; offset < records.length; offset += batchSize) {
       signal?.throwIfAborted();
-      const id = entry.name.slice(0, -5);
-      if (!entry.name.endsWith(".json") || !recordId(id)) continue;
-      try {
+      const batch = records.slice(offset, offset + batchSize);
+      const reads = await Promise.allSettled(batch.map(async entry => {
         if (!entry.isFile()) throw new Error("Not a regular run record");
-        const raw = await fs.readFile(path.join(directory, entry.name), { encoding: "utf8", signal });
+        return fs.readFile(path.join(directory, entry.name), { encoding: "utf8", signal });
+      }));
+      for (const [index, result] of reads.entries()) {
         signal?.throwIfAborted();
-        this.track(id, JSON.parse(raw), true);
-      } catch (error) {
-        signal?.throwIfAborted();
-        if (error.code !== "ENOENT") this.issue(id, "unreadable_admission_record");
+        const id = batch[index].name.slice(0, -5);
+        try {
+          if (result.status === "rejected") throw result.reason;
+          const run = JSON.parse(result.value);
+          this.track(id, run, true);
+          if (this.byRun.has(id) || this.queued.has(id)) recovery?.set(id, run);
+        } catch (error) {
+          if (error.code !== "ENOENT") this.issue(id, "unreadable_admission_record");
+        }
       }
     }
   }
