@@ -7,10 +7,13 @@ const id = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const ids = list => Array.isArray(list) && list.length <= 128 && list.every(id) && new Set(list).size === list.length;
 const empty = () => ({
   revision: '0', enabled: false, sourceId: null, targetId: null, order: [], targetIds: [], resume: true,
-  status: 'off', checkedAt: null, lastEventAt: null, remainingPercent: null
+  status: 'off', checkedAt: null, lastEventAt: null, remainingPercent: null, thresholdPercent: 0
 });
 
 function validate(value) {
+  if (value?.thresholdPercent !== undefined &&
+      (!Number.isInteger(value.thresholdPercent) || value.thresholdPercent < 0 || value.thresholdPercent > 99))
+    throw error('INVALID');
   if (!ids(value?.order) || !ids(value.targetIds) || typeof value.resume !== 'boolean' ||
       typeof value.enabled !== 'boolean' || (value.enabled && !value.targetIds.length) ||
       value.targetIds.some(key => !value.order.includes(key))) throw error('INVALID');
@@ -106,12 +109,12 @@ export function createCodexDesktopAutoSwitch({ file, source, service, desktop, a
           if (!rule.enabled || binding !== adapter || stopped || signal.aborted) return;
           rule.lastEventAt = now();
           const interval = rule.status === 'waiting' ? 300_000 :
-            rule.remainingPercent > 5 || rule.remainingPercent === 0 ? 60_000 : 15_000;
+            rule.remainingPercent > rule.thresholdPercent + 5 || rule.remainingPercent <= rule.thresholdPercent ? 60_000 : 15_000;
           schedule(Math.max(750, lastProbe + interval - now()));
         });
       } catch { binding = undefined; }
     }
-    schedule(rule.remainingPercent === 0 ? 60_000 : 300_000);
+    schedule(rule.remainingPercent !== null && rule.remainingPercent <= rule.thresholdPercent + 5 ? 60_000 : 300_000);
   }
   function start(accepted, live) {
     if (run || stopped || signal.aborted) return;
@@ -162,6 +165,7 @@ export function createCodexDesktopAutoSwitch({ file, source, service, desktop, a
       }
       const targetIds = change.order.filter(key => change.targetIds.includes(key));
       await save({ ...empty(), enabled: change.enabled, order: [...change.order], targetIds, resume: change.resume,
+        thresholdPercent: change.thresholdPercent ?? rule.thresholdPercent,
         sourceId: change.enabled ? state.currentId : null, targetId: targetIds[0] ?? null,
         status: change.enabled ? 'watching' : 'off' }, checkWrite);
       schedule(250);
@@ -242,12 +246,12 @@ export function createCodexDesktopAutoSwitch({ file, source, service, desktop, a
       if (!valid()) return;
       original.checkedAt = now();
       original.remainingPercent = balance.remaining;
-      if (balance.remaining > 0) { original.status = 'watching'; return; }
+      if (balance.remaining > original.thresholdPercent) { original.status = 'watching'; return; }
       let target, available;
       for (const key of original.targetIds) {
         if (!valid() || now() >= balance.until) throw error('CHANGED');
         const result = await read(key).catch(() => undefined);
-        if (result?.remaining > 0) { target = key; available = result; break; }
+        if (result?.remaining > original.thresholdPercent) { target = key; available = result; break; }
       }
       if (!valid()) return;
       if (!target) { original.status = 'target_unavailable'; return; }
@@ -255,7 +259,7 @@ export function createCodexDesktopAutoSwitch({ file, source, service, desktop, a
       if (!valid()) return;
       original.checkedAt = now();
       original.remainingPercent = confirmed.remaining;
-      if (confirmed.remaining > 0) { original.status = 'watching'; return; }
+      if (confirmed.remaining > original.thresholdPercent) { original.status = 'watching'; return; }
       const latest = await source.desktop.status();
       if (!valid()) return;
       if (!latest.supported || latest.busy || latest.currentRevision !== state.currentRevision ||

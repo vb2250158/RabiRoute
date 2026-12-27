@@ -24,7 +24,9 @@ function fixture(onChange) {
       guard();
       if (change.expectedRevision !== state.revision) throw Error('MODEL_SERVICE_CODEX_DESKTOP_CHANGED');
       writes.push(change);
-      state = { ...state, revision: 'e'.repeat(32), enabled: change.enabled, targetIds: change.targetIds, order: change.order };
+      state = { ...state, revision: writes.length.toString(16).padStart(32, '0'),
+        enabled: change.enabled, targetIds: change.targetIds, order: change.order,
+        ...(change.thresholdPercent !== undefined && { thresholdPercent: change.thresholdPercent }) };
       return state;
     },
     codexDesktopAccount() { assert.fail('Editing preferences cannot call manual switch'); },
@@ -66,6 +68,22 @@ test('read and save auto-switch priorities without reordering or replaying a sta
   assert.deepEqual(writes, [update]);
   assert.equal((await call({ ...update, expectedRevision: result.body.data.revision, enabled: false, targetIds: [],
     expectedCurrentId: null, expectedCurrentRevision: null, confirmRestart: false })).status, 200);
+});
+
+test('the API forwards integer thresholds and rejects invalid percentages before writing', async () => {
+  const { call, writes } = fixture();
+  for (const thresholdPercent of [-1, 100, 2.5, '2', null, false, {}]) {
+    await assert.rejects(call({ ...update, thresholdPercent }), { code: 'API_REQUEST_SCHEMA_INVALID' });
+  }
+  assert.deepEqual(writes, []);
+  for (const thresholdPercent of [0, 2, 99]) {
+    const before = (await call()).body.data;
+    const change = { ...update, expectedRevision: before.revision, thresholdPercent };
+    const result = await call(change);
+    assert.equal(result.status, 200);
+    assert.deepEqual(writes.at(-1), change);
+    assert.equal((await call()).body.data.thresholdPercent, thresholdPercent);
+  }
 });
 
 test('a disabled rule may retain priorities with no active sign-in and support up to 128 rows', async () => {

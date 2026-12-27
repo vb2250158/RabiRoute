@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, type Ref } from "vue";
 import { requestApiModel } from "./apiModelCatalog";
-import { accountStatus, type QuotaAccount } from "./modelQuotaPresentation";
+import { accountStatus, codexQuotaWindows, type QuotaAccount } from "./modelQuotaPresentation";
 import { subscriptionWriteOptions, type Roster } from "./subscriptionRoster";
 import { confirmDialog } from "./ui/confirmDialog";
 
@@ -19,6 +19,7 @@ export type AutoSwitchRule = {
   targetIds: string[];
   order: string[];
   resume: boolean;
+  thresholdPercent?: number;
   recoveryReady?: boolean;
   status: "off" | "watching" | "checking" | "waiting" | "target_unavailable" | "source_changed" |
     "switching" | "switched" | "unconfirmed" | "failed";
@@ -62,12 +63,17 @@ export function moveAccount(order: string[], visible: string[], from: string, to
   return order.map(id => ids.has(id) ? next[i++] : id);
 }
 
+function validThreshold(value: number) {
+  return Number.isInteger(value) && value >= 0 && value <= 99;
+}
+
 function valid(rule: AutoSwitchRule) {
   const value = (field: unknown) => typeof field === "string" && field.length > 0;
   return value(rule?.identity?.applicationGenerationId) && value(rule.identity.managerInstanceId) &&
     value(rule.revision) && typeof rule.supported === "boolean" &&
     (rule.currentId === null || value(rule.currentId)) && (rule.currentRevision === null || value(rule.currentRevision)) &&
     typeof rule.enabled === "boolean" && typeof rule.resume === "boolean" &&
+    (rule.thresholdPercent === undefined || validThreshold(rule.thresholdPercent)) &&
     Array.isArray(rule.order) && rule.order.every(value) && Array.isArray(rule.targetIds) && rule.targetIds.every(value);
 }
 
@@ -76,6 +82,11 @@ export function useCodexDesktopAutoSwitch(accounts: Ref<readonly QuotaAccount[]>
   const selected = ref(new Set<string>());
   const order = ref<string[]>([]);
   const resume = ref(false);
+  const thresholdInput = ref("0");
+  const thresholdPercent = computed(() => {
+    const value = Number(thresholdInput.value);
+    return /^\d+$/.test(thresholdInput.value) && validThreshold(value) ? value : null;
+  });
   const loading = ref(false);
   const stale = ref(false);
   const repairing = ref(false);
@@ -88,14 +99,24 @@ export function useCodexDesktopAutoSwitch(accounts: Ref<readonly QuotaAccount[]>
   const rows = computed(() => orderedAccounts(accounts.value, order.value).map(({ account, id }, index) => {
     const current = id === rule.value?.currentId;
     const status = accountStatus(account, true);
+    const remaining = status === "empty" || status === "remaining"
+      ? Math.min(...codexQuotaWindows(account).map(window => window.remainingPercent)) : null;
+    const low = remaining !== null && remaining <= (thresholdPercent.value ?? rule.value?.thresholdPercent ?? 0);
     const name = account.username || t("账号 ", "Account ") + account.number;
-    return { account, name, id, current, status, rank: index + 1,
-      eligible: !current && status !== "auth" && status !== "empty" };
+    return { account, name, id, current, status, rank: index + 1, remaining, low,
+      eligible: !current && status !== "auth" && !low };
   }));
   const targetIds = computed(() => rows.value.filter(row => row.eligible && selected.value.has(row.id)).map(row => row.id));
   const source = computed(() => rows.value.find(row => row.current));
+  const mayRestart = computed(() => {
+    const threshold = thresholdPercent.value, state = rule.value;
+    if (threshold === null || !source.value || !state?.supported) return false;
+    if (source.value.remaining !== null && source.value.remaining <= threshold) return true;
+    return state.sourceId === source.value.id && state.enabled && !!state.checkedAt &&
+      state.remainingPercent != null && state.remainingPercent >= 0 && state.remainingPercent <= threshold;
+  });
   const canSaveOrder = computed(() => !!rule.value && rule.value.status !== "switching" &&
-    !loading.value && !saving.value && !repairing.value && !stale.value);
+    thresholdPercent.value !== null && !loading.value && !saving.value && !repairing.value && !stale.value);
   const canEnable = computed(() => !!(canSaveOrder.value && rule.value?.supported &&
     rule.value.currentRevision && source.value && targetIds.value.length));
 
@@ -108,6 +129,9 @@ export function useCodexDesktopAutoSwitch(accounts: Ref<readonly QuotaAccount[]>
       before.identity.managerInstanceId === value.identity.managerInstanceId;
     if (!keep || JSON.stringify(order.value) === JSON.stringify(before.order)) order.value = [...value.order];
     if (!keep || resume.value === before.resume) resume.value = value.resume;
+    if (!keep || thresholdPercent.value === (before.thresholdPercent ?? 0)) {
+      thresholdInput.value = String(value.thresholdPercent ?? 0);
+    }
     if (!keep || (selected.value.size === before.targetIds.length && before.targetIds.every(id => selected.value.has(id)))) {
       selected.value = new Set(value.targetIds);
     }
@@ -122,7 +146,7 @@ export function useCodexDesktopAutoSwitch(accounts: Ref<readonly QuotaAccount[]>
     if (status === 403) return t("当前连接没有管理账号的权限。", "This connection cannot manage accounts.");
     if (code === "MODEL_SERVICE_CODEX_DESKTOP_BUSY") return t("Codex 正在切换账号，请稍后再试。", "An account switch is in progress. Try again later.");
     if (status === 409) return t("登录或设置已变化，请重新核对。", "The sign-in or settings changed. Check them again.");
-    if (status === 400) return t("请检查目标账号和排序。", "Check the selected accounts and their order.");
+    if (status === 400) return t("请检查阈值、目标账号和排序。", "Check the threshold, accounts and priority order.");
     return t("暂时无法读取自动切换设置。", "Cannot read automatic switching settings right now.");
   }
 
@@ -196,6 +220,7 @@ export function useCodexDesktopAutoSwitch(accounts: Ref<readonly QuotaAccount[]>
     if (!before || lifetime.signal.aborted || !canSaveOrder.value || (enabled && !canEnable.value)) return false;
     const body = {
       enabled, targetIds: targetIds.value, order: rows.value.map(row => row.id), resume: resume.value,
+      thresholdPercent: thresholdPercent.value,
       expectedRevision: before.revision, expectedCurrentId: before.currentId,
       expectedCurrentRevision: before.currentRevision, confirmRestart: enabled,
     };
@@ -222,6 +247,7 @@ export function useCodexDesktopAutoSwitch(accounts: Ref<readonly QuotaAccount[]>
       if (result.identity.applicationGenerationId !== before.identity.applicationGenerationId ||
           result.identity.managerInstanceId !== before.identity.managerInstanceId ||
           result.enabled !== body.enabled || (enabled && result.sourceId !== before.currentId) ||
+          (result.thresholdPercent ?? 0) !== body.thresholdPercent ||
           result.resume !== body.resume || JSON.stringify(result.order) !== JSON.stringify(body.order) ||
           JSON.stringify(result.targetIds) !== JSON.stringify(body.targetIds)) {
         error.value = t("设置结果与预期不一致，请核对最新状态。", "The settings changed. Check the latest status.");
@@ -237,5 +263,6 @@ export function useCodexDesktopAutoSwitch(accounts: Ref<readonly QuotaAccount[]>
     }
   }
   return { rule, order, selected, resume, rows, source, targetIds, canEnable, canSaveOrder,
+    thresholdInput, thresholdPercent, mayRestart,
     loading, saving, repairing, error, refresh, save, repair };
 }

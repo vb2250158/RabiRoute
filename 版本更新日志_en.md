@@ -9,7 +9,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
-- Core `io.rabiroute.manager.core` 0.1.230 updates only the affected rows when a message arrives. The conversation keeps your reading position and expanded messages and progress. Dates refresh at local midnight, with English and Japanese labels in the corresponding languages.
+- Core `io.rabiroute.manager.core` 0.1.231 updates only the affected rows when a message arrives. The conversation keeps your reading position and expanded messages and progress. Dates refresh at local midnight, with English and Japanese labels in the corresponding languages.
+
+- `io.rabiroute.manager.core` 0.1.230 and `io.rabiroute.manager.voice-assistant` 1.1.128 add a remaining quota threshold from 0% to 99% to automatic account switching. After two readings at or below that threshold, the first selected account above it takes over. Existing rules keep their 0% threshold.
 
 - Global search retries incomplete session, shared workspace and device lists separately. Switching accounts clears the previous results. Holding Enter after a retry no longer opens a conversation, and the selection stays visible on narrow screens when a notice appears. Interrupted lists reload on reconnect, even if you switched roles while offline, and a denied preview stays cleared.
 

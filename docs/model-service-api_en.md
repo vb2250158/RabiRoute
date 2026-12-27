@@ -32,11 +32,13 @@ This action supports a running Windows Store installation of Codex with file-bas
 
 `GET /api/model-services/codex-desktop-account` returns `currentId`, `currentRevision`, `supported`, `busy`, `identity` and optional `verification`. The ID is `null` if no saved account matches. After confirmation, send `POST` (contract 2.0) to the same path with the two Manager identity headers described below, the target `id`, the latest `currentId` and `currentRevision` in `expectedCurrentId` and `expectedCurrentRevision`, and `confirmRestart: true`. Reload older pages before switching. If disconnected, read the state again to avoid a second restart.
 
-### Switch when the main quota runs out
+### Switch when the main quota runs low
 
 Open the automatic switching settings at the bottom of **Codex API → Account quotas**. Select fallback accounts and drag them or use the arrow buttons to reorder them. Saving the order alone leaves switching off. RabiRoute must keep running, but you can close the page. Changing the current login disarms the rule.
 
-Desktop quota notifications are combined before a fresh check. A periodic check covers missed events. Two live checks must confirm zero remaining in the current 5-hour or 7-day main window. Codex restarts once to switch to the first selected account with confirmed available quota. Network failures, sign-in failures and model-specific limits do not trigger a switch. The rule disarms before restarting and never retries an uncertain switch.
+Choose an integer between 0 and 99. At 2%, two live checks must show 2% or less remaining in the lower of the 5-hour and 7-day main windows. Codex restarts once to switch to the first selected account with more than 2% remaining. At 0%, switching waits for exhaustion. If the threshold is already met, the first check after enabling can trigger a restart.
+
+Desktop quota notifications are combined before a fresh check. A periodic check covers missed events. Expired or unknown readings, network failures, sign-in failures and model-specific limits do not trigger a switch. The rule disarms before restarting and never retries an uncertain switch. Version 1.1.0 adds optional `thresholdPercent`. Older data defaults to 0 and writes that omit the field preserve the saved threshold.
 
 With recovery enabled, the new account can process the original context. Select only accounts authorized for that work. RabiRoute waits for native recovery first. With a verified Desktop connection it can send one continuation to a confirmed idle task still on the same interrupted turn with no pending actions. It skips stopped, archived, superseded and approval-blocked tasks. Repairing the connection requires local confirmation and restarts Codex, interrupting active work.
 
