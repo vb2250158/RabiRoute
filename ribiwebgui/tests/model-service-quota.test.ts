@@ -37,6 +37,19 @@ test("a failed or cached read never changes another account's live quota", () =>
   assert.equal(accountStatus({ ...sample(1), credits: [{ remaining: 0, resetsAt: null }, { remaining: 10, resetsAt: null }] }), "remaining");
 });
 
+test("Codex grouping follows the main allowance, not exhausted add-ons or outdated readings", () => {
+  const account = sample(1, 99);
+  const main = account.buckets[0]!;
+  main.id = "codex";
+  account.buckets.unshift(...sample(2, 0).buckets);
+  assert.equal(accountStatus(account), "remaining");
+  assert.deepEqual(groupQuotaAccounts([account, sample(3, 75)], true).unknown.map(item => item.number), [3]);
+  main.windows[0]!.remainingPercent = 0;
+  assert.equal(accountStatus(account), "empty");
+  main.windows[0]!.resetsAt = new Date(0).toISOString();
+  assert.equal(accountStatus(account), "stale");
+});
+
 test("only rejected refresh grants prompt for sign-in, including on mixed-version hosts", () => {
   const zh = (value: string) => value;
   const en = (_: string, value: string) => value;

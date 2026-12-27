@@ -33,9 +33,9 @@ const unsupportedHost = ref(false);
 const detailsOpen = ref(false);
 const desktopVisible = computed(() => canManage.value && props.source === "codex-subscription" &&
   (detailsOpen.value || accounts.value.length === 1));
-const { desktop, refreshDesktop, switchDesktop } = useCodexDesktopAccount(desktopVisible, label);
+const { desktop, refreshDesktop, switchDesktop } = useCodexDesktopAccount(desktopVisible, label, accounts);
 const filter = ref<AccountStatus>();
-const groups = computed(() => groupQuotaAccounts(accounts.value));
+const groups = computed(() => groupQuotaAccounts(accounts.value, props.source === "codex-subscription"));
 const statusLabels = computed<Record<AccountStatus, string>>(() => ({
   remaining: label("有余量", "Remaining"),
   empty: label("已用完", "Exhausted"),

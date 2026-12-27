@@ -27,8 +27,10 @@ const accountUpdate = {
   ...empty, required: ['action', 'id'], properties: { action: { enum: ['activate', 'remove'] }, id },
 };
 const desktopSwitch = {
-  ...empty, required: ['id', 'expectedCurrentId', 'confirmRestart'], properties: {
-    id, expectedCurrentId: { ...id, type: ['string', 'null'] }, confirmRestart: { type: 'boolean', const: true },
+  ...empty, required: ['id', 'expectedCurrentId', 'expectedCurrentRevision', 'confirmRestart'], properties: {
+    id, expectedCurrentId: { ...id, type: ['string', 'null'] },
+    expectedCurrentRevision: { ...id, description: 'Opaque currentRevision from the confirmed desktop account read.' },
+    confirmRestart: { type: 'boolean', const: true },
   },
 };
 
@@ -37,14 +39,14 @@ export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
     ['subscription-login', 'update', '登录并添加订阅账号', 'Start, poll or cancel an interactive Codex or WorkBuddy sign-in on this computer.', login],
     ['workbuddy-accounts', 'read', '读取 WorkBuddy 账号', 'List saved WorkBuddy accounts and the active selection.'],
     ['workbuddy-accounts', 'update', '管理 WorkBuddy 账号', 'Select or remove a saved WorkBuddy account.', accountUpdate],
-    ['codex-desktop-account', 'read', '读取 Codex 桌面当前账号', 'Match the current desktop login to a saved Codex account.'],
+    ['codex-desktop-account', 'read', '读取 Codex 桌面当前账号', 'Read currentId and currentRevision together, including when the current login is not in the saved list.'],
     ['codex-desktop-account', 'switch', '切换账号并重启 Codex', 'After confirmation, close Codex Desktop, switch the local ChatGPT login and reopen Codex. Running tasks may be interrupted.', desktopSwitch],
   ];
   return routes.map(([name, action, title, description, schema]) => ({
     discovery: { title, category: { id: 'model-services', title: '模型服务' }, provider: 'voice-assistant' },
     contract: {
       operationId: 'manager.model-services.' + name + '.' + action,
-      contractVersion: '1.0.0', method: schema ? 'POST' : 'GET',
+      contractVersion: schema === desktopSwitch ? '2.0.0' : '1.0.0', method: schema ? 'POST' : 'GET',
       pathTemplate: '/api/model-services/' + name, exposure: 'public', transport: 'http', description,
       request: {
         path: empty, query: empty, headers: schema ? {

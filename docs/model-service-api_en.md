@@ -20,11 +20,17 @@ The destination stores its own encrypted copy of the API key or selected Codex o
 
 In the local account quota list, choose **Remove account** under the account name, check the account and confirm. You can remove an account even if it needs to sign in again. RabiRoute stops using its models and keeps its local notes. This leaves Codex Desktop signed in and the OpenAI account intact. To clear notes too, choose **Edit**, clear the text and save before removing the account.
 
-In **Model services → Services → Codex API**, open account quotas. **In use** identifies the current local Codex sign-in. Choose **Switch** on another row, check the target, then choose **Switch and restart**. Save your work first. Quitting Codex can interrupt running tasks. Rabi waits for the desktop app and its backend to exit, changes the login, reopens the app with its configured launcher and checks the account. Model and proxy settings stay in place. CLI clients using the same login file also pick up the change.
+In **Model services → Services → Codex API**, open account quotas. **Signed in** identifies the local Codex account. Notes start hidden. Choose **Show note** to reveal a note. It hides when you switch tabs, after one minute, or when you choose **Hide note**. Notes remain plain text on this PC. Keep passwords and two-factor secrets out of them.
+
+Choose **Switch**, check the target, then choose **Switch and restart**. Save your work first. Quitting Codex can interrupt tasks. The dialog flags exhausted, stale or unavailable main quota. Independent feature limits do not affect the main quota classification. If the login changes during confirmation, check the new state before trying again.
+
+Rabi waits for the desktop app and its backend to exit, keeps the previous sign-in in the native account list, and reopens Codex with its configured launcher. Model and proxy settings stay in place. CLI clients sharing the login file pick up the change. A sign-in missing from Rabi's list cannot be selected there. The two most recent protected login backups stay on this PC and are never automatically imported.
+
+After checking the local sign-in, the page briefly checks the new process for connection events, model output and activity in previously active sessions. It sends no test messages. Evidence may be unavailable while idle, during startup or when logs cannot be read. Check progress in Codex before attempting another switch.
 
 This action supports a running Windows Store installation of Codex with file-based login. Sign in again if Rabi cannot renew an older grant. If it cannot confirm exit, it keeps the original login. If startup is uncertain, check the Codex window and account list before retrying.
 
-`GET /api/model-services/codex-desktop-account` returns `currentId`, `supported`, `busy` and `identity`. The ID is `null` if no saved account matches. After confirmation, send `POST` to the same path with the two Manager identity headers described below, the target `id`, the latest current ID in `expectedCurrentId`, and `confirmRestart: true`. If disconnected, read the state again to avoid a second restart.
+`GET /api/model-services/codex-desktop-account` returns `currentId`, `currentRevision`, `supported`, `busy`, `identity` and optional `verification`. The ID is `null` if no saved account matches. After confirmation, send `POST` (contract 2.0) to the same path with the two Manager identity headers described below, the target `id`, the latest `currentId` and `currentRevision` in `expectedCurrentId` and `expectedCurrentRevision`, and `confirmRestart: true`. Reload older pages before switching. If disconnected, read the state again to avoid a second restart.
 
 ## Add and manage subscription accounts
 

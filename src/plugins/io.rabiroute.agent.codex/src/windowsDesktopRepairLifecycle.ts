@@ -272,6 +272,9 @@ try {
   }
 }
 
+// A switch always starts cold. Keep polling for the original activation instead of
+// dispatching a second launch when Windows is slow to create its first window.
+const switchWindowWaitSeconds = 24;
 const recoverThroughExplorer = verifyExplorer + String.raw`
 $package = Get-AppxPackage -Name OpenAI.Codex | Where-Object { $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and $_.SignatureKind -eq 'Store' } | Select-Object -First 1
 if (!$package) { throw 'The Store installation of Codex Desktop is unavailable.' }
@@ -282,7 +285,8 @@ if ($env:RABI_CODEX_ONLY_IF_STOPPED -eq '1') {
   if ($running) { throw 'Codex Desktop started concurrently.' }
 }
 $desktop.Document.Application.ShellExecute(('shell:AppsFolder\' + $package.PackageFamilyName + '!App'), '', '', 'open', 1)
-$until = [DateTime]::UtcNow.AddSeconds(8)
+$waitSeconds = if ($env:RABI_CODEX_ONLY_IF_STOPPED -eq '1') { ${switchWindowWaitSeconds} } else { 8 }
+$until = [DateTime]::UtcNow.AddSeconds($waitSeconds)
 do {
   $visible = Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object {
     $_.SessionId -eq $session -and $_.MainWindowHandle -ne 0 -and $_.Path -in (Join-Path $app 'ChatGPT.exe'),(Join-Path $app 'Codex.exe')
@@ -297,7 +301,7 @@ throw 'Windows did not confirm that the Codex Desktop window reopened.'
 export async function recoverWindowsCodexDesktop(signal?: AbortSignal, options?: { onlyIfStopped?: boolean }): Promise<void> {
   const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", recoverThroughExplorer], {
     env: { ...process.env, RABI_CODEX_ONLY_IF_STOPPED: options?.onlyIfStopped ? "1" : undefined },
-    timeout: 18_000, windowsHide: true, signal
+    timeout: (options?.onlyIfStopped ? switchWindowWaitSeconds : 8) * 1_000 + 10_000, windowsHide: true, signal
   });
   if (stdout.trim() !== "opened") throw new Error("Windows did not confirm that the Codex Desktop window reopened.");
 }

@@ -10,6 +10,18 @@ export type AccountSwitchCallbacks = {
   rollback(): Promise<void>;
 };
 
+type SwitchObserver = {
+  beforeClose(target: WindowsCodexDesktopTarget): void;
+  afterStart(): void;
+};
+
+async function observe(callback: () => void) {
+  // Observation cannot delay a confirmed shutdown or trigger a login rollback.
+  try { await callback(); } catch { /* No evidence is better than a spurious switch failure. */ }
+}
+
+const unconfirmed = () => new Error("MODEL_SERVICE_CODEX_DESKTOP_UNCONFIRMED");
+
 const windowsDesktop = {
   discover: discoverWindowsCodexDesktopForSwitch,
   close: closeConfirmedWindowsCodexDesktop,
@@ -17,7 +29,7 @@ const windowsDesktop = {
   start: () => startConfiguredWindowsCodexDesktop(undefined, { onlyIfStopped: true })
 };
 
-export function createDesktopAccountSwitch(writable: () => boolean, desktop = windowsDesktop) {
+export function createDesktopAccountSwitch(writable: () => boolean, desktop = windowsDesktop, observer?: SwitchObserver) {
   let busy = false;
   // The existing repair and cold-start paths must not reopen Desktop during a login change.
   async function withDesktopChange<T>(work: () => Promise<T>): Promise<T> {
@@ -25,6 +37,16 @@ export function createDesktopAccountSwitch(writable: () => boolean, desktop = wi
     busy = true;
     try { return await work(); }
     finally { busy = false; }
+  }
+
+  async function stoppedForRecovery(target: WindowsCodexDesktopTarget): Promise<boolean> {
+    try { return await desktop.stopped(target); }
+    catch { throw unconfirmed(); }
+  }
+
+  async function reopenAfterFailure(): Promise<void> {
+    try { await desktop.start(); }
+    catch { throw unconfirmed(); }
   }
 
   async function switchAccount(callbacks: AccountSwitchCallbacks): Promise<void> {
@@ -35,12 +57,13 @@ export function createDesktopAccountSwitch(writable: () => boolean, desktop = wi
     }
     await callbacks.beforeExit();
     if (!writable()) throw new Error("MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE");
+    if (observer) void observe(() => observer.beforeClose(target));
     try {
       await desktop.close(target);
       if (!await desktop.stopped(target)) throw new Error("Desktop is still running.");
     } catch {
       // The close request may have succeeded even if its response was lost.
-      if (await desktop.stopped(target).catch(() => false)) await desktop.start().catch(() => {});
+      if (await stoppedForRecovery(target)) await reopenAfterFailure();
       throw new Error("MODEL_SERVICE_CODEX_DESKTOP_EXIT_FAILED");
     }
 
@@ -48,26 +71,24 @@ export function createDesktopAccountSwitch(writable: () => boolean, desktop = wi
     try {
       await callbacks.whileStopped();
     } catch (error) {
-      await desktop.start().catch(() => {});
+      await reopenAfterFailure();
       throw error;
     }
     try {
       await desktop.start();
     } catch {
-      await restoreOriginalLogin(target, callbacks);
+      return restoreOriginalLogin(target, callbacks);
     }
+    if (observer) void observe(() => observer.afterStart());
   }
 
   async function restoreOriginalLogin(target: WindowsCodexDesktopTarget, callbacks: AccountSwitchCallbacks): Promise<never> {
     // A failed startup check can mean the app is running but its owner has not connected.
     // Never replace credentials underneath an unconfirmed or newly started process.
-    if (!await desktop.stopped(target).catch(() => false)) throw new Error("MODEL_SERVICE_CODEX_DESKTOP_UNCONFIRMED");
-    try {
-      await callbacks.rollback();
-      await desktop.start();
-    } catch {
-      throw new Error("MODEL_SERVICE_CODEX_DESKTOP_UNCONFIRMED");
-    }
+    if (!await stoppedForRecovery(target)) throw unconfirmed();
+    try { await callbacks.rollback(); }
+    catch { throw unconfirmed(); }
+    await reopenAfterFailure();
     throw new Error("MODEL_SERVICE_CODEX_DESKTOP_ROLLED_BACK");
   }
 

@@ -1,19 +1,73 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { requestApiModel } from "./apiModelCatalog";
-import type { QuotaAccount } from "./modelQuotaPresentation";
+import { accountStatus, type AccountStatus, type QuotaAccount } from "./modelQuotaPresentation";
 import { confirmDialog } from "./ui/confirmDialog";
 
 const path = "/api/model-services/codex-desktop-account";
+type Verification = {
+  transport: "pending" | "websocket" | "http" | "unconfirmed" | "rejected";
+  modelResponded: boolean;
+  previousTasks?: number;
+  resumedTasks?: number;
+};
 type DesktopAccount = {
   currentId: string | null;
+  currentRevision: string;
   identity: { applicationGenerationId: string; managerInstanceId: string };
   supported: boolean;
   busy: boolean;
+  verification?: Verification;
 };
 
 type Label = (zh: string, en: string) => string;
 const signIn = "MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED";
 const uncertain = "MODEL_SERVICE_CODEX_DESKTOP_UNCONFIRMED";
+const changed = "MODEL_SERVICE_CODEX_DESKTOP_CHANGED";
+
+function sameService(a: DesktopAccount, b: DesktopAccount) {
+  return a.identity.applicationGenerationId === b.identity.applicationGenerationId &&
+    a.identity.managerInstanceId === b.identity.managerInstanceId;
+}
+
+function ready(account: DesktopAccount) {
+  return account.supported && Boolean(/^[a-f0-9]{64}$/.test(account.currentRevision) &&
+    account.identity?.applicationGenerationId && account.identity?.managerInstanceId);
+}
+
+function quotaWarning(status: AccountStatus, label: Label) {
+  switch (status) {
+    case "empty": return label("Codex 主额度剩余 0%，切换后可能无法继续任务。", "Codex has 0% left. Tasks may not be able to continue.");
+    case "failed": return label("额度读取失败，暂时无法确认剩余额度。", "The quota check failed. Remaining quota is unknown.");
+    case "stale": return label("额度记录已过期，实际余量可能已经变化。", "This quota reading is out of date. The balance may have changed.");
+    case "unknown": return label("暂无 Codex 主额度数据。", "No main Codex quota data is available.");
+    default: return "";
+  }
+}
+
+function waitingForEvidence(check: Verification) {
+  if (check.transport === "rejected" || check.transport === "unconfirmed") return false;
+  return check.transport === "pending" || !check.modelResponded || (check.previousTasks ?? 0) > (check.resumedTasks ?? 0);
+}
+
+function connectionStatus(check: Verification, timedOut: boolean, label: Label) {
+  const parts: string[] = [];
+  switch (check.transport) {
+    case "websocket": parts.push(label("WebSocket 已连接", "WebSocket connected")); break;
+    case "http": parts.push(label("当前使用 HTTP", "Using HTTP")); break;
+    case "rejected": return label("登录验证未通过，请在 Codex 中检查账号。", "Sign-in was rejected. Check the account in Codex.");
+    case "pending":
+      if (!timedOut) return label("正在检查连接…", "Checking connection…");
+  }
+  if (!parts.length) parts.push(label("连接尚未确认", "Connection unconfirmed"));
+  if (check.modelResponded) parts.push(label("模型已响应", "Model responded"));
+  else parts.push(label("尚未收到模型响应", "No model response yet"));
+  if (check.previousTasks) {
+    const count = check.resumedTasks;
+    parts.push(count === undefined ? label("原任务状态待确认", "Previous tasks unconfirmed")
+      : label(`原任务已继续 ${count}/${check.previousTasks}`, `${count}/${check.previousTasks} tasks resumed`));
+  }
+  return parts.join(" · ");
+}
 
 function failure(code: string, label: Label) {
   const messages: Record<string, string> = {
@@ -21,7 +75,8 @@ function failure(code: string, label: Label) {
     MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND: label("该账号已移除，请刷新列表。", "This account was removed. Refresh the list."),
     MODEL_SERVICE_ACCESS_DENIED: label("当前连接没有管理账号的权限。", "This connection cannot manage accounts."),
     MODEL_SERVICE_MANAGER_CHANGED: label("服务已重启，请刷新列表。", "Service restarted. Refresh the list."),
-    MODEL_SERVICE_CODEX_DESKTOP_CHANGED: label("Codex 或当前账号已变更，请核对后再切换。", "Codex or its account changed. Check the current account before switching."),
+    [changed]: label("当前登录已变化，请核对后再切换。", "The current login changed. Review it before switching."),
+    quotaChanged: label("目标账号的额度状态已变化，请核对后再切换。", "The selected account’s quota changed. Review it before switching."),
     MODEL_SERVICE_CODEX_DESKTOP_BUSY: label("Codex 正在切换账号，请稍候。", "Codex is already switching accounts. Please wait."),
     MODEL_SERVICE_CODEX_REFRESH_UNAVAILABLE: label("暂时无法续期，请稍后重试。", "Could not renew the session. Try again later."),
     MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE: label("请检查 Windows 版 Codex 和本机登录文件。", "Check Codex for Windows and its local sign-in file."),
@@ -32,53 +87,120 @@ function failure(code: string, label: Label) {
   return messages[code] ?? messages[uncertain];
 }
 
-export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label) {
+export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, accounts?: Ref<readonly QuotaAccount[]>) {
   const state = ref<DesktopAccount>();
   const pending = ref<string>();
   const targetName = ref("");
+  const recovered = ref(false);
+  let missingReceipt: { id: string; before: DesktopAccount } | undefined;
   const error = ref("");
   const retryLogin = ref<string>();
   const lifetime = new AbortController();
   let reading: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let deadline = 0;
+  let view = 0;
+  const timedOut = ref(false);
 
   const desktop = computed(() => {
     if (!enabled.value) return;
-    const busy = Boolean(pending.value || state.value?.busy);
-    const message = busy ? (targetName.value ? label(`正在切换到 ${targetName.value} 并重启 Codex…`, `Switching to ${targetName.value} and restarting Codex…`)
-      : label("正在切换账号并重启 Codex…", "Switching accounts and restarting Codex…"))
-      : error.value ? (retryLogin.value ? targetName.value + " · " : "") + failure(error.value, label)
-      : targetName.value ? label(`Codex 已重启，当前使用 ${targetName.value}。`, `Codex restarted with ${targetName.value}.`)
-      : state.value?.supported === false ? label("本机暂不支持切换 Codex 桌面账号。", "Codex desktop account switching is unavailable on this computer.")
-      : state.value?.currentId === null ? label("当前 Codex 登录未匹配到已保存的账号。", "No saved account matches the current Codex sign-in.")
-      : "";
-    return { supported: state.value?.supported, currentId: state.value?.currentId,
-      busy, pending: pending.value, message, error: Boolean(error.value), retryLogin: retryLogin.value };
+    const current = state.value;
+    const busy = Boolean(pending.value || current?.busy);
+    const supported = current && ready(current);
+    const check = current?.verification;
+    let warning = Boolean(error.value);
+    let message = "";
+    if (busy) {
+      message = pending.value ? label(`正在切换到 ${targetName.value} 并重启 Codex…`, `Switching to ${targetName.value} and restarting Codex…`)
+        : label("正在切换账号并重启 Codex…", "Switching accounts and restarting Codex…");
+    } else if (error.value) {
+      message = (retryLogin.value ? targetName.value + " · " : "") + failure(error.value, label);
+    } else if (current && !supported) {
+      warning = true;
+      message = current.supported ? label("请更新账号服务后再切换。", "Update the account service before switching.")
+        : label("本机暂不支持切换 Codex 桌面账号。", "Codex desktop account switching is unavailable on this computer.");
+    } else if (current?.currentId === null) {
+      message = label("当前登录未匹配到 RabiRoute 中的账号。", "The current login does not match a saved RabiRoute account.");
+    } else if (current) {
+      if (recovered.value) message = label(`已核对本地登录 ${targetName.value}。`, `Local login verified for ${targetName.value}. `);
+      else if (targetName.value) message = label(`已切换到 ${targetName.value}。`, `Switched to ${targetName.value}. `);
+      if (check) {
+        message += connectionStatus(check, timedOut.value, label);
+        warning = timedOut.value || ["http", "rejected", "unconfirmed"].includes(check.transport);
+      } else if (targetName.value) {
+        message += label("连接尚未确认。", "Connection unconfirmed.");
+        warning = true;
+      }
+    }
+    return { supported, currentId: current?.currentId,
+      busy, pending: pending.value, message, error: warning, retryLogin: retryLogin.value };
   });
 
-  async function refreshDesktop(keepError = false) {
+  // Observe the desktop without blocking a new action or generating model traffic.
+  function scheduleRead() {
+    clearTimeout(timer);
+    if (!enabled.value || lifetime.signal.aborted) return;
+    const current = state.value;
+    if (current?.busy) {
+      timer = setTimeout(() => refreshDesktop(true), 2500);
+      return;
+    }
+    if (!current?.verification || !waitingForEvidence(current.verification)) {
+      timedOut.value = false;
+      return;
+    }
+    deadline ||= Date.now() + 35_000;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) timedOut.value = true;
+    else timer = setTimeout(() => refreshDesktop(true, true), Math.min(3000, remaining));
+  }
+
+  async function refreshDesktop(keepError = false, observing = false) {
     if (!enabled.value || pending.value || lifetime.signal.aborted) return;
     clearTimeout(timer);
+    if (observing && Date.now() >= deadline) {
+      timedOut.value = true;
+      return;
+    }
     reading?.abort();
     const controller = reading = new AbortController();
     if (!keepError) {
       error.value = "";
       targetName.value = "";
+      missingReceipt = undefined;
+      recovered.value = false;
       retryLogin.value = undefined;
+      deadline = 0;
+      timedOut.value = false;
     }
     try {
+      const timeout = observing ? Math.max(1, Math.min(5000, deadline - Date.now())) : 15_000;
       const result = await requestApiModel<DesktopAccount>(path, {
-        cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+        cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]),
       });
       if (controller.signal.aborted) return;
+      if (observing && state.value && (state.value.currentId !== result.currentId ||
+        state.value.currentRevision !== result.currentRevision || !sameService(state.value, result) || result.busy)) {
+        targetName.value = "";
+        recovered.value = false;
+        deadline = 0;
+      }
       state.value = result;
+      // The backend only publishes evidence for the exact login it restarted.
+      if (missingReceipt && ready(result) && !result.busy && result.verification &&
+        missingReceipt.id === result.currentId && sameService(missingReceipt.before, result)) {
+        recovered.value = true;
+        missingReceipt = undefined;
+        error.value = "";
+      }
       if (error.value === "MODEL_SERVICE_CODEX_DESKTOP_BUSY") {
         error.value = "";
         targetName.value = "";
       }
-      if (result.busy) timer = setTimeout(() => refreshDesktop(true), 2500);
+      scheduleRead();
     } catch {
       if (controller.signal.aborted) return;
+      if (observing) { scheduleRead(); return; }
       state.value = undefined;
       error.value ||= "MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE";
     }
@@ -87,17 +209,49 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label) {
   async function switchDesktop(account: QuotaAccount) {
     const before = state.value;
     const id = account.id;
-    if (!desktop.value || desktop.value.busy || !before?.supported || !id || before.currentId === id || account.authorizationRequired) return;
+    if (!desktop.value?.supported || desktop.value.busy || !before || !id || before.currentId === id || account.authorizationRequired) return;
+    const openedIn = view;
     const name = account.username || label("账号 ", "Account ") + account.number;
+    const status = accountStatus(account, true);
+    const warning = quotaWarning(status, label);
     const confirmed = await confirmDialog({
       title: label("切换 Codex 账号？", "Switch Codex account?"),
-      message: label(`即将切换到 ${name}。\n本机 Codex 将退出并自动重启，进行中的任务可能会中断。`,
-        `Codex will quit on this computer, switch to ${name}, then restart automatically.\nRunning tasks may be interrupted.`),
-      confirmText: label("切换并重启", "Switch and restart"),
+      message: [
+        label(`即将切换到 ${name}。`, `Switch to ${name}.`),
+        warning,
+        before.currentId === null && label("当前登录未收录，无法从此列表直接切回。", "The current login is not saved in this list. You cannot switch back here."),
+        label("本机 Codex 将自动重启，进行中的任务可能中断。", "Codex will restart on this computer. Running tasks may be interrupted."),
+      ].filter(Boolean).join("\n"),
+      confirmText: warning ? label("仍要切换并重启", "Switch and restart anyway") : label("切换并重启", "Switch and restart"),
     });
-    if (!confirmed || lifetime.signal.aborted || !enabled.value || before !== state.value) return;
+    if (!confirmed || lifetime.signal.aborted || !enabled.value || openedIn !== view) return;
+    const current = state.value;
+    // A background read may have replaced the object with the very same login.
+    if (!current || !ready(current) || desktop.value.busy) return;
+    if (!sameService(before, current) || before.currentRevision !== current.currentRevision || before.currentId !== current.currentId) {
+      error.value = sameService(before, current) ? changed : "MODEL_SERVICE_MANAGER_CHANGED";
+      return;
+    }
+    const latest = accounts ? accounts.value.find(item => item.id === id) : account;
+    if (!latest) { error.value = "MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND"; return; }
+    const latestStatus = accountStatus(latest, true);
+    if (latestStatus === "auth") {
+      targetName.value = name;
+      retryLogin.value = id;
+      error.value = signIn;
+      return;
+    }
+    if (latestStatus !== status && latestStatus !== "remaining") {
+      error.value = "quotaChanged";
+      return;
+    }
+    clearTimeout(timer);
+    deadline = 0;
+    timedOut.value = false;
     reading?.abort();
     pending.value = id;
+    missingReceipt = undefined;
+    recovered.value = false;
     targetName.value = name;
     error.value = "";
     retryLogin.value = undefined;
@@ -109,14 +263,16 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label) {
           "x-rabiroute-expected-application-generation-id": before.identity.applicationGenerationId,
           "x-rabiroute-expected-manager-instance-id": before.identity.managerInstanceId,
         },
-        body: JSON.stringify({ id, expectedCurrentId: before.currentId, confirmRestart: true }),
+        body: JSON.stringify({ id, expectedCurrentId: before.currentId, expectedCurrentRevision: before.currentRevision, confirmRestart: true }),
       });
-      if (result.currentId !== id || result.busy) throw Error(uncertain);
+      if (result.currentId !== id || result.busy || !sameService(before, result) || !ready(result)) throw Error(uncertain);
       state.value = result;
+      scheduleRead();
     } catch (cause) {
       // A disconnected client may have missed the restart receipt. Re-read, never replay.
       state.value = undefined;
-      error.value = cause instanceof Error ? cause.message : uncertain;
+      error.value = cause instanceof Error && cause.message.startsWith("MODEL_SERVICE_") ? cause.message : uncertain;
+      if (error.value === uncertain) missingReceipt = { id, before };
       if (error.value === signIn) retryLogin.value = id;
     } finally {
       pending.value = undefined;
@@ -128,6 +284,7 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label) {
     if (!open) return;
     void refreshDesktop();
     onCleanup(() => {
+      view++;
       reading?.abort();
       clearTimeout(timer);
       state.value = undefined;

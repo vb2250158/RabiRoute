@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -52,10 +52,53 @@ async function atomicReplace(path, data, check) {
   }
 }
 
-function prepareLogin(account, document, matches) {
-  const { other_sessions: others = [], ...previous } = document ?? {};
-  const index = others.findIndex(other => login(other) && matches(account, login(other)));
-  const saved = others[index];
+// The Windows secret service bounds both the input and the protected output
+// to 64 KiB. Large native account lists can exceed that limit. Keep ordinary
+// snapshots in the original format and protect larger ones in ordered parts.
+function sealLogin(bytes, protect) {
+  const size = 32 * 1024;
+  if (Buffer.byteLength(bytes) <= size) return protect(bytes);
+  const buffer = Buffer.from(bytes);
+  try {
+    const parts = [];
+    for (let i = 0; i < buffer.length; i += size)
+      parts.push(protect(buffer.toString('base64', i, i + size)));
+    return { version: 2, encoding: 'base64', parts };
+  } finally { buffer.fill(0); }
+}
+
+// Keep a bounded pair of protected snapshots. An older installation's single
+// backup is rotated as ciphertext only, never imported as a live login.
+async function backupLogin(path, sealed, check) {
+  const stat = await lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  if (stat) {
+    if (!stat.isFile()) throw unavailable();
+    const prior = await readFile(path, 'utf8');
+    const old = JSON.parse(prior);
+    if (!text(old) && !(old?.version === 2 && old.encoding === 'base64' &&
+      Array.isArray(old.parts) && old.parts.length && old.parts.every(text))) throw unavailable();
+    await atomicReplace(path + '.previous', prior, check);
+  }
+  await atomicReplace(path, JSON.stringify(sealed), check);
+}
+
+function prepareLogin(account, { document, active }, matches) {
+  const { other_sessions, ...previous } = document ?? {};
+  const others = other_sessions ?? [];
+  const remaining = [];
+  let saved, position;
+  for (const entry of others) {
+    const existing = login(entry);
+    if (existing && matches(account, existing)) {
+      saved ??= entry;
+      position ??= remaining.length;
+    } else if (existing && active && matches(active, existing)) {
+      position ??= remaining.length;
+    } else remaining.push(entry);
+  }
+  // Keep the current native login even if Rabi has never seen it. Only merge
+  // duplicates of these two members. Other users in the workspace are distinct.
+  if (active && !matches(account, active)) remaining.splice(position ?? remaining.length, 0, previous);
   const next = {
     ...saved, auth_mode: 'chatgpt', OPENAI_API_KEY: null,
     tokens: {
@@ -67,9 +110,25 @@ function prepareLogin(account, document, matches) {
     last_refresh: new Date().toISOString(),
   };
   if (saved?.session) next.session = { ...saved.session, last_used_at: next.last_refresh };
-  // When the target is already a native saved login, exchange the slots.
-  if (others.length) next.other_sessions = others.map((entry, i) => i === index ? previous : entry);
+  if (remaining.length) next.other_sessions = remaining;
+  else delete next.other_sessions;
   return JSON.stringify(next, null, 2) + '\n';
+}
+
+function switchVerification(service) {
+  try {
+    const result = service?.readAccountSwitchHealth?.();
+    if (!['pending', 'websocket', 'http', 'unconfirmed', 'rejected'].includes(result?.transport) ||
+        typeof result.modelResponded !== 'boolean') return;
+    const { transport, modelResponded, previousTasks, resumedTasks } = result;
+    const verification = { transport, modelResponded };
+    if (Number.isSafeInteger(previousTasks) && previousTasks >= 0) {
+      verification.previousTasks = previousTasks;
+      if (Number.isSafeInteger(resumedTasks) && resumedTasks >= 0 && resumedTasks <= previousTasks)
+        verification.resumedTasks = resumedTasks;
+    }
+    return verification;
+  } catch { /* Older or draining adapters cannot attest to the last restart. */ }
 }
 
 export function createCodexDesktopAccount({
@@ -78,7 +137,27 @@ export function createCodexDesktopAccount({
 }) {
   const home = suppliedHome ?? (process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'));
   const path = join(home, 'auth.json');
+  const revisionKey = randomBytes(32);
+  let lastSwitch;
   let busy = false;
+
+  // Opaque even for unlisted logins. Routine token renewal on the same native
+  // login does not invalidate a confirmation. Older grants without an owner
+  // or a stable member ID conservatively bind to the current access token.
+  function revision(active) {
+    const access = claims(active?.accessToken);
+    const auth = access?.[namespace];
+    const member = [auth?.chatgpt_user_id, auth?.user_id, access?.sub, active?.username].find(text);
+    const owner = active?.loginOwnerId;
+    const stamp = active ? [active.accountId, member, owner, member && text(owner) ? null : active.accessToken] : null;
+    return createHmac('sha256', revisionKey).update(JSON.stringify(stamp)).digest('hex');
+  }
+
+  function result(service, currentId, currentRevision, supported, switching) {
+    const verification = !switching && supported && lastSwitch?.id === currentId &&
+      lastSwitch?.revision === currentRevision && switchVerification(service);
+    return { currentId, currentRevision, supported, busy: switching, ...(verification && { verification }) };
+  }
 
   async function readLogin() {
     const stat = await lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
@@ -130,17 +209,22 @@ export function createCodexDesktopAccount({
   }
 
   async function status() {
-    const supported = !!(snapshotFile && assertWritable() && desktop?.()?.restartForAccountSwitch);
+    const service = desktop?.();
+    const supported = !!(snapshotFile && assertWritable() && service?.restartForAccountSwitch);
+    const observed = lastSwitch;
     try {
-      const [{ active }] = await Promise.all([readLogin(), settings()]);
       const { accounts } = await readAccounts(true);
-      return { currentId: identify(accounts, active), supported, busy };
+      const [{ active }] = await Promise.all([readLogin(), settings()]);
+      const currentId = identify(accounts, active), currentRevision = revision(active);
+      if (observed && observed === lastSwitch && (observed.id !== currentId || observed.revision !== currentRevision))
+        lastSwitch = undefined;
+      return result(service, currentId, currentRevision, supported, busy);
     } catch {
       return { currentId: null, supported: false, busy };
     }
   }
 
-  async function switchAccount({ id, expectedCurrentId, confirmRestart }, authorize) {
+  async function switchAccount({ id, expectedCurrentId, expectedCurrentRevision, confirmRestart }, authorize) {
     if (busy) throw Error('MODEL_SERVICE_CODEX_DESKTOP_BUSY');
     busy = true;
     try {
@@ -153,8 +237,9 @@ export function createCodexDesktopAccount({
         let target = accounts.get(id);
         if (!target) throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND');
         const currentId = identify(accounts, original.active);
-        if (currentId !== expectedCurrentId) throw changed();
-        if (id === currentId) return { currentId, supported: true, busy: false };
+        const currentRevision = revision(original.active);
+        if (currentId !== expectedCurrentId || currentRevision !== expectedCurrentRevision) throw changed();
+        if (id === currentId) return result(service, currentId, currentRevision, true, false);
         const workspace = await settings();
         if (workspace && workspace !== target.accountId) throw unavailable();
         const save = async () => {
@@ -175,18 +260,19 @@ export function createCodexDesktopAccount({
           await save();
           if (!usable(target)) throw signIn();
         }
-        const replacement = prepareLogin(target, original.document, matches);
+        const replacement = prepareLogin(target, original, matches);
         accounts.set(id, { ...target, desktopGrant: true });
         await save();
-        // Preserve the exact previous file outside CODEX_HOME, protected by the
-        // same Windows account as the subscription vault. Never log its bytes.
-        if (original.bytes) await atomicReplace(snapshotFile + '.desktop-backup', JSON.stringify(protect(original.bytes)));
         const verifyOriginal = async () => {
-          if ((await readLogin()).bytes !== original.bytes || await settings() !== workspace) throw changed();
+          if (await settings() !== workspace || (await readLogin()).bytes !== original.bytes) throw changed();
           authorize();
         };
         await service.restartForAccountSwitch({
-          beforeExit: verifyOriginal,
+          async beforeExit() {
+            await verifyOriginal();
+            if (original.bytes) await backupLogin(snapshotFile + '.desktop-backup', sealLogin(original.bytes, protect), verifyOriginal);
+            lastSwitch = undefined;
+          },
           whileStopped: () => atomicReplace(path, replacement, verifyOriginal),
           async rollback() {
             const check = async () => { if ((await readLogin()).bytes !== replacement) throw uncertain(); };
@@ -195,8 +281,10 @@ export function createCodexDesktopAccount({
           },
         });
         const { active } = await readLogin().catch(() => { throw uncertain(); });
-        if (!active || !matches(target, active)) throw uncertain();
-        return { currentId: id, supported: true, busy: false };
+        if (!active || !matches(target, active) || (text(target.loginOwnerId) && active.loginOwnerId !== target.loginOwnerId))
+          throw uncertain();
+        lastSwitch = { id, revision: revision(active) };
+        return result(service, id, lastSwitch.revision, true, false);
       });
     } finally {
       busy = false;

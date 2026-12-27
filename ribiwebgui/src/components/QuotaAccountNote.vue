@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from "vue";
+import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import { useI18n } from "../i18n/index";
 import CodexPlan from "./CodexPlan.vue";
 import type { QuotaAccount } from "./modelQuotaPresentation";
 import ChatContent from "./ChatContent.vue";
 
-const props = defineProps<{ accountId: string; name: string; account?: QuotaAccount; compact?:boolean }>();
+const props = defineProps<{ accountId: string; name: string; account?: QuotaAccount }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 // The parent keys the row by stable account ID, independent of filter and sort order.
@@ -15,6 +15,21 @@ const draft = ref("");
 const editing = ref(false);
 const failed = ref(false);
 const conflict = ref(false);
+const revealed = ref(false);
+let concealTimer: ReturnType<typeof setTimeout> | undefined;
+function conceal() {
+  clearTimeout(concealTimer);
+  revealed.value = false;
+}
+function toggleNote() {
+  if (revealed.value) return conceal();
+  revealed.value = true;
+  concealTimer = setTimeout(conceal, 60_000);
+}
+function visibilityChanged() {
+  if (document.hidden) conceal();
+}
+watch(editing, open => { if (!open) draft.value = ""; });
 
 const url = "/api/model-services/codex-subscription-accounts/" + encodeURIComponent(props.accountId) + "/note";
 const changed = "rabi:quota-note:" + key;
@@ -39,13 +54,24 @@ async function read() {
   } catch { if (turn === sequence) failed.value = true; }
 }
 function refreshNote() {
+  conceal();
   if (editing.value) conflict.value = true;
   else void read();
 }
-onMounted(() => { void read(); window.addEventListener(changed, refreshNote); });
-onBeforeUnmount(() => window.removeEventListener(changed, refreshNote));
+onMounted(() => {
+  void read();
+  window.addEventListener(changed, refreshNote);
+  document.addEventListener("visibilitychange", visibilityChanged);
+});
+onBeforeUnmount(() => {
+  conceal();
+  sequence++;
+  window.removeEventListener(changed, refreshNote);
+  document.removeEventListener("visibilitychange", visibilityChanged);
+});
 async function edit() {
   if (busy.value) return;
+  conceal();
   busy.value = true;
   await read();
   busy.value = false;
@@ -90,11 +116,12 @@ async function save() {
         <slot name="actions" :busy="busy || editing" />
       </div>
     </div>
-    <details v-if="compact && note" class="note-fold">
-      <summary>{{ label("查看备注","Show note") }}</summary>
-      <ChatContent class="quota-note" :text="note" />
-    </details>
-    <ChatContent v-else-if="note" class="quota-note" :text="note" />
+    <v-btn v-if="note" variant="text" color="primary" size="x-small"
+      :prepend-icon="revealed ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
+      :aria-expanded="revealed" :disabled="busy || editing" @click="toggleNote">
+      {{ revealed ? label("收起备注", "Hide note") : label("查看备注", "Show note") }}
+    </v-btn>
+    <ChatContent v-if="revealed && note" class="quota-note" :text="note" />
     <span v-if="failed && !editing" class="text-error">{{ label("无法读取备注", "Could not read note") }}</span>
     <v-dialog :persistent="busy" v-model="editing" max-width="560" scrollable :aria-label="label('编辑备注', 'Edit note')">
       <v-card :title="label('编辑备注', 'Edit note')">
@@ -124,7 +151,6 @@ async function save() {
 </template>
 
 <style scoped>
-.note-fold summary { cursor:pointer; font-size:12px; color:var(--rr-muted); margin-top:3px; }
 .quota-identity { min-width: 0; }
 .quota-heading { display:flex; align-items:center; flex-wrap:wrap; gap:2px 6px; }
 .note-actions { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }

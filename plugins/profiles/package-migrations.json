@@ -209,9 +209,10 @@
         "0.1.74",
         "0.1.75",
         "0.1.76",
-        "0.1.77"
+        "0.1.77",
+        "0.1.78"
       ],
-      "toVersion": "0.1.78"
+      "toVersion": "0.1.79"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -851,9 +852,10 @@
         "0.1.223",
         "0.1.224",
         "0.1.225",
-        "0.1.226"
+        "0.1.226",
+        "0.1.227"
       ],
-      "toVersion": "0.1.227"
+      "toVersion": "0.1.228"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -1469,9 +1471,10 @@
         "1.1.121",
         "1.1.122",
         "1.1.123",
-        "1.1.124"
+        "1.1.124",
+        "1.1.125"
       ],
-      "toVersion": "1.1.125"
+      "toVersion": "1.1.126"
     },
     {
       "packageId": "io.rabiroute.manager.speech",

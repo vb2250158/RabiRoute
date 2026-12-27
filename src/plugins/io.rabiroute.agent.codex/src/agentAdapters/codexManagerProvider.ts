@@ -16,7 +16,8 @@ import { autoSyncRabiSkills } from '@rabiroute/host-api/agentAdapters/agentSkill
 import path from 'node:path';
 import { createCodexDesktopRepairOperations } from './codexDesktopRepairOperations.js';
 import { createCodexConfiguredBindingOperations, createCodexConfiguredDesktopStartup, type ReserveConfiguredCodexSession } from './codexConfiguredBinding.js';
-import { startConfiguredWindowsCodexDesktop } from '../windowsDesktopRepairLifecycle.js';
+import { discoverWindowsCodexDesktopForSwitch, startConfiguredWindowsCodexDesktop } from '../windowsDesktopRepairLifecycle.js';
+import { createDesktopSwitchHealth } from '../desktopSwitchHealth.js';
 import { createDesktopAccountSwitch, type AccountSwitchCallbacks } from '../windowsDesktopAccountSwitch.js';
 import { desktopRepairStateDirectory, reconcileDesktopRepairActivation } from '../windowsDesktopRepairState.js';
 import type { AgentRequestStore } from '@rabiroute/host-api/agentRequests/store';
@@ -24,13 +25,20 @@ import { commonManagerOperations, nativeOperations, createAgentScanOperations, t
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
 import type { AgentManagerDescriptor } from '@rabiroute/host-api/manager/agentManagerProviders';
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal):
-  AgentOwnedManager & { restartForAccountSwitch(callbacks: AccountSwitchCallbacks): Promise<void> } {
-  const { restartForAccountSwitch, withDesktopChange } = createDesktopAccountSwitch(() => !signal.aborted && !options.host.readOnly());
+  AgentOwnedManager & Pick<ReturnType<typeof createDesktopSwitchHealth>, "readAccountSwitchHealth"> &
+    { restartForAccountSwitch(callbacks: AccountSwitchCallbacks): Promise<void> } {
   const runtime = createCodexRuntime({ desktopBridgeOptions: {
     onThreadActivity(threadId, active) {
       if (!signal.aborted) options.host.publishManagerEvent('codex_session_activity', { threadId, active });
     }
   } });
+  const health = createDesktopSwitchHealth({
+    signal, home: path.dirname(codexSkillDirectory()),
+    activity: () => runtime.readActiveCodexDesktopSessions(signal),
+    discover: discoverWindowsCodexDesktopForSwitch
+  });
+  const { restartForAccountSwitch, withDesktopChange } = createDesktopAccountSwitch(
+    () => !signal.aborted && !options.host.readOnly(), undefined, health);
   const historyReader = new CodexNativeHistoryReader();
   const remoteTasks = new CodexRemoteTaskOwner(options.host);
   const configuredBinding = createCodexConfiguredBindingOperations({
@@ -71,6 +79,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
   let activity: AbortController | undefined;
   return {
     restartForAccountSwitch,
+    readAccountSwitchHealth: health.readAccountSwitchHealth,
     operations: {
       'setup.inspect': async (_, invocation) => ({ ...quota.inspect(), ...await inspect(invocation?.signal) }),
       "binding.lookup": (payload, invocation) => configuredBinding.lookup(payload, bindingInvocation(invocation)),

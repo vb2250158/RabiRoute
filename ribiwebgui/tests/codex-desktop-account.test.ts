@@ -2,17 +2,22 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { effectScope, nextTick, ref } from "vue";
 import { useCodexDesktopAccount } from "../src/components/codexDesktopAccount";
+import type { QuotaAccount } from "../src/components/modelQuotaPresentation";
 import { confirmDialogState, settleConfirmDialog } from "../src/components/ui/confirmDialog";
 
 const first = "a".repeat(64);
 const target = { id: "b".repeat(64), username: "second@example.com", number: 2, buckets: [] };
 const identity = { applicationGenerationId: "generation", managerInstanceId: "manager" };
-const state = (currentId: string | null, busy = false) => Response.json({
-  code: 0, data: { currentId, busy, identity, supported: true },
+const revision = "e".repeat(64);
+const state = (currentId: string | null, changes = {}) => Response.json({
+  code: 0, data: { currentId, currentRevision: revision, busy: false, identity, supported: true, ...changes },
+});
+const main = (remainingPercent: number): QuotaAccount => ({
+  ...target, buckets: [{ id: "codex", name: null, windows: [{ remainingPercent, durationMinutes: 10080, resetsAt: null }] }],
 });
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 
-async function setup(t: TestContext, respond: (request: RequestInit) => Response | Promise<Response>) {
+async function setup(t: TestContext, respond: (request: RequestInit) => Response | Promise<Response>, roster?: QuotaAccount[]) {
   const calls: RequestInit[] = [];
   t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {
     assert.equal(path, "/api/model-services/codex-desktop-account");
@@ -21,7 +26,8 @@ async function setup(t: TestContext, respond: (request: RequestInit) => Response
   });
   const scope = effectScope();
   const enabled = ref(false);
-  const controller = scope.run(() => useCodexDesktopAccount(enabled, zh => zh))!;
+  const accounts = roster && ref(roster);
+  const controller = scope.run(() => useCodexDesktopAccount(enabled, zh => zh, accounts))!;
   t.after(() => {
     settleConfirmDialog(false);
     scope.stop();
@@ -29,7 +35,7 @@ async function setup(t: TestContext, respond: (request: RequestInit) => Response
   assert.equal(calls.length, 0);
   enabled.value = true;
   await settle();
-  return { ...controller, enabled, calls };
+  return { ...controller, enabled, calls, accounts };
 }
 
 test("desktop switch is explicitly confirmed, bound to the displayed account and applied only once", async t => {
@@ -51,7 +57,7 @@ test("desktop switch is explicitly confirmed, bound to the displayed account and
   await switchDesktop(target);
   assert.equal(calls.length, 2);
   assert.equal(calls[1].method, "POST");
-  assert.deepEqual(JSON.parse(String(calls[1].body)), { id: target.id, expectedCurrentId: first, confirmRestart: true });
+  assert.deepEqual(JSON.parse(String(calls[1].body)), { id: target.id, expectedCurrentId: first, expectedCurrentRevision: revision, confirmRestart: true });
   const headers = new Headers(calls[1].headers);
   assert.equal(headers.get("x-rabiroute-expected-application-generation-id"), identity.applicationGenerationId);
   assert.equal(headers.get("x-rabiroute-expected-manager-instance-id"), identity.managerInstanceId);
@@ -59,6 +65,144 @@ test("desktop switch is explicitly confirmed, bound to the displayed account and
   await confirmed;
   assert.equal(desktop.value?.currentId, target.id);
   assert.equal(desktop.value?.busy, false);
+  assert.match(desktop.value!.message, /连接尚未确认/);
+  assert.doesNotMatch(desktop.value!.message, /已连接|已响应|已继续/);
+});
+
+test("one confirmation includes only relevant quota risks and warns when the source is unlisted", async t => {
+  const { switchDesktop, calls } = await setup(t, () => state(null));
+  const extra = { ...main(0).buckets[0], id: "extra" };
+  for (const [account, expected] of [
+    [main(0), /剩余 0%/], [{ ...main(60), stale: true }, /记录已过期/],
+    [{ ...main(0), unavailable: true }, /读取失败/], [target, /暂无 Codex 主额度/],
+    [{ ...target, buckets: [extra] }, /暂无 Codex 主额度/],
+  ] satisfies [QuotaAccount, RegExp][]) {
+    const result = switchDesktop(account);
+    const { message, confirmText } = confirmDialogState.options!;
+    assert.match(message, expected);
+    assert.match(message, /未收录/);
+    assert.match(message, /任务可能中断/);
+    assert.match(confirmText!, /仍要/);
+    settleConfirmDialog(false);
+    await result;
+  }
+  const result = switchDesktop({ ...main(99), buckets: [extra, ...main(99).buckets] });
+  assert.doesNotMatch(confirmDialogState.options!.message, /额度|0%/);
+  assert.equal(confirmDialogState.options!.confirmText, "切换并重启");
+  settleConfirmDialog(false);
+  await result;
+  assert.equal(calls.length, 1);
+});
+
+test("an identical refresh during confirmation does not cancel the switch", async t => {
+  const read = Promise.withResolvers<Response>();
+  let initial = true;
+  const { switchDesktop, refreshDesktop, calls } = await setup(t, request => {
+    if (request.method) return state(target.id);
+    if (!initial) return read.promise;
+    initial = false;
+    return state(first);
+  });
+  const refresh = refreshDesktop();
+  const action = switchDesktop(main(96));
+  read.resolve(state(first));
+  await refresh;
+  settleConfirmDialog(true);
+  await action;
+  assert.deepEqual(calls.map(c => c.method ?? "GET"), ["GET", "GET", "POST"]);
+});
+
+test("changed current login, Manager or capability requires new confirmation even for unlisted accounts", async t => {
+  let next = state(null);
+  const { switchDesktop, refreshDesktop, desktop, calls } = await setup(t, () => next);
+  for (const [response, expected] of [
+    [state(null, { currentRevision: "f".repeat(64) }), /登录已变化/],
+    [state(first), /登录已变化/],
+    [state(null, { identity: { ...identity, managerInstanceId: "new" } }), /服务已重启/],
+    [state(null, { supported: false }), /不支持切换/],
+    [state(null, { currentRevision: undefined }), /更新账号服务/],
+    [state(null, { busy: true }), /正在切换/],
+  ] as const) {
+    const action = switchDesktop(target);
+    assert.ok(confirmDialogState.open);
+    next = response;
+    await refreshDesktop();
+    settleConfirmDialog(true);
+    await action;
+    assert.match(desktop.value!.message, expected);
+    next = state(null);
+    await refreshDesktop();
+  }
+  assert.equal(calls.filter(c => c.method === "POST").length, 0);
+});
+
+test("quota refresh may replace the selected row but must not conceal new risks", async t => {
+  const { switchDesktop, desktop, accounts, calls } = await setup(t, c => state(c.method ? target.id : first), [main(32)]);
+  const firstTry = switchDesktop(main(32));
+  accounts!.value = [main(0)];
+  settleConfirmDialog(true);
+  await firstTry;
+  assert.match(desktop.value!.message, /额度状态已变化/);
+  const secondTry = switchDesktop(main(0));
+  accounts!.value = [];
+  settleConfirmDialog(true);
+  await secondTry;
+  assert.match(desktop.value!.message, /移除/);
+  const thirdTry = switchDesktop(main(50));
+  accounts!.value = [main(51)];
+  settleConfirmDialog(true);
+  await thirdTry;
+  assert.deepEqual(calls.map(c => c.method ?? "GET"), ["GET", "POST"]);
+});
+
+test("a successful switch unlocks immediately and observes transport, model response and task progress", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10 });
+  const results = [
+    state(first),
+    state(target.id, { verification: { transport: "pending", modelResponded: false } }),
+    state(target.id, { verification: { transport: "websocket", modelResponded: false, previousTasks: 2, resumedTasks: 1 } }),
+    state(target.id, { verification: { transport: "websocket", modelResponded: true, previousTasks: 2, resumedTasks: 2 } }),
+  ];
+  const { switchDesktop, desktop, calls } = await setup(t, () => results.shift()!);
+  const action = switchDesktop(main(62));
+  settleConfirmDialog(true);
+  await action;
+  assert.equal(desktop.value?.busy, false);
+  assert.match(desktop.value!.message, /已切换.*正在检查连接/);
+  t.mock.timers.tick(3000);
+  await settle();
+  assert.match(desktop.value!.message, /WebSocket 已连接.*尚未收到模型响应.*1\/2/);
+  t.mock.timers.tick(3000);
+  await settle();
+  assert.match(desktop.value!.message, /WebSocket 已连接.*模型已响应.*2\/2/);
+  assert.equal(desktop.value!.error, false);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(calls.map(c => c.method ?? "GET"), ["GET", "POST", "GET", "GET"]);
+});
+
+test("observations stop on view close, timeout and definitive rejection, without POST", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 100 });
+  let transport = "pending";
+  const { refreshDesktop, desktop, enabled, calls } = await setup(t, () => state(first, { verification: { transport, modelResponded: false } }));
+  t.mock.timers.tick(35_001);
+  await settle();
+  assert.match(desktop.value!.message, /连接尚未确认/);
+  assert.equal(desktop.value!.error, true);
+  transport = "rejected";
+  await refreshDesktop();
+  assert.match(desktop.value!.message, /验证未通过/);
+  t.mock.timers.tick(6000);
+  await settle();
+  assert.equal(calls.length, 2);
+  transport = "http";
+  await refreshDesktop();
+  assert.match(desktop.value!.message, /HTTP/);
+  assert.doesNotMatch(desktop.value!.message, /WebSocket/);
+  enabled.value = false;
+  await nextTick();
+  t.mock.timers.tick(10_000);
+  assert.equal(calls.length, 3);
+  assert.equal(calls.some(c => c.method === "POST"), false);
 });
 
 test("an uncertain restart reads back the account without a second write or a success claim", async t => {
@@ -75,6 +219,47 @@ test("an uncertain restart reads back the account without a second write or a su
   assert.equal(JSON.parse(String(calls[1].body)).expectedCurrentId, null);
   assert.equal(desktop.value?.currentId, target.id);
   assert.match(desktop.value!.message, /打开 Codex 核对/);
+});
+
+test("a lost receipt can recover matching login evidence after the switch finishes, without replay", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 100 });
+  const reads = [
+    state(first), state(first, { busy: true }),
+    state(target.id, { verification: { transport: "websocket", modelResponded: true } }),
+  ];
+  const { desktop, switchDesktop, calls } = await setup(t, async request => {
+    if (request.method) throw new TypeError("connection lost");
+    return reads.shift()!;
+  });
+  const action = switchDesktop(main(73));
+  settleConfirmDialog(true);
+  await action;
+  assert.equal(desktop.value!.busy, true);
+  t.mock.timers.tick(2500);
+  await settle();
+  assert.match(desktop.value!.message, /已核对本地登录.*WebSocket 已连接.*模型已响应/);
+  assert.doesNotMatch(desktop.value!.message, /已重启|已切换到|已继续/);
+  assert.equal(desktop.value!.error, false);
+  assert.deepEqual(calls.map(c => c.method ?? "GET"), ["GET", "POST", "GET", "GET"]);
+});
+
+test("another Manager's read-back cannot confirm an uncertain restart", async t => {
+  let submitted = false;
+  const { desktop, switchDesktop } = await setup(t, async request => {
+    if (request.method) {
+      submitted = true;
+      throw new TypeError("connection lost");
+    }
+    return !submitted ? state(first) : state(target.id, {
+      identity: { ...identity, managerInstanceId: "other" },
+      verification: { transport: "websocket", modelResponded: true },
+    });
+  });
+  const action = switchDesktop(target);
+  settleConfirmDialog(true);
+  await action;
+  assert.match(desktop.value!.message, /打开 Codex 核对/);
+  assert.doesNotMatch(desktop.value!.message, /已核对|已连接/);
 });
 
 test("expired credentials prompt sign-in for the chosen account without changing the active one", async t => {

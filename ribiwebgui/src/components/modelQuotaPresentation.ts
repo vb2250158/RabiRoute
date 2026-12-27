@@ -56,11 +56,17 @@ export function codexQuotaMessage(issue: QuotaAccount["quotaIssue"], label: (zh:
   }
 }
 
-// Different windows reset independently. A zero in any window is significant,
-// and a previous reading must never count towards the live totals.
-export function accountStatus(account: QuotaAccount) {
+// A Codex feature limit is independent of the main allowance. The caller can
+// also identify a Codex response in which only feature limits were returned.
+export function accountStatus(account: QuotaAccount, codex = account.buckets.some(bucket => bucket.id === "codex")) {
   if (account.authorizationRequired) return "auth";
   if (account.unavailable) return "failed";
+  if (codex) {
+    const main = codexQuotaWindows(account);
+    if (!main.length) return "unknown";
+    if (account.stale || main.some(item => item.resetsAt && Date.parse(item.resetsAt) <= Date.now())) return "stale";
+    return main.some(item => item.remainingPercent === 0) ? "empty" : "remaining";
+  }
   const windows = account.buckets.flatMap(bucket => bucket.windows);
   if (!windows.length && !account.credits?.length) return "unknown";
   if (account.stale) return "stale";
@@ -71,10 +77,10 @@ export function accountStatus(account: QuotaAccount) {
 
 export type AccountStatus = ReturnType<typeof accountStatus>;
 
-export function groupQuotaAccounts(accounts: readonly QuotaAccount[]) {
+export function groupQuotaAccounts(accounts: readonly QuotaAccount[], codex?: boolean) {
   const groups: Record<AccountStatus, QuotaAccount[]> = {
     remaining: [], empty: [], stale: [], auth: [], failed: [], unknown: [],
   };
-  for (const account of accounts) groups[accountStatus(account)].push(account);
+  for (const account of accounts) groups[accountStatus(account, codex)].push(account);
   return groups;
 }

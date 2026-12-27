@@ -32,7 +32,7 @@ const succeeded = ref(new Set<string>());
 const selected = ref<string[]>([]);
 const choices = computed(() => props.accounts.flatMap(a => {
   if (!a.id) return [];
-  const state = accountStatus(a);
+  const state = accountStatus(a, true);
   const listed = targets.value.get(model.value)?.get(a.id);
   const service = listed ?? candidates.value.get(model.value)?.get(a.id);
   const verified = !!service && (succeeded.value.has(service) || !!a.confirmedModels?.includes(model.value));
@@ -298,7 +298,7 @@ async function run() {
             <div v-for="a in choices" :key="a.id" class="choice" :class="{ unavailable:a.disabled, chosen:!a.disabled && selected.includes(a.id) }">
               <v-checkbox-btn v-model="selected" :value="a.id" :disabled="a.disabled" :aria-label="a.name" color="primary" />
               <div class="choice-account">
-                <QuotaAccountNote compact :account-id="a.id" :account="byId.get(a.id)" :name="a.name" />
+                <QuotaAccountNote :account-id="a.id" :account="byId.get(a.id)" :name="a.name" />
                 <CodexQuotaSummary :account="byId.get(a.id)" />
               </div>
               <small v-if="a.reason" :class="{'text-success':a.verified && !a.disabled,'text-warning':a.trial && !a.disabled}">{{ a.reason }}</small>

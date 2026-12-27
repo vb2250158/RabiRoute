@@ -41,6 +41,7 @@ export const activate = definePlugin({
       dispose: disposeOnce
     });
     context.services.provide("manager.codex.desktop@1", Object.freeze({
+      readAccountSwitchHealth: () => owned.readAccountSwitchHealth(),
       restartForAccountSwitch(callbacks) {
         return provider.runAcceptedWork(() => owned.restartForAccountSwitch(callbacks));
       }
