@@ -84,7 +84,7 @@
     }
     @keyframes home-row-in { from { opacity: .75; transform: translateY(var(--motion-distance-enter)); } }
     @keyframes home-panel-in { from { opacity: .9; transform: translateY(var(--motion-distance-exit)); } }
-    /* The row is a fixed-height band so the avatar, the two text lines and the meta column share one centre line. */
+    /* Centre the avatar against the full message, including a separate device line when needed. */
     .open { flex:1; min-width:0; display:flex; gap:var(--layout-row-gap); align-items:center; padding:var(--layout-space-snug) var(--layout-space-comfortable); text-align:start; min-height:var(--layout-row-height); }
     .avatar { flex:0 0 var(--layout-row-avatar); width:var(--layout-row-avatar); height:var(--layout-row-avatar); display:grid; place-items:center; border-radius:50%; background:var(--input); color:var(--accent); font-weight:600; object-fit:cover; }
     .copy { min-width:0; flex:1; display:grid; gap:var(--layout-space-tight); align-content:center; }
@@ -418,18 +418,28 @@
       if (avatar.tagName === "IMG") avatar.loading = "lazy";
       const copy = element("span", "copy");
       const heading = element("span", "heading");
-      heading.append(element("strong", "name", conversation.title));
+      const distinguish = showSource && conversation.source;
+      const identity = distinguish ? element("span", "sender-name") : heading;
+      identity.append(element("strong", "name", conversation.title));
       if (conversation.pinned) {
         const pin = element("span", "pin");
         pin.setAttribute("aria-label", "已置顶");
         pin.append(icon("pin"));
-        heading.append(pin);
+        identity.append(pin);
       }
       const summary = element("span", "summary");
       if (conversation.source) {
-        const source = element("span", showSource ? "source" : "source accessible", conversation.source);
+        const source = element("span", showSource ? "source" : "source accessible");
         source.setAttribute("aria-label", "角色来源电脑：" + conversation.source);
-        heading.append(source);
+        if (distinguish) {
+          const sender = element("span", "sender");
+          source.append(element("bdi", "", conversation.source));
+          sender.append(identity, source);
+          heading.append(sender);
+        } else {
+          source.textContent = conversation.source;
+          heading.append(source);
+        }
       }
       if (timeLabel) heading.append(element("time", "meta", timeLabel));
       summary.append(element("span", "preview", conversation.preview ||

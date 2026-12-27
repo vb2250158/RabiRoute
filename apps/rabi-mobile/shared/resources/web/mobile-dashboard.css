@@ -59,7 +59,16 @@ body[data-dark="true"] {
 #conversations .summary {display:flex;align-items:center;gap:8px;min-width:0}
 #conversations .preview {flex:1;min-width:0;font-size:.875rem}
 #conversations .accessible {position:absolute;clip-path:inset(50%);width:1px;height:1px;white-space:nowrap;overflow:hidden}
-#conversations .source:not(.accessible) {max-width:33%;background:none;padding:0;font-size:var(--home-time)}
+/* Keep the identifying end of long device names. The bdi preserves their own reading order. */
+#conversations .source:not(.accessible) {max-width:33%;background:none;padding:0;font-size:var(--home-time);direction:rtl;text-align:left}
+#conversations .sender,#conversations .sender-name {display:contents}
+#conversations .copy {container:message-copy / inline-size}
+@container message-copy (max-width:19rem) {
+  #conversations .sender,#conversations .sender-name {display:flex;align-items:center;min-width:0;max-width:100%;gap:inherit}
+  #conversations .sender {flex-wrap:wrap;row-gap:2px;align-self:start}
+  #conversations .sender .source {max-width:100%;line-height:1.4}
+  #conversations .sender + .meta {align-self:start;margin-top:2px;max-width:7em;overflow-wrap:normal}
+}
 #dashboard .unread,#messages .unread {flex:none;display:grid;place-items:center;color:var(--home-on-unread);background:var(--home-unread);min-width:18px;
   min-height:18px;height:auto;line-height:1.5;padding:0 5px;border-radius:var(--layout-radius-pill)}
 :where(#dashboard,#messages) .tone-blue {color:var(--home-blue)}

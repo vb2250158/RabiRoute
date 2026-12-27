@@ -12,6 +12,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Home shows three steps for the first delivery once the local service is ready and no roles, routes, conversations or saved layout are present. Existing conversations and custom layouts keep their usual place.
 - Role services `io.rabiroute.manager.persona` 0.1.214 hides invalid companion history, matches desktop input heights and removes the black line under the empty player. On narrow screens, previous and next events share a row below the date and live controls.
 - The post editor in `io.rabiroute.manager.social-media` 0.1.33 grows with the text and returns to the first line when focus leaves the field.
+- RabiLink Android 186/44 and iOS build 38 put device names on a separate line for roles with the same name on narrow screens. The end of a long device name stays visible.
 - The Chinese and English READMEs now show the current Workbench and Voice assistant screens with matching instructions.
 
 - The new Starlight courier home illustration follows the light or dark theme. New and reset home cards use it by default. Existing selections stay in place. The menu browser shows a search result count and a clear action. Model services distinguish low, depleted and last-known quotas. The installed plugin list shows issues inline. Node management separates execution instances from recent tasks.
