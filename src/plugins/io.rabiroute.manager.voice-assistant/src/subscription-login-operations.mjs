@@ -41,6 +41,8 @@ const autoSwitch = {
     expectedRevision: { type: 'string', pattern: '^(?:0|[a-f0-9]{32})$' },
     enabled: { type: 'boolean' },
     targetIds: { ...accountIds, description: 'Only selected accounts, in priority order.' },
+    thresholdPercent: { type: 'integer', minimum: 0, maximum: 99,
+      description: 'Trigger when the remaining main quota percentage is at or below this value. Omit to retain the saved setting.' },
     order: { ...accountIds, description: 'Display order, including unselected accounts.' },
     expectedCurrentId: { ...id, type: ['string', 'null'] },
     expectedCurrentRevision: { ...id, type: ['string', 'null'] },
@@ -62,13 +64,13 @@ export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
     ['codex-desktop-account', 'read', '读取 Codex 桌面当前账号', 'Read currentId and currentRevision together, including when the current login is not in the saved list.'],
     ['codex-desktop-account', 'switch', '切换账号并重启 Codex', 'After confirmation, close Codex Desktop, switch the local ChatGPT login and reopen Codex. Running tasks may be interrupted.', desktopSwitch],
     ['codex-desktop-auto-switch', 'read', '读取 Codex 自动切换设置', 'Read the saved priorities, active sign-in and most recent desktop switch status.'],
-    ['codex-desktop-auto-switch', 'update', '设置 Codex 自动切换账号', 'Save account priorities and configure automatic switching when the main quota is exhausted. Enabling authorizes a desktop restart.', autoSwitch],
+    ['codex-desktop-auto-switch', 'update', '设置 Codex 自动切换账号', 'Save account priorities and a remaining main quota threshold. Enabling authorizes one desktop restart at or below the threshold.', autoSwitch],
   ];
   return routes.map(([name, action, title, description, schema]) => ({
     discovery: { title, category: { id: 'model-services', title: '模型服务' }, provider: 'voice-assistant' },
     contract: {
       operationId: 'manager.model-services.' + name + '.' + action,
-      contractVersion: schema === desktopSwitch ? '2.0.0' : '1.0.0', method: schema ? 'POST' : 'GET',
+      contractVersion: schema === desktopSwitch ? '2.0.0' : name === 'codex-desktop-auto-switch' ? '1.1.0' : '1.0.0', method: schema ? 'POST' : 'GET',
       pathTemplate: '/api/model-services/' + name, exposure: 'public', transport: 'http', description,
       request: {
         path: empty, query: empty, headers: schema ? {

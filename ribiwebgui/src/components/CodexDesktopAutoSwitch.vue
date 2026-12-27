@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, toRef, watch } from "vue";
 import { useI18n } from "../i18n/index";
 import { completedSource, moveAccount, useCodexDesktopAutoSwitch, type AutoSwitchRule } from "./codexDesktopAutoSwitch";
-import { codexQuotaWindows, type QuotaAccount } from "./modelQuotaPresentation";
+import type { QuotaAccount } from "./modelQuotaPresentation";
 import CodexPlan from "./CodexPlan.vue";
 import RrStatusBadge from "./ui/RrStatusBadge.vue";
 
@@ -10,8 +10,9 @@ const props = defineProps<{ accounts: QuotaAccount[]; currentId?: string | null;
 const emit = defineEmits<{ refreshDesktop: []; quotaStale: [sourceId: string] }>();
 const { isEnglish } = useI18n();
 const t = (zh: string, en: string) => isEnglish.value ? en : zh;
-const title = computed(() => t("额度耗尽时自动切换账号", "Switch accounts when quota runs out"));
+const title = computed(() => t("低额度时自动切换账号", "Switch accounts when quota is low"));
 const { rule, order, selected, resume, rows, source, targetIds, canEnable, canSaveOrder,
+  thresholdInput, thresholdPercent, mayRestart,
   loading, saving, repairing, error, refresh, save, repair } = useCodexDesktopAutoSwitch(toRef(props, "accounts"), t);
 const open = ref(false);
 const query = ref("");
@@ -20,6 +21,14 @@ const over = ref("");
 const list = ref<HTMLOListElement>();
 const locked = computed(() => !!saving.value || loading.value || repairing.value || props.busy || rule.value?.status === "switching");
 const needsRepair = computed(() => resume.value && rule.value?.recoveryReady === false);
+const trigger = computed(() => {
+  const n = thresholdPercent.value;
+  if (n === null) return t("请输入 0 到 99 之间的整数。", "Enter a whole number from 0 to 99.");
+  if (n === 0) return t("主额度用完才切换，按顺序选首个有余量的勾选账号。",
+    "When the main quota runs out, use the first selected account with quota.");
+  return t(`主额度剩余 ≤ ${n}% 时，按顺序选首个剩余 > ${n}% 的勾选账号。`,
+    `At ≤ ${n}% main quota, use the first selected account above ${n}%.`);
+});
 const visible = computed(() => {
   const text = (query.value || "").trim().toLowerCase();
   return text ? rows.value.filter(row => [row.name, row.account.plan?.replace(/[_-]/g, " ")].join(" ").toLowerCase().includes(text)) : rows.value;
@@ -48,8 +57,8 @@ function quota(row: typeof rows.value[number]) {
   if (row.status === "auth") return t("需登录", "Sign in");
   if (row.status === "empty") return t("已用完", "Exhausted");
   if (row.status !== "remaining") return t("切换前复查", "Check before switching");
-  const value = Math.min(...codexQuotaWindows(row.account).map(window => window.remainingPercent));
-  return t("剩余 ", "") + value + t("%", "% left");
+  return t("剩余 ", "") + row.remaining + t("%", "% left") +
+    (row.low && !row.current ? t(" · 未超过阈值", " · At or below threshold") : "");
 }
 function toggle(id: string) {
   if (locked.value) return;
@@ -129,10 +138,22 @@ onUnmounted(() => window.removeEventListener("focus", refreshActive));
           <p v-if="!rule.supported || !source" class="notice">{{ !rule.supported
             ? t("当前服务无法启用自动切换。", "Automatic switching is unavailable.")
             : t("请先将当前登录添加到本机账号列表。", "Save the current sign-in on this computer first.") }}</p>
-          <p v-else class="hint">{{ t("主额度用完时，按顺序切到首个有余量的勾选账号，切换后自动停用。重启 Codex 可能中断任务。",
-            "When the main quota runs out, switch once to the first selected account with quota. Restarting Codex may interrupt tasks.") }}</p>
-          <v-text-field v-model="query" :label="t('搜索账号或方案','Search accounts or plans')" prepend-inner-icon="mdi-magnify"
-            density="compact" variant="outlined" clearable hide-details @click:clear="query = ''" />
+          <p class="hint" aria-live="polite">
+            <span :class="{ notice: thresholdPercent === null }">{{ trigger }}</span>
+            <template v-if="thresholdPercent !== null">
+              {{ t("切换后自动停用。", "Switching turns off after one use.") }}
+              <strong v-if="mayRestart" class="notice">{{ t("保存并启用后可能立即重启 Codex，任务可能中断。",
+                "Saving and enabling may restart Codex immediately and interrupt tasks.") }}</strong>
+              <template v-else>{{ t("重启 Codex 可能中断任务。", "Restarting Codex may interrupt tasks.") }}</template>
+            </template>
+          </p>
+          <div class="fields">
+            <v-text-field v-model="query" :label="t('搜索账号或方案','Search accounts or plans')" prepend-inner-icon="mdi-magnify"
+              density="compact" variant="outlined" clearable hide-details @click:clear="query = ''" />
+            <v-text-field v-model="thresholdInput" :label="t('触发阈值','Threshold')" type="number" inputmode="numeric"
+              min="0" max="99" step="1" suffix="%" :error="thresholdPercent === null" :disabled="locked"
+              density="compact" variant="outlined" hide-details />
+          </div>
           <div class="list-label">
             <span>{{ t("拖动或用箭头排序", "Drag or use arrows to reorder") }}</span>
             <span>{{ t("已选 ", "Selected ") }}{{ targetIds.length }}</span>
@@ -153,7 +174,7 @@ onUnmounted(() => window.removeEventListener("focus", refreshActive));
                   <CodexPlan :account="row.account" />
                   <span v-if="row.current" class="priority">{{ t("当前登录", "Signed in") }}</span>
                   <span v-else-if="row.id === first?.id" class="priority">{{ t("首选", "First") }}</span>
-                  <span :class="{ notice: row.status === 'empty' || row.status === 'auth' }">{{ quota(row) }}</span>
+                  <span :class="{ notice: row.low || row.status === 'auth' }">{{ quota(row) }}</span>
                 </div>
               </div>
               <v-btn icon="mdi-arrow-up" variant="text" size="small" :aria-label="t('上移 · ', 'Move up · ') + row.name"
@@ -209,6 +230,7 @@ onUnmounted(() => window.removeEventListener("focus", refreshActive));
 .notice { color:var(--rr-warning-text); }
 .priority { color:var(--rr-accent-text); font-weight:600; }
 .list-label { justify-content:space-between; }
+.fields { display:grid; grid-template-columns:minmax(0,1fr) 116px; align-items:center; gap:10px; }
 .history { overflow-wrap:anywhere; }
 .switch-rule .v-card-text .recovery { margin-top:4px; }
 .repair { display:flex; align-items:center; gap:8px; margin-top:6px; color:var(--rr-warning-text); }
@@ -234,6 +256,7 @@ onUnmounted(() => window.removeEventListener("focus", refreshActive));
   .repair { flex-wrap:wrap; gap:4px; }
 }
 @media (max-width:400px) {
+  .fields { grid-template-columns:minmax(0,1fr) 100px; gap:6px; }
   .switch-rule .rule-title { font-size:15px; gap:5px; padding-inline:9px; }
   .rule-title .v-spacer { display:none; }
   .rule-title .v-btn { margin-inline-start:auto; }

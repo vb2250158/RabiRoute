@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
@@ -113,6 +113,79 @@ for (const [label, value] of [
     assert.deepEqual(f.steps, []);
   });
 }
+
+test('an existing rule with no threshold remains exhaustion-only after loading and saving', async t => {
+  const f = await fixture(t, quota(0.01));
+  assert.equal((await f.scheduler.settings()).thresholdPercent, 0);
+  const saved = await f.enable();
+  assert.equal(saved.thresholdPercent, 0);
+  await f.scheduler.stop();
+  const legacy = JSON.parse(await readFile(f.file, 'utf8'));
+  delete legacy.thresholdPercent;
+  await writeFile(f.file, JSON.stringify(legacy));
+  const reopened = await f.restart();
+  assert.equal((await reopened.settings()).thresholdPercent, 0);
+  await reopened.check();
+  assert.deepEqual(f.switches, []);
+  f.live.set(current, quota(0));
+  await reopened.check();
+  assert.deepEqual(f.switches.map(change => change.id), [first]);
+});
+
+test('2% is inclusive on the source and exclusive on every target window in persisted priority order', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t, main(window(84), window(2, 10080)));
+  const order = [spare, third, current, second, first];
+  const saved = await f.enable({ order, targetIds: [first, second, third], thresholdPercent: 2 });
+  assert.equal(saved.thresholdPercent, 2);
+  // A client from before the threshold setting must not reset an active rule.
+  const updated = await f.enable({ order, targetIds: saved.targetIds, expectedRevision: saved.revision });
+  assert.equal(updated.thresholdPercent, 2);
+  f.live.set(third, main(window(90), window(2, 10080)));
+  f.live.set(second, quota(1.99));
+  f.live.set(first, quota(2.01));
+  const reopened = await f.restart();
+  const rule = await reopened.settings();
+  assert.equal(rule.thresholdPercent, 2);
+  assert.deepEqual(rule.order, order);
+  assert.deepEqual(rule.targetIds, [third, second, first]);
+  await reopened.check();
+  assert.deepEqual(f.reads, [current, third, second, first, current]);
+  assert.deepEqual(f.switches.map(change => change.id), [first]);
+  assert.equal((await reopened.settings()).thresholdPercent, 2);
+});
+
+test('fractional balances are compared to the threshold on both source reads without rounding', async t => {
+  const f = await fixture(t, quota(2.01));
+  await f.enable({ thresholdPercent: 2 });
+  await f.scheduler.check();
+  assert.deepEqual(f.reads, [current]);
+  f.live.set(current, quota(1.99));
+  f.live.set(first, () => { f.live.set(current, quota(2.01)); return quota(65); });
+  await f.scheduler.check();
+  assert.deepEqual(f.reads, [current, current, first, current]);
+  assert.deepEqual(f.switches, []);
+  const state = await f.scheduler.settings();
+  assert.equal(state.enabled, true);
+  assert.equal(state.remainingPercent, 2.01);
+});
+
+test('invalid thresholds leave saved bytes and revision unchanged, explicit zero clears the cutoff', async t => {
+  const f = await fixture(t, quota(1));
+  const saved = await f.enable({ thresholdPercent: 99, enabled: false, confirmRestart: false });
+  assert.equal(saved.thresholdPercent, 99);
+  const bytes = await readFile(f.file);
+  for (const thresholdPercent of [-1, 100, 1.5, '2', null, true, NaN]) {
+    await assert.rejects(f.enable({ expectedRevision: saved.revision, thresholdPercent }),
+      { message: 'MODEL_SERVICE_CODEX_DESKTOP_INVALID' });
+  }
+  assert.deepEqual(await readFile(f.file), bytes);
+  assert.equal((await f.scheduler.settings()).revision, saved.revision);
+  const updated = await f.enable({ expectedRevision: saved.revision, thresholdPercent: 0 });
+  assert.equal(updated.thresholdPercent, 0);
+  await f.scheduler.check();
+  assert.deepEqual(f.switches, []);
+});
 
 test('priorities survive restart, disabled settings do not activate, stale edits fail', async t => {
   const f = await fixture(t);

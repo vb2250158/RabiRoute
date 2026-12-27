@@ -80,7 +80,7 @@ test("only explicitly selected candidates can be sent, in displayed order with o
   assert.equal(headers.get("x-rabiroute-expected-manager-instance-id"), identity.managerInstanceId);
   assert.deepEqual(JSON.parse(String(request.body)), {
     expectedCurrentId: a, expectedCurrentRevision: currentRevision, expectedRevision: "0",
-    targetIds: [c, b], order: [c, a, b], resume: true, confirmRestart: true, enabled: true,
+    targetIds: [c, b], order: [c, a, b], resume: true, confirmRestart: true, enabled: true, thresholdPercent: 0,
   });
   write.resolve(state({ revision: "f".repeat(32), sourceId: a, targetId: c, targetIds: [c, b],
     order: [c, a, b], enabled: true, status: "watching", resume: true }));
@@ -119,7 +119,7 @@ test("missing source and removed target never prevent disabling a saved rule", a
   assert.equal(await ui.save(true), false);
   assert.equal(await ui.save(false), true);
   assert.deepEqual(JSON.parse(String(ui.calls[1].body)), {
-    enabled: false, targetIds: [], order: [c], resume: false, expectedRevision: "0",
+    enabled: false, targetIds: [], order: [c], resume: false, expectedRevision: "0", thresholdPercent: 0,
     expectedCurrentId: null, expectedCurrentRevision: null, confirmRestart: false,
   });
 });
@@ -135,6 +135,87 @@ test("save just the order while off, retaining a selected preference without arm
   assert.equal(body.confirmRestart, false);
   assert.deepEqual(body.targetIds, [b]);
   assert.deepEqual(body.order, [c, b, a]);
+});
+
+test("2% is inclusive for the source, exclusive for targets and keeps fractions and fallback order", async t => {
+  const ui = setup(t, init => state({ thresholdPercent: 2, targetIds: init.method ? [d, c] : [b, d, c],
+    order: [a, b, d, c], sourceId: a, enabled: !!init.method, resume: true }));
+  const weekly = { ...account(a, 2).buckets[0].windows[0], durationMinutes: 10080 };
+  const source = account(a, 70);
+  source.buckets[0].windows.push(weekly);
+  ui.accounts.value = [source, account(b, 2), account(c, 2.01), account(d, 100)];
+  await ui.refresh();
+  assert.equal(ui.thresholdPercent.value, 2);
+  assert.equal(ui.mayRestart.value, true);
+  assert.deepEqual(ui.targetIds.value, [d, c]);
+  ui.thresholdInput.value = "1";
+  assert.equal(ui.mayRestart.value, false);
+  assert.deepEqual(ui.targetIds.value, [b, d, c]);
+  ui.thresholdInput.value = "2";
+  assert.equal(await ui.save(true), true);
+  const body = JSON.parse(String(ui.calls[1].body));
+  assert.equal(body.thresholdPercent, 2);
+  assert.equal(body.resume, true);
+  assert.deepEqual(body.targetIds, [d, c]);
+  assert.deepEqual(body.order, [a, b, d, c]);
+});
+
+test("legacy settings mean zero, only whole 0–99 values are accepted for edits and order-only writes", async t => {
+  const ui = setup(t, init => state({ targetIds: [b], thresholdPercent: init.method ? 99 : undefined }));
+  ui.accounts.value = [account(a, 0.01), account(b, 100), account(c, 99)];
+  await ui.refresh();
+  assert.equal(ui.thresholdPercent.value, 0);
+  assert.equal(ui.mayRestart.value, false);
+  for (const input of ["", " ", "-1", "0.5", "100", "2e1", "NaN"]) {
+    ui.thresholdInput.value = input;
+    assert.equal(ui.thresholdPercent.value, null);
+    assert.equal(await ui.save(true), false);
+    assert.equal(await ui.save(false), false);
+  }
+  assert.equal(ui.calls.length, 1);
+  ui.thresholdInput.value = "99";
+  assert.equal(ui.rows.value[2].eligible, false);
+  assert.equal(ui.mayRestart.value, true);
+  assert.equal(await ui.save(false), true);
+  assert.equal(JSON.parse(String(ui.calls[1].body)).thresholdPercent, 99);
+});
+
+test("a stale or unrelated quota is not a current low reading, while a matching live check can warn", async t => {
+  let active = false;
+  const ui = setup(t, () => state({ thresholdPercent: 2, enabled: true, checkedAt: 123,
+    remainingPercent: 1.9, sourceId: active ? a : c }));
+  ui.accounts.value = [{ ...account(a, 0), stale: true }, account(b), account(c)];
+  await ui.refresh();
+  assert.equal(ui.mayRestart.value, false);
+  active = true;
+  await ui.refresh(true);
+  assert.equal(ui.mayRestart.value, true);
+});
+
+test("a mismatched threshold cannot confirm a normal or lost write and does not replay", async t => {
+  let lost = false;
+  const ui = setup(t, init => {
+    if (init.method && lost) throw Error("receipt lost");
+    return state({ targetIds: [b], sourceId: a, enabled: true, thresholdPercent: lost ? undefined : 3 });
+  });
+  await ui.refresh();
+  for (lost of [false, true]) {
+    ui.thresholdInput.value = "2";
+    assert.equal(await ui.save(true), false);
+    assert.match(ui.error.value, /不一致/);
+  }
+  assert.deepEqual(ui.calls.map(call => call.method || "GET"), ["GET", "POST", "POST", "GET"]);
+});
+
+test("readback must reject malformed thresholds from the service", async t => {
+  let value = -1;
+  const ui = setup(t, () => state({ thresholdPercent: value }));
+  for (value of [-1, 2.5, 100]) {
+    await ui.refresh();
+    assert.equal(ui.rule.value, undefined);
+    assert.equal(await ui.save(false), false);
+  }
+  assert.equal(ui.calls.length, 3);
 });
 
 test("switching and unlisted source each prevent activation", async t => {
@@ -326,6 +407,7 @@ test("one local repair offer and one restart, including a missing receipt, prese
   await ui.refresh();
   ui.resume.value = true;
   ui.order.value = [b, c, a];
+  ui.thresholdInput.value = "2";
   ui.selected.value.add(c);
   const action = ui.repair(open);
   settleConfirmDialog(true);
@@ -337,6 +419,7 @@ test("one local repair offer and one restart, including a missing receipt, prese
   assert.equal(ui.error.value, "");
   assert.deepEqual(ui.order.value, [b, c, a]);
   assert.deepEqual(ui.targetIds.value, [c]);
+  assert.equal(ui.thresholdPercent.value, 2);
   assert.equal(ui.resume.value, true);
 });
 

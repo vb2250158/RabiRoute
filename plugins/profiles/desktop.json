@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.229",
+      "version": "0.1.230",
       "enabled": true,
       "config": {},
       "grants": []
@@ -449,7 +449,7 @@
     {
       "id": "manager:voice-assistant",
       "package": "io.rabiroute.manager.voice-assistant",
-      "version": "1.1.127",
+      "version": "1.1.128",
       "enabled": true,
       "config": {},
       "grants": []

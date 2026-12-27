@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- `io.rabiroute.manager.core` 0.1.230 and `io.rabiroute.manager.voice-assistant` 1.1.128 add a remaining quota threshold from 0% to 99% to automatic account switching. After two readings at or below that threshold, the first selected account above it takes over. Existing rules keep their 0% threshold.
+
 - Select and reorder fallback accounts in the Codex quota dialog. After two live checks confirm an exhausted main quota, Codex switches once. Optional recovery checks interrupted tasks in their original conversations. A repair action appears when Desktop is disconnected. Updated `io.rabiroute.manager.core` 0.1.229, `io.rabiroute.manager.voice-assistant` 1.1.127 and `io.rabiroute.agent.codex` 0.1.80.
 
 - Codex switching in `io.rabiroute.manager.core` 0.1.228, `io.rabiroute.manager.voice-assistant` 1.1.126 and `io.rabiroute.agent.codex` 0.1.79 preserves the previous native login. Confirmation checks login changes and main quota risks and survives routine refreshes. After restart the page distinguishes local login, connection, model response and previous session activity. Account notes start hidden.
