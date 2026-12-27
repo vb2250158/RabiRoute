@@ -102,13 +102,33 @@ test('old grants are renewed privately before exit and native saved accounts exc
   await writeFile(f.path, JSON.stringify(auth(rotated)));
   const owned = (await f.source()).find(a => a.id === f.two.id);
   assert.equal(owned.accessToken, rotated.accessToken);
-  assert.equal(await f.source.renewRejected(owned, AbortSignal.timeout(1000)), undefined);
+  await assert.rejects(f.source.renewRejected(owned, AbortSignal.timeout(1000)), { quotaIssue: 'desktop_refresh' });
   assert.doesNotMatch(JSON.stringify(await f.source.roster()), /fixture-|loginOwnerId|idToken|accessToken/);
+});
+
+test('legacy shared Desktop grants are protected before first handoff, separate sign-ins still renew', async t => {
+  const renewed = [];
+  const f = await fixture(t, { refresh: async (_, account) => {
+    renewed.push(account.id);
+    return { ...account, ...grant('two', 'renewed') };
+  } });
+  const shared = grant('one');
+  await writeFile(f.path, JSON.stringify(auth(shared)));
+  const before = (await f.source()).find(a => a.id === f.one.id);
+  await assert.rejects(f.source.renewRejected(before, AbortSignal.timeout(5000)), { quotaIssue: 'desktop_refresh' });
+  const later = Date.now() + 86_400_000;
+  t.mock.method(Date, 'now', () => later);
+  await f.source.renewDue();
+  assert.deepEqual(renewed, [f.two.id]);
+  const updated = grant('one', 'desktop-renewed', 7200);
+  await writeFile(f.path, JSON.stringify(auth(updated)));
+  assert.equal((await f.source()).find(a => a.id === f.one.id).accessToken, updated.accessToken);
+  assert.deepEqual(renewed, [f.two.id]);
 });
 
 test('missing identity token, wrong workspace policy and alternate stores keep the running desktop untouched', async t => {
   const f = await fixture(t, { old: true });
-  await assert.rejects(f.apply(), /SIGNIN_REQUIRED/);
+  await assert.rejects(f.apply(), /REFRESH_UNAVAILABLE/);
   await assert.rejects(f.apply({ ...f.change, id: 'f'.repeat(64) }), /ACCOUNT_NOT_FOUND/);
   for (const config of ['cli_auth_credentials_store = "keyring"', "cli_auth_credentials_store = 'auto'",
     'forced_chatgpt_workspace_id = "other"', 'forced_login_method = "api"']) {

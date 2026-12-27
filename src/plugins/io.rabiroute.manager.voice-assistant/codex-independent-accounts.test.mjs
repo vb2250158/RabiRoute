@@ -132,7 +132,7 @@ test('expired grants remain manageable and direct login clears failed refresh ba
   const { open } = await machine(t);
   let attempts = 0;
   const read = open({ refresh: async (_, account) => {
-    if (++attempts === 1) throw Error('expired');
+    if (++attempts === 1) throw Object.assign(Error('expired'), { quotaIssue: 'refresh_expired' });
     return { ...account, accessToken: 'renewed', expiresAt: Date.now() + 600_000 };
   } });
   const saved = await read.saveLogin(grant('alice'), permit);

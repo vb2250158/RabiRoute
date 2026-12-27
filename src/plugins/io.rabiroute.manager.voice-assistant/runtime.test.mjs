@@ -38,7 +38,14 @@ test('the configured catalog exposes the saved model and provider definitions',a
   } finally { await f.close(); }
 });
 
-test('local, Workbench, shared and external catalogues restore the same persisted subscriptions',async()=>{
+test('local, Workbench, shared and external catalogues restore the same persisted subscriptions',async t=>{
+  // This fixture owns its catalog. Never scan the developer's signed-in desktop profiles.
+  const previous = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = '';
+  t.after(() => {
+    if (previous === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = previous;
+  });
   const f=await fixture();
   try {
     const row={id:'wb-http-fixture',name:'Fixture subscription',model:'fixture-chat',provider:'workbuddy-http',

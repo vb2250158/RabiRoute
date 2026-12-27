@@ -4,7 +4,9 @@
 
 Open [Codex API account quotas in Model services](../../../docs/model-service-api_en.md) to see the current login or switch accounts and restart Codex for Windows. Save your work first. Model services manages the credentials and the Codex plugin handles the restart.
 
-Codex subscription search, text generation and quota checks prefer the account proxy. Without one, they respect `NO_PROXY` and `HTTPS_PROXY` / `HTTP_PROXY`. Windows processes that lack proxy variables also check the current user's `HTTPS_PROXY`. Search requires a complete answer and sources.
+RabiRoute automatically renews each saved Codex sign-in every 24 hours, even when there is time left on the session. It checks for missed renewals after startup or wake. If Codex Desktop manages the same grant, Desktop handles renewal. A 401 before the response starts allows a single renewal and retry. Network errors, rate limits and access restrictions are shown separately. Sign in again if the refresh grant is missing or the provider has rejected it as expired, revoked, already used or invalid.
+
+Codex subscription renewal, search, text generation and quota checks prefer the account proxy. Without one, they respect `NO_PROXY` and `HTTPS_PROXY` / `HTTP_PROXY`. Windows processes that lack proxy variables also check the current user's `HTTPS_PROXY`. Search requires a complete answer and sources.
 
 For a full repository build, run `npm ci` at the root, then `npm run build`. This repository is not an npm workspace: root dev dependencies and the root lockfile supply React and React DOM for Web compilation, alongside Vue/Vite, at the versions declared by this plugin. Its own dependencies still describe the standalone package. Existing local `node_modules` do not replace clean root-lockfile validation.
 

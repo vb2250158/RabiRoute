@@ -169,17 +169,19 @@ test("Windows manual proxy is read once for concurrent imported accounts and res
   assert.equal(await read(), undefined);
 });
 
-test("Codex catalog, quota and responses honor machine proxy, explicit proxy and bypass without changing OAuth routing", async t => {
+test("Codex renewal follows the same TLS and network settings as model and quota reads", async t => {
   const environment = { HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY };
   process.env.HTTPS_PROXY = fixtureProxy;
   process.env.NO_PROXY = "unrelated.invalid";
-  const calls = [];
+  const calls = [], efforts = [];
   const request = t.mock.method(https, "request", (url, options, callback) => {
     const { pathname } = new URL(url);
     calls.push({ path: pathname, proxy: options.agent?.proxy?.hostname });
-    if (pathname.endsWith('/responses')) assert.equal(options.rejectUnauthorized, true);
+    assert.equal(options.rejectUnauthorized, true);
+    if (pathname.endsWith('/oauth/token')) assert.equal(options.headers.authorization, undefined);
     const pending = new EventEmitter();
-    pending.end = () => {
+    pending.end = body => {
+      if (pathname.endsWith("/responses") && !JSON.parse(body).tools) efforts.push(JSON.parse(body).reasoning);
       const data = pathname.endsWith("/models") ? { models: [] }
         : pathname.endsWith("/oauth/token") ? { access_token: "fixture", expires_in: 3600 }
         : {};
@@ -205,29 +207,83 @@ test("Codex catalog, quota and responses honor machine proxy, explicit proxy and
   await readDshCodexQuota({});
   await discoverDshCodexModels({});
   await refreshSubscriptionAccount("codex", { refreshToken: "fixture" });
+  await refreshSubscriptionAccount("codex", { refreshToken: "fixture", proxyUrl: "http://account.invalid:3128" });
   await readDshCodexQuota({ proxyUrl: "http://account.invalid:3128" });
   await discoverDshCodexModels({ proxyUrl: "http://account.invalid:3128" });
   const search = account => searchWithDshCodex(account, 'model', 'query');
   assert.equal((await search({})).summary, 'completed answer');
   assert.equal(await generateWithDshCodex({}, 'model', 'request', []), 'completed answer');
   await search({proxyUrl: 'http://account.invalid:3128'});
-  process.env.NO_PROXY = 'chatgpt.com:443';
+  process.env.NO_PROXY = 'chatgpt.com:443,auth.openai.com';
+  await refreshSubscriptionAccount("codex", { refreshToken: "fixture" });
   await discoverDshCodexModels({});
   await search({});
-  await generateWithDshCodex({}, 'model', 'request', []);
+  await generateWithDshCodex({}, 'model', 'request', [], undefined, undefined, undefined, 'high');
+  assert.deepEqual(efforts, [undefined, { effort: 'high' }]);
   await search({proxyUrl: 'http://account.invalid:3128'});
   assert.deepEqual(calls, [
     { path: "/backend-api/wham/usage", proxy: "fixture.invalid" },
     { path: "/backend-api/codex/models", proxy: "fixture.invalid" },
-    { path: "/oauth/token", proxy: undefined },
+    { path: "/oauth/token", proxy: "fixture.invalid" },
+    { path: "/oauth/token", proxy: "account.invalid" },
     { path: "/backend-api/wham/usage", proxy: "account.invalid" },
     { path: "/backend-api/codex/models", proxy: "account.invalid" },
     { path: "/backend-api/codex/responses", proxy: "fixture.invalid" },
     { path: "/backend-api/codex/responses", proxy: "fixture.invalid" },
     { path: "/backend-api/codex/responses", proxy: "account.invalid" },
+    { path: "/oauth/token", proxy: undefined },
     { path: "/backend-api/codex/models", proxy: undefined },
     { path: "/backend-api/codex/responses", proxy: undefined },
     { path: "/backend-api/codex/responses", proxy: undefined },
     { path: "/backend-api/codex/responses", proxy: "account.invalid" },
   ]);
+});
+
+test('stream reports only provider tool labels and public output', async () => {
+  const events = [
+    {type:'response.output_item.added',output_index:0,item:{type:'reasoning',text:'private'}},
+    {type:'response.output_item.added',output_index:1,item:{type:'function_call',name:'lookup',arguments:'private'}},
+    {type:'response.output_item.done',output_index:1,item:{type:'function_call',name:'lookup',status:'completed'}},
+    {type:'response.output_text.delta',output_index:2,delta:'visible'},
+    {type:'response.completed',response:{output:[]}}
+  ];
+  const tools=[], output=[];
+  const result=await readSubscriptionText(Readable.from(events.map(e=>'data: '+JSON.stringify(e)+'\n')),s=>output.push(s),undefined,t=>tools.push(t));
+  assert.equal(result,'visible');
+  assert.deepEqual(output,['visible']);
+  assert.deepEqual(tools,[{index:1,name:'lookup',state:'started'},{index:1,name:'lookup',state:'completed'}]);
+});
+
+test('a real routing path with a simulated provider remembers only the exact trial account',async t=>{
+  const {codexSubscriptionServices}=await import('./codex-subscription-services.mjs');
+  const {createHash}=await import('node:crypto');
+  const ids=['a'.repeat(64),'b'.repeat(64)];
+  const receipts=[];
+  const req=t.mock.method(https,'request',(url,opts,callback)=>{
+    const pending=new EventEmitter();
+    pending.end=body=>{
+      assert.equal(opts.headers['chatgpt-account-id'],'second');
+      assert.equal(JSON.parse(body).model,'trial');
+      const res=Readable.from([event({type:'response.completed',response:{output:[
+        {type:'message',content:[{type:'output_text',text:'OK'}]}]}})]);
+      res.statusCode=200;
+      res.headers={};
+      callback(res);
+    };
+    return pending;
+  });
+  syncBuiltinESMExports();
+  t.after(()=>{req.mock.restore();syncBuiltinESMExports();});
+  const service=codexSubscriptionServices({
+    confirmed:{list:id=>receipts.filter(r=>r.id===id).map(r=>r.model),record:(id,model)=>receipts.push({id,model})},
+    importedAccounts:async()=>ids.map((id,i)=>({id,accountId:i?'second':'first',accessToken:'fixture',models:[]})),
+    discoverModels:async a=>a.id===ids[0]?[{id:'trial',name:'Trial'}]:[]
+  });
+  const id='codex-sub-'+createHash('sha256').update(ids[1]+'\0trial').digest('hex').slice(0,40);
+  assert.equal((await service.list()).length,1);
+  const value=await service.generate(id,'OK',[],new AbortController().signal,undefined,undefined,'low',undefined,5000,Infinity,'trial');
+  assert.equal(value,'OK');
+  assert.deepEqual(receipts,[{id:ids[1],model:'trial'}]);
+  assert.equal((await service.list()).length,2);
+  assert.equal(req.mock.callCount(),1);
 });

@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota, searchWithDshCodex } from './codex-dsh-http.mjs';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { readSubscriptionQuotas } from './subscription-quota.mjs';
+import { codexFailure, needsCodexLogin } from './codex-authorization.mjs';
 
 const searchModels = ['gpt-6-luna', 'gpt-6.2-sol'];
 const rateLimited = 'MODEL_SERVICE_CODEX_RATE_LIMITED';
 const signInRequired = 'MODEL_SERVICE_CODEX_SIGNIN_REQUIRED';
 
-export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], discoverModels = discoverDshCodexModels, readQuota = readDshCodexQuota, searchAccount = searchWithDshCodex, snapshots, catalogSnapshots } = {}) {
+export function codexSubscriptionServices({ confirmed, lifecycleSignal, importedAccounts = async () => [], discoverModels = discoverDshCodexModels, readQuota = readDshCodexQuota, searchAccount = searchWithDshCodex, snapshots, catalogSnapshots } = {}) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), lifecycleSignal, signal].filter(Boolean));
   const idFor = (identity, model) => 'codex-sub-' + createHash('sha256').update(identity + '\0' + model).digest('hex').slice(0, 40);
   let cache = { rows: [], accountByService: new Map(), expires: 0 };
@@ -15,6 +16,8 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
   const searchCooldowns = new Map();
   const catalogKey = account => 'codex:' + account.id;
   const catalogScope = account => JSON.stringify([account.id, account.accountId]);
+  const accountsWithStatus = (preview = false) => importedAccounts.quotaAccounts
+    ? importedAccounts.quotaAccounts(preview) : importedAccounts();
 
   function catalogRows(account, models) {
     const username = account.username || subscriptionTokenUsername(account.accessToken);
@@ -25,10 +28,33 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     }));
   }
 
+  // Retry only when the provider refused the request before accepting a
+  // response stream. Never replay a failing stream or an ambiguous send.
+  async function withGrant(account, signal, request) {
+    if (account.quotaIssue) throw codexFailure(account.quotaIssue);
+    try { return await request(account); }
+    catch (error) {
+      if (error?.status === 403) throw codexFailure('access_denied');
+      if (error?.status !== 401 || !importedAccounts.renewRejected) throw error;
+      signal.throwIfAborted();
+      const renewed = await importedAccounts.renewRejected(account, signal);
+      signal.throwIfAborted();
+      if (!renewed) throw codexFailure('refresh_unavailable');
+      try { return await request(renewed); }
+      catch (retryError) {
+        if (retryError?.status === 401) throw codexFailure('session_rejected');
+        throw retryError;
+      }
+    }
+  }
+
   async function discover(account, current) {
     const models = new Map(account.models.map(({ id, name }) => [id, name]));
+    for (const model of confirmed?.list(account.id) ?? []) if (!models.has(model)) models.set(model, model);
     try {
-      for (const { id, name } of await discoverModels(account, deadline(18000))) models.set(id, name);
+      const signal = deadline(18_000);
+      const discovered = await withGrant(account, signal, grant => discoverModels(grant, signal));
+      for (const { id, name } of discovered) models.set(id, name);
       if (catalogSnapshots) await catalogSnapshots.write(catalogKey(account), catalogScope(account),
         [...models].map(([id, label]) => ({ id, label })), () => current === revision);
     } catch (error) {
@@ -92,30 +118,35 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     return list();
   }
 
-  async function readAccountQuota(account, signal) {
-    try { return await readQuota(account, signal); }
-    catch (error) {
-      if (error?.status !== 401 || !importedAccounts.renewRejected || signal.aborted) throw error;
-      const renewed = await importedAccounts.renewRejected(account, signal).catch(() => undefined);
-      if (!renewed || signal.aborted) throw error;
-      return readQuota(renewed, signal);
-    }
-  }
+  const readAccountQuota = (account, signal) => withGrant(account, signal, grant => readQuota(grant, signal));
 
   async function quota(signal, preview) {
     const current = revision;
-    const accounts = await (importedAccounts.quotaAccounts ?? importedAccounts)();
-    const result = await readSubscriptionQuotas(accounts.filter(account => !account.authorizationRequired), readAccountQuota, signal, lifecycleSignal, {
+    const accounts = await accountsWithStatus(preview);
+    const result = await readSubscriptionQuotas(accounts, readAccountQuota, signal, lifecycleSignal, {
       snapshots, provider: 'codex', preview,
       accountIdentity: account => ({ id: account.id, username: account.username || subscriptionTokenUsername(account.accessToken) || null }),
     });
-    // Keep the desktop marker and sign-in action visible even when a saved
-    // account no longer has credentials suitable for a provider quota request.
-    for (const account of accounts) {
-      if (account.authorizationRequired) result.accounts.push({
-        number: result.accounts.length + 1, id: account.id, username: account.username ?? null,
-        buckets: [], authorizationRequired: true,
-      });
+    const plans = new Map(accounts.map(a => [a.id, a.plan]));
+    for (const [index, row] of result.accounts.entries()) {
+      // A preview never contacts the provider. Keep locally confirmed failures
+      // visible even if the last good quota is still in the preview cache.
+      const issue = accounts[index].quotaIssue;
+      if (preview && issue) {
+        row.quotaIssue = issue;
+        if (needsCodexLogin(issue)) {
+          row.authorizationRequired = true;
+          row.buckets = [];
+          delete row.stale;
+        } else if (!row.stale) row.unavailable = true;
+      }
+      const verified = confirmed?.list(row.id);
+      if (verified?.length) row.confirmedModels = verified;
+      const saved = plans.get(row.id);
+      if (!row.plan && typeof saved === 'string' && /^[a-zA-Z0-9 _-]{1,32}$/.test(saved)) {
+        row.plan = saved;
+        row.planFromLogin = true;
+      }
     }
     return current === revision ? result : quota(signal, preview);
   }
@@ -129,21 +160,41 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     searchCooldowns.clear();
   }
 
-  async function generate(id, prompt, parts, signal, onPreview, onUsage) {
-    const row = (await list()).find(item => item.id === id);
+  async function batchRow(id, model) {
+    const rows = await list();
+    if (!rows.some(row => row.model === model)) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+    const account = (await accountsWithStatus()).find(a => idFor(a.id,model) === id);
+    if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
+    if (account.quotaIssue) throw codexFailure(account.quotaIssue);
+    return catalogRows(account, new Map([[model,model]]))[0];
+  }
+
+  async function generate(id, prompt, parts, signal, onPreview, onUsage, reasoningEffort, onTool, generationTimeoutMs = 150000, outputLimit, trialModel) {
+    const row = trialModel ? await batchRow(id, trialModel) : (await list()).find(item => item.id === id);
     if (!row) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
     if (parts.some(part => part.type !== 'image_url')) throw Error('MODEL_SERVICE_ATTACHMENT_UNSUPPORTED');
-    const account = (await importedAccounts()).find(entry => entry.id === cache.accountByService.get(id));
+    const account = (await accountsWithStatus()).find(entry => trialModel
+      ? idFor(entry.id,row.model) === id : entry.id === cache.accountByService.get(id));
     if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
-    return generateWithDshCodex(account, row.model, prompt, parts, deadline(150000, signal), onPreview, onUsage);
+    const request = deadline(generationTimeoutMs, signal);
+    const text = await withGrant(account, request, grant =>
+      generateWithDshCodex(grant, row.model, prompt, parts, request, onPreview, onUsage, reasoningEffort, onTool, outputLimit));
+    if (confirmed && !signal?.aborted && !lifecycleSignal?.aborted) {
+      try {
+        confirmed.record(account.id,row.model);
+        if (trialModel) cache.expires = 0;
+      } catch { /* Never discard generated output on a metadata write error. */ }
+    }
+    return text;
   }
 
   async function search(id, query, signal, onUsage) {
     const row = (await list()).find(item => item.id === id);
     if (!row) throw Error('MODEL_SERVICE_CODEX_SEARCH_UNAVAILABLE');
-    const account = (await importedAccounts()).find(entry => entry.id === cache.accountByService.get(id));
+    const account = (await accountsWithStatus()).find(entry => entry.id === cache.accountByService.get(id));
     if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
-    return { ...await searchAccount(account, row.model, query, deadline(60_000, signal), onUsage), provider: 'Codex', model: row.model };
+    const request = deadline(60_000, signal);
+    return { ...await withGrant(account, request, grant => searchAccount(grant, row.model, query, request, onUsage)), provider: 'Codex', model: row.model };
   }
 
   async function listSearch(allowed, pooled) {
@@ -162,18 +213,22 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     requestSignal.throwIfAborted();
     const serviceIds = new Set(aliases);
     let current = revision;
-    let accounts = new Map((await importedAccounts()).map(account => [account.id, account]));
+    let accounts = new Map((await accountsWithStatus()).map(account => [account.id, account]));
     const candidates = [...accounts.keys()].filter(accountId => serviceIds.has(idFor(accountId, model)));
     let failure;
     for (const accountId of candidates) {
       while (current !== revision) {
         requestSignal.throwIfAborted();
         current = revision;
-        accounts = new Map((await importedAccounts()).map(account => [account.id, account]));
+        accounts = new Map((await accountsWithStatus()).map(account => [account.id, account]));
       }
       requestSignal.throwIfAborted();
       const account = accounts.get(accountId);
       if (!account) continue;
+      if (account.quotaIssue) {
+        failure ??= codexFailure(account.quotaIssue);
+        continue;
+      }
       const cooldownKey = idFor(accountId, model);
       if (searchCooldowns.get(cooldownKey) > Date.now()) {
         failure = Error(rateLimited);
@@ -181,7 +236,7 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
       }
       searchCooldowns.delete(cooldownKey);
       try {
-        const result = await searchAccount(account, model, query, requestSignal, onUsage);
+        const result = await withGrant(account, requestSignal, grant => searchAccount(grant, model, query, requestSignal, onUsage));
         requestSignal.throwIfAborted();
         return { ...result, provider: 'Codex', model };
       } catch (error) {
@@ -200,7 +255,7 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     throw failure ?? Error(signInRequired);
   }
 
-  return { belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, generate, search, listSearch, searchPool, invalidate, displayList,
+  return { batchRow, belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, generate, search, listSearch, searchPool, invalidate, displayList,
     pending: () => Boolean(flight || restoring), displaySnapshot: () =>
     cache.expires > Date.now() ? cache.rows : restored?.expires > Date.now() ? restored.rows : [] };
 }

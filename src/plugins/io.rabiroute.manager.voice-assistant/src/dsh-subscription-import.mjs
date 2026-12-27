@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { refreshSubscriptionAccount, subscriptionTokenUsername } from './subscription-oauth.mjs';
+import { refreshSubscriptionAccount, subscriptionClaims, subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { createCodexDesktopAccount } from './codex-desktop-account.mjs';
+import { codexFailure, codexIssue, needsCodexLogin } from './codex-authorization.mjs';
 
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const live = session => session?.expiresAt > Date.now() + 60_000;
@@ -13,11 +14,16 @@ const text = value => typeof value === 'string' && value.trim() && !/[\0\r\n]/.t
 // Codex accountId identifies a workspace, which may have multiple members.
 // Compare the user in already-authorized grants, never accept a browser-supplied identity.
 function codexUser(account) {
-  try {
-    const claims = JSON.parse(Buffer.from(account.accessToken.split('.')[1], 'base64url').toString('utf8'));
-    const auth = claims?.['https://api.openai.com/auth'];
-    return [auth?.chatgpt_user_id, auth?.user_id, claims?.sub].find(text);
-  } catch { return undefined; }
+  const claims = subscriptionClaims(account.accessToken);
+  const auth = claims?.['https://api.openai.com/auth'];
+  return [auth?.chatgpt_user_id, auth?.user_id, claims?.sub].find(text);
+}
+
+const day = 24 * 60 * 60 * 1000;
+function renewalDue(account) {
+  const issued = subscriptionClaims(account.accessToken)?.iat;
+  const last = account.lastRenewedAt ?? (Number.isSafeInteger(issued) ? issued * 1000 : 0);
+  return !live(account) || !Number.isFinite(last) || last > Date.now() || last + day <= Date.now();
 }
 
 const codexUsername = account => account.username?.trim() || subscriptionTokenUsername(account.accessToken);
@@ -118,7 +124,66 @@ export function createDshSubscriptionAccountSource({
   if (provider !== 'codex' && provider !== 'grok') throw Error('MODEL_SERVICE_DSH_SUBSCRIPTION_INVALID_PROVIDER');
   const source = join(dshHome, 'plugins', 'subscriptions');
   let flight, committed, tail = Promise.resolve();
-  const refreshBackoff=new Map();
+  // Scope failures to the grant, not to a roster slot. A fresh login or a
+  // rotation by the desktop/DSH must immediately supersede the old result.
+  const renewals = new Map();
+  const stamp = account => digest(JSON.stringify([account.accessToken, account.refreshToken]));
+  function renewalState(account) {
+    const rejection = account.renewalRejection;
+    if (needsCodexLogin(rejection?.issue) && rejection.stamp === stamp(account)) return rejection;
+    const state = renewals.get(account.id);
+    if (state && state.until > Date.now() && state.stamp === stamp(account)) return state;
+  }
+  function failure(account) {
+    const state = renewalState(account);
+    if (state?.background && live(account)) return;
+    return state?.issue ?? (!live(account) && !account.refreshToken ? 'missing_refresh' : undefined);
+  }
+  const available = account => live(account) && !failure(account);
+  async function rejectGrant(account, accounts, issue, background) {
+    // Keep permanent rejections inside the encrypted slot. Restarting must not
+    // replay a spent refresh token. A new login replaces the whole slot.
+    const renewalRejection = { issue, background, stamp: stamp(account) };
+    accounts.set(account.id, { ...account, renewalRejection });
+    if (!await persist([...accounts.values()])) throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
+    throw codexFailure(issue);
+  }
+  async function renew(account, accounts, background = false) {
+    const state = renewalState(account);
+    if (state) {
+      if (state.background && !background && needsCodexLogin(state.issue)) {
+        return rejectGrant(account, accounts, state.issue, false);
+      }
+      if (!background) state.background = false;
+      throw codexFailure(state.issue ?? 'session_rejected');
+    }
+    if (!account.refreshToken) return rejectGrant(account, accounts, 'missing_refresh', background);
+    // Once the provider accepts a rotation, closing the quota dialog must
+    // not discard the new credentials. The plugin still owns the deadline.
+    const signal = AbortSignal.any([AbortSignal.timeout(15_000), lifecycleSignal].filter(Boolean));
+    signal.throwIfAborted();
+    try {
+      const updated = await refresh(provider, account, signal);
+      if (provider === 'codex') {
+        // Legacy grants may have no display name. Compare the stable identities
+        // when present, without requiring an opaque token to equal its successor.
+        const workspace = subscriptionClaims(updated.accessToken)?.['https://api.openai.com/auth']?.chatgpt_account_id;
+        const before = codexUser(account), after = codexUser(updated);
+        if (updated.accountId !== account.accountId || (workspace && workspace !== account.accountId) ||
+            (before && after && before !== after)) throw codexFailure('refresh_unavailable');
+        // A second 401 on the just-issued token must not start a rotation loop.
+        renewals.set(account.id, { stamp: stamp(updated), until: Date.now() + 60_000 });
+        return { ...updated, renewalRejection: undefined, lastRenewedAt: Date.now() };
+      } else renewals.delete(account.id);
+      return updated;
+    } catch (error) {
+      const issue = provider === 'codex' ? codexIssue(error) ?? 'refresh_unavailable' : 'refresh_unavailable';
+      if (needsCodexLogin(issue)) return rejectGrant(account, accounts, issue, background);
+      const delay = issue === 'rate_limited' ? Math.max(60_000, error?.retryAfterMs || 0) : 60_000;
+      renewals.set(account.id, { stamp: stamp(account), issue, background, until: Date.now() + delay });
+      throw provider === 'codex' ? codexFailure(issue) : error;
+    }
+  }
   async function readSnapshot(strict) {
     if (!snapshotFile) return { accounts: [], exists: false };
     const snapshot = await readDocument(snapshotFile);
@@ -143,6 +208,9 @@ export function createDshSubscriptionAccountSource({
 
   async function persist(accounts, authorize = () => {}) {
     if (!snapshotFile || !assertWritable()) return false;
+    // A local DSH proxy is a live setting, never part of a renewable grant.
+    // Older snapshots may still contain the address of a disabled proxy.
+    if (provider === 'codex') accounts = accounts.map(({ proxyUrl, ...account }) => account);
     const fingerprint = digest(JSON.stringify(accounts));
     if (fingerprint === committed) return true;
     const encrypted = accounts.map(account=>protect(JSON.stringify(account)));
@@ -180,7 +248,10 @@ export function createDshSubscriptionAccountSource({
         if (url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname) && !url.username && !url.password) proxyUrl = url.href;
       } catch { /* A malformed optional proxy leaves the host route in use. */ }
     }
-    const accounts=new Map(snapshot.accounts.map(account=>[account.id,account]));
+    const accounts=new Map(snapshot.accounts.map(account=>{
+      if (provider === 'codex') delete account.proxyUrl;
+      return [account.id,account];
+    }));
     let discovered=[];
     if(auth){
       try { discovered = providerAccounts(provider, auth, catalog); }
@@ -198,40 +269,43 @@ export function createDshSubscriptionAccountSource({
       accounts.set(current.id,proxyUrl?{...current,proxyUrl}:current);
     }
     const desktopId = await read.desktop?.syncActive(accounts);
-    return { accounts, desktopId, discovered: discovered.map(account => proxyUrl ? { ...account, proxyUrl } : account) };
+    return { accounts, desktopId, saved: snapshot.exists, discovered: discovered.map(account => proxyUrl ? { ...account, proxyUrl } : account) };
   }
 
   async function scan() {
     const { accounts, desktopId } = await readAccounts();
     // Persistence is required before refreshing a grant that its provider may rotate.
-    if(snapshotFile && assertWritable())await persist([...accounts.values()]);
+    if (!snapshotFile || !assertWritable() || !await persist([...accounts.values()])) return { accounts, desktopId };
     for (const [id,account] of accounts) {
-      if(id===desktopId||live(account)||!snapshotFile||!assertWritable()||!account.refreshToken||refreshBackoff.get(id)>Date.now())continue;
-      const signal=AbortSignal.any([AbortSignal.timeout(15000),lifecycleSignal].filter(Boolean));
-      if(signal.aborted)break;
+      if (lifecycleSignal?.aborted || !assertWritable()) break;
+      if (id === desktopId || live(account) || !account.refreshToken || renewalState(account)) continue;
       let updated;
-      try { updated=await refresh(provider,account,signal); }
-      catch {refreshBackoff.set(id,Date.now()+60000);continue;}
+      try { updated = await renew(account, accounts); }
+      catch { continue; }
       accounts.set(id,updated);
-      refreshBackoff.delete(id);
-      await persist([...accounts.values()]);
+      if (!await persist([...accounts.values()])) throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
     }
-    return [...accounts.values()];
+    return { accounts, desktopId };
   }
 
   const scanAll = () => {
     flight ??= enqueue(scan).finally(() => { flight = undefined; });
     return flight;
   };
-  const read = async () => (await scanAll()).filter(live);
-  if (provider === 'codex' && manage) read.quotaAccounts = async () =>
-    (await scanAll()).map(account => live(account) ? account :
-      { id: account.id, username: codexUsername(account), authorizationRequired: true });
-  read.catalogAccounts = async () => [...(await readAccounts()).accounts.values()].filter(live);
+  const read = async () => [...(await scanAll()).accounts.values()].filter(available);
+  if (provider === 'codex' && manage) read.quotaAccounts = async (preview = false) => {
+    const { accounts, desktopId } = await (preview ? enqueue(() => readAccounts()) : scanAll());
+    return [...accounts.values()].map(account => {
+      if (available(account)) return account;
+      const quotaIssue = failure(account) ?? (account.id === desktopId ? 'desktop_refresh' : 'refresh_unavailable');
+      return { id: account.id, username: codexUsername(account), plan: account.plan, quotaIssue };
+    });
+  };
+  read.catalogAccounts = () => enqueue(async () => [...(await readAccounts()).accounts.values()].filter(available));
   read.transferAccounts = () => enqueue(async () => {
     const { accounts } = await readAccounts(true);
     return [...accounts.values()].flatMap(account => {
-      const grant = portableAccount(provider, account);
+      const grant = available(account) && portableAccount(provider, account);
       return grant ? [{ provider, ...grant }] : [];
     });
   });
@@ -264,11 +338,38 @@ export function createDshSubscriptionAccountSource({
   });
   if (manage) {
     if (provider === 'codex') {
+      // Take one short roster lease per account. Interactive edits can run
+      // between rotations; each lease rechecks removal, login and Desktop.
+      const due = (account, desktopId) => account && account.id !== desktopId && account.refreshToken &&
+        !renewalState(account) && renewalDue(account);
+      read.renewDue = async (accepting = () => true) => {
+        const counts = { renewed: 0, failed: 0 };
+        const writable = () => snapshotFile && !lifecycleSignal?.aborted && accepting() && assertWritable();
+        if (!writable()) return counts;
+        const ids = await enqueue(async () => {
+          const { accounts, desktopId, saved } = await readAccounts(true);
+          if (!saved || !writable() || !await persist([...accounts.values()])) return [];
+          return [...accounts.values()].filter(account => due(account, desktopId)).map(account => account.id);
+        });
+        for (const id of ids) {
+          if (!writable()) break;
+          await enqueue(async () => {
+            const { accounts, desktopId, saved } = await readAccounts(true);
+            const account = accounts.get(id);
+            if (!saved || !due(account, desktopId) || !writable() || !await persist([...accounts.values()])) return;
+            let updated;
+            try { updated = await renew(account, accounts, true); }
+            catch { counts.failed++; return; }
+            accounts.set(id, updated);
+            if (!await persist([...accounts.values()])) throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
+            counts.renewed++;
+          });
+        }
+        return counts;
+      };
       read.desktop = createCodexDesktopAccount({
         desktop: codexDesktop, home: codexHome, snapshotFile, protect, enqueue, readAccounts, persist,
-        matches: sameCodexLogin, refresh: account => refresh(provider, account,
-          AbortSignal.any([AbortSignal.timeout(15000), lifecycleSignal].filter(Boolean))),
-        renewed: id => refreshBackoff.delete(id), assertWritable,
+        matches: sameCodexLogin, refresh: renew, failure, assertWritable,
       });
       read.saveLogin = (grant, authorize, expectedId) => enqueue(async () => {
         const guard = () => {
@@ -298,6 +399,8 @@ export function createDshSubscriptionAccountSource({
         if (!previous && accounts.has(id)) throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH');
         accounts.set(id, {
           id, accountId: grant.accountId, directLogin: true, username,
+          lastRenewedAt: previous?.accessToken === grant.accessToken && previous?.refreshToken === grant.refreshToken
+            ? previous.lastRenewedAt ?? Date.now() : Date.now(),
           accessToken: grant.accessToken, expiresAt: grant.expiresAt,
           ...(text(grant.idToken) ? { idToken: grant.idToken } : {}),
           ...(text(grant.loginOwnerId) ? { loginOwnerId: grant.loginOwnerId } : {}),
@@ -309,7 +412,7 @@ export function createDshSubscriptionAccountSource({
         if (!await persist([...accounts.values()], guard)) {
           throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
         }
-        refreshBackoff.delete(id);
+        renewals.delete(id);
         return { id, username: username ?? null };
       });
     }
@@ -320,12 +423,12 @@ export function createDshSubscriptionAccountSource({
       const { accounts, desktopId } = await readAccounts(true);
       const account = accounts.get(rejected.id);
       if (!account || account.accountId !== rejected.accountId) return;
-      if (account.accessToken !== rejected.accessToken) return live(account) ? account : undefined;
-      if (account.id === desktopId) return;
-      if (!account.refreshToken || refreshBackoff.get(account.id) > Date.now()) return;
+      if (account.accessToken !== rejected.accessToken || account.refreshToken !== rejected.refreshToken) {
+        return available(account) ? account : undefined;
+      }
+      if (account.id === desktopId) throw codexFailure('desktop_refresh');
       if (!await persist([...accounts.values()]) || signal.aborted) return;
-      refreshBackoff.set(account.id, Date.now() + 60000);
-      const updated = await refresh(provider, account, signal);
+      const updated = await renew(account, accounts);
       accounts.set(account.id, updated);
       if (await persist([...accounts.values()])) return updated;
     });
@@ -333,7 +436,7 @@ export function createDshSubscriptionAccountSource({
       return {
         id: account.id,
         username: account.username || subscriptionTokenUsername(account.accessToken) || null,
-        authorizationRequired: !live(account) && (!account.refreshToken || refreshBackoff.get(account.id) > Date.now()),
+        authorizationRequired: needsCodexLogin(failure(account)),
       };
     }
     function connected(accounts, account) {
@@ -368,6 +471,7 @@ export function createDshSubscriptionAccountSource({
       if (!await persist([...current.accounts.values()], authorize)) {
         throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
       }
+      if (action === 'remove') renewals.delete(id);
       return roster(current);
     });
   }

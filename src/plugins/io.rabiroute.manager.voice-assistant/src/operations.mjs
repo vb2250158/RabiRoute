@@ -1,3 +1,4 @@
+import { codexBatchOperation } from './codex-batch.mjs';
 import {mobileAsrAudioLimit,mobileAsrDurationMs} from './mobile-asr-stream.mjs';
 import {mobileTtsAudioLimit,mobileTtsTextLimit} from './mobile-tts.mjs';
 import {localModelSettingsRequestAllowed} from '@rabiroute/host-api/manager/speechModelSettingsAccess';
@@ -203,15 +204,16 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
     }
   });
   const noQuery={...object,additionalProperties:false};
-  const modelJson=(field,maxLength)=>({kind:'json',maxBytes:262144,schema:{...object,required:['id',field],properties:{id:modelId,[field]:{type:'string',minLength:1,maxLength}},additionalProperties:false}});
+  const modelJson=(field,maxLength,extra={})=>({kind:'json',maxBytes:262144,schema:{...object,required:['id',field],properties:{id:modelId,...extra,[field]:{type:'string',minLength:1,maxLength}},additionalProperties:false}});
+  operations.push(codexBatchOperation(owner,run,authorizeModel,modelReplyError));
   const sharedInvocations=[
-    {action:'generate-text',kind:'llm',title:'通过共享模型生成文字',description:'Generate text with a saved language model. Accepts only model id and plain text.',deadlineMs:155000,
-      query:noQuery,body:modelJson('input',500000),id:input=>input.body.id,
+    {action:'generate-text',kind:'llm',title:'通过共享模型生成文字',description:'Generate text with a saved language model. Codex subscriptions also accept an optional reasoningEffort.',deadlineMs:155000,
+      query:noQuery,body:modelJson('input',500000,{reasoningEffort:{enum:['low','medium','high','xhigh']}}),id:input=>input.body.id,
       async execute(input,authorize) {
-        const {id,input:text}=input.body;
+        const {id,input:text,reasoningEffort}=input.body;
         const revision=await owner.chatModelServiceRevision(id);
         authorize();
-        return {text:await owner.generateModelServiceText({id,revision,input:text},input.signal,authorize)};
+        return {text:await owner.generateModelServiceText({id,revision,input:text,...(reasoningEffort && {reasoningEffort})},input.signal,authorize)};
       }},
     {action:'search',kind:'search',title:'通过共享搜索服务联网搜索',description:'Run one web query with the saved search service. Accepts only model id and search terms.',deadlineMs:65000,
       query:noQuery,body:modelJson('query',2000),id:input=>input.body.id,

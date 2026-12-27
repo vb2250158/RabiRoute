@@ -1,6 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { codexIssue, needsCodexLogin } from './codex-authorization.mjs';
+
+export function quotaFailure(error, provider, previous) {
+  const issue = provider === 'codex' && codexIssue(error);
+  const auth = issue ? needsCodexLogin(issue) : /^MODEL_SERVICE_[A-Z]+_SIGNIN_REQUIRED$/.test(error?.message);
+  return {
+    ...(!auth && previous ? previous : { buckets: [], unavailable: true }),
+    ...(auth && { authorizationRequired: true }),
+    ...(issue && { quotaIssue: issue }),
+  };
+}
 
 const retentionMs = 24 * 60 * 60 * 1000;
 const maxEntries = 64;
@@ -84,12 +95,12 @@ export function createQuotaSnapshots({ file, canWrite = () => true, now = Date.n
         return value;
       }).catch(error => {
         if (scopes.get(key) !== scope) return { buckets: [] };
-        if (/^MODEL_SERVICE_[A-Z]+_SIGNIN_REQUIRED$/.test(error?.message)) {
+        const failure = quotaFailure(error, slot[0], visible());
+        if (failure.authorizationRequired) {
           entries.delete(key);
           persist(entries);
-          return { buckets: [], unavailable: true, authorizationRequired: true };
         }
-        return visible() ?? { buckets: [], unavailable: true };
+        return failure;
       }).finally(() => flights.delete(flightKey));
       flights.set(flightKey, flight);
     }

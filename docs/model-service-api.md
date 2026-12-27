@@ -33,7 +33,17 @@
 
 登录接口为 `POST /api/model-services/subscription-login`。使用 `provider` 指定 `codex` 或 `workbuddy`，`action` 为 `start`、`poll` 或 `cancel`。仅 Codex 的 `start` 可选传 `mode`，默认 `browser` 由本机回调接收授权，`device` 返回设备码。连接扫描到的国内版账号或重新登录时用 `accountId` 指定 `desktop` 或 `accounts` 中的 `id`，确认授权时再次校验目标和身份，轮询与取消使用本次的 `loginId`。授权地址和设备码只在启动时返回，请勿转发。WorkBuddy 账号用 `GET /api/model-services/workbuddy-accounts` 查询，用 `POST` 提交 `action`（`activate` 或 `remove`）和账号 `id`。写入均使用对应账号列表返回的 Manager 身份头。
 
+RabiRoute 每 24 小时自动续期一次已保存的 Codex 登录，即使登录仍有效。启动或唤醒后会补做错过的续期。与 Codex 桌面端共用的当前登录由桌面端续期。额度或模型请求在返回内容前收到 401 时，服务会尝试续期并重试一次。网络故障、限流和访问限制会单独提示。续期凭据缺失，或服务明确判定它已过期、被撤销、已使用或无效时，才需要重新登录。
+
 已获模型设置权限的客户端可以读取 `GET /api/model-services/codex-subscription-accounts`。响应的 `accounts` 和 `available` 分别是已连接和可添加的账号。往同一路径 `POST` 提交 `{ "id": "…" }` 添加，向 `DELETE /api/model-services/codex-subscription-accounts/{id}` 请求移除。写入须从列表响应的 `identity` 取值，附上 `X-RabiRoute-Expected-Application-Generation-Id` 和 `X-RabiRoute-Expected-Manager-Instance-Id` 请求头。操作结果未确认时重新读取列表。接口返回账号标识、用户名和需要重新登录的状态，凭据留在模型电脑。
+
+在「模型服务 → Codex API → 查看账号」中，点击账号或「编辑」打开 Markdown 源码，保存后在账号下方显示。链接在新标签页打开。RabiPC 按账号 ID 将备注保存为本机明文 Markdown 文件。能读取文件的人也能看到备注中的凭据。清空后保存可清除内容。本机 GET / PUT `/api/model-services/codex-subscription-accounts/:id/note` 读写备注。写入须附带读取时的 revision、markdown 和账号管理接口的两个 Manager 身份请求头，409 时重新读取并核对。
+
+在「批量鹈鹕测试」中选择一个模型、一档思考强度和多个账号。浏览器记住模型和思考强度。切换模型时保留仍可用的勾选项。「已实测」表示该账号曾成功调用此模型，不保证后续请求一定成功。「未列出 · 可试用」表示此模型在其他账号的目录可见，本机可手动勾选试用。全选不会主动加入未验证的试用账号。开始后各账号并发请求，分别消耗订阅额度，不切换桌面登录。点击账号可看已返回的正文、服务报告的工具名及状态。默认网格显示各账号的进度和预览，点击卡片切到详情。单次生成最多等 10 分钟。停止全部会中止等待，已发请求仍可能计费。最近一批有输出的结果缓存在当前浏览器，重新打开时不自动发送，可点「清除缓存」移除。
+
+结果页按周期显示各账号的剩余额度。刷新额度不会重新发起测试。每个账号测试结束后，可在结果卡或详情中点「登录此账号」。核对账号并确认「切换并重启」后才会更改本机 Codex 登录。当前账号标记为「当前使用」。缓存结果也支持此操作。
+
+`POST /api/model-services/codex-batch` 接收 `ids`（1–64 个同模型 Codex 订阅服务 ID）、`model`、`input` 和 `reasoningEffort`（`low`、`medium`、`high`、`xhigh`）。SSE 的 `progress` 事件按 `index` 返回正文快照、工具状态与完成或错误结果。连接断开后不自动重试。单次 `generate-text` 亦支持可选的 `reasoningEffort`。
 
 在「模型服务 → API 管理 → 搜索服务」配置独立的搜索提供商。已配置的服务可在 API Key 的模型权限中授权，通过 `/search` 调用。
 

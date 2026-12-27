@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import proxyAgent from 'https-proxy-agent';
 const { HttpsProxyAgent } = proxyAgent;
 import { createInterface } from 'node:readline';
+import { codexDenial } from './codex-authorization.mjs';
 
 function normalizeProxy(value) {
   if (typeof value !== 'string') return undefined;
@@ -86,7 +87,7 @@ export function createMachineQuotaProxy({ readUserProxy = registryProxy, now = D
 
 const machineProxy = createMachineQuotaProxy();
 
-export async function withSubscriptionResponse(provider, url, account, signal, consume, body, extraHeaders = {}, { useMachineProxy = false } = {}) {
+export async function withSubscriptionResponse(provider, url, account, signal, consume, body, extraHeaders = {}, { useMachineProxy = false, renewal = false } = {}) {
   let proxy = account.proxyUrl;
   if (!proxy && useMachineProxy) {
     proxy = await machineProxy(url, { signal });
@@ -110,6 +111,10 @@ export async function withSubscriptionResponse(provider, url, account, signal, c
       req.end(body);
     });
     const code = 'MODEL_SERVICE_' + provider + '_';
+    if (provider === 'CODEX' && (response.statusCode === 403 ||
+        (renewal && (response.statusCode === 400 || response.statusCode === 401)))) {
+      throw await codexDenial(response, renewal);
+    }
     if (response.statusCode === 401 || response.statusCode === 403) {
       throw Object.assign(Error(code + 'SIGNIN_REQUIRED'), { status: response.statusCode });
     }
@@ -161,14 +166,22 @@ export function observedResponseTokens(response) {
   };
 }
 
-export async function readSubscriptionText(response, onPreview, onUsage) {
+// Publish only tool identity and lifecycle. Never forward arguments, tool output or reasoning.
+function reportTool(item, index, finished, onTool) {
+  if (!onTool || !item || !/^(?:[a-z_]+_call|mcp_list_tools)$/.test(item.type)) return;
+  const name = typeof item.name === 'string' && /^[a-zA-Z0-9_.:-]{1,96}$/.test(item.name) ? item.name : item.type;
+  const state = ['failed','incomplete','cancelled'].includes(item.status) ? 'failed'
+    : item.status === 'completed' ? 'completed' : finished ? 'reported' : 'started';
+  onTool({index, name, state});
+}
+export async function readSubscriptionText(response, onPreview, onUsage, onTool, outputLimit = 24_000) {
   const lines = createInterface({ input: response, crlfDelay: Infinity });
   const messages = new Map();
   let length = 0;
   const outputText = () => [...messages.keys()].sort((a, b) => a - b).map(key => messages.get(key)).join('');
   function setMessage(index, text) {
     length += text.length - (messages.get(index)?.length ?? 0);
-    if (length > 24_000) throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
+    if (length > outputLimit) throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
     messages.set(index, text);
   }
   try {
@@ -177,6 +190,8 @@ export async function readSubscriptionText(response, onPreview, onUsage) {
       if (!data || data === '[DONE]') continue;
       const event = JSON.parse(data);
       const index = event.output_index ?? 0;
+      if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done')
+        reportTool(event.item, index, event.type.endsWith('.done'), onTool);
       if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
         setMessage(index, (messages.get(index) ?? '') + event.delta);
         if (onPreview) onPreview(outputText());
@@ -192,6 +207,7 @@ export async function readSubscriptionText(response, onPreview, onUsage) {
         if (!completed) break;
         if (Array.isArray(event.response?.output)) {
           event.response.output.forEach((item, outputIndex) => {
+            reportTool(item, outputIndex, true, onTool);
             const text = messageText(item);
             if (text !== undefined) setMessage(outputIndex, text);
           });

@@ -1,7 +1,10 @@
+import {confirmedModels} from './codex-confirmed.mjs';
+import {accountNote} from './codex-account-note.mjs';
 import {chatGPTPlanServices} from './chatgpt-plan-services.mjs';
 import {workBuddyHttpServices} from './workbuddy-http-services.mjs';
 import {createModelServiceTransfer} from './model-service-transfer.mjs';
 import {codexSubscriptionServices} from './codex-subscription-services.mjs';
+import {codexRenewalSchedule} from './codex-renewal-schedule.mjs';
 import {createDshSubscriptionAccountSource} from './dsh-subscription-import.mjs';
 import {grokSubscriptionServices} from './grok-subscription-services.mjs';
 import {createQuotaSnapshots} from './quota-snapshots.mjs';
@@ -229,17 +232,18 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     protect:value=>transformWindowsSecret(value),unprotect:value=>transformWindowsSecret(value,true),lifecycleSignal:signal,
     assertWritable:()=>!closed&&!readOnly()&&!signal?.aborted});
   const codexAccounts=importAccounts('codex');
-  const codexServices=codexSubscriptionServices({lifecycleSignal:signal,importedAccounts:codexAccounts,snapshots:quotaSnapshots,catalogSnapshots});
+  const codexRenewals=codexRenewalSchedule({source:codexAccounts,signal,readOnly,publish});
+  const codexServices=codexSubscriptionServices({confirmed:confirmedModels(connectionDirectory),lifecycleSignal:signal,importedAccounts:codexAccounts,snapshots:quotaSnapshots,catalogSnapshots});
   const grokAccounts=importAccounts('grok');
   const grokServices=grokSubscriptionServices({lifecycleSignal:signal,importedAccounts:grokAccounts,snapshots:quotaSnapshots});
   const subscriptionServices=[['plan-',planServices],['wb-http-',workBuddyServices],['codex-sub-',codexServices],['grok-sub-',grokServices]];
-  async function registeredChatModel(id) {
+  async function registeredChatModel(id, trialModel) {
     assertWritable();
     const {modelServices}=await connectionSettings();
     assertWritable();
     const subscription=subscriptionServices.find(([prefix])=>id.startsWith(prefix))?.[1];
     if (subscription) {
-      const service=(await subscription.list()).find(service=>service.id===id);
+      const service=trialModel && subscription===codexServices ? await codexServices.batchRow(id,trialModel) : (await subscription.list()).find(service=>service.id===id);
       assertWritable();
       if (!service) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
       const {modelLabel,accountUsername,...row}=service;
@@ -1180,6 +1184,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       }};
     },
     videoModelService:createVideoModelService(connectionSettings,assertCurrent),
+    startCodexRenewals:codexRenewals.start,
     startWake(){
       clearTimeout(residentTimer);
       residentTimer=undefined;
@@ -1247,6 +1252,14 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       } finally {
         codexServices.invalidate();
       }
+    },
+    async codexAccountNote(id, update, authorize) {
+      const roster = await codexAccounts.roster();
+      authorize();
+      assertCurrent();
+      if (!roster.accounts.some(a => a.id === id)) throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND');
+      if (update) assertWritable();
+      return accountNote(connectionDirectory, id, update);
     },
     async codexSubscriptionAccounts() {
       assertCurrent();
@@ -1374,8 +1387,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       }
       return {requests:null,metrics:{},source:'unavailable'};
     },
-    async chatModelServiceRevision(id){return hash(JSON.stringify((await registeredChatModel(id)).row));},
-    async generateModelServiceText({id,revision,input,parts=[],onPreview,callContext}, requestSignal, authorize=()=>{}){
+    async chatModelServiceRevision(id, trialModel){return hash(JSON.stringify((await registeredChatModel(id, trialModel)).row));},
+    async generateModelServiceText({id,revision,input,parts=[],onPreview,callContext,reasoningEffort,onTool,generationTimeoutMs,batchStream,trialModel}, requestSignal, authorize=()=>{}){
       authorize();
       // 2026-12-06：48000 字上限挡住早报的上下文包（任务书 + 全部原料 264 KB）。
       // 1M 上下文时代的模型吃得下，瓶颈只是这个随手写的常量。放到 500000。
@@ -1387,7 +1400,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const pattern=part.type==='image_url' ? /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/ : part.type==='video_url' ? /^data:video\/mp4;base64,[A-Za-z0-9+/]+=*$/ : /^[A-Za-z0-9+/]+=*$/;
         if(!pattern.test(value))throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
       }
-      const {modelServices,row,subscription,connection,connectionId}=await registeredChatModel(id);
+      const {modelServices,row,subscription,connection,connectionId}=await registeredChatModel(id,batchStream ? trialModel : undefined);
+      if(reasoningEffort !== undefined && (subscription!==codexServices || !['low','medium','high','xhigh'].includes(reasoningEffort))) throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
       const abort=AbortSignal.any([signal,requestSignal].filter(Boolean));
       const fingerprint=JSON.stringify(row);
       if(hash(fingerprint)!==revision)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
@@ -1395,7 +1409,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if(subscription){
         authorize();
         let usage;
-        const text=await callHistory.track(details,()=>subscription.generate(id,input,parts,abort,onPreview,sample=>{usage=sample;}),
+        const text=await callHistory.track(details,()=>subscription.generate(id,input,parts,abort,onPreview,sample=>{usage=sample;},reasoningEffort,onTool,generationTimeoutMs,batchStream ? Infinity : undefined,batchStream ? trialModel : undefined),
           {signal:abort,usage:()=>usage});
         authorize();
         return text;
@@ -1713,6 +1727,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       closed=true;profileRevision++;residentRevision++;
       logins.close();
       clearTimeout(residentTimer);
+      await codexRenewals.stop();
       await opening?.catch(()=>{});
       const retirement=retireWake();
       await stopMobileAsr();await runtime?.dispose();await retirement;await residentFlight;
@@ -1720,7 +1735,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         await Promise.resolve().then(()=>speech.speechRuntimeControl.setAssistantResident(
           {enabled:false,ownerId:residentOwner,release:true},AbortSignal.timeout(5000))).catch(()=>{});
       }
-      await Promise.all([catalogSnapshots.flush(),cachedSubscriptionModels.flush()]);
+      await Promise.all([catalogSnapshots.flush(),cachedSubscriptionModels.flush(),quotaSnapshots.flush()]);
       await clientOpening?.catch(()=>{});await client?.close();modelUsageStore.close();callHistory.close();runtime=undefined;
     }
   };

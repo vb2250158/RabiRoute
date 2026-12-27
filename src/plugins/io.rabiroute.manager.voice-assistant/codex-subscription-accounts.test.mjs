@@ -7,6 +7,7 @@ import test from 'node:test';
 import { compileApiOperation, readApiOperationInput, validateApiOperationResult } from '../../manager/apiOperationContract.ts';
 import { codexSubscriptionServices } from './src/codex-subscription-services.mjs';
 import { createDshSubscriptionAccountSource } from './src/dsh-subscription-import.mjs';
+import { accountNote } from './src/codex-account-note.mjs';
 import { createVoiceAssistantOperations } from './src/operations.mjs';
 
 test('Codex account HTTP operations manage the private roster and fence an outdated Manager', async t => {
@@ -41,13 +42,14 @@ test('Codex account HTTP operations manage the private roster and fence an outda
   const identity = { applicationGenerationId: 'generation-a', managerInstanceId: 'manager-a' };
   const operations = createVoiceAssistantOperations({
     codexSubscriptionAccounts: roster.roster,
+    codexAccountNote: (id, update) => accountNote(home, id, update),
     updateCodexSubscriptionAccount: async (...args) => {
       const result = await roster.update(...args);
       services.invalidate();
       return result;
     },
   }, fn => fn(), identity).filter(item => item.contract.operationId.includes('codex-subscription-accounts.'));
-  const [get, add, remove] = operations.map(compileApiOperation);
+  const [get, add, remove, readNote, saveNote] = operations.map(compileApiOperation);
   const address = 'http://127.0.0.1/api/model-services/codex-subscription-accounts';
   async function call(operation, suffix = '', body, extra = {}) {
     const request = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
@@ -67,6 +69,14 @@ test('Codex account HTTP operations manage the private roster and fence an outda
   assert.deepEqual(initial.accounts.map(row => row.username), ['alpha@example.test', 'beta@example.test']);
   assert.deepEqual(initial.available.map(row => row.username), ['gamma@example.test']);
   const [alpha, beta] = initial.accounts.map(row => row.id);
+  const suffix = '/' + alpha + '/note';
+  const draft = { revision:'0', markdown:'**测试** [链接](https://example.com)' };
+  assert.equal((await call(saveNote, suffix, draft)).status, 200);
+  assert.equal(await readFile(join(home, 'codex-note-' + alpha + '.md'), 'utf8'), draft.markdown);
+  assert.equal((await call(readNote, suffix)).body.data.markdown, draft.markdown);
+  assert.equal((await call(readNote, '/' + beta + '/note')).body.data.markdown, '');
+  assert.equal((await call(saveNote, suffix, draft)).status, 409);
+  assert.equal((await call(readNote, suffix, undefined, {'x-rabiroute-peer-proxy':'1'})).status, 403);
   const [{ id: gamma }] = initial.available;
   assert.doesNotMatch(JSON.stringify(initial), /fake-token|accountId|refreshToken/);
   assert.equal((await services.list()).length, 2);
@@ -104,4 +114,25 @@ test('Codex account removal fences model discovery still running for the removed
   discovery.resolve([{ id: 'removed-model', name: 'Removed model' }]);
   assert.deepEqual(await previous, []);
   assert.deepEqual(await service.list(), []);
+});
+
+test('Codex confirmed models survive a cold start and match only the tested account',async t=>{
+  const {confirmedModels}=await import('./src/codex-confirmed.mjs');
+  const {createHash}=await import('node:crypto');
+  const dir=await mkdtemp(join(tmpdir(),'codex-tested-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const ids=['a','b','c'].map(c=>c.repeat(64));
+  const serviceId=(id,model)=>'codex-sub-'+createHash('sha256').update(id+'\0'+model).digest('hex').slice(0,40);
+  confirmedModels(dir).record(ids[0],'alpha');
+  const service=codexSubscriptionServices({confirmed:confirmedModels(dir),
+    importedAccounts:async()=>ids.map(id=>({id,username:id,models:[]})),
+    discoverModels:async()=>[{id:'beta',name:'Beta'}],readQuota:async()=>[]});
+  const list=await service.list();
+  assert.deepEqual(list.filter(x=>x.model==='alpha').map(x=>x.id),[serviceId(ids[0],'alpha')]);
+  const row=await service.batchRow(serviceId(ids[1],'alpha'),'alpha');
+  assert.equal(row.accountUsername,ids[1]);
+  await assert.rejects(service.batchRow(serviceId(ids[1],'beta'),'alpha'));
+  await assert.rejects(service.batchRow(serviceId(ids[1],'not-listed'),'not-listed'));
+  const result=await service.quota();
+  assert.deepEqual(result.accounts.map(a=>a.confirmedModels),[['alpha'],undefined,undefined]);
 });

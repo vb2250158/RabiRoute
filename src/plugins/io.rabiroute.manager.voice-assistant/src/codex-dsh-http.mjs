@@ -42,17 +42,23 @@ export function normalizeDshCodexQuota(usage) {
 
 export function readDshCodexQuota(account, signal) {
   return withSubscriptionResponse('CODEX', 'https://chatgpt.com/backend-api/wham/usage', account, signal,
-    async response => normalizeDshCodexQuota(await readSubscriptionCatalog(response)), undefined, accountHeaders(account),
+    async response => {
+      const usage = await readSubscriptionCatalog(response);
+      const buckets = normalizeDshCodexQuota(usage);
+      const plan = usage?.plan_type;
+      return typeof plan === 'string' && /^[a-zA-Z0-9 _-]{1,32}$/.test(plan) ? {buckets,plan} : buckets;
+    }, undefined, accountHeaders(account),
     { useMachineProxy: true });
 }
 
-export function generateWithDshCodex(account, model, prompt, parts, signal, onPreview, onUsage) {
+export function generateWithDshCodex(account, model, prompt, parts, signal, onPreview, onUsage, reasoningEffort, onTool, outputLimit) {
   const body = JSON.stringify({
     model, input: subscriptionInput(prompt,parts),
+    ...(reasoningEffort && { reasoning: { effort: reasoningEffort } }),
     instructions: '根据用户给出的输入和附件生成当前文本节点的正文。直接返回正文。',
     store: false, stream: true, include: ['reasoning.encrypted_content'],
   });
-  return withSubscriptionResponse('CODEX', origin+'/responses', account, signal, response=>readSubscriptionText(response,onPreview,onUsage), body,
+  return withSubscriptionResponse('CODEX', origin+'/responses', account, signal, response=>readSubscriptionText(response,onPreview,onUsage,onTool,outputLimit), body,
     {...accountHeaders(account), 'session-id':randomUUID()}, { useMachineProxy: true });
 }
 

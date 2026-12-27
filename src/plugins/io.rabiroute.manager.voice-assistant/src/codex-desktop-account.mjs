@@ -3,6 +3,7 @@ import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
+import { codexIssue, needsCodexLogin } from './codex-authorization.mjs';
 
 const unavailable = () => Error('MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE');
 const changed = () => Error('MODEL_SERVICE_CODEX_DESKTOP_CHANGED');
@@ -72,9 +73,10 @@ function prepareLogin(account, document, matches) {
 }
 
 export function createCodexDesktopAccount({
-  desktop, home = process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'),
-  snapshotFile, protect, enqueue, readAccounts, persist, matches, refresh, renewed, assertWritable,
+  desktop, home: suppliedHome,
+  snapshotFile, protect, enqueue, readAccounts, persist, matches, refresh, failure, assertWritable,
 }) {
+  const home = suppliedHome ?? (process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'));
   const path = join(home, 'auth.json');
   let busy = false;
 
@@ -110,13 +112,19 @@ export function createCodexDesktopAccount({
   // After the handoff, Desktop owns refresh for this grant. Keep API calls
   // on the latest token without rotating the same refresh token twice.
   async function syncActive(accounts) {
-    if (![...accounts.values()].some(account => account.desktopGrant)) return;
+    if (!accounts.size || (!desktop && !suppliedHome && ![...accounts.values()].some(account => account.desktopGrant))) return;
     const { active } = await readLogin().catch(() => ({}));
     if (!active) return;
     const account = accounts.get(identify(accounts, active));
-    if (!account?.desktopGrant || (account.loginOwnerId && active.loginOwnerId !== account.loginOwnerId)) return;
+    if (!account) return;
+    // Old snapshots predate the handoff flag. An exact refresh grant is shared,
+    // but an independent sign-in for the same workspace member is not.
+    const shared = text(active.refreshToken) && account.refreshToken === active.refreshToken;
+    if (!shared && (!account.desktopGrant || (account.loginOwnerId && active.loginOwnerId !== account.loginOwnerId))) return;
+    if (shared && !account.desktopGrant) accounts.set(account.id, { ...account, desktopGrant: true });
     if (active.accessToken !== account.accessToken && active.expiresAt >= account.expiresAt && usable(active)) {
-      accounts.set(account.id, { ...account, ...active, username: active.username || account.username });
+      accounts.set(account.id, { ...account, ...active, desktopGrant: true, renewalRejection: undefined,
+        username: active.username || account.username, lastRenewedAt: Date.now() });
     }
     if (accounts.get(account.id).refreshToken === active.refreshToken) return account.id;
   }
@@ -152,15 +160,19 @@ export function createCodexDesktopAccount({
         const save = async () => {
           if (!await persist([...accounts.values()])) throw unavailable();
         };
+        function renewalError(issue) {
+          return needsCodexLogin(issue) ? signIn() : Error('MODEL_SERVICE_CODEX_REFRESH_UNAVAILABLE');
+        }
+        const issue = failure(target);
+        if (issue) throw renewalError(issue);
         if (!usable(target)) {
           if (!target.refreshToken) throw signIn();
           await save();
           authorize();
-          const refreshed = await refresh(target).catch(() => { throw signIn(); });
+          const refreshed = await refresh(target, accounts).catch(error => { throw renewalError(codexIssue(error)); });
           if (!matches(target, refreshed)) throw signIn();
           accounts.set(id, target = refreshed);
           await save();
-          renewed(id);
           if (!usable(target)) throw signIn();
         }
         const replacement = prepareLogin(target, original.document, matches);

@@ -52,6 +52,7 @@ export const activate=definePlugin({async activate(context){
       await previousRetirement;
       signal.throwIfAborted();
       owner.startWake();
+      owner.startCodexRenewals(operation=>provider.runAcceptedWork(operation),()=>provider.inspect().accepting);
     }
   },'restore voice assistant capture after publication');
 }}).activate;
