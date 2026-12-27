@@ -3309,7 +3309,7 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
         @keydown="directoryResizeKeydown"
       />
 
-      <v-card class="app-card knowledge-browser" ref="knowledgeBrowser" :class="{ 'knowledge-focus-layout': feedbackFocusOpen && showsPlanList, 'editor-expanded': feedbackFocusExpanded }" variant="flat">
+      <v-card class="app-card knowledge-browser app-card--flat" ref="knowledgeBrowser" :class="{ 'knowledge-focus-layout': feedbackFocusOpen && showsPlanList, 'editor-expanded': feedbackFocusExpanded }" variant="flat">
       <v-dialog v-model="identityOpen" max-width="1180" scrollable>
         <v-card>
           <v-card-actions><v-spacer /><v-btn @click="identityOpen = false">{{ t('关闭') }}</v-btn></v-card-actions>
@@ -4409,6 +4409,7 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
 
 
 <style scoped>
+.knowledge-page { container: knowledge-page / inline-size; }
 .knowledge-page-toolbar {
   position: sticky;
   top: var(--v-layout-top, 64px);
@@ -4424,6 +4425,7 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
 
 .knowledge-tabs {
   flex: 1 1 360px;
+  border-bottom:1px solid var(--rr-border);
   min-width: 0;
 }
 
@@ -4463,7 +4465,7 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
 }
 
 .knowledge-status-options button {
-  min-height: 34px;
+  min-height: 38px;
   padding: 5px 10px;
   border-radius: var(--rr-radius-m);
   color: var(--rr-muted);
@@ -4495,6 +4497,33 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
 
 .knowledge-quick-sort {
   margin-inline-start: auto;
+}
+
+.knowledge-tabs :deep(.v-tab) { font-size:14px; letter-spacing:normal; }
+.knowledge-tabs :deep(.v-tab--selected) { color:var(--rr-accent-text); font-weight:600; }
+.knowledge-plan-directory-link.active { background:var(--rr-accent-surface); box-shadow:inset 3px 0 var(--rr-accent-strong); }
+.knowledge-plan-directory-title { font-size:14px; line-height:1.5; }
+.knowledge-plan-cards, .knowledge-memory-grid { gap:16px; }
+.knowledge-plan-card {
+  grid-template-columns:3px minmax(0,1fr);
+  background:var(--rr-surface); border-color:var(--rr-border); border-radius:var(--rr-radius-m); box-shadow:none;
+}
+.knowledge-plan-card.expanded {
+  border-color:color-mix(in srgb, var(--plan-tone) 45%, var(--rr-border));
+  box-shadow:none;
+}
+.knowledge-plan-head { background:var(--rr-surface); }
+.knowledge-plan-head h2, .knowledge-memory-head h2 { font-size:17px; line-height:1.45; }
+.knowledge-plan-head-actions { flex-wrap:wrap; max-width:100%; }
+.knowledge-plan-summary { border-radius:var(--rr-radius-m); }
+.knowledge-memory-card { border-color:var(--rr-border); border-radius:var(--rr-radius-m); }
+.knowledge-memory-icon { color:var(--rr-accent-text); background:var(--rr-accent-surface); }
+.knowledge-memory-body { line-height:1.7; overflow-wrap:anywhere; }
+@container knowledge-page (max-width: 620px) {
+  .knowledge-status-options { gap:4px; }
+  .knowledge-status-options button { padding-inline:7px; }
+  .knowledge-plan-head-actions { justify-content:flex-start; }
+  .knowledge-memory-card { padding:12px; gap:8px; }
 }
 
 .knowledge-plan-directory-progress {

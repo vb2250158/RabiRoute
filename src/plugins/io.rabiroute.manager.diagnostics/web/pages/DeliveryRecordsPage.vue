@@ -342,7 +342,7 @@ onBeforeUnmount(deactivate);
     <v-alert type="info" variant="tonal" class="mb-4">{{ coverageText }}</v-alert>
     <v-autocomplete :model-value="selectedNodeId" :label="copy.computer" :items="computerOptions" :loading="computersLoading && !computers.length" :disabled="Boolean(props.nodeId)" class="delivery-computer mb-4" hide-details @update:model-value="value => selectComputer(String(value || ''))" />
     <v-alert v-if="computersError" type="warning" variant="tonal" class="mb-4">{{ copy.computerReadFailed }} {{ computersError }}</v-alert>
-    <v-card class="app-card pa-4">
+    <v-card class="app-card pa-4 app-card--flat">
       <form class="delivery-filters" @submit.prevent="load()">
         <v-text-field v-model="query" :label="copy.search" prepend-inner-icon="mdi-magnify" hide-details clearable @click:clear="query = ''" />
         <v-autocomplete v-model="state" :label="copy.state" :items="stateOptions" hide-details />
@@ -358,18 +358,20 @@ onBeforeUnmount(deactivate);
       </div>
       <RrEmptyState v-else-if="page && !records.length && !error" icon="mdi-inbox-outline" :title="copy.empty" />
       <ul v-if="records.length" class="delivery-list" :aria-label="copy.title">
-        <li v-for="record in records" :key="record.id" class="delivery-item">
-          <div class="delivery-item-top">
-            <RrStatusBadge :label="recordStatus(record).label" :tone="statusTone(recordStatus(record).color)" size="small" />
+        <li v-for="record in records" :key="record.id" class="delivery-item" :data-tone="statusTone(recordStatus(record).color)">
+          <div class="delivery-tracking">
             <time>{{ time(record.updatedAt || record.createdAt) }}</time>
-            <v-btn size="small" variant="text" @click="showDetails(record)">{{ copy.details }}</v-btn>
+            <small class="delivery-id" data-no-i18n>{{ record.deliveryId }}</small>
           </div>
-          <dl class="delivery-route">
-            <dt>{{ copy.source }}</dt><dd data-no-i18n>{{ endpoint(record.source) }}</dd>
-            <dt>{{ copy.target }}</dt><dd data-no-i18n>{{ endpoint(record.target) }}</dd>
-          </dl>
-          <p v-if="record.reason" class="delivery-reason">{{ record.reason }}</p>
-          <small class="delivery-id" data-no-i18n>{{ record.deliveryId }}</small>
+          <div class="delivery-path">
+            <dl class="delivery-route">
+              <div><dt>{{ copy.source }}</dt><dd data-no-i18n>{{ endpoint(record.source) }}</dd></div>
+              <div><dt>{{ copy.target }}</dt><dd data-no-i18n>{{ endpoint(record.target) }}</dd></div>
+            </dl>
+            <p v-if="record.reason" class="delivery-reason">{{ record.reason }}</p>
+          </div>
+          <RrStatusBadge :label="recordStatus(record).label" :tone="statusTone(recordStatus(record).color)" size="small" />
+          <v-btn size="small" variant="text" @click="showDetails(record)">{{ copy.details }}</v-btn>
         </li>
       </ul>
       <v-btn v-if="page?.nextCursor" class="mt-4" block variant="tonal" :loading="loading" @click="load(true)">{{ copy.loadMore }}</v-btn>
@@ -416,23 +418,60 @@ onBeforeUnmount(deactivate);
 </template>
 
 <style scoped>
-.delivery-records-page { max-width: 1200px; margin: 0 auto; }
-.delivery-header, .delivery-item-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.delivery-records-page { container-type: inline-size; min-width: 0; max-width: 1200px; margin: 0 auto; }
+.delivery-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .delivery-header { margin-bottom: 18px; }
 .delivery-computer { max-width: 440px; }
 .delivery-header h1 { font-size: 1.5rem; margin: 0 0 6px; }
-.delivery-header p { margin: 0; color: rgb(var(--v-theme-on-surface), .72); }
+.delivery-header p { margin: 0; color: var(--rr-muted); }
 .delivery-filters { display: grid; grid-template-columns: minmax(220px, 1fr) 210px auto; align-items: center; gap: 12px; }
-.delivery-read-time { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: .78rem; opacity: .72; margin: 14px 0; }
+.delivery-read-time { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: .8125rem; color: var(--rr-muted); margin: 14px 0; }
 .delivery-list { padding: 0; list-style: none; }
-.delivery-item { padding: 16px 0; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.delivery-item-top time { margin-left: auto; font-size: .8rem; opacity: .7; }
-.delivery-route, .delivery-detail-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 12px 0; }
-.delivery-route dt, .delivery-detail-fields dt { opacity: .72; }
-.delivery-route dd, .delivery-detail-fields dd { margin: 0; overflow-wrap: anywhere; }
-.delivery-id { display: block; overflow-wrap: anywhere; opacity: .6; }
-.delivery-reason { margin: 8px 0; overflow-wrap: anywhere; }
+.delivery-item {
+  display: grid;
+  grid-template-columns: minmax(132px, .65fr) minmax(0, 2.25fr) minmax(92px, .55fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--rr-border);
+  overflow-wrap: anywhere;
+}
+.delivery-item > :deep(.rr-badge) { justify-self: start; }
+.delivery-tracking { display: grid; gap: 3px; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.delivery-id, .delivery-route dt { color: var(--rr-muted); font-size: .8125rem; }
+.delivery-route { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
+.delivery-route > div + div { position: relative; }
+.delivery-route > div + div::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -18px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border: solid var(--rr-accent-text);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.delivery-route dd { margin: 2px 0 0; color: var(--rr-heading); font-size: .9375rem; font-weight: 600; }
+.delivery-reason { margin: 6px 0 0; font-size: .8125rem; color: var(--rr-muted); }
+[data-tone="error"] .delivery-reason { color: var(--rr-error-text); }
+[data-tone="warning"] .delivery-reason { color: var(--rr-warning-text); }
+.delivery-detail-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 12px 0; }
+.delivery-detail-fields dt { color: var(--rr-muted); }
+.delivery-detail-fields dd { margin: 0; overflow-wrap: anywhere; }
 .delivery-receipt { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 12px; font-size: .8rem; }
 .delivery-loading { margin: 12px 0; }
-@media (max-width: 680px) { .delivery-filters { grid-template-columns: 1fr; } .delivery-route, .delivery-detail-fields { grid-template-columns: 1fr; gap: 3px; } .delivery-route dd, .delivery-detail-fields dd { margin-bottom: 9px; } }
+@container (max-width: 840px) {
+  .delivery-item { grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 8px 12px; }
+  .delivery-path { grid-column: 1 / -1; grid-row: 2; }
+  .delivery-item > .v-btn { justify-self: end; grid-column: 2; }
+}
+@container (max-width: 600px) {
+  .delivery-filters { grid-template-columns: minmax(0, 1fr); }
+  .delivery-route dd { font-size: .875rem; }
+}
+@media (max-width: 680px) {
+  .delivery-detail-fields { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .delivery-detail-fields dd { margin-bottom: 9px; }
+}
 </style>

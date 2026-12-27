@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { roleConfigLocation } from "../src/roleScopedNavigation";
 import { isRoleServicesChatPath, roleServicesChatPath } from "../src/roleServicesNavigation";
 import {
   routeKeyFromWebguiHash,
@@ -163,4 +164,11 @@ test("an expired startup check cannot redirect when a valid LAN response arrives
   const [urlRequested, requestOptions] = fetchAccess.mock.calls[0]?.arguments ?? [];
   assert.equal(urlRequested, "/api/webgui-access");
   assert.equal(requestOptions?.signal, controller.signal);
+});
+
+test("opening a role from a chat keeps the source computer and encodes the role once", () => {
+  const path = "/roles/" + encodeURIComponent("小兔 / 1") + "/config";
+  assert.deepEqual(roleConfigLocation("小兔 / 1", "desk-2"), { path, query: { source: "desk-2" } });
+  assert.deepEqual(roleConfigLocation("小兔 / 1", ""), { path, query: {} });
+  assert.deepEqual(roleConfigLocation("小兔 / 1", null), { path, query: {} });
 });

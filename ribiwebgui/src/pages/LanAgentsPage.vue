@@ -545,13 +545,22 @@ onBeforeUnmount(() => {
       当前主机的终端与电脑能力可直接使用。其他电脑可通过「接入节点」加入此主机。
     </v-alert>
 
-    <v-expansion-panels multiple>
-      <v-expansion-panel v-for="instance in displayedInstances" :key="instance.instanceId">
-        <v-expansion-panel-title>
-          <span class="instance-title">{{ instance.local ? `实例：${selectedHostName}` : agentInstanceDisplayName(instance) + (instance.address ? `（${instance.address}）` : '') }}</span>
-          <v-chip v-if="hasLiveInstances" class="ml-3" size="small" :color="instance.connected ? 'success' : 'default'">{{ instance.connected ? "在线" : "离线" }}</v-chip>
-          <v-btn v-if="hasLiveInstances && !instance.local" class="ml-2" icon="mdi-pencil" size="small" variant="text" title="修改名称" aria-label="修改名称" @click.stop="editName(instance)" />
-        </v-expansion-panel-title>
+    <section v-if="displayedInstances.length" class="node-instances" :aria-label="t('执行实例')">
+      <h3>{{ t('执行实例') }}</h3>
+      <v-expansion-panels multiple variant="accordion">
+      <v-expansion-panel v-for="instance in displayedInstances" :key="instance.instanceId" elevation="0">
+        <div class="instance-row">
+          <v-expansion-panel-title>
+            <v-icon class="instance-icon" :icon="instance.local ? 'mdi-desktop-classic' : 'mdi-monitor'" aria-hidden="true" />
+            <span class="instance-title">
+              <strong>{{ instance.local ? selectedHostName : agentInstanceDisplayName(instance) }}</strong>
+              <small v-if="!instance.local && instance.address" data-no-i18n>{{ instance.address }}</small>
+            </span>
+            <span class="instance-count" data-no-i18n>Agent · {{ instance.agents.length }}</span>
+            <v-chip v-if="hasLiveInstances" size="small" :color="instance.connected ? 'success' : 'default'">{{ instance.connected ? "在线" : "离线" }}</v-chip>
+          </v-expansion-panel-title>
+          <v-btn v-if="hasLiveInstances && !instance.local" icon="mdi-pencil" size="small" variant="text" title="修改名称" aria-label="修改名称" @click.stop="editName(instance)" />
+        </div>
         <v-expansion-panel-text v-if="hasLiveInstances">
           <v-expansion-panels multiple>
             <v-expansion-panel v-for="agent in instance.agents" :key="agent.agentId">
@@ -575,19 +584,20 @@ onBeforeUnmount(() => {
           <p v-for="agent in instance.agents" :key="agent.agentId" class="text-body-2 mb-1">{{ agent.name }}</p>
         </v-expansion-panel-text>
       </v-expansion-panel>
-    </v-expansion-panels>
+      </v-expansion-panels>
+    </section>
 
-    <v-card v-if="hasTaskCatalog" class="mt-3" variant="outlined" data-no-i18n>
+    <v-card v-if="hasTaskCatalog" class="node-tasks mt-3" variant="flat" data-no-i18n>
       <v-card-title class="text-subtitle-1">{{ taskCopy.title }}</v-card-title>
       <v-table density="compact">
         <thead>
           <tr><th>{{ taskCopy.node }}</th><th>{{ taskCopy.status }}</th><th>{{ taskCopy.updatedAt }}</th><th>{{ taskCopy.result }}</th></tr>
         </thead>
         <tbody>
-          <tr v-for="task in tasks" :key="task.taskId">
+          <tr v-for="task in tasks" :key="task.taskId" class="node-task" :data-status="task.status">
             <td :title="task.nodeId">{{ agentInstanceDisplayName(instanceById.get(task.nodeId) || { instanceId: task.nodeId }) }}</td>
-            <td>{{ lanAgentTaskStatus(task.status, locale) }}</td>
-            <td>{{ formatTime(task.updatedAt) }}</td>
+            <td><span class="task-status">{{ lanAgentTaskStatus(task.status, locale) }}</span></td>
+            <td class="task-updated" :data-label="taskCopy.updatedAt">{{ formatTime(task.updatedAt) }}</td>
             <td>{{ lanAgentTaskMessage(text(task.error) || text(task.result) || "—", locale) }}</td>
           </tr>
           <tr v-if="!tasks.length"><td colspan="4" class="lan-muted">{{ taskCopy.empty }}</td></tr>
@@ -598,11 +608,39 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.lan-agents-page { max-width: 1480px; }
+.lan-agents-page { max-width: 1480px; container-type: inline-size; }
 .detail-row { display: grid; grid-template-columns: minmax(0, 110px) minmax(0, 1fr); gap: 12px; margin: 8px 0; }
 .lan-muted { color: var(--rr-muted) !important; opacity: 1 !important; }
 .detail-row span { color: var(--rr-muted-soft); opacity: 1; }
 .detail-row b { overflow-wrap: anywhere; }
 .fingerprint { overflow-wrap: anywhere; }
-.instance-title { overflow-wrap: anywhere; }
+.node-instances, .node-tasks { border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l); background: var(--rr-surface); }
+.node-instances { padding: 16px; }
+.node-instances h3 { font-size: 1rem; color: var(--rr-heading); margin-bottom: 10px; }
+.instance-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.instance-row > .v-expansion-panel-title { flex: 1; min-width: 0; gap: 14px; padding: 12px 8px; }
+.instance-title { display: grid; gap: 3px; flex: 1; min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.instance-title strong { color: var(--rr-heading); font-size: .9375rem; }
+.instance-icon { width: 36px; height: 36px; color: var(--rr-accent-text); background: var(--rr-accent-surface); border-radius: var(--rr-radius-m); }
+.instance-title small, .instance-count, .task-updated { font-size: .8125rem; color: var(--rr-muted); font-variant-numeric: tabular-nums; }
+.node-tasks td { overflow-wrap: anywhere; padding-block: 10px; }
+.task-status { font-size: .8125rem; font-weight: 600; white-space: nowrap; }
+[data-status="completed"] .task-status { color: var(--rr-success-text); }
+[data-status="failed"] .task-status { color: var(--rr-error-text); }
+[data-status="interrupted"] .task-status { color: var(--rr-warning-text); }
+[data-status="progress"] .task-status { color: var(--rr-accent-text); }
+@container (max-width: 665px) {
+  .node-instances { padding: 12px; }
+  .instance-row > .v-expansion-panel-title { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px 8px; padding-inline: 3px; }
+  .instance-icon { display: none; }
+  .instance-title { grid-column: 1; grid-row: 1; }
+  .instance-count { grid-column: 1; grid-row: 2; }
+  .instance-row .v-chip { grid-column: 2; grid-row: 1 / 3; }
+  .instance-row :deep(.v-expansion-panel-title__icon) { grid-column: 3; grid-row: 1 / 3; }
+  .node-tasks thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .node-tasks .node-task { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; border-top: 1px solid var(--rr-border); padding: 12px 16px; }
+  .node-tasks .v-table .node-task[data-status] > td { height: auto; padding: 0; border: 0; }
+  .node-task td:nth-child(n + 3) { grid-column: 1 / -1; }
+  .task-updated::before { content: attr(data-label) " · "; }
+}
 </style>

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
+import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { DEFAULT_DESKTOP_PET_BUBBLE_STYLE, DESKTOP_PET_BASE_HEIGHT_PX, normalizeDesktopPetWorkScopes, type DesktopPetBinding } from "@shared/desktopSettingsContract";
@@ -10,7 +12,8 @@ import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAc
 import DesktopPetDialogueEditor from "./DesktopPetDialogueEditor.vue";
 import DesktopPetMotionStudio from "./DesktopPetMotionStudio.vue";
 
-const props = defineProps<{ personaId: string; companionSession?: CompanionSession | null }>();
+const { locale } = useI18n();
+const props = defineProps<{ personaId: string; avatarUrl?: string; companionSession?: CompanionSession | null }>();
 const avatarTabs = [
   { id: "rules", label: "动画设置" },
   { id: "bubbles", label: "气泡设置" },
@@ -242,7 +245,7 @@ onBeforeUnmount(() => {
     </v-tabs>
 
     <v-card v-if="avatarTab === 'rules'" :id="`${tabId('rules')}-panel`" role="tabpanel" :aria-labelledby="tabId('rules')"
-      class="app-card glass-card section-card">
+      class="app-card glass-card section-card app-card--flat">
       <div class="section-title-row virtual-avatar-heading">
         <div>
           <div class="section-title">桌宠</div>
@@ -303,7 +306,7 @@ onBeforeUnmount(() => {
     </v-card>
 
     <v-card v-if="avatarTab === 'display'" :id="`${tabId('display')}-panel`" role="tabpanel" :aria-labelledby="tabId('display')"
-      class="app-card glass-card section-card">
+      class="app-card glass-card section-card app-card--flat">
       <div class="section-title-row">
         <div>
           <div class="section-title">本机显示方式</div>
@@ -317,15 +320,23 @@ onBeforeUnmount(() => {
         class="virtual-avatar-display-controls"
         :class="{ 'virtual-avatar-controls-disabled': !binding.enabled }"
       >
+        <div class="pet-display-preview">
+          <div class="pet-preview-canvas" aria-hidden="true">
+            <PersonaAvatar :role-id="personaId" :avatar-url="avatarUrl" :size="Math.round(sizePercent * .9)"
+              :style="{ opacity: binding.opacity }" />
+          </div>
+          <span>{{ locale === 'en' ? 'Relative size preview' : locale === 'ja' ? '相対サイズのプレビュー' : '相对大小预览' }}</span>
+          <strong>{{ sizePercent }}% · {{ Math.round(displayHeightPx) }} px</strong>
+        </div>
         <div class="desktop-pet-slider-grid">
           <div>
             <div class="virtual-avatar-field-label">大小：{{ sizePercent }}%（{{ Math.round(displayHeightPx) }} px 高）</div>
-            <v-slider v-model="sizePercent" :min="10" :max="200" :step="1" color="secondary" hide-details :disabled="!binding.enabled" />
+            <v-slider v-model="sizePercent" :aria-label="locale === 'en' ? 'Size' : locale === 'ja' ? 'サイズ' : '大小'" :min="10" :max="200" :step="1" color="secondary" hide-details :disabled="!binding.enabled" />
             <div class="section-note">100% = {{ DESKTOP_PET_BASE_HEIGHT_PX }} px 高</div>
           </div>
           <div>
             <div class="virtual-avatar-field-label">透明度：{{ Math.round(binding.opacity * 100) }}%</div>
-            <v-slider v-model="binding.opacity" :min="0.2" :max="1" :step="0.05" color="secondary" hide-details :disabled="!binding.enabled" />
+            <v-slider v-model="binding.opacity" :aria-label="locale === 'en' ? 'Opacity' : locale === 'ja' ? '不透明度' : '透明度'" :min="0.2" :max="1" :step="0.05" color="secondary" hide-details :disabled="!binding.enabled" />
           </div>
         </div>
         <div class="desktop-pet-switch-grid">
@@ -337,7 +348,7 @@ onBeforeUnmount(() => {
     </v-card>
 
     <v-card v-if="bubbleTabVisited" v-show="avatarTab === 'bubbles'" :id="`${tabId('bubbles')}-panel`" role="tabpanel" :aria-labelledby="tabId('bubbles')"
-      class="app-card glass-card section-card rr-panel-enter">
+      class="app-card glass-card section-card rr-panel-enter app-card--flat">
       <div class="section-title-row">
         <div>
           <h3 class="section-title">桌宠气泡</h3>
@@ -424,6 +435,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .virtual-avatar-layout {
+  container: pet-layout / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
@@ -495,8 +507,22 @@ onBeforeUnmount(() => {
 .pet-setup p { margin: 0; color: var(--rr-muted); font-size: 12px; line-height: 1.6; }
 
 .desktop-pet-slider-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.virtual-avatar-display-controls .desktop-pet-slider-grid { grid-template-columns:minmax(0,1fr); gap:12px; }
+.pet-display-preview {
+  grid-row:span 2; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px;
+  color:var(--rr-muted); font-size:12px; font-variant-numeric:tabular-nums;
+}
+.pet-preview-canvas {
+  grid-column:1/-1; min-height:210px; display:grid; place-items:center;
+  border-radius:var(--rr-radius-m); overflow:hidden; background-color:var(--rr-subtle);
+  background-image:radial-gradient(circle, var(--rr-border-strong) .8px, transparent 1px);
+  background-size:15px 15px;
+}
+.pet-display-preview strong { color:var(--rr-accent-text); }
+.pet-bubble-sources { padding:12px 14px; background:var(--rr-subtle); border-radius:var(--rr-radius-m); }
 
 .virtual-avatar-display-controls {
+  display:grid; grid-template-columns:minmax(200px,.8fr) minmax(0,1.6fr); align-items:center; gap:16px 28px;
   transition: opacity var(--rr-duration-fast) var(--rr-ease-out), filter var(--rr-duration-fast) var(--rr-ease-out);
 }
 
@@ -509,10 +535,11 @@ onBeforeUnmount(() => {
   margin-bottom: 5px;
   color: var(--rr-muted);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
-@media (max-width: 760px) {
+@container pet-layout (max-width: 900px) {
+  .virtual-avatar-display-controls,
   .desktop-pet-slider-grid,
   .desktop-pet-switch-grid { grid-template-columns: 1fr; }
 }

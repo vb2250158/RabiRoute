@@ -279,7 +279,7 @@ onBeforeUnmount(() => {
 .quota-counts [data-status="stale"] b { color: var(--rr-warning-text); }
 .quota-details { justify-self: start; margin-inline-start: -10px; }
 .quota-filters { padding: 4px 16px 12px; gap: 4px; border-bottom: 1px solid var(--rr-border); }
-.quota-scroll { overscroll-behavior: contain; padding-block: 0 !important; }
+.v-dialog .v-card > .v-card-text.quota-scroll { overscroll-behavior: contain; padding-block: 0; }
 .model-quota-link { justify-self: start; color: var(--rr-accent); text-decoration: none; }
 .model-quota-link:hover, .model-quota-link:focus-visible { text-decoration: underline; }
 .model-quota-refresh { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }

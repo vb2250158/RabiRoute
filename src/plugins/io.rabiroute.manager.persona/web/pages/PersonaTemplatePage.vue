@@ -43,7 +43,7 @@ import { providePersonaService } from "../persona/personaServiceClient";
 import { createSpeechControlClient } from "../../../io.rabiroute.manager.speech/web/speech/speechControlClient";
 import type { SpeechPersona } from "@shared/speechControlContract";
 import { loadPersonaDocument } from "../persona/personaDocumentClient";
-import { useRoleStore } from "../../../../../ribiwebgui/src/stores/roleStore";
+import { readRoleDevices, useRoleStore } from "../../../../../ribiwebgui/src/stores/roleStore";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { MESSAGE_ENDPOINT_TYPES } from "@shared/messageEndpointTypes";
 import { useRoute, useRouter } from "vue-router";
@@ -267,6 +267,12 @@ const voiceLanguageLabel = computed(() => {
   if (!language) return "未配置";
   const labels: Record<string, string> = { zh: "中文", "zh-CN": "中文", "zh-TW": "繁体中文", en: "英语", ja: "日语" };
   return labels[language] || language;
+});
+const roleDeviceLabel = computed(() => {
+  const source = store.sourceDeviceId;
+  if (!source) return routeStore.meta.rabiName?.trim() || routeStore.meta.computerName?.trim() || t("本机");
+  return readRoleDevices().find(device => device.deviceId === source)?.name
+    || label("远程电脑", "Remote computer", "リモート PC");
 });
 const selectedRoleTitle = computed(() => store.catalog.find(role => role.roleId === store.selectedRoleId)?.title || store.selectedRoleId);
 const personaMarkdownSummary = computed(() => personaPreviewBlocks(personaMarkdownSource.value, selectedRoleTitle.value));
@@ -674,6 +680,7 @@ const automationEndpointCounts = computed(() => Object.fromEntries(
   [...automationEndpointGroups.value].map(([endpoint, items]) => [endpoint, items.length])
 ));
 const visibleAutomations = computed(() => automationEndpointGroups.value.get(selectedAutomationEndpoint.value) ?? []);
+const visibleRuleWarnings = computed(() => new Map(visibleAutomations.value.map(rule => [rule.id, automationDiagnostics(rule)[0]])));
 const selectedAutomationEndpointTitle = computed(() => configurableAutomationEndpoint.value?.title
   ?? automationEndpoints.find(option => option.value === selectedAutomationEndpoint.value)?.title ?? "消息规则");
 const canCreateAutomationForEndpoint = computed(() => automationTriggerKeys.value.includes(selectedAutomationEndpoint.value));
@@ -1801,12 +1808,13 @@ onBeforeUnmount(() => {
           <div v-if="hasPersona" class="persona-overview">
             <div class="persona-profile-grid">
               <div class="persona-side-column">
-                <v-card class="app-card section-card persona-hero-card">
+                <v-card class="app-card section-card persona-hero-card app-card--flat">
                   <div class="persona-hero-header">
                     <div class="persona-hero-identity">
-                      <PersonaAvatar :role-id="gateway.agentRoleId || ''" :avatar-url="selectedRole?.avatarUrl" :size="88" rounded="xl" />
+                      <PersonaAvatar :role-id="gateway.agentRoleId || ''" :avatar-url="selectedRole?.avatarUrl" :size="68" rounded="xl" />
                       <div class="persona-hero-name" data-no-i18n>
                         <h2>{{ selectedRoleTitle }}</h2>
+                        <span class="persona-device"><v-icon size="15" aria-hidden="true">mdi-monitor</v-icon>{{ roleDeviceLabel }}</span>
                         <p v-if="selectedRoleTitle !== gateway.agentRoleId" class="section-note">{{ gateway.agentRoleId }}</p>
                       </div>
                     </div>
@@ -1823,7 +1831,7 @@ onBeforeUnmount(() => {
                   </div>
                   <v-alert v-if="avatarError" type="error" variant="tonal" density="compact">{{ avatarError }}</v-alert>
                 </v-card>
-                <v-card class="app-card glass-card section-card persona-profile-card">
+                <v-card class="app-card glass-card section-card persona-profile-card app-card--flat">
                   <PersonaMessages v-if="activePersonaPageTab === 'profile'" primary-only />
                   <details :key="personaReferenceIdentity(gateway)" class="persona-profile-tools">
                     <summary>
@@ -1846,7 +1854,7 @@ onBeforeUnmount(() => {
                     </div>
                   </details>
                 </v-card>
-                <v-card class="app-card glass-card section-card persona-profile-card persona-preview-card">
+                <v-card class="app-card glass-card section-card persona-profile-card persona-preview-card app-card--flat">
                   <div class="persona-profile-header">
                     <div>
                       <h2 class="section-title">人格预览</h2>
@@ -1872,7 +1880,7 @@ onBeforeUnmount(() => {
                 </v-card>
               </div>
               <aside class="persona-side-column">
-                <v-card class="app-card section-card persona-profile-card">
+                <v-card class="app-card section-card persona-profile-card app-card--flat">
                   <h2 class="section-title">{{ label("角色能力", "Role capabilities", "ロールの機能") }}</h2>
                   <ul class="persona-stat-grid">
                     <li v-if="roleKnowledgeLocation">
@@ -1895,7 +1903,7 @@ onBeforeUnmount(() => {
                     </li>
                   </ul>
                 </v-card>
-                <v-card class="app-card glass-card section-card persona-profile-card persona-chat-card">
+                <v-card class="app-card glass-card section-card persona-profile-card persona-chat-card app-card--flat">
                   <div class="persona-profile-header">
                     <h2 class="section-title">聊天记录</h2>
                     <v-btn :to="roleChatLocation" size="small" color="secondary" variant="tonal" prepend-icon="mdi-message-text-outline">
@@ -1988,7 +1996,14 @@ onBeforeUnmount(() => {
               </v-window-item>
               <v-window-item value="voice">
                 <div class="expression-layout">
-              <v-card class="app-card glass-card section-card">
+              <v-card class="app-card glass-card section-card persona-voice-card app-card--flat">
+                <div class="persona-voice-identity">
+                  <PersonaAvatar :role-id="gateway.agentRoleId || ''" :avatar-url="selectedRole?.avatarUrl" :size="52" />
+                  <div class="persona-voice-name" data-no-i18n>
+                    <strong>{{ selectedRoleTitle }}</strong>
+                    <span>{{ roleDeviceLabel }}</span>
+                  </div>
+                </div>
                 <div class="section-title-row">
                   <div>
                     <div class="section-title">角色语音</div>
@@ -2072,6 +2087,7 @@ onBeforeUnmount(() => {
               <v-window-item value="companion" eager>
                 <PersonaCompanionActivity :key="store.sourceDeviceId + ':' + gateway.agentRoleId"
                   :role-id="gateway.agentRoleId || ''" :gateway-id="gateway.id"
+                  :role-name="selectedRoleTitle" :avatar-url="selectedRole?.avatarUrl" :device="roleDeviceLabel"
                   @session-changed="petCompanionSession = $event" />
               </v-window-item>
             </v-window>
@@ -2081,7 +2097,7 @@ onBeforeUnmount(() => {
         <v-window-item value="avatar">
           <div class="persona-tab-panel">
             <PersonaDesktopPetPanel v-if="hasPersona && pluginCatalogStore.hasActivePlugin('io.rabiroute.manager.desktop-pet')" :key="store.sourceDeviceId + ':' + gateway.agentRoleId"
-              :persona-id="gateway.agentRoleId || ''" :companion-session="petCompanionSession" />
+              :persona-id="gateway.agentRoleId || ''" :avatar-url="selectedRole?.avatarUrl" :companion-session="petCompanionSession" />
           </div>
         </v-window-item>
 
@@ -2116,7 +2132,7 @@ onBeforeUnmount(() => {
         </div>
       </v-card>
 
-      <v-card v-if="hasPersona" class="app-card glass-card section-card automation-workspace">
+      <v-card v-if="hasPersona" class="app-card glass-card section-card automation-workspace app-card--flat">
         <v-tabs v-model="automationWorkspaceTab" class="automation-tabs" color="secondary" grow>
           <v-tab value="messages" prepend-icon="mdi-message-processing-outline">消息规则</v-tab>
           <v-tab value="hooks" prepend-icon="mdi-robot-outline">Agent 规则</v-tab>
@@ -2154,7 +2170,7 @@ onBeforeUnmount(() => {
                 <TransitionGroup v-else name="rr-list" tag="div" class="automation-card-grid">
                   <button v-for="rule in visibleAutomations" :key="rule.id" type="button"
                     class="automation-card"
-                    :class="{ disabled: !automationEnabled(rule), warning: automationDiagnostics(rule).length > 0 }"
+                    :class="{ disabled: !automationEnabled(rule), warning: visibleRuleWarnings.get(rule.id) }"
                     :title="automationCardTooltip(rule)" @click="openAutomation(rule.id)">
                     <span class="automation-card-topline">
                       <strong data-no-i18n>{{ rule.name || rule.id }}</strong>
@@ -2174,8 +2190,10 @@ onBeforeUnmount(() => {
                           {{ automationSourceSummary(rule) }}
                         </template>
                       </span>
-                      <v-icon v-if="automationDiagnostics(rule).length" size="14" color="warning"
-                        class="automation-card-warning-icon" :title="automationDiagnostics(rule)[0]">mdi-alert-circle-outline</v-icon>
+                    </span>
+                    <span v-if="visibleRuleWarnings.get(rule.id)" class="automation-card-reason">
+                      <v-icon size="16" aria-hidden="true">mdi-alert-circle-outline</v-icon>
+                      {{ visibleRuleWarnings.get(rule.id) }}
                     </span>
                   </button>
                 </TransitionGroup>
@@ -2821,6 +2839,23 @@ onBeforeUnmount(() => {
 .persona-daily-times { display: grid; gap: 8px; min-width: 0; }
 .persona-daily-time { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .persona-daily-time > .v-input { flex: 1; min-width: 0; }
+.automation-card-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,316px),1fr)); gap:12px; }
+.automation-card {
+  justify-content:flex-start;
+  gap:10px;
+  padding:14px;
+  border:1px solid var(--rr-border);
+  border-radius:var(--rr-radius-m);
+  background:var(--rr-surface);
+  box-shadow:none;
+}
+.automation-card:hover { transform:none; border-color:var(--rr-accent-border); box-shadow:none; }
+.automation-card-topline strong { font-size:15px; }
+.automation-card-reason {
+  display:flex; align-items:baseline; gap:6px; padding:8px 10px; margin-top:auto;
+  font-size:13px; line-height:1.55; overflow-wrap:anywhere; border-radius:var(--rr-radius-s);
+  color:var(--rr-warning-text); background:var(--rr-warning-surface);
+}
 .automation-card-source { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .automation-card-conversation-label { display: grid; gap: 2px; min-width: 0; }
 .automation-card-conversation-label > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2902,6 +2937,14 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 
+.persona-device {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-block: 5px 1px;
+  color: var(--rr-muted);
+  font-size: 13px;
+}
 .persona-hero-name h2 {
   color: var(--rr-heading);
   font-size: var(--rr-text-xl);
@@ -2924,8 +2967,8 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 3px 10px;
   width: 100%;
-  min-height: 64px;
-  padding: 10px 6px;
+  min-height: 58px;
+  padding: 9px 8px;
   border-radius: var(--rr-radius-m);
   background: transparent;
   text-decoration: none;
@@ -3038,9 +3081,9 @@ onBeforeUnmount(() => {
 
 .persona-chat-row {
   display: grid;
-  gap: 3px;
-  padding: 9px 12px;
-  border: 1px solid var(--rr-border);
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
   border-radius: var(--rr-radius-m);
   background: var(--rr-subtle);
   color: var(--rr-text);
@@ -3048,6 +3091,8 @@ onBeforeUnmount(() => {
   transition: border-color var(--rr-duration-fast) var(--rr-ease-out), background-color var(--rr-duration-fast) var(--rr-ease-out);
 }
 
+.persona-chat-row.is-mine { background:var(--rr-accent-surface); }
+.persona-chat-meta time { font-variant-numeric:tabular-nums; }
 .persona-chat-row:hover {
   border-color: var(--rr-accent-border);
   background: var(--rr-accent-surface);
@@ -3184,38 +3229,41 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.persona-voice-card { min-width:0; container: voice / inline-size; }
+.persona-voice-card .section-title-row { flex-wrap:wrap; gap:12px; }
+.persona-voice-card .section-note { line-height:1.65; }
+.persona-voice-identity { display:flex; align-items:center; gap:14px; margin-bottom:20px; }
+.persona-voice-name { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
+.persona-voice-name strong { font-size:17px; color:var(--rr-heading); }
+.persona-voice-name span { font-size:13px; color:var(--rr-muted); }
 .persona-speech-facts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin: 0 0 16px;
+  display:grid;
+  grid-template-columns:minmax(0,1.55fr) minmax(0,1.25fr) minmax(0,1fr) minmax(0,.8fr);
+  row-gap:16px;
+  background:var(--rr-subtle);
+  border-radius:var(--rr-radius-m);
+  margin:16px 0;
+  padding-block:14px;
 }
-
-.persona-speech-facts > div {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  padding: 11px 13px;
-  border: 1px solid var(--rr-border-faint);
-  border-radius: 11px;
-  background: var(--rr-surface);
-}
-
-.persona-speech-facts dt {
-  color: var(--rr-muted-soft);
-  font-size: 11px;
-  font-weight: 600;
-}
-
+.persona-speech-facts > div { min-width:0; padding-inline:14px; }
+.persona-speech-facts > div + div { border-inline-start:1px solid var(--rr-border); }
+.persona-speech-facts dt { color:var(--rr-muted-soft); font-size:12px; }
 .persona-speech-facts dd {
-  margin: 0;
-  color: var(--rr-heading);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+  margin:4px 0 0;
+  color:var(--rr-heading);
+  font-size:14px;
+  font-weight:600;
+  line-height:1.45;
+  overflow-wrap:anywhere;
 }
-
+@container voice (max-width:620px) {
+  .persona-speech-facts { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .persona-speech-facts > div:nth-child(3) { border:0; }
+}
+@container voice (max-width:320px) {
+  .persona-speech-facts { grid-template-columns:minmax(0,1fr); }
+  .persona-speech-facts > div + div { border:0; }
+}
 .persona-speech-facts dd.is-mono {
   font-family: var(--rr-font-mono);
   font-size: 12px;
@@ -3230,10 +3278,8 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 4px;
   margin-bottom: 16px;
-  padding: 12px 16px;
-  border-left: 3px solid var(--rr-accent-border);
-  border-radius: 0 10px 10px 0;
-  background: var(--rr-surface-glass);
+  padding: 4px 12px;
+  border-inline-start: 3px solid var(--rr-accent-border);
 }
 
 .persona-speech-quote span {
@@ -3259,8 +3305,8 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--rr-border-faint);
-  border-radius: 10px;
-  background: var(--rr-surface);
+  border-radius: var(--rr-radius-m);
+  background: var(--rr-subtle);
 }
 
 .persona-file-icon {
@@ -3300,6 +3346,7 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--rr-border-faint);
 }
 
+.persona-voice-card .persona-card-hint { line-height:1.7; }
 .persona-card-hint {
   margin: 0;
   color: var(--rr-muted-soft);

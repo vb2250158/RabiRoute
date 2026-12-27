@@ -228,6 +228,7 @@ async function copy() {
 
 <style scoped>
 .shared-toolbar,.dialog-head,.picker-row,.manage-row,.choice,.chips,.confirm-bar{display:flex;align-items:center;gap:8px;min-width:0}
+.space-dialog{container:workspace-dialog / inline-size;}
 .shared-toolbar{flex-wrap:wrap;padding:6px 10px 8px;border-bottom:1px solid var(--rr-border-faint);background:rgba(var(--v-theme-on-surface),.02)}
 .space-select{flex:0 1 248px;min-width:124px}
 .spacer{flex:1}
@@ -246,5 +247,12 @@ async function copy() {
 .chips{flex-wrap:wrap;margin:6px 0;max-height:94px;overflow:auto}
 .chips span{max-width:200px;overflow:hidden;text-overflow:ellipsis}
 .confirm-bar span{flex:1;overflow-wrap:anywhere;margin-inline-start:8px;font-size:13px}
-@media(max-width:760px){.space-select{flex:1 1 140px}.stats,.spacer{display:none}.shared-toolbar{gap:4px}.picker-row{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}}
+@container shared-history (max-width: 760px) {
+  .space-select{flex:1 1 140px}
+  .stats,.spacer{display:none}
+  .shared-toolbar{gap:4px}
+}
+@container workspace-dialog (max-width: 480px) {
+  .picker-row{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+}
 </style>

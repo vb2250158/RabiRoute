@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from "vue";
 import PerformanceTimelineChart from "../components/PerformanceTimelineChart.vue";
@@ -27,6 +28,13 @@ type PerformanceChartSeries = {
 const props = defineProps<{ context?: { embedded?: boolean } }>();
 let active = false;
 
+const { t } = useI18n();
+const chartGroups = [
+  { id: "all", label: "全部" },
+  { id: "resources", label: "CPU 与内存" },
+  { id: "latency", label: "响应耗时" }
+] as const;
+const chartGroup = ref<typeof chartGroups[number]["id"]>("all");
 const rangeMs = ref(60 * 60 * 1000);
 const summaryKey = (duration: number) => ["performance-summary", duration];
 const summary = shallowRef(readPreview<PerformanceSummary>(summaryKey(rangeMs.value)));
@@ -346,10 +354,15 @@ onBeforeUnmount(deactivate);
 
     <TrustedWebRendererHost :renderers="performanceStatusRenderers" :context="performanceStatusContext" />
 
-    <section class="performance-config">
+    <details class="performance-config">
+      <summary>
+        <v-icon icon="mdi-tune-variant" size="19" aria-hidden="true" />
+        <strong>{{ t("性能记录设置") }}</strong>
+        <span v-if="configLoaded">{{ t("性能采样间隔") }} {{ config.sampleIntervalMs }} ms</span>
+        <span v-if="configDirty" class="performance-unsaved">{{ t("尚未保存") }}</span>
+        <v-icon class="config-chevron" icon="mdi-chevron-down" size="18" aria-hidden="true" />
+      </summary>
       <div class="performance-config-copy">
-        <span>RECORDER CONTROL</span>
-        <h2>记录设置</h2>
         <p>关闭后停止新增样本；已有文件保留到设定期限。</p>
       </div>
       <div class="performance-config-fields">
@@ -359,20 +372,24 @@ onBeforeUnmount(deactivate);
         <v-text-field v-model.number="config.maxDiskMb" type="number" min="16" max="4096" label="最大空间（MB）" density="compact" />
         <v-text-field v-model.number="config.slowOperationMs" type="number" min="100" max="120000" label="慢操作阈值（毫秒）" density="compact" />
       </div>
-    </section>
+    </details>
 
     <div class="performance-toolbar">
+      <div class="chart-groups" role="group" :aria-label="t('筛选图表')">
+        <button v-for="group in chartGroups" :key="group.id" type="button" :aria-pressed="chartGroup === group.id"
+          @click="chartGroup = group.id">{{ t(group.label) }}</button>
+      </div>
       <v-autocomplete v-model="rangeMs" :items="rangeOptions" label="查看范围" density="compact" hide-details />
       <v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading && !summary" @click="refresh">刷新</v-btn>
       <span v-if="summary">每 {{ Math.round(summary.bucketMs / 1000) }} 秒一个图表点</span>
     </div>
 
     <section class="performance-grid performance-charts">
-      <PerformanceTimelineChart eyebrow="PROCESS LOAD" title="CPU 使用率" unit="%" :series="cpuSeries" />
-      <PerformanceTimelineChart eyebrow="WORKING SET" title="内存占用" unit="MB" :series="memorySeries" />
-      <PerformanceTimelineChart eyebrow="REQUEST LATENCY" title="接口 P95" unit="ms" :series="requestSeries" />
-      <PerformanceTimelineChart eyebrow="EVENT LOOP" title="事件循环 P95" unit="ms" :series="eventLoopSeries" />
-      <PerformanceTimelineChart eyebrow="GARBAGE COLLECTION" title="垃圾回收耗时" unit="ms" :series="gcSeries" />
+      <PerformanceTimelineChart v-if="chartGroup !== 'latency'" eyebrow="PROCESS LOAD" title="CPU 使用率" unit="%" :series="cpuSeries" />
+      <PerformanceTimelineChart v-if="chartGroup !== 'latency'" eyebrow="WORKING SET" title="内存占用" unit="MB" :series="memorySeries" />
+      <PerformanceTimelineChart v-if="chartGroup !== 'resources'" eyebrow="REQUEST LATENCY" title="接口 P95" unit="ms" :series="requestSeries" />
+      <PerformanceTimelineChart v-if="chartGroup !== 'resources'" eyebrow="EVENT LOOP" title="事件循环 P95" unit="ms" :series="eventLoopSeries" />
+      <PerformanceTimelineChart v-if="chartGroup !== 'resources'" eyebrow="GARBAGE COLLECTION" title="垃圾回收耗时" unit="ms" :series="gcSeries" />
     </section>
 
     <section class="performance-grid performance-hotspots">
@@ -382,6 +399,7 @@ onBeforeUnmount(deactivate);
           <RrDataTable
             :headers="hotspotHeaders"
             :items="hotspotRows"
+            :compact-columns="['operation', 'totalMs']" :compact-context="['source']"
             row-key="key"
             empty-title="等待内部阶段样本"
             empty-icon="mdi-chart-timeline-variant"
@@ -400,6 +418,7 @@ onBeforeUnmount(deactivate);
           <RrDataTable
             :headers="httpHotspotHeaders"
             :items="httpHotspotRows"
+            :compact-columns="['operation', 'totalMs']" :compact-context="['source']"
             row-key="key"
             empty-title="等待接口样本"
             empty-icon="mdi-server-network"
@@ -460,7 +479,7 @@ onBeforeUnmount(deactivate);
 </template>
 
 <style scoped>
-.performance-page { --perf-ink: var(--rr-text); --perf-teal: var(--rr-accent-strong); --perf-amber: var(--rr-warning-text); display: grid; gap: 18px; color: var(--perf-ink); }
+.performance-page { --perf-ink: var(--rr-text); --perf-teal: var(--rr-accent-strong); --perf-amber: var(--rr-warning-text); display: grid; grid-template-columns:minmax(0,1fr); gap: 14px; color: var(--perf-ink); }
 .performance-hero { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 4px 0 12px; color: var(--rr-text); }
 .performance-hero > * { position: relative; z-index: 1; }
 .performance-kicker, .performance-panel header span, .performance-config-copy > span { font-size: 12px; font-weight: 600; letter-spacing: .17em; }
@@ -476,17 +495,34 @@ onBeforeUnmount(deactivate);
 .performance-stat strong { display: block; margin: 5px 0; color: var(--rr-heading); font-family: var(--rr-font-sans); font-size: 34px; line-height: 1; }
 .performance-stat strong small { margin-left: 4px; color: var(--rr-muted-soft); font-family: inherit; font-size: 14px; }
 .performance-stat p { overflow: hidden; margin: 0; color: var(--rr-muted-faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.performance-config { display: grid; grid-template-columns: minmax(220px, .72fr) minmax(0, 1.7fr); gap: 22px; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l, 12px); padding: 22px; background: linear-gradient(120deg, var(--rr-accent-surface), var(--rr-surface) 58%); }
-.performance-config-copy h2, .performance-panel h2 { margin: 4px 0 5px; font-family: var(--rr-font-sans); font-size: 18px; }
+.performance-config { border-block:1px solid var(--rr-border); }
+.performance-config summary {
+  display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; padding:10px 2px; cursor:pointer;
+  color:var(--rr-heading); font-size:14px; list-style:none;
+}
+.performance-config summary::-webkit-details-marker { display:none; }
+.performance-config summary span { font-size:13px; color:var(--rr-muted); font-variant-numeric:tabular-nums; }
+.performance-config summary .performance-unsaved { color:var(--rr-warning-text); }
+.config-chevron { margin-inline-start:auto; }
+.performance-config[open] .config-chevron { transform:rotate(180deg); }
+.performance-config-copy { margin-bottom:14px; }
+.chart-groups { display:flex; flex-wrap:wrap; gap:4px; margin-inline-end:auto; }
+.chart-groups button {
+  min-height:38px; padding:6px 12px; font-size:14px; border-radius:var(--rr-radius-m); color:var(--rr-muted);
+}
+.chart-groups button:hover, .chart-groups button:focus-visible { color:var(--rr-accent-text); background:var(--rr-subtle); }
+.chart-groups button[aria-pressed="true"] { color:var(--rr-accent-text); background:var(--rr-accent-surface); font-weight:600; }
+.performance-panel h2 { margin: 4px 0 5px; font-family: var(--rr-font-sans); font-size: 18px; }
 .performance-config-copy p { margin: 0; color: var(--rr-muted); font-size: 12px; }
 .performance-config-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; gap: 10px; }
-.performance-toolbar { display: flex; align-items: center; gap: 10px; }
-.performance-toolbar .v-select { max-width: 220px; }
+.performance-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.performance-toolbar .v-autocomplete { max-width:220px; flex:1 1 165px; }
 .performance-toolbar > span { color: var(--rr-muted-soft); font-size: 12px; }
 .performance-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.performance-charts > :last-child:nth-child(odd) { grid-column:1/-1; }
 .performance-bottom { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
 .performance-hotspots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.performance-panel { min-width: 0; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l, 12px); padding: 20px; background: var(--rr-surface); box-shadow: var(--rr-shadow-card); }
+.performance-panel { min-width: 0; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l, 12px); padding: 16px; background: var(--rr-surface); }
 .performance-panel header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
 .performance-panel header > b { color: var(--rr-muted); font-size: 12px; }
 .performance-source-list, .performance-slow-list { display: grid; gap: 8px; }
@@ -505,7 +541,7 @@ onBeforeUnmount(deactivate);
 .performance-overhead-grid > div { display: grid; gap: 4px; border-radius: 14px; padding: 12px; background: var(--rr-subtle); }
 .performance-overhead-grid span { color: var(--rr-muted); font-size: 12px; }
 .performance-overhead-grid strong { color: var(--rr-heading); font-size: 15px; font-variant-numeric: tabular-nums; }
-@media (max-width: 1250px) { .performance-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); } .performance-config { grid-template-columns: 1fr; } .performance-config-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1250px) { .performance-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); } .performance-config-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .performance-hero { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 4px 0 12px; color: var(--rr-text); } .performance-charts, .performance-bottom, .performance-hotspots { grid-template-columns: 1fr; } .performance-config-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } .performance-overhead-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 620px) { .performance-hero { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 4px 0 12px; color: var(--rr-text); } .performance-overview, .performance-config-fields { grid-template-columns: 1fr; } .performance-toolbar { align-items: stretch; flex-direction: column; } .performance-toolbar .v-select { max-width: none; } }
+@media (max-width: 620px) { .performance-hero { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 4px 0 12px; color: var(--rr-text); } .performance-overview, .performance-config-fields { grid-template-columns: 1fr; } .performance-toolbar { align-items: stretch; flex-direction: column; } .performance-toolbar .v-autocomplete { max-width:none; flex-basis:auto; } .chart-groups { margin:0; } .chart-groups button { padding:6px; flex:1 1 auto; font-size:13px; } }
 </style>

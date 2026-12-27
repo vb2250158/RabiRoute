@@ -550,8 +550,12 @@ onBeforeUnmount(() => {
           />
         </section>
         <div class="desktop-additional">
-          <section v-if="layout" class="desktop-card">
+          <section v-if="layout" class="desktop-card layout-settings">
             <h2>{{ translateText('界面布局') }}</h2>
+            <div v-if="layout.collapsed !== undefined" class="layout-preview" :class="{ 'layout-preview--folded': layout.collapsed }" aria-hidden="true">
+              <div class="preview-sidebar"><i v-for="index in 4" :key="index" /></div>
+              <div class="preview-widgets"><i v-for="index in 5" :key="index" /></div>
+            </div>
             <div class="desktop-row">
               <div><strong>{{ translateText('首页') }}</strong><small>{{ translateText('卡片、背景与模块布局') }}</small></div>
               <v-btn :loading="layout.loading" variant="text" color="primary" append-icon="mdi-chevron-right" @click="layout.editHome()">
@@ -701,6 +705,27 @@ onBeforeUnmount(() => {
 .theme-actions { margin-bottom: 14px; gap: 6px; }
 .theme-actions h2 { margin-inline-end: auto; }
 .desktop-preferences { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+.layout-preview {
+  display: grid;
+  grid-template-columns: 26% minmax(0, 1fr);
+  margin-block-start: 14px;
+  border-radius: var(--rr-radius-m);
+  overflow: hidden;
+  border: 1px solid var(--rr-border);
+  background: var(--rr-surface);
+}
+.layout-preview--folded { grid-template-columns: 36px minmax(0, 1fr); }
+.preview-sidebar { display: grid; padding: 18px 10px; gap: 14px; background: var(--rr-subtle); }
+.preview-sidebar i { border-radius: var(--rr-radius-s); background: var(--rr-border); height: 6px; }
+.preview-sidebar i:first-child { background: var(--rr-accent); }
+.preview-widgets { display: grid; padding: 10px; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 2fr 1fr 1fr; }
+.preview-widgets i { border: 1px solid var(--rr-border); border-radius: var(--rr-radius-s); }
+.preview-widgets i:first-child { grid-column: 1 / -1; background: var(--rr-accent-surface); border-color: var(--rr-accent-border); }
+@container (min-width: 700px) {
+  .layout-settings:has(.layout-preview) { display: grid; grid-template-columns: minmax(0, 1fr) 32%; column-gap: 24px; }
+  .layout-settings h2 { grid-column: 1 / -1; }
+  .layout-preview { grid-column: 2; grid-row: 2 / span 3; align-self: center; }
+}
 .desktop-row { padding-block: 16px; justify-content: space-between; }
 .desktop-row:first-child { padding-top: 0; }
 .desktop-row:last-child { padding-bottom: 0; }

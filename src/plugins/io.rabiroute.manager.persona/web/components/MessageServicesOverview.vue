@@ -72,12 +72,14 @@ const filtered = computed(() => {
       <article class="service-item" v-for="row in filtered" :key="messageInstanceKey(row.item)">
         <div class="service-header">
           <MessageEndpointIcon :endpoint="row.item.adapter" :fallback="row.endpoint?.icon || 'mdi-puzzle-outline'" :size="36" />
-          <span class="service-state" :class="{ connected: row.connected }">{{ t(row.state) }}</span>
+          <div class="service-identity">
+            <h3>
+              <button type="button" data-no-i18n @click="emit('history', row.item)">{{ row.item.name }}</button>
+            </h3>
+            <span class="service-detail" data-no-i18n>{{ row.detail }}</span>
+          </div>
+          <span class="service-state" :class="{ connected: row.connected, disconnected: row.state === '未连接' }">{{ t(row.state) }}</span>
         </div>
-        <h3>
-          <button type="button" data-no-i18n @click="emit('history', row.item)">{{ row.item.name }}</button>
-        </h3>
-        <span class="service-detail" data-no-i18n>{{ row.detail }}</span>
         <div class="service-role" v-if="row.role">
           <span>{{ t('接收角色') }}</span>
           <strong data-no-i18n>{{ row.role }}</strong>
@@ -106,7 +108,7 @@ const filtered = computed(() => {
 </template>
 
 <style scoped>
-.service-overview { min-width: 0; min-height: 0; overflow: auto; padding: 2px; color: var(--rr-text); }
+.service-overview { container: services-overview / inline-size; min-width: 0; min-height: 0; overflow: auto; padding: 2px; color: var(--rr-text); }
 .service-tools, .service-header, .service-role, .service-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; }
 .service-tools { gap: 12px; margin-bottom: 16px; }
 .service-tools .v-text-field { flex: 1 1 260px; max-width: 480px; min-width: 0; }
@@ -114,19 +116,29 @@ const filtered = computed(() => {
 .service-actions :deep(.v-btn) { padding-inline: 12px; letter-spacing: normal; text-transform: none; }
 .service-tools .service-actions :deep(.v-btn) { padding-inline: 8px; }
 .service-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; }
-.service-item { display: flex; flex-direction: column; min-width: 0; padding: 15px 18px; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l, 16px); background: var(--rr-surface); }
-.service-state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--rr-muted); }
-.service-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.service-state.connected::before { background: rgb(var(--v-theme-success)); }
-.service-item h3 { margin: 14px 0 3px; font-size: 17px; line-height: 1.45; }
+.service-item { display: flex; flex-direction: column; min-width: 0; padding: 18px 18px 14px; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l, 16px); background: var(--rr-surface); }
+.service-item:hover { border-color:var(--rr-accent-border); }
+.service-header { flex-wrap:nowrap; gap:12px; padding-bottom:16px; }
+.service-identity { flex:1; min-width:0; }
+.service-identity .service-detail { font-size:13px; color:var(--rr-muted-soft); }
+.service-state { display:inline-flex; align-items:center; gap:6px; max-width:39%; font-size:12px; color:var(--rr-muted); overflow-wrap:anywhere; }
+.service-state::before { content:''; flex:none; width:7px; height:7px; border-radius:50%; border:1px solid currentColor; }
+.service-state.connected { color:var(--rr-success-text); }
+.service-state.connected::before, .service-state.disconnected::before { background:currentColor; }
+.service-state.disconnected { color:var(--rr-warning-text); background:var(--rr-warning-surface); padding:3px 7px; border-radius:var(--rr-radius-s); }
+.service-item h3 { margin:0; font-size:16px; line-height:1.55; }
 .service-item h3 button { max-width: 100%; text-align: start; overflow-wrap: anywhere; color: inherit; }
 .service-item h3 button:hover { text-decoration: underline; }
 .service-item h3 button:focus-visible { outline: 2px solid rgb(var(--v-theme-secondary)); outline-offset: 3px; }
 .service-role, .service-detail, .service-empty { color: var(--rr-muted); font-size: 14px; overflow-wrap: anywhere; }
-.service-detail { flex-grow: 1; }
-.service-role { margin-top: 14px; }
-.service-role strong { color: var(--rr-text); font-weight: 500; }
-.service-item .service-actions { margin-top: 14px; border-top: 1px solid var(--rr-border); padding-top: 12px; }
+.service-role { justify-content:flex-start; align-items:baseline; gap:5px 12px; padding-bottom:12px; font-size:13px; }
+.service-role strong { color:var(--rr-text); font-weight:600; }
+.service-item .service-actions { margin-top:auto; border-top:1px solid var(--rr-border); padding-top:10px; gap:4px; }
+.service-item .service-actions :deep(.v-btn:first-child) { margin-inline-start:-8px; }
+@container services-overview (max-width: 440px) {
+  .service-header { gap:8px; }
+  .service-item { padding:12px; }
+}
 .service-empty { text-align: center; padding: 40px 0; }
 .social-matches { margin-top: 16px; }
 .social-match { min-width: 0; display: flex; align-items: center; text-align: start; gap: 12px; padding: 14px 16px; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l); background: var(--rr-surface); }

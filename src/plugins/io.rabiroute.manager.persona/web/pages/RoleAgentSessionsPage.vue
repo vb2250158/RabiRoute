@@ -116,7 +116,8 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
 :global(.page-bar:has(.agent-services-toolbar)) { padding-block: 8px; }
 :global(.page-bar:has(.agent-services-toolbar) .page-bar-title) { font-size: 19px; }
 :global(.page-bar:has(.agent-services-toolbar) .page-bar-heading) { max-width: 24%; }
-@media (max-width: 860px) {
+:global(.shell-main > div:has(> .page-bar .agent-services-toolbar)) { container: agent-header / inline-size; }
+@container agent-header (max-width: 860px) {
   :global(.page-bar:has(.agent-services-toolbar)) { padding-block: 4px; row-gap: 0; }
   :global(.page-bar:has(.agent-services-toolbar) .page-bar-heading) { max-width: 48%; }
   :global(.topbar-page-controls:has(.agent-services-toolbar)) { order: 1; flex-basis: 100%; }

@@ -165,9 +165,11 @@ onBeforeUnmount(() => { request?.abort(); });
 
 <style scoped>
 .persona-message-history{display:flex;flex-direction:column;min-height:0;min-width:0;height:100%;}
-.history-channel-header{display:flex;align-items:center;gap:8px;flex:none;min-width:0;margin-bottom:16px;position:sticky;top:var(--v-layout-top, 0px);z-index:5;background:rgb(var(--v-theme-background));}
+.history-channel-header{display:flex;align-items:center;gap:8px;flex:none;min-width:0;margin-bottom:14px;position:sticky;top:var(--v-layout-top, 0px);z-index:5;background:var(--rr-canvas);border-bottom:1px solid var(--rr-border);}
 .history-channel-navigation{display:flex;align-items:center;flex:1;min-width:0;}
 .history-channel-tabs{flex:1;min-width:0;}
+.history-channel-tabs :deep(.v-tab){padding-inline:14px;letter-spacing:normal;}
+.history-channel-tabs :deep(.v-tab--selected){color:var(--rr-accent-text);}
 .history-automation-back{flex:none;border-inline-end:1px solid var(--rr-border);text-transform:none;letter-spacing:normal;}
 .history-channel-toolbar{display:flex;align-items:center;gap:8px;flex:none;}
 .history-timeline-filter{width:clamp(115px,20vw,210px);}

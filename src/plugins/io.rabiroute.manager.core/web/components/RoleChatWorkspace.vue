@@ -45,10 +45,10 @@ function select(role: ChatRole) {
     v-model:search="search" v-model:detail-open="detailOpen">
     <template #list-notice><div class="role-alerts"><slot name="notice" /></div></template>
     <template #list>
-      <v-virtual-scroll :items="filtered" item-key="key" :item-height="40" renderless>
+      <v-virtual-scroll :items="filtered" item-key="key" :item-height="44" renderless>
         <template #default="{ item: role, itemRef }: { item: ChatRole; itemRef?: VNodeRef }">
-          <v-list-item :ref="itemRef" :active="selected?.key === role.key" @click="select(role)">
-            <template #prepend><PersonaAvatar :role-id="role.title || role.roleId" :avatar-url="role.avatarUrl" :size="26" class="me-2" /></template>
+          <v-list-item :ref="itemRef" class="role-chat-row" :active="selected?.key === role.key" @click="select(role)">
+            <template #prepend><PersonaAvatar :role-id="role.title || role.roleId" :avatar-url="role.avatarUrl" :size="32" class="me-2" /></template>
             <template #title>
               <span class="role-chat-identity">
                 <span class="role-chat-name" :title="role.title" data-no-i18n>{{ role.title }}</span>
@@ -61,7 +61,7 @@ function select(role: ChatRole) {
       <div v-if="!filtered.length && !loading" class="pa-4 text-medium-emphasis">{{ t(search.trim() ? "没有匹配的角色" : "暂无角色") }}</div>
     </template>
     <RoleChatConversation v-if="selected && !selected.unavailable && draft" :key="draft.key" :draft="draft"
-      :role-id="selected.roleId" :source="selected.source" :title="selected.title" :avatar-url="selected.avatarUrl" />
+      :role-id="selected.roleId" :source="selected.source" :device="selected.device" :title="selected.title" :avatar-url="selected.avatarUrl" />
     <v-alert v-else-if="selected" type="info" variant="tonal" class="ma-4">
       <span data-no-i18n>{{ selected.device }}</span> · {{ t(selected.unavailable) }}
     </v-alert>
@@ -76,12 +76,22 @@ function select(role: ChatRole) {
 .role-alerts :deep(.v-alert) { padding:8px 10px; font-size:13px; overflow-wrap:anywhere; }
 .role-alerts :deep(.v-alert__prepend) { margin-inline-end:6px; }
 :deep(.history-scroll-content) { height:100%; }
+.role-chat-row.v-list-item { min-height:44px; height:44px; padding-inline:10px; }
+.role-chat-row.v-list-item--active { background:var(--rr-accent-surface); color:var(--rr-accent-text); }
+.role-chat-row.v-list-item--active::before {
+  content:""; position:absolute; inset-block:9px; inset-inline-start:0; width:3px;
+  border-radius:var(--rr-radius-s); background:var(--rr-accent);
+}
+.role-chat-row :deep(.role-device-tag) { max-width:48%; margin-inline-start:auto; font-size:12px; }
 .role-chat-identity {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 .role-chat-name {
+  min-width: 0;
+  font-size: var(--rr-text-md);
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

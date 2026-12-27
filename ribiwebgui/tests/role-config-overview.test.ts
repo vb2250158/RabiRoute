@@ -18,7 +18,7 @@ test("the role profile tab leads with identity, real status tiles and the chat l
     assert.match(page, new RegExp(`tab: "${tab}" as const`));
   }
   assert.match(page, /@click="activePersonaPageTab = stat.tab"/);
-  assert.match(page, /class="app-card glass-card section-card persona-profile-card persona-chat-card"/);
+  assert.match(page, /class="app-card glass-card section-card persona-profile-card persona-chat-card app-card--flat"/);
   assert.match(page, /:to="roleChatLocation"/);
 });
 

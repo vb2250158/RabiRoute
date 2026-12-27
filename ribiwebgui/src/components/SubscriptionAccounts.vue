@@ -254,7 +254,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <v-dialog :model-value="true" :persistent="Boolean(pending)" max-width="828" scrollable
+  <v-dialog class="account-selector" :model-value="true" :persistent="Boolean(pending)" max-width="828" scrollable
     height="min(var(--account-panel-height, 620px), calc(100dvh - 48px))"
     :class="{ 'short-picker': !showDetail && platformList.length <= 4 }"
     :aria-label="dialogTitle" @update:model-value="open => { if (!open && !pending) emit('close') }">
@@ -406,16 +406,17 @@ onBeforeUnmount(() => {
 .dialog-heading > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .platform-heading { min-height: 40px; }
 .platform-heading .back { display: none; }
-.account-layout { display: grid; grid-template-columns: 228px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: 0 !important; overflow: hidden !important; }
+.account-selector { container: subscription-picker / inline-size; }
+.v-card.account-dialog > .v-card-text.account-layout { display: grid; grid-template-columns: 228px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: 0; overflow: hidden; }
 .accounts { overflow-y: auto; padding: 16px 22px 22px; grid-template-columns: minmax(0, 1fr); }
 .providers { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; border-inline-end: 1px solid var(--rr-border); padding: 16px 14px; }
 .platform-list { overflow-y: auto; display: grid; align-content: start; gap: 4px; }
 .platform-option { height: 44px; padding: 0 12px; }
 .platform-option :deep(.v-btn__content) { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; width: 100%; text-align: start; }
 .platform-option span { overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 720px) {
-  .short-picker { --account-panel-height: 348px; }
-  .account-layout { grid-template-columns: minmax(0, 1fr); }
+@container subscription-picker (max-width: 720px) {
+  .short-picker :deep(.v-overlay__content) { --account-panel-height: 348px; }
+  .v-card.account-dialog > .v-card-text.account-layout { grid-template-columns: minmax(0, 1fr); }
   .account-layout:not(.show-detail) .accounts, .show-detail .providers { display: none; }
   .platform-heading .back { display: inline-grid; margin-inline-start: -8px; }
   .providers { border: 0; }

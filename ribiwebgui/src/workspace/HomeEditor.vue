@@ -19,6 +19,7 @@ const failed = ref(false);
 const busy = ref(false);
 const picker = ref<HTMLInputElement>();
 const modes: { id: HeroKind; title: string; icon: string }[] = [
+  { id: "courier", title: "星海投递员", icon: "mdi-email-fast-outline" },
   { id: "landscape", title: "山湖", icon: "mdi-image-filter-hdr" }, { id: "theme", title: "跟随主题", icon: "mdi-palette-outline" },
   { id: "image", title: "图片或动图", icon: "mdi-image-outline" }, { id: "video", title: "视频", icon: "mdi-video-outline" },
   { id: "html", title: "HTML", icon: "mdi-code-tags" }
@@ -103,7 +104,7 @@ async function save() {
             <v-textarea v-model="draft.code" label="HTML / CSS" rows="4" hide-details spellcheck="false" />
             <small>{{ t("支持静态 HTML 和 CSS 动画，最多 96 KB。脚本和外部资源不会加载。") }}</small>
           </template>
-          <div class="hero-ranges" v-if="!['theme', 'landscape'].includes(draft.type)">
+          <div class="hero-ranges" v-if="['image', 'video', 'html'].includes(draft.type)">
             <label>{{ t("水平位置") }} <input type="range" v-model.number="draft.x" /></label>
             <label>{{ t("垂直位置") }} <input type="range" v-model.number="draft.y" /></label>
             <label>{{ t("缩放") }} <input type="range" min="100" max="240" v-model.number="draft.zoom" /></label>

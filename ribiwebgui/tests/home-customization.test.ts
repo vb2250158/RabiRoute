@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { englishCatalog } from "../src/i18n/catalog";
+import { japaneseCatalog } from "../src/i18n/japaneseCatalog";
 import { cleanLayout, defaultHome, lastVisibleBlock, resetHomeSection, type HomeLayout } from "../src/workspace/homeLayout";
+
+test("the built-in Home artwork choices have English and Japanese labels", () => {
+  for (const label of ["星海投递员", "山湖", "跟随主题"]) {
+    for (const catalog of [englishCatalog, japaneseCatalog]) {
+      assert.ok(catalog[label]?.trim(), label);
+      assert.notEqual(catalog[label], label);
+    }
+  }
+});
 
 function customized(): HomeLayout {
   return {
@@ -40,4 +51,20 @@ test("only the last visible section is locked and a hidden section can always re
     assert.equal(lastVisibleBlock(current, block), false);
   }
   assert.throws(() => cleanLayout({ ...current, hidden: current.order }), /至少保留/);
+});
+
+test("new cards show the courier without replacing a saved landscape or a theme wallpaper", () => {
+  assert.equal(defaultHome().type, "courier");
+  for (const type of ["landscape", "theme", "courier"] as const) {
+    const prior = { ...defaultHome(), type, headline: "Rabi", hidden: ["pending"] as HomeLayout["hidden"] };
+    assert.deepEqual(cleanLayout(prior), prior);
+    assert.equal(resetHomeSection(prior, "modules").type, type);
+    assert.equal(resetHomeSection(prior, "card").type, "courier");
+  }
+  const image = customized();
+  const clean = cleanLayout({ ...image, type: "courier" });
+  assert.equal(clean.media, undefined);
+  assert.equal(clean.headline, image.headline);
+  assert.equal(clean.action, image.action);
+  assert.equal(cleanLayout(image).media, image.media);
 });

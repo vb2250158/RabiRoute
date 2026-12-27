@@ -49,13 +49,18 @@ watch(()=>[props.version,props.messageVersion,props.active] as const,()=>{if(pro
 onBeforeUnmount(()=>request?.abort());
 </script>
 <template>
-  <HistoryConversationLayout :items="items" v-model:search="search" v-model:detail-open="detailOpen" :selected="selectedKey" :loading="loading" :has-details="Boolean(selected)" details-title="会话与来源" @select="selectedKey=$event">
+  <HistoryConversationLayout preview-rows :items="items" v-model:search="search" v-model:detail-open="detailOpen" :selected="selectedKey" :loading="loading" :has-details="Boolean(selected)" details-title="会话与来源" @select="selectedKey=$event">
     <template #list-actions><v-btn icon="mdi-refresh" size="small" variant="text" :aria-label="t('刷新会话')" @click="load()" /></template>
     <template #list-notice><span v-if="usingPreview" class="text-caption">{{ t('上次读取') }}</span><QqReadNotice v-if="error" summary="会话暂时无法更新，已有记录仍可查看。" :detail="error" @retry="load()" /></template>
     <template #list-footer><v-btn v-if="cursor" variant="text" :disabled="loading" @click="load(true)">{{t('更多会话')}}</v-btn></template>
-    <KeepAlive :max="12"><MessageEndpointHistory v-if="selected" :key="selected.conversationKey" :role-id="roleId" :history-scope="historyScope" :adapter="adapter" :title="selected.title||selected.target" :conversation-key="selected.conversationKey" :version="version" :message-version="messageVersion" :active="active" bubble /></KeepAlive>
+    <KeepAlive :max="12"><MessageEndpointHistory v-if="selected" :key="selected.conversationKey" :role-id="roleId" :history-scope="historyScope" :adapter="adapter" :channel-label="title" :title="selected.title||selected.target" :conversation-key="selected.conversationKey" :version="version" :message-version="messageVersion" :active="active" bubble /></KeepAlive>
     <div v-if="!selected&&!loading" class="pa-4 text-medium-emphasis">{{t('选择会话查看消息记录。')}}</div>
-    <template #details><div class="text-subtitle-2 mb-3">{{t('会话与来源')}}</div><div data-no-i18n>{{title}}</div><details class="mt-3 text-caption"><summary>{{t('连接与标识')}}</summary><div class="mt-2" data-no-i18n>{{selected?.gatewayId}}</div><div class="mt-2" data-no-i18n>{{selected?.instanceId}}</div><div class="endpoint-identity" data-no-i18n>{{selected?.conversationKey}}</div></details></template>
+    <template #details><div class="text-subtitle-2 mb-3">{{t('会话与来源')}}</div><div data-no-i18n>{{title}}</div><details class="mt-3 text-caption"><summary>{{t('连接与标识')}}</summary><div class="mt-2" data-no-i18n>{{selected?.gatewayId}}</div><div class="mt-2" data-no-i18n>{{selected?.instanceId}}</div><div class="endpoint-identity mt-2" data-no-i18n>{{selected?.conversationKey}}</div></details></template>
   </HistoryConversationLayout>
 </template>
-<style scoped>.endpoint-identity{overflow-wrap:anywhere;}</style>
+<style scoped>
+details { margin-top:12px; border-block-start:1px solid var(--rr-border); padding-block:10px; overflow-wrap:anywhere; }
+summary { cursor:pointer; font-size:14px; font-weight:600; color:var(--rr-heading); }
+details[open] summary { color:var(--rr-accent-text); }
+.endpoint-identity { font-family:var(--rr-font-mono); }
+</style>

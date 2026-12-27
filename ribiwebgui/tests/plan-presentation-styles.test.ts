@@ -298,7 +298,7 @@ test("plan views expose a floating directory outside the plan browser", () => {
 
   assert.match(page, /class="knowledge-browser-layout"/);
   assert.match(page, /class="knowledge-plan-directory"/);
-  assert.match(page, /class="knowledge-plan-directory"[\s\S]*?<\/nav>\s*<div[\s\S]*?role="separator"[\s\S]*?<v-card class="app-card knowledge-browser"/);
+  assert.match(page, /class="knowledge-plan-directory"[\s\S]*?<\/nav>\s*<div[\s\S]*?role="separator"[\s\S]*?<v-card class="app-card knowledge-browser app-card--flat"/);
   assert.match(page, /v-for="plan in visiblePlansForView"/);
   assert.match(page, /const renderedPlansForView = computed\(\(\) => feedbackFocusOpen.value/);
   assert.match(page, /: knowledgeRenderWindow\(visiblePlansForView.value, planRenderStart.value, planRenderLimit.value\)/);

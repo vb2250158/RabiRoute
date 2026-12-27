@@ -139,14 +139,16 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
       </aside>
     </div>
     <Teleport v-if="lobby" :to="lobby.portrait">
-      <div class="assistant-avatar">
-        <img v-if="lobby.personaId && avatarFailed !== lobby.personaId" :key="lobby.personaId"
-          :src="managerResourceUrl('/api/roles/'+encodeURIComponent(lobby.personaId)+'/avatar')" alt=""
-          @error="avatarFailed = lobby.personaId" />
-        <span v-else-if="lobby.name" data-no-i18n>{{ Array.from(lobby.name)[0] }}</span>
-        <v-icon v-else icon="mdi-microphone-outline" />
+      <div class="assistant-orbit">
+        <div class="assistant-avatar">
+          <img v-if="lobby.personaId && avatarFailed !== lobby.personaId" :key="lobby.personaId"
+            :src="managerResourceUrl('/api/roles/'+encodeURIComponent(lobby.personaId)+'/avatar')" alt=""
+            @error="avatarFailed = lobby.personaId" />
+          <span v-else-if="lobby.name" data-no-i18n>{{ Array.from(lobby.name)[0] }}</span>
+          <v-icon v-else icon="mdi-microphone-outline" />
+        </div>
       </div>
-      <span>{{ t(lobby.enabled ? '实时语音' : '请先打开语音开关') }}</span>
+      <span v-if="lobby.enabled">{{ t('实时语音') }}</span>
     </Teleport>
     <Teleport v-for="(picker,id) in pickers" :key="id" :to="picker.target">
       <AssistantModelPicker v-bind="picker.props" />
@@ -235,9 +237,23 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
 .assistant-context a:focus-visible { outline:2px solid var(--rr-accent-text); outline-offset:2px; }
 .assistant-context a .v-icon:first-child { color:var(--rr-accent-text); }
 .assistant-context a .v-icon:last-child { margin-inline-start:auto; color:var(--rr-muted); }
+.assistant-orbit {
+  display:grid;
+  place-items:center;
+  position:relative;
+  width:158px;
+  aspect-ratio:1;
+  border:1px solid var(--rr-accent-border);
+  border-radius:50%;
+  background:var(--rr-surface);
+}
+.assistant-orbit::before, .assistant-orbit::after { content:""; position:absolute; border-radius:50%; }
+.assistant-orbit::before { inset:11px; background:var(--rr-accent-surface); border:1px solid var(--rr-accent-border); }
+.assistant-orbit::after { width:9px; height:9px; top:14%; right:10%; background:var(--rr-accent); box-shadow:0 0 0 4px var(--rr-subtle); }
 .assistant-avatar {
-  width:84px;
-  height:84px;
+  position:relative;
+  width:69%;
+  aspect-ratio:1;
   display:grid;
   place-items:center;
   overflow:hidden;
@@ -246,7 +262,7 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
   font-weight:var(--rr-weight-strong);
   color:var(--rr-accent-text);
   background:var(--rr-accent-surface);
-  box-shadow:0 0 0 8px var(--rr-surface);
+  border:1px solid var(--rr-surface);
 }
 .assistant-avatar img { width:100%; height:100%; object-fit:cover; }
 .in-lobby .rabi-voice-assistant-body :deep(.va-panel) { height:auto; max-width:none; padding:0; }
@@ -258,15 +274,15 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
   flex-direction:column;
   justify-content:center;
   min-height:340px;
-  padding:36px 18px;
-  gap:18px;
+  padding:28px 18px;
+  gap:14px;
   border-radius:var(--rr-radius-m);
   background:var(--rr-subtle);
 }
 .in-lobby .rabi-voice-assistant-body :deep(.va-lobby-portrait) {
   display:grid;
   justify-items:center;
-  gap:24px;
+  gap:12px;
   color:var(--rr-muted);
   font-size:var(--rr-text-sm);
 }
@@ -279,7 +295,14 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
   overflow-wrap:anywhere;
 }
 .in-lobby .rabi-voice-assistant-body :deep(.va-persona-options) { max-height:184px; }
-.in-lobby .rabi-voice-assistant-body :deep(.va-voice-lobby .va-primary) { min-width:148px; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-voice-lobby .va-primary) { width:min(280px,100%); box-shadow:none; }
+.in-lobby .rabi-voice-assistant-body :deep(.va-lobby-hint) {
+  text-align:center;
+  color:var(--rr-warning-text);
+  overflow-wrap:anywhere;
+  margin:0;
+  font-size:var(--rr-text-sm);
+}
 .in-lobby .rabi-voice-assistant-body :deep(.va-background-transcript) { order:1; width:100%; margin-top:10px; }
 .in-lobby .rabi-voice-assistant-body :deep(.va-background-transcript summary) { width:fit-content; margin-inline:auto; }
 .in-lobby .rabi-voice-assistant-body :deep(.va-transcript-sheet) {
@@ -292,6 +315,7 @@ onBeforeUnmount(()=>{activeUpload?.abort();dispose?.()});
 @container (max-width: 810px) {
   .in-lobby .assistant-workspace { grid-template-columns:minmax(0,1fr); gap:12px; }
   .assistant-context { gap:12px; }
+  .assistant-orbit { width:126px; }
   .assistant-context section, .in-lobby .rabi-voice-assistant-body { padding:14px; }
   .in-lobby .rabi-voice-assistant-body :deep(.va-voice-lobby) { min-height:300px; padding:24px 12px; }
   .assistant-page-actions { margin-inline-start:0; }

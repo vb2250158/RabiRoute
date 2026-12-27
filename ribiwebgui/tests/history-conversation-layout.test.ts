@@ -680,10 +680,10 @@ test('shared details separator uses keyboard and pointer handlers and disappears
 });
 
 
-test('the shared history uses the compact Agent row height without changing other histories or pane widths',()=>{
+test('Agent sessions and message previews share virtual and rendered heights without changing compact rows or pane widths',()=>{
   const detailsWidth=ref(222),scope=effectScope();
   const noop=()=>{};
-  const props=reactive({selected:'',hasDetails:true,flatSessions:false,compact:false});
+  const props=reactive({selected:'',hasDetails:true,flatSessions:false,previewRows:false,compact:false});
   const state=scope.run(()=>sfcSetup('HistoryConversationLayout',{computed,ref,watch,defineProps:()=>props,defineEmits:()=>noop,
     useI18n:()=>({t:(text:string)=>text,locale:ref('en')}),qqConversationTime:()=>'', historyConversationRows:()=>[], historyDeviceRows:()=>[],
     useHistoryConversationLayout:()=>({width:ref(260),maximum:ref(420),detailsVisible:ref(true),detailsWidth,detailsMaximum:ref(420),dragging:ref(false),start:noop,move:noop,stop:noop,key:noop,reset:noop,
@@ -692,8 +692,14 @@ test('the shared history uses the compact Agent row height without changing othe
     assert.equal(state.rowHeight.value,40);
     props.compact=true;
     assert.equal(state.rowHeight.value,30);
+    props.compact=false;
+    props.previewRows=true;
+    assert.equal(state.rowHeight.value,72);
+    assert.equal(state.style.value['--history-row-height'],'72px');
+    props.previewRows=false;
     props.flatSessions=true;
-    assert.equal(state.rowHeight.value,56);
+    assert.equal(state.rowHeight.value,68);
+    assert.equal(state.style.value['--history-row-height'],'68px');
     assert.equal(state.style.value['--history-details-width'],'222px');
     detailsWidth.value=342;
     assert.equal(state.style.value['--history-details-width'],'342px');

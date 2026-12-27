@@ -9,7 +9,7 @@ import { sessionLabels } from '../../../../../ribiwebgui/src/historySessionState
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 import RrEmptyState from '../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue';
 import RrSkeleton from '../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue';
-const props = defineProps<{items:HistoryConversationItem[];grouped?:boolean;compact?:boolean;flatSessions?:boolean;projectPreviewLimit?:number;selected:string;search:string;loading?:boolean;detailsTitle?:string;hasDetails?:boolean;detailOpen?:boolean;infoOpen?:boolean;
+const props = defineProps<{items:HistoryConversationItem[];grouped?:boolean;compact?:boolean;flatSessions?:boolean;previewRows?:boolean;projectPreviewLimit?:number;selected:string;search:string;loading?:boolean;detailsTitle?:string;hasDetails?:boolean;detailOpen?:boolean;infoOpen?:boolean;
   /** Count for a caller that renders its own list through the list slot. */
   conversationCount?:number;listLabel?:string;searchLabel?:string;countLabel?:string;
   /** Two-level device tree; omitted keeps the original single-group list. */
@@ -52,7 +52,7 @@ const rows = computed<HistoryDeviceRow[]>(previous => {
     : historyConversationRows(items.value, Boolean(props.grouped), collapsedGroups.value,
         props.projectPreviewLimit ? { limit: props.projectPreviewLimit, expanded: expandedGroups.value } : undefined) as HistoryDeviceRow[];
 });
-const rowHeight = computed(() => props.flatSessions ? 56 : props.compact ? 30 : 40);
+const rowHeight = computed(() => props.flatSessions ? 68 : props.previewRows ? 72 : props.compact ? 30 : 40);
 /** A device with no loaded rows asks its owner once, then the caller streams them in. */
 function toggleDevice(row: Extract<HistoryDeviceRow,{kind:'device'}>) {
   const next = new Set(collapsedDevices.value);
@@ -172,7 +172,7 @@ const detailOpen = computed({ get: () => props.detailOpen ?? localDetail.value, 
 const infoOpen = computed({ get: () => props.infoOpen ?? localInfo.value, set: value => { localInfo.value = value; emit('update:infoOpen', value); } });
 const {width,maximum,detailsVisible,detailsWidth,detailsMaximum,dragging,start,move,stop,key,reset,details} = useHistoryConversationLayout(root, () => Boolean(props.hasDetails));
 watch(() => Boolean(props.hasDetails && (detailsVisible.value || infoOpen.value)), visible => emit('details-visible', visible), { immediate: true });
-const style = computed(() => ({'--history-list-width': `${width.value}px`,'--history-details-width': `${detailsWidth.value}px`}));
+const style = computed(() => ({'--history-row-height': rowHeight.value + 'px','--history-list-width': `${width.value}px`,'--history-details-width': `${detailsWidth.value}px`}));
 function choose(value:string) { emit('select',value); detailOpen.value=true; }
 function back() { emit('back'); detailOpen.value=false; }
 function clearSearch() { emit('update:search',''); emit('search'); }
@@ -182,7 +182,7 @@ const projectCount = computed(() => new Set(rows.value.filter(row => row.kind ==
 watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.value=false; });
 </script>
 <template>
-  <div ref="root" class="history-conversations" :class="{'history-project-view':grouped,'history-compact':compact,'history-flat':flatSessions,'history-tree':Boolean(devices),'history-with-details':hasDetails,'history-detail-open':detailOpen,'history-dragging':dragging||details.dragging.value}" :style="style">
+  <div ref="root" class="history-conversations" :class="{'history-project-view':grouped,'history-compact':compact,'history-flat':flatSessions,'history-previews':previewRows,'history-tree':Boolean(devices),'history-with-details':hasDetails,'history-detail-open':detailOpen,'history-dragging':dragging||details.dragging.value}" :style="style">
     <aside class="history-list" :aria-label="t(listLabel || '会话列表')">
       <div class="history-search"><v-text-field :model-value="search" @update:model-value="emit('update:search',$event||'')" @keydown.enter="searchEnter" :placeholder="t(searchLabel || (flatSessions ? '搜索会话' : '搜索会话或任务'))" :aria-label="t(searchLabel || '搜索会话或任务')" prepend-inner-icon="mdi-magnify" density="compact" variant="solo-filled" flat clearable hide-details /><slot name="list-actions" /></div>
       <div class="history-list-meta">
@@ -230,12 +230,13 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
           <v-list-item-title class="history-more-label">{{ t('展开其余') }} {{ row.remaining }}</v-list-item-title>
         </v-list-item>
         <v-list-item v-else v-reveal :ref="itemRef" :key="row.key" class="history-session-row" :class="{'is-focused':focusedKey===row.key&&row.key!==selected}" :active="row.key===selected" @focus="flatSessions && (focusedKey=row.key)" @click="choose(row.key)">
-          <template #prepend><AgentAvatar v-if="row.conversation.agentProvider !== undefined" :provider="row.conversation.agentProvider" :size="flatSessions ? 25 : compact ? 18 : 22" /><span v-else class="history-avatar" aria-hidden="true">{{ row.conversation.title.slice(0,1) }}</span></template>
+          <template #prepend><AgentAvatar v-if="row.conversation.agentProvider !== undefined" :provider="row.conversation.agentProvider" :size="flatSessions ? 32 : compact ? 18 : 22" /><span v-else class="history-avatar" aria-hidden="true">{{ row.conversation.title.slice(0,1) }}</span></template>
           <v-list-item-title class="history-row-title"><span class="history-row-name" data-no-i18n>{{row.conversation.title}}</span>
             <span v-if="row.conversation.running" class="history-row-running-dot" role="img" :aria-label="t('运行中')"></span>
             <time v-else :datetime="row.conversation.time" :title="fullDate(row.conversation.time)">{{date(row.conversation.time)}}</time>
           </v-list-item-title>
-          <div v-if="flatSessions" class="flat-session-meta">
+          <div v-if="previewRows" class="history-excerpt" data-no-i18n>{{ row.conversation.preview }}</div>
+          <div v-else-if="flatSessions" class="flat-session-meta">
             <span class="flat-session-context" data-no-i18n :title="row.conversation.subtitle">
               <v-icon :icon="row.conversation.device?.icon || 'mdi-monitor'" /> {{ row.conversation.subtitle }}
             </span>
@@ -334,8 +335,8 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 .history-session-row :deep(.agent-avatar){transition:transform var(--rr-duration-base) var(--rr-ease-spring);}
 .history-session-row:hover :deep(.agent-avatar){transform:scale(1.1);}
 .history-session-row.v-list-item--active :deep(.agent-avatar){transform:scale(1.14);}
-.history-session-row.v-list-item--active{background:color-mix(in srgb, rgb(var(--v-theme-secondary)) 12%, transparent);}
-.history-session-row.v-list-item--active:hover{background:color-mix(in srgb, rgb(var(--v-theme-secondary)) 17%, transparent);}
+.history-session-row.v-list-item--active{background:var(--rr-accent-surface);color:var(--rr-accent-text);}
+.history-session-row.v-list-item--active:hover{background:color-mix(in srgb, var(--rr-accent-surface) 80%, var(--rr-accent-border));}
 /* The accent bar springs in and one soft sheen passes once, so the eye lands on the new selection. */
 .history-session-row.v-list-item--active::before{content:'';position:absolute;inset-inline-start:0;top:7px;bottom:7px;width:3px;border-radius:0 3px 3px 0;background:rgb(var(--v-theme-secondary));animation:history-accent-in var(--rr-duration-base) var(--rr-ease-spring) both;}
 .history-session-row.v-list-item--active::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 25%,color-mix(in srgb, rgb(var(--v-theme-secondary)) 20%, transparent) 50%,transparent 75%);transform:translateX(-100%);animation:history-sheen var(--rr-duration-draw) var(--rr-ease-out) both;}
@@ -413,20 +414,34 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
   .history-flat.history-detail-open{position:relative;}
   .history-flat.history-detail-open > .history-list{display:flex;position:absolute;inset:0;visibility:hidden;pointer-events:none;}
 }
-.history-flat .history-session-scroll :deep(.history-session-row){min-height:56px;padding:5px 9px;margin:0;border-radius:var(--rr-radius-m);}
+.history-flat .history-session-scroll :deep(.history-session-row){min-height:var(--history-row-height);padding:9px;margin:0;border-radius:var(--rr-radius-m);}
 .history-flat .history-session-row :deep(.v-list-item__prepend){margin-inline-start:0;margin-inline-end:10px;}
 .history-flat .history-session-row :deep(.v-list-item__spacer){width:0;}
-.history-flat .history-session-row .history-row-title{align-items:center;line-height:21px;font-size:var(--rr-text-md);font-weight:var(--rr-weight-strong);color:var(--rr-heading);}
+.history-flat .history-session-row .history-row-title{align-items:center;line-height:21px;font-size:15px;font-weight:var(--rr-weight-strong);color:var(--rr-heading);}
 .history-flat .history-row-title time{font-size:var(--rr-text-xs);color:var(--rr-muted);opacity:1;}
 .history-flat .history-session-row.v-list-item--active{background:var(--rr-accent-surface);}
 .history-flat .history-session-row.v-list-item--active::before{background:var(--rr-accent-strong);}
 .history-flat .history-session-row.v-list-item--active::after{display:none;}
 .history-flat .history-search :deep(.v-field){font-size:var(--rr-text-sm);border-radius:var(--rr-radius-m);}
-.flat-session-meta{display:flex;align-items:center;gap:5px;margin-top:2px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
+.flat-session-meta{display:flex;align-items:center;gap:6px;margin-top:5px;font-size:12px;color:var(--rr-muted);}
 .flat-session-context{flex:1;white-space:nowrap;min-width:0;text-overflow:ellipsis;overflow:hidden;}
 .flat-session-context .v-icon{font-size:14px;}
-.flat-session-status{flex:none;font-size:var(--rr-text-xs);background:var(--rr-subtle);border-radius:var(--rr-radius-l);padding:1px 6px;}
+.flat-session-status{flex:none;font-size:12px;line-height:1.4;background:var(--rr-subtle);border-radius:var(--rr-radius-s);padding:2px 7px;}
 .flat-session-status.running{background:var(--rr-accent-surface);color:var(--rr-accent-text);}
 .flat-session-status.waiting{background:var(--rr-warning-surface);color:var(--rr-warning-text);}
 .flat-session-status.done{background:var(--rr-success-surface);color:var(--rr-success-text);}
+.history-previews .history-session-scroll :deep(.history-session-row) {
+  min-height:var(--history-row-height); padding:10px; margin:0; border-radius:var(--rr-radius-m);
+}
+.history-previews .history-avatar {
+  width:36px; height:36px; border-radius:var(--rr-radius-m); font-size:15px;
+  background:var(--rr-accent-surface); color:var(--rr-accent-text); margin-inline-end:10px;
+}
+.history-previews .history-row-title { align-items:center; font-size:15px; font-weight:600; line-height:22px; }
+.history-previews .history-row-title time { color:var(--rr-muted); opacity:1; font-size:12px; font-weight:400; }
+.history-excerpt { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--rr-muted); font-size:13px; line-height:20px; margin-top:4px; }
+.history-previews .history-list { background:transparent; }
+.history-previews .history-search { padding:0 0 6px; }
+.history-previews .history-list-meta { padding:6px 3px; color:var(--rr-muted); font-size:12px; }
+.history-previews .history-detail { border-radius:var(--rr-radius-l); border:1px solid var(--rr-border); overflow:hidden; background:var(--rr-subtle); }
 </style>

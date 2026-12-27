@@ -572,7 +572,7 @@ onBeforeUnmount(() => {
     <v-alert v-if="actionMessage" class="mb-4" type="success" variant="tonal" closable @click:close="actionMessage = ''">{{ actionMessage }}</v-alert>
 
     <template v-if="audioStream">
-    <v-card class="app-card glass-card speech-audio-stream-card">
+    <v-card class="app-card glass-card speech-audio-stream-card app-card--flat">
       <div class="speech-audio-stream-copy">
         <div class="speech-audio-stream-icon"><v-icon>mdi-access-point</v-icon></div>
         <div>
@@ -758,7 +758,7 @@ onBeforeUnmount(() => {
     <SpeechRecordsAndSpeakers />
     </template>
 
-    <v-card v-if="playback" class="app-card glass-card playback-card">
+    <v-card v-if="playback" class="app-card glass-card playback-card app-card--flat">
       <div class="playback-card-head">
         <div class="playback-card-summary">
           <strong>全局播放队列</strong>
@@ -782,13 +782,13 @@ onBeforeUnmount(() => {
     </v-card>
 
     <template v-if="serviceEnabled">
-    <v-card class="app-card glass-card speech-mode-tabs">
+    <v-card class="app-card glass-card speech-mode-tabs app-card--flat">
       <v-tabs v-model="activeKind" color="primary" grow class="speech-tabs" aria-label="切换 TTS 与 ASR">
         <v-tab value="tts" prepend-icon="mdi-account-voice">TTS 语音合成</v-tab>
         <v-tab value="asr" prepend-icon="mdi-waveform">ASR 语音识别</v-tab>
       </v-tabs>
     </v-card>
-    <v-card :key="activeKind" class="app-card glass-card speech-workbench rr-panel-enter">
+    <v-card :key="activeKind" class="app-card glass-card speech-workbench rr-panel-enter app-card--flat">
       <div class="speech-panel-head">
         <div>
           <div class="speech-eyebrow">{{ activeKind === "tts" ? "TEXT TO SPEECH" : "AUTOMATIC SPEECH RECOGNITION" }}</div>
@@ -852,14 +852,16 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.speech-page { max-width: 1540px; }
+.speech-page { max-width: 1540px; container-type: inline-size; }
+.speech-page-header .page-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.speech-audio-stream-copy .stat-label { color: var(--rr-muted); font-size: 13px; font-weight: 500; }
 .speech-page :deep(.v-list-item-subtitle) { color: var(--rr-muted-soft) !important; opacity: 1 !important; }
-.speech-eyebrow { color: var(--rr-accent-text); font-size: 11px; font-weight: 900; letter-spacing: .13em; }
+.speech-eyebrow { color: var(--rr-accent-text); font-size: 12px; font-weight: 600; letter-spacing: .06em; }
 .speech-mode-tabs { margin-bottom: 18px; padding: 0 24px; border: 1px solid var(--rr-accent-border); }
-.speech-audio-stream-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 520px); gap: 24px; align-items: center; margin-bottom: 18px; padding: 18px 22px; }
+.speech-audio-stream-card { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 44%); gap: 20px; align-items: center; margin-bottom: 18px; padding: 18px 22px; }
 .speech-audio-stream-copy { display: flex; gap: 14px; align-items: center; min-width: 0; }
 .speech-audio-stream-copy strong { display: block; margin-top: 3px; color: var(--rr-heading); font-size: 17px; }
-.speech-audio-stream-copy p { margin: 4px 0 0; color: var(--rr-muted); font-size: 12px; line-height: 1.55; }
+.speech-audio-stream-copy p { margin: 4px 0 0; color: var(--rr-muted); font-size: 14px; line-height: 1.6; max-width: 46em; }
 .speech-audio-stream-icon { display: grid; flex: 0 0 44px; width: 44px; height: 44px; place-items: center; border-radius: 13px; color: var(--rr-accent-text); background: var(--rr-accent-surface); }
 .speech-audio-stream-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
 .speech-audio-stream-log { display: grid; grid-column: 1 / -1; gap: 10px; padding-top: 14px; border-top: 1px solid var(--rr-border); }
@@ -897,23 +899,32 @@ onBeforeUnmount(() => {
 .playback-card { display: grid; gap: 14px; margin-bottom: 18px; padding: 18px 22px; }
 .playback-card-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .playback-card-summary { display: flex; gap: 14px; align-items: baseline; }
-.playback-card span { color: var(--rr-muted); font-size: 13px; }
+.playback-card-summary strong { font-size: 17px; }
+.playback-card-summary span { color: var(--rr-muted); font-size: 14px; }
 .speech-workbench { overflow: hidden; padding: 0; }
 .speech-tabs { max-width: 620px; }
-.speech-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 32px 32px 22px; }
-.speech-panel-head h2 { margin: 7px 0 8px; color: var(--rr-heading); font-size: 28px; }
+.speech-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 20px; }
+.speech-panel-head h2 { margin: 4px 0; color: var(--rr-heading); font-size: 17px; }
 .speech-panel-head p { max-width: 760px; margin: 0; color: var(--rr-muted); font-size: 14px; line-height: 1.7; }
-.speech-provider-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr)); gap: 18px; padding: 0 32px 30px; }
-.speech-provider-card { padding: 24px; border: 1px solid var(--rr-border); border-radius: 18px; background: var(--rr-subtle); }
+.speech-provider-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; padding: 0 20px 20px; }
+.speech-provider-card { container-type: inline-size; min-width: 0; padding: 18px; border: 1px solid var(--rr-border-soft); border-radius: var(--rr-radius-m); background: var(--rr-subtle); }
 .speech-provider-top { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 13px; align-items: center; }
 .speech-provider-icon { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 13px; color: var(--rr-accent-text); background: var(--rr-accent-surface); }
 .speech-provider-top h3 { margin: 0; color: var(--rr-heading); font-size: 17px; }
-.speech-facts { display: grid; gap: 0; margin: 22px 0 18px; }
-.speech-facts > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 16px; padding: 11px 0; border-top: 1px solid var(--rr-border); }
-.speech-facts dt { color: var(--rr-muted-faint); font-size: 12px; font-weight: 800; }
-.speech-facts dd { margin: 0; color: var(--rr-text); font-size: 13px; font-weight: 750; text-align: right; overflow-wrap: anywhere; }
+.speech-provider-top { overflow-wrap: anywhere; }
+.speech-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 16px 0; }
+.speech-facts > div { min-width: 0; border-top: 1px solid var(--rr-border); padding-top: 10px; }
+.speech-facts dt { color: var(--rr-muted); font-size: 13px; }
+.speech-facts dd { color: var(--rr-heading); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; margin: 4px 0 0; }
+@container (max-width: 600px) {
+  .speech-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 300px) {
+  .speech-facts { grid-template-columns: minmax(0, 1fr); }
+  .speech-provider-top { display: flex; flex-wrap: wrap; }
+}
 .speech-formats { display: flex; flex-wrap: wrap; gap: 7px; }
-.speech-formats span { padding: 5px 9px; border-radius: 999px; color: var(--rr-text); background: var(--rr-subtle); font-size: 11px; font-weight: 800; text-transform: uppercase; }
+.speech-formats span { padding: 5px 9px; border-radius: 999px; color: var(--rr-text); background: var(--rr-surface); font-size: 12px; font-weight: 600; text-transform: uppercase; }
 .speech-offline { display: flex; align-items: center; gap: 18px; margin: 0 32px 30px; padding: 28px; border: 1px dashed var(--rr-warning-border); border-radius: 18px; background: var(--rr-warning-surface); }
 .speech-offline div { display: grid; gap: 5px; min-width: 0; }
 .speech-offline strong { color: var(--rr-heading); }
@@ -924,18 +935,28 @@ onBeforeUnmount(() => {
 .speech-api-strip > div:last-child { border-right: 0; }
 .speech-api-strip span { color: var(--rr-muted-faint); font-size: 11px; font-weight: 900; letter-spacing: .06em; text-transform: uppercase; }
 .speech-footnote { display: flex; align-items: flex-start; gap: 9px; margin: 18px 4px 0; color: var(--rr-muted); font-size: 12px; line-height: 1.6; }
-@media (max-width: 1100px) {
+@container (max-width: 1100px) {
   .speech-api-strip { grid-template-columns: 1fr; }
   .speech-api-strip > div { border-right: 0; border-bottom: 1px solid var(--rr-border); }
 }
-@media (max-width: 700px) {
+@container (max-width: 780px) {
   .speech-page-header, .speech-panel-head, .speech-audio-log-head, .speech-device-transcript-head, .playback-card-head, .playback-card-summary { align-items: stretch; flex-direction: column; }
   .speech-audio-stream-card, .speech-audio-stream-controls, .speech-audio-log-row, .speech-unlinked-transcripts > div { grid-template-columns: 1fr; }
-  .speech-audio-log-row code { text-align: left; }
+  .speech-audio-log-row code { text-align: left; overflow-wrap: anywhere; }
+  .speech-audio-stream-card, .playback-card, .speech-provider-card { padding: 14px; }
+  .speech-page-header .page-actions, .speech-audio-log-actions { justify-content: flex-start; min-width: 0; }
+  .speech-audio-log-head, .speech-panel-head, .speech-audio-log-actions { gap: 10px; }
   .speech-panel-head, .speech-provider-grid { padding-right: 18px; padding-left: 18px; }
   .speech-mode-tabs { padding: 0 8px; }
   .speech-tabs :deep(.v-btn__content) { font-size: 12px; }
   .speech-offline { margin-right: 18px; margin-left: 18px; }
   .speech-api-strip > div { padding: 17px 18px; }
+}
+@container (max-width: 440px) {
+  .speech-audio-stream-icon, .speech-tabs :deep(.v-btn__prepend) { display: none; }
+  .speech-page-header .page-actions { width: 100%; gap: 4px; }
+  .speech-page-header .page-actions .v-btn { padding-inline: 8px; }
+  .speech-audio-log-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .speech-tabs :deep(.v-tab) { min-width: 0; padding-inline: 6px; }
 }
 </style>

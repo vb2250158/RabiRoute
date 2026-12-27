@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { CompanionSession, CompanionSnapshot } from "@shared/companionActivity";
@@ -8,7 +9,7 @@ import { createSpeechControlClient } from "../../../io.rabiroute.manager.speech/
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 
-const props = defineProps<{ roleId: string; gatewayId: string }>();
+const props = defineProps<{ roleId: string; roleName?: string; avatarUrl?: string; device?: string; gatewayId: string }>();
 const emit = defineEmits<{ "session-changed": [session: CompanionSession | null] }>();
 const personaService = usePersonaService();
 const fetch = personaService.fetch;
@@ -98,7 +99,13 @@ async function loadRecordingPart(offset: number, part: RecordingPart, kind: "vid
 const video = ref<HTMLVideoElement | null>(null), fileInput = ref<HTMLInputElement | null>(null), subtitleInput = ref<HTMLInputElement | null>(null);
 const videoUrl = ref(""), subtitleUrl = ref(""), source = ref<"window" | "player" | null>(null);
 const lastSummary = ref<CompanionSession | null>(null), microphoneRecording = ref(false);
-const stateLabel = computed(() => !active.value ? "未开始" : session.value?.status === "paused" ? "已暂停" : source.value || session.value?.observationOwner === "desktop" ? "正在陪伴" : "来源已中断");
+const companionState = computed(() => {
+  if (!active.value) return { label: "未开始" };
+  if (session.value?.status === "paused") return { label: "已暂停", color: "warning" };
+  return source.value || session.value?.observationOwner === "desktop"
+    ? { label: "正在陪伴", color: "success" }
+    : { label: "来源已中断", color: "warning" };
+});
 const reviewLabel = computed(() => ({
   dispatching: voiceLinked.value ? "正在交给语音助手" : "正在交给 Agent",
   delivered: "Agent 已接收，等待回应", replied: session.value?.review?.outcome === "quiet" ? "保持安静" : "已回应",
@@ -359,29 +366,38 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <v-card class="app-card glass-card section-card companion-panel">
-    <div class="section-title-row"><v-chip>{{ stateLabel }}</v-chip></div>
+  <v-card class="app-card glass-card section-card companion-panel app-card--flat">
+    <div class="companion-head">
+      <PersonaAvatar :role-id="roleId" :avatar-url="avatarUrl" :size="50" />
+      <div class="companion-identity" data-no-i18n>
+        <strong>{{ roleName || roleId }}</strong>
+        <span v-if="device">{{ device }}</span>
+      </div>
+      <v-chip :color="companionState.color" variant="tonal">{{ companionState.label }}</v-chip>
+    </div>
     <v-alert v-if="error || session?.error" type="error" variant="tonal" class="my-3">{{ error || session?.error }}</v-alert>
     <div class="companion-settings">
       <v-autocomplete v-model="mode" :items="snapshot.presets" item-title="label" item-value="id" label="陪伴方式" :disabled="busy" @update:model-value="changeMode" />
       <v-text-field v-model="title" label="活动名称（可选）" maxlength="200" :disabled="active" />
     </div>
-    <v-radio-group :model-value="deliveryMode" :disabled="busy" inline hide-details @update:model-value="changeDelivery">
-      <v-radio value="system" label="系统自动投递" />
-      <v-radio v-if="voiceLinkAvailable" value="voice" label="联动语音助手" />
-    </v-radio-group>
-    <p v-if="voiceLinked && !voiceLinkAvailable" class="section-note">语音助手暂不可用。采集仍在继续，可切换到系统自动投递。</p>
-    <v-btn v-if="assistantStartFailed && voiceLinked && voiceLinkAvailable" variant="text" :disabled="busy" @click="changeDelivery('voice')">重试开启语音助手</v-btn>
-    <div v-if="!active" class="companion-options">
-      <v-checkbox v-if="deliveryMode === 'system'" v-model="voice" label="使用角色语音" hide-details />
-      <v-checkbox v-model="saveSummary" label="结束时保存进度与本次讨论" hide-details />
+    <div class="companion-preferences">
+      <v-radio-group :model-value="deliveryMode" :disabled="busy" inline hide-details @update:model-value="changeDelivery">
+        <v-radio value="system" label="系统自动投递" />
+        <v-radio v-if="voiceLinkAvailable" value="voice" label="联动语音助手" />
+      </v-radio-group>
+      <p v-if="voiceLinked && !voiceLinkAvailable" class="section-note">语音助手暂不可用。采集仍在继续，可切换到系统自动投递。</p>
+      <v-btn v-if="assistantStartFailed && voiceLinked && voiceLinkAvailable" variant="text" :disabled="busy" @click="changeDelivery('voice')">重试开启语音助手</v-btn>
+      <div v-if="!active" class="companion-options">
+        <v-checkbox v-if="deliveryMode === 'system'" v-model="voice" label="使用角色语音" hide-details />
+        <v-checkbox v-model="saveSummary" label="结束时保存进度与本次讨论" hide-details />
+      </div>
     </div>
-    <p class="section-note">{{ deliveryMode === 'voice'
+    <p class="section-note companion-scope"><v-icon size="17" aria-hidden="true">mdi-monitor-eye</v-icon>{{ deliveryMode === 'voice'
       ? '观察会按陪伴方式交给当前语音助手。唤醒角色时会同时开启陪伴，开口后会带上近期画面。'
       : '采集跟随前台窗口，按陪伴方式把观察交给角色 Agent。' }}</p>
     <div class="companion-controls">
       <v-btn v-if="!active" color="primary" :loading="busy" :disabled="!snapshot.presets.length" @click="shareWindow">开启陪伴模式</v-btn>
-      <v-btn :disabled="busy" @click="fileInput?.click()">打开本地视频</v-btn>
+      <v-btn :disabled="busy" variant="tonal" prepend-icon="mdi-video-outline" @click="fileInput?.click()">打开本地视频</v-btn>
       <v-btn v-if="source === 'player'" @click="subtitleInput?.click()">加载 VTT 字幕</v-btn>
       <v-btn v-if="active" :disabled="busy" @click="togglePause">{{ session?.status === 'paused' ? '继续' : '暂停' }}</v-btn>
       <v-btn v-if="active" :disabled="busy" @click="stop">结束</v-btn>
@@ -434,18 +450,35 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.companion-panel { container:companion / inline-size; }
+.companion-head { display:flex; align-items:center; gap:12px; }
+.companion-identity { flex:1; display:grid; min-width:0; overflow-wrap:anywhere; }
+.companion-identity strong { font-size:18px; color:var(--rr-heading); }
+.companion-identity span { font-size:13px; color:var(--rr-muted); }
+.companion-preferences { display:flex; flex-wrap:wrap; gap:8px 24px; align-items:start; margin-block:6px 14px; }
+.companion-preferences > * { flex:1 1 310px; min-width:0; }
+.companion-scope {
+  display:flex; align-items:baseline; gap:10px; padding:12px 14px; background:var(--rr-subtle);
+  border-radius:var(--rr-radius-m); color:var(--rr-muted); font-size:13px; line-height:1.65;
+}
+.companion-scope .v-icon { color:var(--rr-accent-text); }
 .companion-settings { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(240px, 2fr); gap: 16px; margin-top: 20px; }
-.companion-options, .companion-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.companion-options { display:grid; gap:2px; }
+.companion-controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
 .companion-controls { margin: 16px 0; }
 .companion-video { display: block; width: 100%; max-height: 55vh; background: #111; border-radius: 12px; }
 .companion-video-empty { height: 1px; }
 .companion-discussion { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
 .companion-notes { max-height: 260px; overflow: auto; margin-top: 16px; }
 .companion-notes p { margin: 10px 0; white-space: pre-wrap; }
-.companion-recording { margin: 16px 0; }
-.companion-recording summary { width: fit-content; cursor: pointer; }
+.companion-recording { margin:16px 0; border-top:1px solid var(--rr-border); }
+.companion-recording summary { cursor:pointer; padding-block:13px; color:var(--rr-heading); font-weight:600; }
+.companion-recording summary:hover, .companion-recording[open] summary { color:var(--rr-accent-text); }
 .recording-range { display: grid; grid-template-columns: 1fr 1fr auto; align-items: center; gap: 10px; }
 .recording-parts { margin: 8px 0; max-height: 240px; overflow: auto; }
 .recording-part { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
-@media (max-width: 700px) { .companion-settings { grid-template-columns: 1fr; gap: 0; } .companion-discussion { flex-wrap: wrap; } }
+@container companion (max-width:700px) {
+  .companion-settings, .recording-range { grid-template-columns:minmax(0,1fr); gap:0; }
+  .companion-discussion { flex-wrap:wrap; }
+}
 </style>

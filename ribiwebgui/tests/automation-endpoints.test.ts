@@ -48,7 +48,7 @@ test("speech rules use the speech service category and retain legacy filters", (
 
 test("creating a rule offers manual and template previews with an explicit Create button", () => {
   const page = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/pages/PersonaTemplatePage.vue", import.meta.url), "utf8");
-  const start = page.indexOf('class="app-card glass-card section-card automation-workspace"');
+  const start = page.indexOf('class="app-card glass-card section-card automation-workspace app-card--flat"');
   const end = page.indexOf('<v-dialog v-model="templateVariablesDialog"');
   assert.ok(start >= 0 && end > start);
   const workspace = page.slice(start, end);

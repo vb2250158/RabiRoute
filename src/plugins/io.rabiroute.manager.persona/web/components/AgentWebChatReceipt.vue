@@ -79,7 +79,7 @@ const detail = computed(() => {
 .failed .receipt-detail{background:var(--rr-error-surface);}
 @media(pointer:coarse){.receipt-line button{min-height:36px;padding-inline:6px;}}
 @media(prefers-reduced-motion:no-preference){
-  .rotating{animation:receipt-spin 1s linear infinite;}
+  .rotating{animation:receipt-spin var(--rr-duration-spin) linear infinite;}
   @keyframes receipt-spin{to{transform:rotate(360deg)}}
 }
 </style>

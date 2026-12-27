@@ -1164,7 +1164,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .session-notices{flex:none;max-height:25%;overflow:auto;overflow-wrap:anywhere;}
 /* Motion constants of this panel. They live here so the plugin does not depend on a newer Web shell. */
-.agent-session-history{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;}
+.agent-session-history{container:agent-history / inline-size;display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;}
 /* Scope these differences to the flat Agent view. Other histories keep their own layout. */
 .agent-session-history :deep(.history-list){background:transparent;padding-inline-end:6px;}
 .agent-session-history :deep(.history-search){padding:6px 0 4px;}
@@ -1200,12 +1200,15 @@ onBeforeUnmount(() => {
 .session-member-top strong{flex:1;}
 .session-member-note{margin-top:4px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
 .session-member strong,.session-member-note,.session-parent-link span{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.session-member-state{flex:none;white-space:nowrap;padding:1px 6px;border-radius:var(--rr-radius-l);font-size:var(--rr-text-xs);background:var(--rr-subtle);color:var(--rr-muted);}
+.session-member-state{flex:none;white-space:nowrap;padding:2px 7px;border-radius:var(--rr-radius-s);font-size:12px;line-height:1.4;background:var(--rr-subtle);color:var(--rr-muted);}
 .session-member-state.running{background:var(--rr-accent-surface);color:var(--rr-accent-text);}
 .session-member-state.waiting{background:var(--rr-warning-surface);color:var(--rr-warning-text);}
 .session-member-state.done{background:var(--rr-success-surface);color:var(--rr-success-text);}
 /* Session switch: the old pane leaves fast, the new one rises in. */
+.agent-session-history :deep(.history-detail) { border:1px solid var(--rr-border-faint); border-radius:var(--rr-radius-l); overflow:hidden; }
 .session-body{min-width:0;container:session-body / inline-size;}
+.session-message:not(.has-updates) :deep(.bubble) { border:1px solid var(--rr-border); background:var(--rr-surface); border-radius:var(--rr-radius-l); border-start-start-radius:var(--rr-radius-s); }
+.session-message.mine:not(.has-updates) :deep(.bubble) { background:var(--rr-accent-surface); border-color:var(--rr-accent-border); border-start-start-radius:var(--rr-radius-l); border-start-end-radius:var(--rr-radius-s); }
 .session-message.has-receipt :deep(.line){flex-direction:column;align-items:flex-end;gap:3px;}
 .session-message.has-receipt :deep(.bubble){max-width:100%;background:var(--rr-accent-surface);}
 .new-messages{position:relative;display:flex;justify-content:center;z-index:1;height:0;}
@@ -1213,8 +1216,8 @@ onBeforeUnmount(() => {
 .session-parent-link{gap:6px;margin:6px 12px 12px;color:var(--rr-muted);font-size:var(--rr-text-xs);}
 .session-remote-note{margin:0 12px 14px;}
 /* Keep the destination and state visible while reading earlier messages. */
-.session-heading{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:clamp(6px, .7vw, 10px);padding:6px clamp(6px, .8vw, 12px);margin-bottom:8px;background:var(--rr-canvas);border-bottom:1px solid var(--rr-border-faint);}
-.session-heading-title{display:flex;align-items:center;gap:8px;}
+.session-heading{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:clamp(6px, .7vw, 10px);padding:12px clamp(10px,1.4vw,18px);margin-bottom:12px;background:var(--rr-surface);border-bottom:1px solid var(--rr-border);}
+.session-heading-title{display:flex;align-items:center;gap:8px;min-width:0;}
 .session-heading-text{min-width:0;flex:1 1 128px;}
 .session-heading{flex-wrap:wrap;row-gap:0;}
 .session-tools{margin-inline-start:auto;}
@@ -1230,8 +1233,8 @@ onBeforeUnmount(() => {
 .session-member-skeleton{padding:4px 8px;}
 /* Keep fast reads quiet. A slow read shows one placeholder in its own pane. */
 @media(prefers-reduced-motion:no-preference){
-  .session-skeleton,.session-member-skeleton{animation:session-reveal var(--rr-duration-fast) var(--rr-ease-out) 120ms backwards;}
-  .session-member-skeleton{animation-delay:280ms;}
+  .session-skeleton,.session-member-skeleton{animation:session-reveal var(--rr-duration-fast) var(--rr-ease-out) var(--rr-duration-fast) backwards;}
+  .session-member-skeleton{animation-delay:var(--rr-duration-slow);}
 }
 @keyframes session-reveal{from{opacity:0;}to{opacity:1;}}
 .session-list-back.v-btn{display:none;}
@@ -1244,7 +1247,7 @@ onBeforeUnmount(() => {
 .session-placeholder p{margin:0;font-size:13px;}
 .session-placeholder-icon{display:inline-flex;animation:session-float var(--rr-duration-pulse) var(--rr-ease-in-out) infinite alternate;}
 @keyframes session-float{from{transform:translateY(-3px);}to{transform:translateY(3px);}}
-.session-messages{padding:0 12px;min-width:0;}
+.session-messages{padding:4px clamp(10px, 3cqi, 18px) 0;min-width:0;}
 .session-message.rr-chat-row:not(.next){padding-bottom:10px;}
 .session-message:not(.has-updates) :deep(.bubble){padding-block:6px;}
 .session-day{display:flex;align-items:center;gap:12px;margin:4px 0 10px;font-size:var(--rr-text-xs);color:var(--rr-muted);}
@@ -1270,8 +1273,8 @@ onBeforeUnmount(() => {
 .session-instruction-toggle.is-open .v-icon{transform:rotate(180deg);}
 .session-instruction-toggle>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .session-instruction-body{width:100%;min-width:0;padding:12px 16px;background:rgba(var(--v-theme-on-surface),.045);border-radius:8px;overflow-wrap:anywhere;overflow-x:auto;}
-.flat-filters{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 6px;border-bottom:1px solid var(--rr-border);flex:none;}
-.flat-filters button{white-space:nowrap;padding:7px 3px;min-height:36px;color:var(--rr-muted);border-bottom:2px solid transparent;font-size:var(--rr-text-sm);}
+.flat-filters{margin:4px 0 6px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 6px;border-bottom:1px solid var(--rr-border);flex:none;}
+.flat-filters button{white-space:nowrap;padding:7px 3px;min-height:39px;color:var(--rr-muted);border-bottom:2px solid transparent;font-size:14px;}
 .flat-filters button:hover{color:var(--rr-accent-text);}
 .flat-filters button:focus-visible,.session-member:focus-visible{outline:2px solid var(--rr-accent-text);outline-offset:-2px;}
 .flat-filters button[aria-pressed=true]{color:var(--rr-accent-text);font-weight:var(--rr-weight-strong);border-color:var(--rr-accent-strong);}
@@ -1285,7 +1288,7 @@ onBeforeUnmount(() => {
   .session-heading .v-btn{width:34px;height:36px;}
   .session-progress{margin-inline-end:2px;}
 }
-@media(max-width:760px){
+@container agent-history (max-width: 760px) {
   .agent-session-history :deep(.history-list){padding-inline-end:0;}
   .session-messages{padding:0 4px;}
   .session-progress-final{padding-inline:11px;}

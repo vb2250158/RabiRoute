@@ -110,11 +110,10 @@ const lastSeen = computed(() => {
   background: var(--rr-surface);
   border: 1px solid var(--rr-border);
   border-radius: var(--rr-radius-l);
-  transition: border-color var(--rr-duration-base), box-shadow var(--rr-duration-base);
+  transition: border-color var(--rr-duration-base);
 }
 .device-control-card:is(:focus-within, :hover) {
   border-color: var(--rr-accent-border);
-  box-shadow: var(--rr-shadow-card);
 }
 .device-control-card[data-kind="phone"], .device-control-card[data-kind="display"] {
   --device-tile-ink: color-mix(in oklch, var(--rr-info-text), var(--rr-error-text) 32%);
@@ -163,7 +162,7 @@ const lastSeen = computed(() => {
 .device-control-card__version.text-warning { background: var(--rr-warning-surface); }
 .device-control-card__version.text-warning > .v-chip__content { color: var(--rr-warning-text); }
 .device-control-card__media {
-  grid-area: media; position: relative; width: 100%; aspect-ratio: 3.4;
+  grid-area: media; position: relative; width: 100%; aspect-ratio: 340 / 135;
   min-height: 115px; max-height: 180px;
   overflow: hidden; border-radius: var(--rr-radius-m);
 }
@@ -186,7 +185,7 @@ const lastSeen = computed(() => {
 .device-control-card__notice { color: var(--rr-warning-text); background: var(--rr-warning-surface); }
 .device-control-card__meta {
   grid-area: meta; display: flex; align-items: center; align-self: end;
-  gap: 2px; min-width: 0; margin-block: 13px 9px; color: var(--rr-muted);
+  gap: 2px; min-width: 0; margin-block: 10px 8px; color: var(--rr-muted);
 }
 .device-control-card__facts {
   flex: 1; font-size: var(--rr-text-xs); line-height: 1.5; font-variant-numeric: tabular-nums;
@@ -201,7 +200,7 @@ const lastSeen = computed(() => {
 .device-control-card__pin .v-icon { transition: transform var(--rr-duration-base) var(--rr-ease-out); }
 .device-control-card__pin[aria-pressed="true"] .v-icon { transform: rotate(-28deg); }
 .device-control-card__actions {
-  grid-area: actions; display: flex; gap: 10px; min-width: 0; align-items: center; flex-wrap: wrap;
+  grid-area: actions; display: flex; gap: 12px; min-width: 0; align-items: center; flex-wrap: wrap;
 }
 .device-control-card__actions > .v-btn {
   min-width: 0; min-height: 37px; height: auto; padding: 7px 14px;
@@ -215,7 +214,7 @@ const lastSeen = computed(() => {
 .device-control-card__actions > .v-btn:not(.device-card-file) { flex: 1 1 auto; }
 .device-control-card__actions > .device-card-primary.v-btn {
   color: var(--rr-on-accent-strong); background: var(--rr-accent-strong);
-  box-shadow: var(--rr-shadow-card);
+  box-shadow: none;
 }
 .device-control-card__actions > .v-btn:disabled {
   background: var(--rr-subtle); color: var(--rr-muted); box-shadow: none; opacity: .8;

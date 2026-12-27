@@ -1,5 +1,10 @@
 export const pluginTranslations = {
   "en": {
+    "投稿核对": "Review submission",
+    "投稿账号": "Posting account",
+    "本机最近登录的账号": "Last account used on this computer",
+    "未填写": "Not entered",
+    "稿件文件": "Submission files",
     "无法核对本次稿件，请检查当前账号和稿件信息。": "Could not match this upload. Check your account and submission details.",
     "已核对，该稿件已不在此账号的稿件列表中。": "This submission no longer appears in the account’s uploads.",
     "该稿件仍在列表中，请到创作中心核对。": "This submission is still listed. Check it in Creator Center.",
@@ -104,6 +109,11 @@ export const pluginTranslations = {
     "长文与配图": "Long articles with images"
   },
   "ja": {
+    "投稿核对": "投稿内容の確認",
+    "投稿账号": "投稿アカウント",
+    "本机最近登录的账号": "この端末で最後にログインしたアカウント",
+    "未填写": "未入力",
+    "稿件文件": "投稿ファイル",
     "无法核对本次稿件，请检查当前账号和稿件信息。": "今回の投稿を照合できません。アカウントと投稿情報を確認してください。",
     "已核对，该稿件已不在此账号的稿件列表中。": "このアカウントの投稿一覧から該当の動画がなくなったことを確認しました。",
     "该稿件仍在列表中，请到创作中心核对。": "この動画はまだ一覧にあります。クリエイターセンターで確認してください。",

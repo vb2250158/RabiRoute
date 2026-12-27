@@ -37,11 +37,11 @@ function onEnter(event: KeyboardEvent) {
         :title="file.name" :close-label="t('移除') + ' ' + file.name"
         closable :model-value="true" @update:model-value="(visible: boolean) => !visible && draft.removeFile(index)">{{ file.name }}</v-chip>
     </div>
-    <div class="d-flex align-end ga-2">
+    <div class="role-chat-input">
       <input ref="filePicker" type="file" multiple hidden @change="pickFiles" />
       <v-btn icon="mdi-paperclip" variant="text" :disabled="draft.state.sending" :aria-label="t('添加附件')" @click="filePicker?.click()" />
       <v-textarea :model-value="draft.state.text" @update:model-value="draft.edit" :placeholder="t('输入消息')"
-        rows="1" max-rows="5" auto-grow hide-details variant="outlined" density="compact"
+        rows="1" max-rows="5" auto-grow hide-details variant="plain" density="compact"
         @paste="onPaste" @keydown.enter="onEnter" />
       <v-btn type="submit" color="primary" :loading="draft.state.sending"
         :disabled="!draft.state.text.trim() && !draft.state.files.length">{{ t("发送") }}</v-btn>
@@ -50,7 +50,15 @@ function onEnter(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.role-chat-composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; border-top: 1px solid var(--rr-border); padding: 12px; }
+.role-chat-composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px clamp(10px, 2.5cqi, 18px) 15px; background: var(--rr-canvas); }
+.role-chat-input {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:end; gap:8px; padding:6px 8px;
+  border:1px solid var(--rr-border-strong); background:var(--rr-surface); border-radius:var(--rr-radius-l);
+}
+.role-chat-input:focus-within { border-color:var(--rr-accent); box-shadow:var(--rr-ring-accent); }
+.role-chat-input :deep(.v-field) { padding:0; }
+.role-chat-input :deep(.v-field__input) { margin:0; padding-block:8px; line-height:22px; min-height:38px; }
+.role-chat-files :deep(.v-chip__content) { min-width:0; display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .role-chat-files { max-height: min(7rem, 22dvh); overflow-y: auto; overscroll-behavior: contain; }
 .role-chat-files :deep(.v-chip__content) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .role-chat-files :deep(.v-chip__close) { flex: none; min-width: 32px; min-height: 32px; justify-content: center; }

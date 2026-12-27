@@ -100,14 +100,14 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
 
 <template>
   <div class="rabilink-settings">
-    <v-card class="app-card glass-card pa-2">
+    <v-card class="app-card pa-2 rabilink-rail app-card--flat">
       <nav class="rabilink-config-nav" aria-label="RabiLink 配置分组">
         <v-btn v-for="item in sections" :key="item.id" :prepend-icon="item.icon" class="text-none"
           :variant="section === item.id ? 'tonal' : 'text'" :color="section === item.id ? 'primary' : undefined"
           :aria-current="section === item.id ? 'true' : undefined" @click="section = item.id">{{ translateText(item.label) }}</v-btn>
       </nav>
     </v-card>
-    <v-card class="app-card glass-card pa-4">
+    <v-card class="app-card pa-4 rabilink-sheet app-card--flat">
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
     <v-alert v-if="reset.message" :type="reset.state === 'committed' ? 'success' : ['failed', 'rolled_back'].includes(reset.state) ? 'error' : 'info'" variant="tonal" density="compact" class="mb-3" role="status">
       {{ translateText(reset.message) }}
@@ -120,7 +120,7 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
       <p class="section-note mb-3">配置这台电脑的身份。修改后使用顶部保存按钮应用。</p>
       <div class="form-grid">
         <v-text-field v-model="draft.rabiName" label="RabiRoute 实例名称" density="compact" hide-details="auto" />
-        <div>
+        <div class="instance-boundary">
           <v-text-field :model-value="store.meta.rabiGuid || '—'" label="实例标识" readonly density="compact" hint="系统生成的唯一标识（GUID），由本机 Host 管理。" hide-details="auto" />
           <div class="d-flex align-center flex-wrap ga-2 mt-2">
             <v-btn variant="tonal" size="small" prepend-icon="mdi-refresh" :loading="resetting" :disabled="!resetSupported || busy || reset.state === 'pending'" @click="reset.open(store.meta.rabiGuid || '')">重置实例 ID</v-btn>
@@ -139,7 +139,7 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
       <div class="form-grid">
         <v-text-field v-model="draft.url" label="服务器地址" placeholder="https://relay.example.com" density="compact" hide-details="auto" />
       </div>
-      <v-expansion-panels variant="accordion" class="mt-4">
+      <v-expansion-panels variant="accordion" flat class="mt-4 connection-options">
         <v-expansion-panel title="高级连接参数">
           <v-expansion-panel-text>
             <div class="form-grid">
@@ -193,12 +193,32 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
 
 <style scoped>
 .rabilink-fields { border: 0; padding: 0; min-width: 0; }
-.rabilink-settings { display: grid; grid-template-columns: minmax(190px, 1fr) minmax(0, 4fr); gap: 12px; align-items: start; }
-.rabilink-config-nav { display: grid; gap: 4px; }
-.rabilink-config-nav .v-btn { justify-content: start; }
-.rabilink-settings .form-grid { gap: 12px; }
-@media (max-width: 720px) {
-  .rabilink-settings { grid-template-columns: minmax(0, 1fr); }
-  .rabilink-config-nav { display: flex; flex-wrap: wrap; }
+.rabilink-settings {
+  container: link-settings / inline-size;
+  display:grid; grid-template-columns:minmax(min(190px, 45%),1fr) minmax(0,4fr);
+  gap:20px; align-items:start; min-width:0;
+}
+.rabilink-settings .rabilink-rail, .rabilink-settings .rabilink-sheet { min-width:0; background:var(--rr-surface); }
+.rabilink-config-nav { display:grid; gap:5px; }
+.rabilink-config-nav .v-btn {
+  justify-content:start; height:auto; min-height:44px; padding:9px 12px; color:var(--rr-muted);
+  font-size:14px; letter-spacing:normal; border-radius:var(--rr-radius-m);
+}
+.rabilink-config-nav :deep(.v-btn__content) { white-space:normal; text-align:start; overflow-wrap:anywhere; }
+.rabilink-config-nav .v-btn[aria-current] { background:var(--rr-accent-surface); color:var(--rr-accent-text); font-weight:600; }
+.rabilink-settings .form-grid { gap:16px; }
+.rabilink-fields .section-note { line-height:1.65; }
+.instance-boundary { grid-column:1/-1; padding:16px; border-radius:var(--rr-radius-m); background:var(--rr-subtle); }
+.instance-boundary .v-btn { color:var(--rr-warning-text); }
+.connection-options { border-top:1px solid var(--rr-border); }
+.connection-options :deep(.v-expansion-panel-title) { color:var(--rr-heading); font-size:14px; font-weight:600; padding-inline:4px; }
+@container link-settings (max-width: 850px) {
+  .rabilink-rail, .rabilink-sheet { grid-column: 1 / -1; }
+  .rabilink-config-nav { display:flex; flex-wrap:wrap; }
+  .rabilink-fields .form-grid { grid-template-columns:minmax(0,1fr); }
+}
+@container link-settings (max-width: 440px) {
+  .rabilink-config-nav .v-btn { font-size:13px; padding:7px; flex:1 1 auto; }
+  .instance-boundary { padding:10px; }
 }
 </style>

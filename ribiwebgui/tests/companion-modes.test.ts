@@ -36,6 +36,7 @@ function component(client: {
     module: output, exports: output.exports,
     require(name: string) {
       if (name === "../../../../../ribiwebgui/src/timeoutSettingsClient") return { getTimeoutMs };
+      if (name === "../../../../../ribiwebgui/src/components/PersonaAvatar.vue") return { default: {} };
       if (name === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
       if (name === "../../../../../ribiwebgui/src/companionActivityClient") return client;
       if (name === "../managerApi") return { managerEventSource() {} };

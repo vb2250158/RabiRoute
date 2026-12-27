@@ -119,7 +119,7 @@ watch([selectedModules, selectedPlugins, query, scope], () => { logList.value?.s
   <div class="page-shell runtime-page">
     <div v-if="!topbar" class="page-header"><h1 class="page-title">{{ t("日志诊断") }}</h1></div>
     <DiagnosticsTabs :active-tab="activeTab" class="runtime-tabs" />
-    <v-card v-if="activeTab === 'runtime'" class="app-card runtime-card rr-panel-enter">
+    <v-card v-if="activeTab === 'runtime'" class="app-card runtime-card rr-panel-enter app-card--flat">
       <div class="runtime-toolbar">
         <v-text-field class="runtime-search" :model-value="query" :placeholder="t('查找事件、模块、回执编号')"
           :aria-label="t('查找事件、模块、回执编号')" prepend-inner-icon="mdi-magnify" clearable
@@ -264,10 +264,9 @@ watch([selectedModules, selectedPlugins, query, scope], () => { logList.value?.s
   font-size: 13px;
 }
 .runtime-scopes button[aria-pressed="true"] {
-  background: var(--rr-surface);
+  background: var(--rr-accent-surface);
   color: var(--rr-accent-text);
-  font-weight: 600;
-  box-shadow: var(--rr-shadow-card);
+  font-weight: 650;
 }
 .runtime-actions { margin-block-start: 18px; }
 .runtime-filter { flex: 1 1 228px; min-width: 0; }
@@ -288,6 +287,7 @@ watch([selectedModules, selectedPlugins, query, scope], () => { logList.value?.s
   overflow: auto;
   list-style: none;
 }
+.runtime-row + .runtime-row { border-top: 1px solid var(--rr-border); }
 .runtime-details > summary {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) auto 18px;
@@ -299,6 +299,7 @@ watch([selectedModules, selectedPlugins, query, scope], () => { logList.value?.s
   list-style: none;
   border-radius: var(--rr-radius-m);
 }
+.runtime-details > summary > :deep(.rr-badge) { justify-self: start; }
 .runtime-details > summary::-webkit-details-marker { display: none; }
 .runtime-icon {
   display: grid;
@@ -336,11 +337,11 @@ watch([selectedModules, selectedPlugins, query, scope], () => { logList.value?.s
   border-radius: var(--rr-radius-m);
 }
 .runtime-body {
-  margin: 0 0 6px;
+  margin: 0;
   color: var(--rr-text);
   font-family: var(--rr-font-mono, monospace);
   font-size: var(--rr-text-xs);
-  line-height: 1.55;
+  line-height: 1.7;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -367,4 +368,18 @@ watch([selectedModules, selectedPlugins, query, scope], () => { logList.value?.s
   .runtime-icon { display: none; }
   .runtime-meta { gap: 3px 8px; }
 }
+@container runtime-card (min-width: 760px) {
+  .runtime-details > summary {
+    grid-template-columns: minmax(86px, auto) minmax(0, 1fr) 18px;
+    min-height: 62px;
+    border-radius: var(--rr-radius-s);
+  }
+  .runtime-icon { display: none; }
+  .runtime-summary { grid-column: 2; grid-row: 1; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); align-items: center; gap: 16px; }
+  .runtime-meta { gap: 2px 10px; }
+  .runtime-time { flex-basis: 100%; }
+  .runtime-detail { margin: 0 6px 12px; }
+}
+.runtime-details[open] > summary { color: var(--rr-accent-text); }
+.runtime-details[open] .runtime-summary strong { color: inherit; }
 </style>

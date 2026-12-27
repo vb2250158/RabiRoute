@@ -229,7 +229,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <v-card class="app-card glass-card section-card selection-settings-card">
+  <v-card class="app-card glass-card section-card selection-settings-card app-card--flat">
     <div class="section-title-row">
       <div>
         <div class="section-title">{{ translateText("划词与朗读") }}</div>
@@ -254,6 +254,14 @@ onBeforeUnmount(() => {
           <div class="section-note">{{ translateText("点击“朗读”才会播放；关闭后悬浮条只保留“投递至”。") }}</div>
         </div>
         <v-switch v-model="selectionReadAloudEnabled" :label="translateText('滑词朗读')" color="success" density="compact" inset hide-details :disabled="!selectionSpeechLoaded" />
+      </div>
+
+      <div v-if="selectionSpeechLoaded" class="selection-menu-preview">
+        <span>{{ translateText("菜单预览") }}</span>
+        <div>
+          <span v-if="selectionReadAloudEnabled"><v-icon icon="mdi-volume-high" size="17" />{{ translateText("朗读") }}</span>
+          <span><v-icon icon="mdi-send-outline" size="17" />{{ translateText("投递至") }}</span>
+        </div>
       </div>
 
       <template v-if="selectionReadAloudEnabled">
@@ -356,4 +364,13 @@ onBeforeUnmount(() => {
     grid-template-columns: 1fr;
   }
 }
+.selection-menu-preview, .selection-menu-preview > div, .selection-menu-preview > div > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.selection-menu-preview { font-size: .8125rem; padding-block: 6px 12px; color: var(--rr-muted); }
+.selection-menu-preview > div { padding: 6px 10px; color: var(--rr-heading); background: var(--rr-subtle); border-radius: var(--rr-radius-m); gap: 16px; }
+.selection-menu-preview .v-icon { color: var(--rr-accent-text); }
 </style>

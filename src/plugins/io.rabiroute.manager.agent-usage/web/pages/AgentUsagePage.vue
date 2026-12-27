@@ -352,7 +352,7 @@ onBeforeUnmount(deactivate);
         :title="t(collecting ? '正在读取电脑和日志' : '暂无匹配用量')"
       />
       <div v-else class="table-scroll">
-        <RrDataTable :headers="usageHeaders" :items="usageRows" row-key="key">
+        <RrDataTable :headers="usageHeaders" :items="usageRows" row-key="key" :compact-columns="['computer', 'total']" :compact-context="['agent', 'model']">
           <template #cell-agent="{ value }">{{ agentLabel(value) }}</template>
           <template #cell-model="{ value }">{{ labelModel(value) }}</template>
           <template #cell-total="{ value }"><strong>{{ exact(value) }}</strong></template>
@@ -394,7 +394,7 @@ onBeforeUnmount(deactivate);
 </template>
 
 <style scoped>
-.usage-page { display: grid; gap: 16px; padding-block: 24px 36px; }
+.usage-page { display: grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0; padding-block:24px 36px; }
 .usage-page:not(.page-shell) { padding: 0; }
 .section-title, .filter-footer, .usage-coverage summary {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -410,13 +410,22 @@ onBeforeUnmount(deactivate);
 .dimension-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .filter-footer, .usage-footnote, .metric small, .coverage-row small { font-size: .82rem; }
 .usage-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.metric { display: grid; align-content: start; gap: 5px; }
-.metric strong { font-size: clamp(1.3rem, 2.6vw, 2rem); font-variant-numeric: tabular-nums; }
-.metric-primary { border-color: rgb(var(--v-theme-primary)); }
+.metric { display:grid; align-content:start; gap:4px; padding:16px 18px; overflow-wrap:anywhere; }
+.metric > div { font-size:14px; font-weight:500; color:var(--rr-muted); }
+.metric strong { font-size:clamp(1.25rem,2.5vw,1.6rem); font-weight:650; font-variant-numeric:tabular-nums; line-height:1.3; }
+.metric-primary { background:var(--rr-accent-surface); border-color:var(--rr-accent-border); }
+.metric-primary strong, .metric-primary > div { color:var(--rr-accent-text); }
 .section-title h2 { margin: 0; font-size: 1.05rem; font-weight: 650; }
-.table-scroll { overflow-x: auto; }
+.table-scroll { overflow-x:auto; margin-top:10px; }
+.usage-detail .rr-table--adaptive { border:0; box-shadow:none; }
 .table-scroll :deep(.rr-table__table) { min-width: 760px; }
-.usage-note { margin: 6px 0; }
+.usage-note {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0; padding:10px 14px;
+  background:var(--rr-warning-surface); color:var(--rr-warning-text); border-radius:var(--rr-radius-m);
+}
+.usage-note .v-btn { margin-inline-start:auto; }
+.range-form > *, .dimension-filters > * { min-width:0; }
+.coverage-row > div { min-width:0; overflow-wrap:anywhere; }
 .usage-skeleton { margin: 4px 0; }
 .usage-pagination { display: flex; justify-content: end; align-items: center; gap: 8px; margin-top: 8px; }
 .usage-coverage summary { cursor: pointer; }
@@ -425,6 +434,6 @@ onBeforeUnmount(deactivate);
 .coverage-sources { display: flex; flex: 0 0 100%; flex-wrap: wrap; gap: 4px 14px; list-style: none; padding: 0; color: var(--rr-muted); font-size: .84rem; }
 @media (max-width: 800px) { .usage-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .range-form { grid-template-columns: 1fr 1fr auto; } .date-presets { grid-column: 1 / -1; } }
-@media (max-width: 520px) { .usage-panel { padding: 12px; } .dimension-filters { grid-template-columns: 1fr; }
+@media (max-width: 520px) { .usage-panel { padding: 12px; } .usage-metrics {gap:8px;} .metric > div {font-size:13px;} .dimension-filters { grid-template-columns: 1fr; }
   .range-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 </style>

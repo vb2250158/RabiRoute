@@ -1,7 +1,8 @@
 import { WEBGUI_TOKEN_SESSION_KEY } from "../webguiAccessToken";
 import { validateWallpaperCode } from "../../../src/plugins/io.rabiroute.manager.desktop/src/themePackage";
 
-export type HeroKind = "landscape" | "theme" | "image" | "video" | "html";
+export const heroKinds = ["courier", "landscape", "theme", "image", "video", "html"] as const;
+export type HeroKind = typeof heroKinds[number];
 export const homeBlocks = ["banner", "recent", "pending", "devices"] as const;
 export type HomeBlock = typeof homeBlocks[number];
 export type HomeLayout = {
@@ -10,7 +11,7 @@ export type HomeLayout = {
 };
 export const starterCode = '<style>body{background:linear-gradient(125deg,#b4ecdf,#286aa0)}i{position:absolute;right:13%;top:22%;width:9em;height:9em;border-radius:50%;background:#ffdb90;animation:rise 8s ease-in-out alternate infinite}@keyframes rise{to{transform:translateY(-18%)}}</style><i></i>';
 export function defaultHome(): HomeLayout {
-  return { type: "landscape", x: 50, y: 50, shade: 0, zoom: 100, headline: "", caption: "", action: "",
+  return { type: "courier", x: 50, y: 50, shade: 0, zoom: 100, headline: "", caption: "", action: "",
     order: [...homeBlocks], hidden: [] };
 }
 export function resetHomeSection(layout: HomeLayout, section: "card" | "modules"): HomeLayout {
@@ -29,8 +30,7 @@ export function validateMedia(blob: Blob, type: HeroKind) {
   }
 }
 export function cleanLayout(value: HomeLayout): HomeLayout {
-  const known = ["landscape", "theme", "image", "video", "html"];
-  if (!value || !known.includes(value.type)) return defaultHome();
+  if (!value || !heroKinds.includes(value.type)) return defaultHome();
   const bars = (ids: HomeBlock[]) => [...new Set((Array.isArray(ids) ? ids : []).filter(id => homeBlocks.includes(id)))];
   const order = bars(value.order);
   order.push(...homeBlocks.filter(k => !order.includes(k)));

@@ -69,7 +69,7 @@ onScopeDispose(() => store.discardEmptyRoleConnections());
         <v-btn variant="tonal" size="small" prepend-icon="mdi-link-plus" @click="openLink()">{{ t('关联消息端') }}</v-btn>
       </template>
       <template v-if="linked.length" #message-endpoint-links>
-        <div class="d-flex flex-wrap ga-2">
+        <div class="message-linked">
           <v-chip v-for="item in linked" :key="item.id">{{ item.name || item.configName || item.id }}</v-chip>
         </div>
       </template>
@@ -79,16 +79,16 @@ onScopeDispose(() => store.discardEmptyRoleConnections());
     <v-btn v-else-if="primaryOnly && !store.loading" variant="tonal" size="small" :to="{ query: { ...route.query, tab: 'messages' } }">前往消息连接器添加 Agent</v-btn>
     <template v-if="canManageEndpoints">
       <MessageEndpointEditor :key="roles.selectedRoleId" ref="endpointEditor" @saved="openLink" />
-      <div v-if="!selected || !routeConfigPage" class="px-4 pb-4 d-flex flex-wrap ga-2">
+      <div v-if="!selected || !routeConfigPage" class="message-linked px-4 pb-4">
         <v-btn variant="tonal" size="small" prepend-icon="mdi-link-plus" @click="openLink()">{{ t('关联消息端') }}</v-btn>
         <v-chip v-for="item in linked" :key="item.id">{{ item.name || item.configName || item.id }}</v-chip>
       </div>
-      <div v-if="canCreateInMessageServices" class="px-4 pb-2">
+      <div v-if="canCreateInMessageServices" class="message-link-help">
         <p class="text-caption text-medium-emphasis mb-0">{{ t('新的消息端在「消息服务」中添加，添加后回到这里关联角色。') }}</p>
         <v-btn variant="text" size="small" prepend-icon="mdi-open-in-new" :to="{ path: '/message-services' }">{{ t('前往消息服务') }}</v-btn>
       </div>
       <v-dialog v-model="linkOpen" max-width="520" :aria-label="t('关联消息端')" :persistent="store.saving">
-        <v-card :title="t('关联消息端')">
+        <v-card class="app-card message-link-card" :title="t('关联消息端')" prepend-icon="mdi-link-variant">
           <v-card-text>
             <v-autocomplete v-model="linkChoice" :items="linkOptions" :label="t('本机已添加的消息端')"
               :no-data-text="t('暂无可关联的消息端')" variant="outlined" hide-details />
@@ -104,3 +104,14 @@ onScopeDispose(() => store.discardEmptyRoleConnections());
     </template>
   </section>
 </template>
+
+<style scoped>
+.message-linked { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; }
+.message-linked :deep(.v-chip__content) { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.message-link-help {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px; margin:12px 16px; padding:12px 14px;
+  border-radius:var(--rr-radius-m); background:var(--rr-subtle);
+}
+.message-link-help p { flex:1 1 220px; }
+.message-link-help .v-btn, .message-link-card :deep(.v-card-item__prepend) { color:var(--rr-accent-text); }
+</style>

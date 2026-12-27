@@ -100,6 +100,15 @@ const allowed = computed<string[] | undefined>(() => {
   return map[publish.value.kind] ?? [];
 });
 const takes = (name: string) => allowed.value === undefined || allowed.value.includes(name);
+const postImages = computed(() => publish.value.images.split("\n").map(item => item.trim()).filter(Boolean));
+// A Manager path can belong to another machine. Never resolve it as a browser URL.
+const proofFiles = computed(() => {
+  const post = publish.value;
+  const files = post.kind === "note" && takes("images") ? postImages.value :
+    post.kind === "video" && takes("file") ? [post.file] :
+    post.kind === "article" && takes("contentFile") ? [post.contentFile] : [];
+  return files.map(file => file.trim().split(/[\\/]/).pop()).filter(Boolean);
+});
 const required = computed(() => capability.value?.publishing.requiredFields?.[publish.value.kind] ?? []);
 const requiredLabel = (key: string, label: string) => t(label) + (required.value.includes(key) ? " *" : "");
 const creditOptions = computed(() => [
@@ -310,7 +319,7 @@ async function submit() {
       const value = publish.value[key]?.trim();
       if (takes(key) && value) body[key] = value;
     }
-    const images = publish.value.images.split("\n").map(item => item.trim()).filter(Boolean);
+    const images = postImages.value;
     if (takes("images") && images.length) body.images = images;
     const tags = publish.value.tags.split(",").map(item => item.trim()).filter(Boolean);
     if (takes("tags") && tags.length) body.tags = tags;
@@ -489,27 +498,50 @@ onMounted(load);
     </v-alert>
 
     <v-divider v-if="current" class="my-4" />
-    <div v-if="current" class="form">
-      <v-autocomplete v-model="publish.kind" :items="kindItems" :label="t('投稿类型')" density="compact" hide-details />
-      <v-text-field v-model="publish.title" :label="titleLabel" density="compact" hide-details />
-      <v-text-field v-if="publish.kind === 'video' && takes('file')" v-model="publish.file" :label="t('视频文件路径')" density="compact" hide-details />
-      <v-textarea v-if="publish.kind === 'note' && takes('note') && !isX" v-model="publish.note" :label="t('图文正文')" density="compact" hide-details rows="2" />
-      <v-textarea v-if="publish.kind === 'note' && takes('images')" v-model="publish.images" rows="2"
-        :label="isX ? t('媒体文件路径（每行一个，最多 4 个）') : t('图片路径（每行一个）')" density="compact" hide-details />
-      <v-text-field v-if="publish.kind === 'article' && takes('contentFile')" v-model="publish.contentFile" :label="t('文章内容文件')" density="compact" hide-details />
-      <v-text-field v-if="takes('desc')" v-model="publish.desc" :label="requiredLabel('desc', '简介')" density="compact" hide-details />
-      <v-text-field v-if="takes('tid')" v-model="publish.tid" :label="requiredLabel('tid', '分区 ID')" density="compact" hide-details />
-      <v-text-field v-if="takes('tags')" v-model="publish.tags" :label="requiredLabel('tags', '标签（逗号分隔）')" density="compact" hide-details />
-      <v-autocomplete v-if="required.includes('originality')" v-model="publish.originality" :items="creditOptions"
-        :label="requiredLabel('originality', '原创声明')" density="compact" hide-details />
-      <v-text-field v-if="required.includes('category')" v-model="publish.category" :label="requiredLabel('category', '视频分类')" density="compact" hide-details />
-      <v-autocomplete v-if="required.includes('source')" v-model="publish.source" :items="sourceOptions"
-        :label="requiredLabel('source', '信息来源')" density="compact" hide-details />
-      <v-text-field v-if="takes('sourceUrl') && publish.source === '转载'" v-model="publish.sourceUrl" :label="t('转载原文链接')" density="compact" hide-details />
-      <v-text-field v-if="required.includes('thumbnail')" v-model="publish.thumbnail" :label="requiredLabel('thumbnail', '封面文件路径')" density="compact" hide-details />
-      <v-text-field v-if="required.includes('cover')" v-model="publish.cover" :label="requiredLabel('cover', '封面文件路径')" density="compact" hide-details />
-      <v-autocomplete v-if="required.includes('declaration')" v-model="publish.declaration" :items="declarationOptions"
-        :label="requiredLabel('declaration', '创作声明')" density="compact" hide-details />
+    <div v-if="current" class="post-columns">
+      <div class="form">
+        <v-autocomplete v-model="publish.kind" :items="kindItems" :label="t('投稿类型')" density="compact" hide-details />
+        <v-text-field v-model="publish.title" :label="titleLabel" density="compact" hide-details />
+        <v-text-field v-if="publish.kind === 'video' && takes('file')" v-model="publish.file" :label="t('视频文件路径')" density="compact" hide-details />
+        <v-textarea v-if="publish.kind === 'note' && takes('note') && !isX" v-model="publish.note" :label="t('图文正文')" density="compact" hide-details rows="2" />
+        <v-textarea v-if="publish.kind === 'note' && takes('images')" v-model="publish.images" rows="2"
+          :label="isX ? t('媒体文件路径（每行一个，最多 4 个）') : t('图片路径（每行一个）')" density="compact" hide-details />
+        <v-text-field v-if="publish.kind === 'article' && takes('contentFile')" v-model="publish.contentFile" :label="t('文章内容文件')" density="compact" hide-details />
+        <v-text-field v-if="takes('desc')" v-model="publish.desc" :label="requiredLabel('desc', '简介')" density="compact" hide-details />
+        <v-text-field v-if="takes('tid')" v-model="publish.tid" :label="requiredLabel('tid', '分区 ID')" density="compact" hide-details />
+        <v-text-field v-if="takes('tags')" v-model="publish.tags" :label="requiredLabel('tags', '标签（逗号分隔）')" density="compact" hide-details />
+        <v-autocomplete v-if="required.includes('originality')" v-model="publish.originality" :items="creditOptions"
+          :label="requiredLabel('originality', '原创声明')" density="compact" hide-details />
+        <v-text-field v-if="required.includes('category')" v-model="publish.category" :label="requiredLabel('category', '视频分类')" density="compact" hide-details />
+        <v-autocomplete v-if="required.includes('source')" v-model="publish.source" :items="sourceOptions"
+          :label="requiredLabel('source', '信息来源')" density="compact" hide-details />
+        <v-text-field v-if="takes('sourceUrl') && publish.source === '转载'" v-model="publish.sourceUrl" :label="t('转载原文链接')" density="compact" hide-details />
+        <v-text-field v-if="required.includes('thumbnail')" v-model="publish.thumbnail" :label="requiredLabel('thumbnail', '封面文件路径')" density="compact" hide-details />
+        <v-text-field v-if="required.includes('cover')" v-model="publish.cover" :label="requiredLabel('cover', '封面文件路径')" density="compact" hide-details />
+        <v-autocomplete v-if="required.includes('declaration')" v-model="publish.declaration" :items="declarationOptions"
+          :label="requiredLabel('declaration', '创作声明')" density="compact" hide-details />
+      </div>
+      <aside class="post-preview" :aria-label="t('投稿核对')">
+        <h2>{{ t("投稿核对") }}</h2>
+        <dl>
+          <div><dt>{{ t("平台") }}</dt><dd>{{ t(current.title) }} · {{ kindLabels[publish.kind] || publish.kind }}</dd></div>
+          <div>
+            <dt>{{ t("投稿账号") }}</dt>
+            <dd v-if="singleSession">{{ t("本机最近登录的账号") }}</dd>
+            <dd v-else-if="account.trim()" data-no-i18n>{{ account.trim() }}</dd>
+            <dd v-else>{{ t("未填写") }}</dd>
+          </div>
+        </dl>
+        <div class="proof-copy" data-no-i18n>
+          <strong v-if="publish.title">{{ publish.title }}</strong>
+          <p v-if="publish.kind === 'note' && takes('note') && !isX && publish.note">{{ publish.note }}</p>
+          <p v-if="takes('desc') && publish.desc">{{ publish.desc }}</p>
+        </div>
+        <div v-if="proofFiles.length" class="proof-files">
+          <span><v-icon icon="mdi-paperclip" size="16" /> {{ t("稿件文件") }} · {{ proofFiles.length }}</span>
+          <ul data-no-i18n><li v-for="(file, index) in proofFiles" :key="index">{{ file }}</li></ul>
+        </div>
+      </aside>
     </div>
     <v-btn v-if="current" color="primary" class="mt-4" :loading="publishing" :disabled="!canAct" @click="submit">{{ t("提交投稿") }}</v-btn>
     <v-alert v-if="publishResult" :type="publishResult.ok ? 'success' : 'error'" variant="tonal" density="compact" class="mt-3">
@@ -548,19 +580,37 @@ onMounted(load);
 </template>
 
 <style scoped>
-.social-publish { max-width: 940px; margin: 0 auto; padding: 16px; }
+.social-publish { max-width: 1120px; container-type: inline-size; margin: 0 auto; padding: 16px; }
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: start; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .message-links { margin: 16px 0; display: grid; gap: 4px; }
 .message-links > :last-child { gap: 8px 20px; }
-.facts { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; color: rgba(var(--v-theme-on-surface), 0.7); }
+.facts { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; color: var(--rr-muted); }
 .login { display: grid; justify-items: center; gap: 8px; margin: 12px 0; }
 .login img { border-radius: var(--rr-radius-m); background: var(--rr-surface); }
 .channel { overflow-wrap: anywhere; }
 .archive-confirm { overflow-wrap: anywhere; }
-.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; }
-@media (max-width: 580px) {
+.post-columns { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(270px, 1fr); align-items: start; gap: 24px; }
+.form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.post-preview { padding: 18px; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l); background: var(--rr-surface); font-size: .875rem; overflow-wrap: anywhere; }
+.post-preview h2 { margin: 0 0 10px; color: var(--rr-heading); font-size: 1rem; }
+.post-preview dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding: 6px 0; }
+.post-preview dt { color: var(--rr-muted); flex: none; }
+.post-preview dd { margin: 0; text-align: end; font-weight: 500; }
+.proof-copy:not(:empty) { padding: 14px; margin-top: 10px; border-radius: var(--rr-radius-m); background: var(--rr-subtle); white-space: pre-wrap; line-height: 1.6; max-height: 16rem; overflow: auto; }
+.proof-copy strong { font-size: .9375rem; color: var(--rr-heading); }
+.proof-copy p { margin: 6px 0 0; }
+.proof-files { margin-top: 14px; color: var(--rr-muted); }
+.proof-files ul { list-style: none; padding: 0; margin-top: 4px; max-height: 8rem; overflow: auto; }
+.proof-files li { padding-top: 4px; font-size: .8125rem; }
+@container (max-width: 760px) {
+  .post-columns { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .post-preview { padding: 14px; }
+  .actions { gap: 6px; }
+  .actions .v-btn { padding-inline: 10px; }
+}
+@container (max-width: 580px) {
   .grid, .form { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

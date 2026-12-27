@@ -21,7 +21,7 @@ import { previewAccessDenied, readPreview, writePreview } from '../../../../../r
 import { qqHistoryRecord,mergeQqHistoryWindow, type QqHistoryMessage as QqNativeHistoryMessage, type QqHistoryRecord, type QqSelection } from '../../../../../ribiwebgui/src/qqMessagePresentation';
 import { messageServiceHistoryUrl, type MessageServiceHistoryScope } from '../persona/messageServiceHistoryClient';
 
-const props = defineProps<{ roleId: string; adapter: string; title: string; version: number; messageVersion?:number; active: boolean; conversationKey?: string; bubble?: boolean; senderNames?: Record<string,string>; senderAvatars?: Record<string,string>; ownQqId?: string; qqSelection?: QqSelection; qqLive?:boolean; memberCount?:number; historyScope?:MessageServiceHistoryScope }>();
+const props = defineProps<{ roleId: string; adapter: string; title: string; channelLabel?: string; version: number; messageVersion?:number; active: boolean; conversationKey?: string; bubble?: boolean; senderNames?: Record<string,string>; senderAvatars?: Record<string,string>; ownQqId?: string; qqSelection?: QqSelection; qqLive?:boolean; memberCount?:number; historyScope?:MessageServiceHistoryScope }>();
 const emit=defineEmits<{latest:[QqHistoryRecord]}>();
 const { fetch, deviceId } = usePersonaService();
 const { t,locale } = useI18n();
@@ -189,7 +189,16 @@ onActivated(()=>{if(entries.value.length&&props.active)void load(false,true);});
   <v-card class="app-card glass-card pa-4" :class="{'qq-chat-surface':bubble}">
     <div class="d-flex align-center justify-space-between ga-3 mb-3" :class="{'qq-chat-header':bubble}">
       <slot v-if="bubble" name="back" />
-      <div class="qq-chat-heading"><div v-if="bubble" class="text-h6" data-no-i18n>{{ title }}<span v-if="memberCount!==undefined" class="qq-member-count"> ({{ memberCount }})</span></div><div v-else class="text-h6">{{ t(title) }}</div></div>
+      <div class="qq-chat-heading">
+        <div v-if="bubble" class="text-h6" data-no-i18n :title="title">
+          {{ title }}<span v-if="memberCount!==undefined" class="qq-member-count"> ({{ memberCount }})</span>
+        </div>
+        <div v-else class="text-h6">{{ t(title) }}</div>
+        <span v-if="channelLabel" class="endpoint-channel">
+          <bdi data-no-i18n>{{ channelLabel }}</bdi>
+          <span><v-icon size="14" icon="mdi-eye-outline" aria-hidden="true" /> {{ t('只读') }}</span>
+        </span>
+      </div>
       <div v-if="bubble" class="d-flex align-center"><slot name="actions" /><v-btn icon="mdi-refresh" size="small" variant="text" :aria-label="t('刷新消息')" :loading="loading" @click="load()" /></div>
       <v-btn v-else variant="text" prepend-icon="mdi-refresh" :loading="loading" @click="load()">{{ t('刷新') }}</v-btn>
     </div>
@@ -253,8 +262,13 @@ onActivated(()=>{if(entries.value.length&&props.active)void load(false,true);});
 details { overflow-wrap: anywhere; }
 summary { cursor: pointer; }
 .qq-chat-surface {overflow:visible!important;border:0!important;border-radius:0!important;background:transparent!important;padding:0 18px 20px!important;box-shadow:none!important;backdrop-filter:none!important;}
-.qq-chat-header {position:sticky;top:0;z-index:4;min-height:58px;margin:0 -18px 16px!important;padding:8px 18px;background:rgb(var(--v-theme-background));border-bottom:1px solid rgba(var(--v-theme-on-surface),.08);}
-.qq-chat-heading {min-width:0;flex:1;}
+.qq-chat-header {position:sticky;top:0;z-index:4;min-height:62px;margin:0 -18px 16px!important;padding:10px 18px;background:var(--rr-surface);border-bottom:1px solid var(--rr-border);}
+.qq-chat-heading { min-width:0; flex:1; display:flex; align-items:center; gap:4px 10px; flex-wrap:wrap; }
+.endpoint-channel { display:inline-flex; align-items:center; gap:9px; max-width:100%; font-size:13px; color:var(--rr-muted); }
+.endpoint-channel bdi { color:var(--rr-accent-text); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.endpoint-channel span { flex:none; }
+.endpoint-history-item :deep(.rr-chat-row:not(.mine) .bubble) { background:var(--rr-surface); border:1px solid var(--rr-border); }
+.endpoint-history-item :deep(.rr-chat-row.mine .bubble) { background:var(--rr-accent-surface); border:1px solid var(--rr-accent-border); }
 .qq-chat-heading .text-h6 {font-size:17px!important;line-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .qq-member-count {font-weight:400;font-size:14px;color:rgba(var(--v-theme-on-surface),.6);}
 .qq-new-messages {position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:6;}

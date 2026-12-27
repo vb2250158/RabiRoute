@@ -190,11 +190,11 @@ function restoreFocus() {
 
 <style scoped>
 .model-table-shell { container: model-table / inline-size; }
-.model-table-shell { overflow-x: auto; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-surface); }
+.model-table-shell { overflow-x: auto; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l); background: var(--rr-surface); }
 .model-table-shell:focus-visible { outline: 2px solid var(--rr-accent); outline-offset: 2px; }
 .model-table { width: 100%; min-width: 680px; border-collapse: collapse; table-layout: fixed; }
-.model-table th { padding: 11px 14px; color: var(--rr-muted-soft); background: var(--rr-input); font-size: 11px; font-weight: 800; text-align: left; white-space: nowrap; }
-.model-table td { padding: 14px; border-top: 1px solid var(--rr-border); color: var(--rr-muted-soft); font-size: 13px; vertical-align: middle; }
+.model-table th { padding: 12px 16px; color: var(--rr-muted); background: var(--rr-subtle); font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; }
+.model-table td { padding:16px; border-top:1px solid var(--rr-border-faint); color:var(--rr-muted); font-size: 13px; vertical-align: middle; }
 .model-row:hover { background: var(--rr-subtle); }
 .model-column { width: 18%; }
 .type-column { width: 11%; }
@@ -204,15 +204,15 @@ function restoreFocus() {
 .size-column { width: 26%; }
 .size-column.model-size { width: 14%; }
 .action-column { width: 11%; }
-.model-table-name { display: grid; min-width: 0; gap: 3px; }
+.model-table-name { display:grid; min-width:0; gap:6px; }
 .model-table-name strong { color: var(--rr-heading); font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
-.model-name-button { justify-self: start; text-align: start; color: var(--rr-heading); font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+.model-name-button { justify-self:start; text-align:start; color:var(--rr-heading); font-weight:600; font-size:16px; overflow-wrap: anywhere; }
 .model-name-button:hover, .model-name-button:focus-visible { text-decoration: underline; }
-.model-table-name code { color: var(--rr-muted); font-size: 10px; overflow-wrap: anywhere; }
+.model-table-name code { color:var(--rr-muted); font-size:12px; overflow-wrap: anywhere; }
 .model-workflow-details { padding: 10px 16px; border-inline-start: 2px solid var(--rr-border); overflow-wrap: anywhere; }
 .model-workflow-details dt { margin-top: 10px; font-weight: 700; }
 .model-workflow-details dd { margin: 0; white-space: pre-line; }
-.model-quota-link { color: var(--rr-accent); text-decoration: none; }
+.model-quota-link { color:var(--rr-accent-text); text-decoration: none; }
 .model-quota-link:hover, .model-quota-link:focus-visible { text-decoration: underline; }
 .model-table td:last-child, .model-table th:last-child { text-align: right; }
 .service-list .model-table th { font-size: var(--rr-text-xs); font-weight: var(--rr-weight-strong); background: var(--rr-subtle); }
@@ -231,7 +231,7 @@ function restoreFocus() {
 .service-list button:focus-visible { outline: 2px solid var(--rr-accent-text); outline-offset: 2px; }
 .model-ability-detail { margin-top: 10px; overflow-wrap: anywhere; }
 .model-ability-description, .model-ability-detail { white-space: pre-line; line-height: 1.6; }
-@container model-table (max-width: 720px) {
+@container model-table (max-width: 830px) {
   .model-table, .model-table tbody { display: block; min-width: 0; }
   .model-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .model-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 12px; padding: 14px; }
@@ -241,6 +241,6 @@ function restoreFocus() {
   .model-row td:last-child { grid-area: 1 / 2; align-self: center; }
   .model-row .model-service-name { display: inline; margin-inline-start: 8px; }
   .service-list .model-row { gap: 12px; padding: 16px; }
-  .service-list .model-table-size { border-top: 1px dashed var(--rr-border); padding-top: 10px; }
+  .service-list .model-table-size { border-top:1px solid var(--rr-border); padding-top:12px; }
 }
 </style>

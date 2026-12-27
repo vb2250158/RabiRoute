@@ -202,6 +202,10 @@ onScopeDispose(() => requested?.abort());
           <v-chip size="small" variant="tonal" :color="session.state === 'running' ? 'primary' : undefined">{{ t(sessionLabels[sessionState(session, true, true)]) }}</v-chip>
           <v-btn variant="text" icon="mdi-refresh" size="small" :aria-label="t('刷新消息')" :disabled="reading" @click="read()" />
         </header>
+        <div class="shared-audience">
+          <v-icon size="16" icon="mdi-account-group-outline" aria-hidden="true" />
+          {{ t('工作区成员可见') }}
+        </div>
         <v-alert v-if="readError" type="warning" variant="tonal" density="compact">{{ t(readError) }}</v-alert>
         <div v-if="older" class="earlier"><v-btn variant="text" size="small" :loading="more" :disabled="reading" @click="read(true)">{{ t('加载更早消息') }}</v-btn></div>
         <v-progress-linear v-if="reading && !messages.length" indeterminate />
@@ -239,7 +243,7 @@ onScopeDispose(() => requested?.abort());
 </template>
 
 <style scoped>
-.shared-sessions{display:flex;flex-direction:column;min-height:0;min-width:0;height:100%}
+.shared-sessions{container:shared-history / inline-size;display:flex;flex-direction:column;min-height:0;min-width:0;height:100%}
 .shared-sessions :deep(.history-conversations){min-height:0;flex:1;height:auto}
 .shared-sessions :deep(.history-list){background:transparent;padding-inline-end:6px}
 .shared-sessions :deep(.history-search){padding:6px 0 4px}
@@ -252,14 +256,20 @@ onScopeDispose(() => requested?.abort());
 .session-filters button[aria-pressed=true]{color:rgb(var(--v-theme-primary));border-color:currentColor;font-weight:600}
 .unavailable{font-size:.79rem;text-align:start;color:rgb(var(--v-theme-warning));padding:7px}
 .shared-thread{min-width:0;min-height:100%}
-.shared-thread header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--rr-border-faint);background:var(--rr-surface);backdrop-filter:blur(18px)}
+.shared-thread header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--rr-border);background:var(--rr-surface)}
 .destination{flex:1;min-width:0;display:grid;gap:2px}
 .destination>*{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.destination strong{font-size:15px}
+.destination strong{font-size:16px}
 .destination small,.shared-write small,.read-only,.earlier,.shared-messages small{color:var(--rr-muted);font-size:12px}
 .earlier,.read-only{text-align:center;margin:10px}
 .shared-messages{padding:12px clamp(10px,2vw,26px)}
-.shared-write>small{display:block;padding:4px 14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.shared-audience, .shared-write > small {
+  display:flex; align-items:center; flex-wrap:wrap; gap:4px 7px; color:var(--rr-accent-text);
+  background:var(--rr-accent-surface); font-size:13px; line-height:1.5; padding:8px 14px; overflow-wrap:anywhere;
+}
+.shared-write > small bdi { min-width:0; }
+.shared-messages :deep(.bubble) { background:var(--rr-surface); border:1px solid var(--rr-border); }
+.shared-messages :deep(.mine .bubble) { background:var(--rr-accent-surface); border-color:var(--rr-accent-border); }
 .workspace-empty{min-height:100%;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;padding:18px;color:var(--rr-muted)}
 .shared-sessions>.workspace-empty{min-height:0}
 .workspace-empty h2{color:rgb(var(--v-theme-on-surface));font-size:19px}
@@ -267,5 +277,5 @@ onScopeDispose(() => requested?.abort());
 .start-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
 .jump{text-align:center;height:0;position:relative;top:-40px;z-index:1}
 .back-list{display:none}
-@media(max-width:900px){.back-list{display:inline-grid}.shared-thread header{padding-inline:4px}.shared-sessions :deep(.history-list){padding:0}}
+@container shared-history (max-width: 900px) {.back-list{display:inline-grid}.shared-thread header{padding-inline:4px}.shared-sessions :deep(.history-list){padding:0}}
 </style>

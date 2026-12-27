@@ -1,5 +1,11 @@
 export const pluginTranslations = {
   en: {
+    "选择对话模型": "Select a chat model",
+    "选择识别模型": "Select a recognition model",
+    "填写识别密钥": "Enter the recognition key",
+    "选择播报模型": "Select a speech model",
+    "选择播报音色": "Select a voice",
+    "填写播报密钥": "Enter the speech key",
     "当前对话": "Current conversation",
     "相关服务": "Related services",
     "转写记录": "Transcript history",
@@ -114,6 +120,12 @@ export const pluginTranslations = {
     "说点什么": "Say something"
   },
   ja: {
+    "选择对话模型": "会話モデルを選択",
+    "选择识别模型": "認識モデルを選択",
+    "填写识别密钥": "認識キーを入力",
+    "选择播报模型": "読み上げモデルを選択",
+    "选择播报音色": "読み上げ音声を選択",
+    "填写播报密钥": "読み上げキーを入力",
     "当前对话": "現在の会話",
     "相关服务": "関連サービス",
     "转写记录": "文字起こし履歴",

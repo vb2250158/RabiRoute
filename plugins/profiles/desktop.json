@@ -16,7 +16,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.234",
+      "version": "0.2.235",
       "enabled": true,
       "config": {},
       "grants": [],
@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.218",
+      "version": "0.1.219",
       "enabled": true,
       "config": {},
       "grants": []
@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.212",
+      "version": "0.1.213",
       "enabled": true,
       "config": {},
       "grants": []
@@ -46,7 +46,7 @@
     {
       "id": "manager:speech",
       "package": "io.rabiroute.manager.speech",
-      "version": "0.1.27",
+      "version": "0.1.28",
       "enabled": true,
       "config": {},
       "grants": []
@@ -54,7 +54,7 @@
     {
       "id": "manager:performance",
       "package": "io.rabiroute.manager.performance",
-      "version": "0.1.14",
+      "version": "0.1.15",
       "enabled": true,
       "config": {},
       "grants": []
@@ -86,7 +86,7 @@
     {
       "id": "manager:social-media",
       "package": "io.rabiroute.manager.social-media",
-      "version": "0.1.31",
+      "version": "0.1.32",
       "enabled": true,
       "config": {},
       "grants": []
@@ -226,7 +226,7 @@
     {
       "id": "manager:diagnostics",
       "package": "io.rabiroute.manager.diagnostics",
-      "version": "0.1.28",
+      "version": "0.1.29",
       "enabled": true,
       "config": {},
       "grants": []
@@ -234,7 +234,7 @@
     {
       "id": "manager:agent-usage",
       "package": "io.rabiroute.manager.agent-usage",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "enabled": true,
       "config": {},
       "grants": []
@@ -242,7 +242,7 @@
     {
       "id": "manager:desktop",
       "package": "io.rabiroute.manager.desktop",
-      "version": "0.1.28",
+      "version": "0.1.29",
       "enabled": true,
       "config": {},
       "grants": []
@@ -449,7 +449,7 @@
     {
       "id": "manager:voice-assistant",
       "package": "io.rabiroute.manager.voice-assistant",
-      "version": "1.1.118",
+      "version": "1.1.119",
       "enabled": true,
       "config": {},
       "grants": []

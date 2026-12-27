@@ -1,6 +1,7 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import {createAssistantPanel} from '../../../../packages/assistant-runtime/ui/assistant-panel.js';
+import {createAssistantPanel,assistantSetupGaps} from '../../../../packages/assistant-runtime/ui/assistant-panel.js';
+import {desktopVoiceGaps} from '../../../../packages/assistant-runtime/ui/assistant-mode-panel.js';
 import {speechServerOptions} from '../../io.rabiroute.manager.speech/web/speech/peerServerPresentation';
 import {BackgroundTranscript} from './BackgroundTranscript.jsx';
 
@@ -105,6 +106,9 @@ export function VoiceLobby({state,disabled,canStart,choose,start}){
     });
   },[state,setLobby]);
   React.useLayoutEffect(()=>()=>setLobby?.(),[setLobby]);
+  const needsRole=Boolean(roles.length&&!current?.personaId);
+  const hint=state?.settings?.voiceEnabled===false?'请先打开语音开关':
+    needsRole?'选择角色':canStart&&!disabled?desktopVoiceGaps(state,assistantSetupGaps(state))[0]?.label:'';
   const matches=roles.filter(role=>role.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return h('section',{className:'va-voice-lobby','aria-label':'发起语音'},
     h('div',{ref:portrait,className:'va-lobby-portrait'}),
@@ -119,7 +123,8 @@ export function VoiceLobby({state,disabled,canStart,choose,start}){
             setQuery('');
           }},role.label)),
         !matches.length&&h('p',null,roles.length?'没有匹配的角色':'暂无可选角色'))),
-    h('button',{type:'button',className:'va-primary',disabled:disabled||!canStart||Boolean(roles.length&&!current?.personaId),onClick:start},
+    hint&&h('p',{className:'va-lobby-hint',role:'status'},hint),
+    h('button',{type:'button',className:'va-primary',disabled:disabled||!canStart||needsRole,onClick:start},
       state?.voice?.phase==='starting'?'正在连接语音':'开始语音'));
 }
 export const Panel=createAssistantPanel(React,{Modal:SettingsPage,HostSettings,BackgroundTranscript,VoiceLobby,settingsPresentation:'page'});

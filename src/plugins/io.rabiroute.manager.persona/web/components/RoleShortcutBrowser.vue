@@ -293,8 +293,8 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); runLifetime.a
 </script>
 
 <template>
-  <v-card>
-      <v-card-title class="d-flex align-center ga-2">{{ message("快捷操作", "Shortcuts") }}<span v-if="catalog">{{ catalog.total }}</span>
+  <v-card class="shortcut-catalog app-card app-card--flat">
+      <v-card-title class="d-flex align-center flex-wrap ga-2">{{ message("快捷操作", "Shortcuts") }}<span v-if="catalog">{{ catalog.total }}</span>
         <v-spacer /><v-btn color="primary" prepend-icon="mdi-plus" variant="tonal" @click="edit()">{{ message("新建快捷操作", "New shortcut") }}</v-btn>
       </v-card-title>
       <v-progress-linear v-if="loading" indeterminate color="primary" />
@@ -303,17 +303,25 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); runLifetime.a
         <v-alert v-if="catalog?.warnings.length" type="warning" variant="tonal" class="mb-3">
           {{ message("部分动作无法读取", "Some shortcuts could not be read") }}（{{ catalog.warnings.length }}）
         </v-alert>
-        <v-autocomplete v-if="folders.length" v-model="catalogue" :items="folders" clearable density="compact" variant="outlined" :label="message('分类文件夹', 'Folder')" />
-        <v-text-field v-if="catalog?.total" v-model="query" :label="message('搜索快捷操作', 'Search shortcuts')"
-          prepend-inner-icon="mdi-magnify" density="compact" variant="outlined" hide-details clearable class="mb-4" />
+        <div v-if="catalog?.total" class="shortcut-filters">
+          <v-autocomplete v-if="folders.length" v-model="catalogue" :items="folders" hide-details clearable density="compact" variant="outlined" :label="message('分类文件夹', 'Folder')" />
+          <v-text-field v-model="query" :label="message('搜索快捷操作', 'Search shortcuts')"
+            prepend-inner-icon="mdi-magnify" density="compact" variant="outlined" hide-details clearable />
+        </div>
         <RrEmptyState v-if="catalog && !catalog.total" compact icon="mdi-lightning-bolt-outline"
           :title="message('这个角色还没有保存快捷操作。', 'This role has no saved shortcuts yet.')" />
         <RrEmptyState v-else-if="catalog && !filtered.length" compact icon="mdi-magnify"
           :title="message('没有匹配的快捷操作。', 'No matching shortcuts.')" />
-        <v-expansion-panels v-if="filtered.length" variant="accordion">
+        <v-expansion-panels v-if="filtered.length" variant="accordion" flat class="shortcut-rows">
           <TransitionGroup name="rr-list">
           <v-expansion-panel v-for="item in filtered" :key="item.id">
-            <v-expansion-panel-title>{{ item.title }}</v-expansion-panel-title>
+            <v-expansion-panel-title>
+              <span class="shortcut-heading" data-no-i18n>
+                <strong>{{ item.title }}</strong>
+                <span v-if="item.folder?.length">{{ item.folder.join(" / ") }}</span>
+              </span>
+              <v-icon v-if="item.executable" class="shortcut-run-icon" size="19" aria-hidden="true">mdi-play-circle-outline</v-icon>
+            </v-expansion-panel-title>
             <v-expansion-panel-text>
               <p v-if="item.description" class="mb-2">{{ item.description }}</p>
               <div class="d-flex flex-wrap ga-1 mb-3">
@@ -324,7 +332,7 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); runLifetime.a
               </div>
               <ol v-if="item.executable" class="ps-5 mb-3"><li v-for="step in item.executable.steps" :key="step.id">{{ step.label || step.action || step.kind }}</li></ol>
               <ol v-else class="ps-5 mb-3"><li v-for="(step, index) in item.steps" :key="index">{{ step }}</li></ol>
-              <p><strong>{{ message("完成条件", "Success condition") }}</strong> {{ item.successCondition }}</p>
+              <p class="shortcut-condition"><strong>{{ message("完成条件", "Success condition") }}</strong> {{ item.successCondition }}</p>
               <v-btn v-if="item.executable" color="primary" variant="tonal" prepend-icon="mdi-play" :disabled="activeRun" @click="openRunDialog(item, true)">{{ message("执行", "Run") }}</v-btn>
               <v-btn variant="text" size="small" prepend-icon="mdi-history" @click="openRunDialog(item, false)">{{ message("执行记录", "Run history") }}</v-btn>
               <v-btn variant="text" size="small" prepend-icon="mdi-pencil-outline" @click="edit(item)">{{ message("编辑", "Edit") }}</v-btn>
@@ -408,3 +416,24 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); runLifetime.a
     </v-card>
   </v-dialog>
 </template>
+
+<style scoped>
+.shortcut-catalog { container:shortcuts / inline-size; }
+.shortcut-catalog :deep(.v-card-title) { white-space:normal; }
+.shortcut-catalog :deep(.v-card-title > span:first-child) { color:var(--rr-muted); font-size:13px; font-variant-numeric:tabular-nums; }
+.shortcut-filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:14px; margin-bottom:18px; }
+.shortcut-filters > :only-child { grid-column:1/-1; }
+.shortcut-rows :deep(.v-expansion-panel) { min-width:0; border-block-start:1px solid var(--rr-border); }
+.shortcut-rows :deep(.v-expansion-panel-title) { min-height:58px; padding:12px 14px; gap:12px; }
+.shortcut-heading { display:grid; gap:4px; min-width:0; overflow-wrap:anywhere; line-height:1.5; }
+.shortcut-heading strong { font-size:15px; color:var(--rr-heading); }
+.shortcut-heading span { font-size:12px; color:var(--rr-muted); }
+.shortcut-run-icon, .shortcut-rows li::marker { color:var(--rr-accent-text); }
+.shortcut-rows :deep(.v-expansion-panel-text__wrapper) { padding:4px 14px 18px; line-height:1.75; overflow-wrap:anywhere; }
+.shortcut-condition { padding:10px 12px; margin-bottom:12px; background:var(--rr-subtle); border-radius:var(--rr-radius-m); }
+.shortcut-condition strong { margin-inline-end:6px; color:var(--rr-accent-text); }
+@container shortcuts (max-width:620px) {
+  .shortcut-filters { grid-template-columns:minmax(0,1fr); }
+  .shortcut-rows :deep(.v-expansion-panel-title) { padding-inline:4px; }
+}
+</style>

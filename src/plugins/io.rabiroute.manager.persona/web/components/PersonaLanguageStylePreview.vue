@@ -105,7 +105,7 @@ watch([documentOpen, skill], ([open, selected], _, onCleanup) => {
   <div v-if="draftSource !== savedSource" class="text-medium-emphasis text-body-2 mt-2">
     {{ t("保存后更新风格预览。") }}
   </div>
-  <template v-if="savedSource">
+  <div v-if="savedSource" class="style-preview-layout" :class="{ paired: skill }">
     <section v-if="skill" class="style-preview">
       <div class="text-subtitle-2">{{ t("Agent 表达指引") }}</div>
       <div class="d-flex align-center flex-wrap ga-2">
@@ -126,7 +126,7 @@ watch([documentOpen, skill], ([open, selected], _, onCleanup) => {
         <div v-if="preview.targetLanguage" class="text-medium-emphasis text-body-2">
           {{ t("目标语言") }} <span data-no-i18n>{{ preview.targetLanguage }}</span>
         </div>
-        <ul v-if="preview.checks.length" class="style-rules">
+        <ol v-if="preview.checks.length" class="style-rules">
           <li v-for="(check, index) in preview.checks" :key="index">
             <span data-no-i18n>{{ check.message || check.id }}</span>
             <details v-if="check.examples.length" class="text-medium-emphasis">
@@ -134,11 +134,11 @@ watch([documentOpen, skill], ([open, selected], _, onCleanup) => {
               <div data-no-i18n>{{ check.examples.join(" · ") }}</div>
             </details>
           </li>
-        </ul>
+        </ol>
         <p v-else class="text-medium-emphasis text-body-2">{{ t("没有适用于外发消息的校验规则。") }}</p>
       </template>
     </section>
-  </template>
+  </div>
   <v-dialog v-model="documentOpen" scrollable max-width="900">
     <v-card v-if="skill">
       <v-card-title class="d-flex align-center justify-space-between">
@@ -156,18 +156,17 @@ watch([documentOpen, skill], ([open, selected], _, onCleanup) => {
 </template>
 
 <style scoped>
-.style-preview {
-  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  margin-top: 12px;
-  padding-top: 12px;
-  overflow-wrap: anywhere;
-}
-
-.style-rules {
-  display: grid;
-  gap: 6px;
-  margin-top: 6px;
-  padding-inline-start: 1.2em;
-  font-size: 0.875rem;
+.style-preview-layout { display:grid; gap:24px; margin-block:18px; align-items:start; container-type:inline-size; }
+.style-preview-layout.paired { grid-template-columns:minmax(0,.82fr) minmax(0,1.35fr); }
+.style-preview { display:grid; gap:10px; min-width:0; overflow-wrap:anywhere; }
+.style-preview-layout.paired > :first-child { padding:18px 20px; border-radius:var(--rr-radius-m); background:var(--rr-subtle); }
+.style-preview p { margin:0; line-height:1.8; }
+.style-rules { margin:0; padding-inline-start:1.8em; font-size:.875rem; line-height:1.65; }
+.style-rules li { padding:10px 0 10px 4px; border-top:1px solid var(--rr-border); }
+.style-rules li::marker { color:var(--rr-accent-text); font-family:var(--rr-font-mono); }
+.style-rules summary { width:fit-content; cursor:pointer; font-size:13px; padding-block:4px; }
+.style-rules summary:hover, .style-rules details[open] summary { color:var(--rr-accent-text); }
+@container (max-width:740px) {
+  .style-preview-layout.paired > section { grid-column:1/-1; }
 }
 </style>

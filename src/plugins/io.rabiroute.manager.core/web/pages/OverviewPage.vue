@@ -6,7 +6,7 @@ import { createImmediateRouteComponent } from "../../../../../ribiwebgui/src/imm
 import RouteLoadingPage from "../../../../../ribiwebgui/src/components/RouteLoadingPage.vue";
 import RouteLoadErrorPage from "../../../../../ribiwebgui/src/components/RouteLoadErrorPage.vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
-import { useRoleStore, type RoleSummary } from "../../../../../ribiwebgui/src/stores/roleStore";
+import { readRoleDevices, rememberRoleDevices, useRoleStore, type RoleSummary } from "../../../../../ribiwebgui/src/stores/roleStore";
 import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 import MessageConnectorIcon from "../../../io.rabiroute.manager.message-adapter-control/web/components/MessageConnectorIcon.vue";
@@ -16,7 +16,7 @@ import type { PeerRoleOverview } from "../../src/manager/peerRoleOverviews";
 import { messageEndpointCatalog } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
-import { messageServicesPath, roleConfigPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
+import { messageServicesPath, roleConfigLocation } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import { routeScopedAdaptersPath } from "../../../../../ribiwebgui/src/routeScopedNavigation";
 import { isRoleServicesChatPath, roleServicesChatPath } from "../../../../../ribiwebgui/src/roleServicesNavigation";
 import { sortRoleCardsByLastActive } from "../../../../../ribiwebgui/src/roleCatalogOrdering";
@@ -26,7 +26,7 @@ import { readGatewayRuntimeState } from "../../../../shared/gatewayRuntimeState"
 import { personaSourceKey } from "../../../io.rabiroute.manager.persona/web/persona/personaSourcePresentation";
 import { RemotePersonaReadError, remotePersonaClient, type PersonaSourceDevice } from "../../../io.rabiroute.manager.persona/web/persona/remotePersonaReference";
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
-import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { roleRequest } from "../../../../../ribiwebgui/src/roleConfigurationClient";
 import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
@@ -48,8 +48,7 @@ const chatOpen = computed(() => isRoleServicesChatPath(route.path));
 const store = useGatewayStore();
 const roles = useRoleStore();
 const { t, locale } = useI18n();
-const devicePreviewKey = ["role-catalog-computers"];
-const cachedDevices = ref<Pick<PersonaSourceDevice, "deviceId" | "name">[]>(readPreview(devicePreviewKey) ?? []);
+const cachedDevices = ref(readRoleDevices());
 const devices = ref<PersonaSourceDevice[]>([]);
 const devicesLoading = ref(false);
 const devicesError = ref("");
@@ -304,7 +303,7 @@ async function loadComputers(force = false): Promise<void> {
     }
     devices.value = peers;
     cachedDevices.value = [];
-    writePreview(devicePreviewKey, trustedPeers.map(({ deviceId, name }) => ({ deviceId, name })));
+    rememberRoleDevices(trustedPeers);
   } catch (error) {
     if (!signal.aborted) {
       if (error instanceof RemotePersonaReadError && error.state === "unauthorized") {
@@ -312,7 +311,7 @@ async function loadComputers(force = false): Promise<void> {
         cachedDevices.value = [];
         devices.value = [];
         peerOverviews.value.clear();
-        writePreview(devicePreviewKey, undefined);
+        rememberRoleDevices(undefined);
       }
       devicesError.value = userFacingError(error);
     }
@@ -440,7 +439,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                 <v-card class="route-card-menu">
                   <v-list v-if="card.role && !card.role.error && !card.unavailable" density="compact">
                     <v-list-item prepend-icon="mdi-account-heart-outline" :title="t('角色配置')"
-                      :to="{ path: roleConfigPath(card.role.roleId), query: card.source ? { source: card.source } : {} }" />
+                      :to="roleConfigLocation(card.role.roleId, card.source)" />
                   </v-list>
                   <div v-for="gw in card.routes" :key="gw.id" class="route-card-route">
                     <div class="route-card-subtitle route-card-route-name" data-no-i18n>{{ store.configNameFor(gw) }}</div>

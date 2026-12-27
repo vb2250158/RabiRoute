@@ -327,17 +327,16 @@ onBeforeUnmount(() => {
 }
 .device-filter-segments button:hover { color: var(--rr-heading); }
 .device-filter-segments button[aria-pressed="true"] {
-  background: var(--rr-surface);
+  background: var(--rr-accent-surface);
   color: var(--rr-accent-strong);
   font-weight: 650;
-  box-shadow: 0 1px 5px color-mix(in srgb, var(--rr-heading) 12%, transparent);
 }
 .device-filter-segments button:focus-visible { outline: 2px solid var(--rr-accent-strong); outline-offset: 1px; }
 .computer-filter-count { display: flex; align-items: center; gap: 6px; color: var(--rr-muted); font-size: .82rem; margin: -6px 0 12px; }
 .computer-empty { color: var(--rr-muted); font-size: .9rem; padding: 36px 12px; text-align: center; }
 .computer-page > :is(.v-alert, .v-progress-linear) { margin-bottom: 14px; }
 @media (prefers-reduced-motion: no-preference) {
-  .device-filter-segments button { transition: background-color var(--rr-duration-base), color var(--rr-duration-base), box-shadow var(--rr-duration-base); }
+  .device-filter-segments button { transition: background-color var(--rr-duration-base), color var(--rr-duration-base); }
 }
 @container device-list (max-width: 690px) {
   .computer-filters :deep(.v-text-field) { flex-basis: 100%; max-width: none; }

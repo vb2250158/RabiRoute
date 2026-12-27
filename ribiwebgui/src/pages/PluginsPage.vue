@@ -141,6 +141,10 @@ function errorText(value: unknown): string {
   if (value && typeof value === "object" && "message" in value) return String(value.message);
   return JSON.stringify(value, null, 2) || "";
 }
+function pluginNotice(plugin: ManagedPlugin): string {
+  return rowErrors.value[plugin.instanceId] || (plugin.error ? errorText(plugin.error) : "")
+    || (plugin.retiringActivations?.length ? t("旧运行实例正在停止") : "");
+}
 async function refresh(): Promise<void> {
   if (loading.value) { refreshQueued = true; return; }
   controller = new AbortController();
@@ -424,7 +428,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
     </template>
 
     <template v-else-if="hasPluginList && tab === 'installed'">
-      <ul class="plugin-list">
+      <ul class="plugin-list plugin-list--installed">
         <li v-for="plugin in visiblePlugins" :key="plugin.instanceId" class="plugin-list-row">
           <div class="card-heading">
             <button class="plugin-open" type="button" :aria-label="t('查看插件') + ' ' + pluginDisplayName(plugin)" @click="selectPlugin(plugin)">
@@ -441,11 +445,16 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
             </button>
             <RrStatusBadge :label="statusLabel(plugin)" :tone="statusTone(plugin)" :pulse="statusPulse(plugin)" size="small" />
           </div>
-          <p class="card-description" :title="t(plugin.manifest.description || '')">{{ t(plugin.manifest.description || "") }}</p>
+          <div class="plugin-summary">
+            <p class="card-description" :title="t(plugin.manifest.description || '')">{{ t(plugin.manifest.description || "") }}</p>
+            <p v-if="pluginNotice(plugin)" class="plugin-notice" :class="{ 'plugin-notice--error': rowErrors[plugin.instanceId] || statusTone(plugin) === 'error' }">
+              {{ pluginNotice(plugin).split("\n", 1)[0] }}
+            </p>
+          </div>
           <div class="card-footer">
             <button class="plugin-details" type="button" @click="selectPlugin(plugin)"
               :aria-label="t('查看详情') + ' ' + pluginDisplayName(plugin)"
-              :title="rowErrors[plugin.instanceId] || errorText(plugin.error) || (plugin.retiringActivations?.length ? t('旧运行实例正在停止') : '')">
+              :title="pluginNotice(plugin)">
               <v-icon v-if="rowErrors[plugin.instanceId] || plugin.error || plugin.retiringActivations?.length"
                 class="card-warning" icon="mdi-alert-circle-outline" size="16" />
               {{ t("查看详情") }} <v-icon icon="mdi-chevron-right" size="15" />
@@ -603,5 +612,31 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 
   .plugin-detail-header { flex-wrap: wrap; gap: 12px; }
   .plugin-detail-title { flex-basis: calc(100% - 80px); }
+}
+.plugin-list.plugin-list--installed { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.plugin-list--installed .plugin-list-row {
+  display: grid;
+  grid-template-columns: minmax(245px, .95fr) minmax(0, 1.3fr) auto;
+  gap: 20px;
+  align-items: center;
+  padding: 14px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--rr-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.plugin-list--installed .plugin-list-row:is(:hover, :focus-within) { background: var(--rr-subtle); }
+.plugin-summary { min-width: 0; }
+.plugin-summary .card-description { margin: 0; min-height: 0; line-height: 1.5; }
+.plugin-notice { font-size: .8125rem; color: var(--rr-warning-text); margin: 4px 0 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.plugin-notice--error { color: var(--rr-error-text); }
+.plugin-list--installed .card-footer { margin-top: 0; gap: 16px; }
+@container (max-width: 800px) {
+  .plugin-list--installed .plugin-list-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; }
+  .plugin-list--installed .plugin-summary { grid-column: 1 / -1; grid-row: 2; }
+}
+@container (max-width: 510px) {
+  .plugin-list--installed .plugin-list-row { grid-template-columns: minmax(0, 1fr); padding-inline: 2px; }
 }
 </style>

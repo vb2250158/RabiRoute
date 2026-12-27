@@ -83,15 +83,15 @@ onBeforeUnmount(browser.dispose);
     <RrEmptyState v-else-if="state.items.length && !matches.length" compact icon="mdi-magnify" :title="label('没有找到匹配的技能。', 'No matching skills.')" />
     <TransitionGroup v-else-if="matches.length" name="rr-list" tag="ul" class="skill-grid">
       <li v-for="item in matches" :key="item.id">
-        <button type="button" class="skill-card" @click="openDetail(item)">
+        <button type="button" :data-status="item.status" class="skill-card" @click="openDetail(item)">
           <span class="skill-card-heading">
             <span class="skill-card-title">{{ item.title || item.id }}</span>
+            <span v-if="item.status === 'draft'" class="skill-tag skill-tag-status">{{ label('草稿', 'Draft') }}</span>
+            <span v-else-if="item.status === 'archived'" class="skill-tag skill-tag-status">{{ label('已归档', 'Archived') }}</span>
             <v-icon icon="mdi-chevron-right" size="18" aria-hidden="true" />
           </span>
           <span v-if="item.summary" class="skill-card-summary">{{ item.summary }}</span>
-          <span v-if="item.keywords.length || item.status !== 'active'" class="skill-tags">
-            <span v-if="item.status === 'draft'" class="skill-tag skill-tag-status">{{ label('草稿', 'Draft') }}</span>
-            <span v-else-if="item.status === 'archived'" class="skill-tag skill-tag-status">{{ label('已归档', 'Archived') }}</span>
+          <span v-if="item.keywords.length" class="skill-tags">
             <span v-for="(tag, index) in item.keywords.slice(0, 3)" :key="index" class="skill-tag">{{ tag }}</span>
           </span>
         </button>
@@ -164,7 +164,7 @@ onBeforeUnmount(browser.dispose);
 .skill-search { min-width: 0; }
 .skill-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 12px;
   padding: 0;
   list-style: none;
@@ -177,29 +177,33 @@ onBeforeUnmount(browser.dispose);
   width: 100%;
   min-height: 132px;
   height: 100%;
-  padding: 14px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
-  border-radius: 10px;
-  background: rgb(var(--v-theme-surface));
-  color: rgb(var(--v-theme-on-surface));
+  padding: 16px 18px;
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-l);
+  background: var(--rr-surface);
+  color: var(--rr-heading);
+  transition: border-color var(--rr-duration-fast) var(--rr-ease-out);
   text-align: start;
 }
 .skill-card:hover,
 .skill-card:focus-visible {
-  border-color: rgb(var(--v-theme-primary));
+  border-color: var(--rr-accent-border);
 }
 .skill-card:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
+  outline: 2px solid var(--rr-accent-text);
   outline-offset: 2px;
 }
 .skill-card-heading {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
+  width:100%;
+  align-items:center;
   gap: 8px;
 }
+.skill-card-heading .v-icon { margin-inline-start:auto; color:var(--rr-muted); }
 .skill-card-title {
-  font-weight: 650;
+  min-width:0;
+  font-size:16px;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .skill-card-summary {
@@ -207,7 +211,7 @@ onBeforeUnmount(browser.dispose);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  color: rgba(var(--v-theme-on-surface), 0.75);
+  color: var(--rr-muted);
   font-size: 0.875rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -222,17 +226,21 @@ onBeforeUnmount(browser.dispose);
 .skill-tag {
   max-width: 100%;
   padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(var(--v-theme-on-surface), 0.08);
+  border-radius: var(--rr-radius-s);
+  color: var(--rr-muted);
+  background: var(--rr-subtle);
   font-size: 0.75rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.skill-tag-status {
-  color: rgb(var(--v-theme-secondary));
-  background: rgba(var(--v-theme-secondary), 0.12);
+.skill-tag-status { flex:none; max-width:40%; font-weight:600; }
+.skill-card[data-status="draft"] .skill-tag-status {
+  color:var(--rr-warning-text);
+  background:var(--rr-warning-surface);
 }
+.skill-card[data-status="archived"] { background:var(--rr-subtle); }
+.skill-card[data-status="archived"] .skill-tag-status { background:var(--rr-surface); }
 .skill-empty {
   padding: 24px 0;
   color: rgba(var(--v-theme-on-surface), 0.72);

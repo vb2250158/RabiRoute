@@ -59,7 +59,7 @@ function progressLabel(count: number) {
 .session-progress-item::after{content:'';position:absolute;left:2px;top:calc(.83em - 4px);width:8px;height:8px;border-radius:50%;background:var(--rr-surface);border:1px solid var(--rr-accent-text);box-shadow:0 0 0 3px var(--rr-surface);}
 .is-running .session-progress-item:last-child{color:var(--rr-text);}
 .is-running .session-progress-item:last-child::after{background:var(--rr-accent);border-color:var(--rr-accent);box-shadow:var(--rr-ring-accent);}
-@media(max-width:760px){
+@container (max-width: 760px) {
   .session-progress-toggle{min-height:36px;}
   .session-progress-item{padding-inline-start:19px;}
 }

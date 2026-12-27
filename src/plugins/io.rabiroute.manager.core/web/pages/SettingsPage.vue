@@ -439,7 +439,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
 
         <section v-show="group === 'interaction'" data-group="interaction" id="settings-panel-chat"
           data-settings-anchor="chat" data-label="聊天与输入" data-icon="mdi-keyboard-outline">
-          <v-card class="app-card glass-card section-card">
+          <v-card class="app-card glass-card section-card app-card--flat">
             <div class="section-title-row">
               <div>
                 <div class="section-title">{{ translateText('聊天快捷键') }}</div>
@@ -458,7 +458,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
           data-settings-anchor="storage" data-label="存储与目录" data-icon="mdi-folder-cog-outline">
           <div class="settings-stack">
             <ResourceCacheSettings />
-            <v-card class="app-card glass-card section-card">
+            <v-card class="app-card glass-card section-card app-card--flat">
               <div class="section-title-row">
                 <div>
                   <div class="section-title">{{ translateText('目录配置') }}</div>
@@ -476,7 +476,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
 
         <section v-show="group === 'system'" data-group="system" id="settings-panel-lan"
           data-settings-anchor="lan" data-label="局域网访问" data-icon="mdi-lan">
-          <v-card class="app-card glass-card section-card">
+          <v-card class="app-card glass-card section-card app-card--flat">
             <div class="section-title-row compact-row mb-2">
               <div>
                 <div class="section-title">{{ translateText('局域网访问 WebGUI') }}</div>
@@ -648,7 +648,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
   width: 100%;
   min-width: 0;
   border: 0;
-  border-radius: var(--rr-card-radius);
+  border-radius: var(--rr-radius-m);
   padding: 10px 12px;
   background: transparent;
   color: var(--rr-text);
@@ -687,7 +687,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
 
 .settings-nav-item.active {
   background: var(--rr-accent-surface);
-  color: var(--rr-heading);
+  color: var(--rr-accent-text);
   box-shadow: inset 2px 0 0 var(--rr-accent);
 }
 

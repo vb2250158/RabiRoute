@@ -65,8 +65,13 @@ body {
 .app-card {
   border: 1px solid var(--rr-border-soft) !important;
   border-radius: var(--rr-radius-l) !important;
-  box-shadow: var(--rr-highlight), var(--rr-shadow-card) !important;
+  --rr-app-card-shadow: var(--rr-highlight), var(--rr-shadow-card);
+  box-shadow: var(--rr-app-card-shadow) !important;
   transition: border-color var(--rr-duration-base) var(--rr-ease-out), box-shadow var(--rr-duration-base) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out);
+}
+
+.app-card--flat {
+  --rr-app-card-shadow: none;
 }
 
 a.app-card:hover,

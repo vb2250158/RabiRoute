@@ -3,6 +3,9 @@ import type { LocationQuery, RouteParams } from "vue-router";
 export function roleConfigPath(roleId: string): string {
   return roleId ? `/roles/${encodeURIComponent(roleId)}/config` : "/roles";
 }
+export function roleConfigLocation(roleId: string, source?: string | null) {
+  return { path: roleConfigPath(roleId), query: source ? { source } : {} };
+}
 export function roleKnowledgePath(roleId: string): string {
   return roleId ? `/roles/${encodeURIComponent(roleId)}/knowledge` : "/roles/knowledge";
 }

@@ -138,29 +138,29 @@ function quotaTone(remainingPercent: number): "empty" | "low" | "normal" {
 @container (max-width: 510px) {
   .quota-detail .model-quota-account { grid-template-columns: minmax(0, 1fr); }
 }
-.account-windows { display: grid; gap: 4px; min-width: 0; }
+.account-windows { display:grid; gap:8px; min-width:0; }
 .quota-detail .model-quota-period meter { inline-size: 100%; }
 .quota-detail .model-quota-reading { justify-content: space-between; }
 .model-quota-account { min-width: 0; }
 .model-quota-account-name { color: var(--rr-text); word-break: break-all; text-wrap: balance; }
-.model-quota-stale { color: var(--rr-warning-text); }
+.model-quota-stale { display:inline-block; width:fit-content; max-width:100%; padding:2px 6px; border-radius:var(--rr-radius-s); color:var(--rr-warning-text); background:var(--rr-warning-surface); }
 .model-quota-unavailable { color: var(--rr-warning-text); }
 .model-quota-reading {
-  width: 100%; display: flex; flex-wrap: wrap; gap: 0 8px; font-variant-numeric: tabular-nums;
+  width:100%; display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:2px 8px; font-variant-numeric:tabular-nums;
 }
 .model-quota-period {
   --quota-fill: var(--rr-accent);
-  --quota-number: var(--rr-text);
-  display: grid; justify-items: start; gap: 3px; padding-block-end: 3px;
+  --quota-number: var(--rr-accent-text);
+  display:grid; grid-template-columns:minmax(0,1fr); justify-items:start; gap:5px; padding-block:3px;
 }
 .model-quota-period[data-tone="low"] { --quota-fill: var(--rr-warning-text); --quota-number: var(--rr-warning-text); }
-.model-quota-period[data-tone="empty"] { --quota-number: var(--rr-error-text); }
-.model-quota-percent { color: var(--quota-number); }
-.model-quota-balance { white-space: nowrap; }
+.model-quota-period[data-tone="empty"] { --quota-fill:var(--rr-error-text); --quota-number:var(--rr-error-text); }
+.model-quota-percent { color:var(--quota-number); font-size:15px; font-weight:650; }
+.model-quota-balance { overflow-wrap:anywhere; }
 .model-quota-period meter { appearance: none; inline-size: 100%; block-size: 6px; margin: 0; }
 .model-quota-period meter::-webkit-meter-bar { background: var(--rr-border); border: none; border-radius: var(--rr-radius-s); }
 .model-quota-period meter::-webkit-meter-optimum-value { background: var(--quota-fill); border-radius: var(--rr-radius-s); }
 .model-quota-period meter::-moz-meter-bar { background: var(--quota-fill); border-radius: var(--rr-radius-s); }
-.model-quota-reset { color: var(--rr-muted-soft); }
+.model-quota-reset { color:var(--rr-muted); font-size:12px; }
 .model-quota-credit { color: var(--rr-text); }
 </style>

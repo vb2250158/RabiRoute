@@ -10,7 +10,7 @@ import { createRoleChatDraft, type RoleChatDraft } from "./roleChatDraft";
 import { copyTextToClipboard } from "../../../../../ribiwebgui/src/clipboard";
 import { notify } from "../../../../../ribiwebgui/src/components/ui/toast";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
-import { roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
+import { roleConfigLocation, roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import PersonaChatHistory from "../../../io.rabiroute.manager.persona/web/components/PersonaChatHistory.vue";
 import ChatMessageBody from "../../../io.rabiroute.manager.persona/web/components/ChatMessageBody.vue";
 import SessionProgressGroup from "../../../io.rabiroute.manager.persona/web/components/SessionProgressGroup.vue";
@@ -20,7 +20,7 @@ import type { RoleChatAttachment, RoleChatRow } from "../../../../roleChatLedger
 import { formatRoleChatTime } from "./roleChatPreview";
 import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 
-const props = defineProps<{ roleId: string; source: string; title: string; avatarUrl?: string; draft?: RoleChatDraft }>();
+const props = defineProps<{ roleId: string; source: string; device?: string; title: string; avatarUrl?: string; draft?: RoleChatDraft }>();
 const draft = props.draft ?? createRoleChatDraft();
 const { t } = useI18n();
 const service = providePersonaService(props.source);
@@ -281,7 +281,12 @@ onBeforeUnmount(() => {
   <section ref="panel" class="role-chat">
     <header class="role-chat-header">
       <div class="role-chat-title">
-        <span data-no-i18n :title="title">{{ title }}</span>
+        <div class="role-chat-name" data-no-i18n>
+          <strong :title="title">{{ title }}</strong>
+          <span v-if="device" :title="device">{{ device }}</span>
+        </div>
+        <v-btn :to="roleConfigLocation(roleId, source)" icon="mdi-account-cog-outline" variant="text"
+          density="comfortable" :title="t('角色配置')" :aria-label="t('角色配置')" />
         <v-switch v-if="tab === 'chat'" class="role-progress-switch" :model-value="showProgress"
           :label="t('查看过程')" :title="t('仅在角色对话中共用，与 Agent 会话分开设置')"
           :aria-description="t('仅在角色对话中共用，与 Agent 会话分开设置')"
@@ -349,18 +354,50 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .role-chat { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; height: 100%; }
-.role-chat-header { padding: 12px 16px 0; border-bottom: 1px solid var(--rr-border); font-weight: 600; }
-.role-chat-title { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:40px; }
-.role-chat-title > span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.role-chat { container: role-chat / inline-size; }
+.role-chat-header { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:10px 16px; padding:12px 18px; border-bottom:1px solid var(--rr-border); background:var(--rr-surface); }
+.role-chat-title { display:contents; }
+.role-chat-name { grid-area:1/1; display:flex; align-items:baseline; gap:8px; min-width:0; }
+.role-chat-name > * { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.role-chat-name strong { font-size:16px; color:var(--rr-heading); }
+.role-chat-name span { max-width:50%; font-size:12px; color:var(--rr-muted); }
+.role-chat-title > .v-btn { grid-area:1/3; justify-self:end; color:var(--rr-accent-text); }
+.role-chat-title .role-progress-switch { grid-area:1/3; justify-self:end; margin-inline-end:54px; }
+.role-chat-header :deep(.v-tabs) { grid-area:1/2; background:var(--rr-subtle); padding:3px; border-radius:var(--rr-radius-m); }
+.role-chat-header :deep(.v-tab) { min-width:0; padding-inline:12px; border-radius:var(--rr-radius-s); }
+.role-chat-header :deep(.v-tab--selected) { background:var(--rr-accent-surface); color:var(--rr-accent-text); }
+.role-chat-header :deep(.v-tab__slider) { display:none; }
+.role-progress-note { grid-column:1/-1; }
+@container role-chat (max-width: 780px) {
+  .role-chat-header { grid-template-columns:minmax(0,1fr) auto; gap:6px; padding:8px 12px; }
+  .role-chat-title > .v-btn { grid-area:1/2; }
+  .role-chat-title .role-progress-switch { grid-area:2/2; margin:0; }
+  .role-chat-header :deep(.v-tabs) { grid-area:2/1; justify-self:start; max-width:100%; }
+}
+@container role-chat (max-width: 425px) {
+  .role-chat-title .role-progress-switch { grid-area:1/2; margin-inline-end:45px; }
+  .role-chat-header :deep(.v-tabs) { grid-column:1/-1; }
+  .role-chat-name { display:grid; gap:0; }
+  .role-chat-name span { max-width:100%; }
+}
 .role-progress-switch { flex:none; font-weight:var(--rr-weight-regular); }
 .role-progress-switch :deep(.v-label) { font-size:var(--rr-text-sm); color:var(--rr-heading); opacity:1; white-space:nowrap; }
 .role-progress-note { font-size:var(--rr-text-sm); font-weight:var(--rr-weight-regular); color:var(--rr-muted); }
 .role-with-progress :deep(.bubble) { padding:0; background:transparent; }
-.role-with-progress .role-chat-body { width:fit-content; max-width:100%; margin-block-start:7px; padding:9px 13px; border-radius:inherit; background:rgba(var(--v-theme-on-surface),.07); }
-@media(max-width:760px){ .role-with-progress .role-chat-body { padding-inline:11px; } }
+.role-with-progress .role-chat-body { width:fit-content; max-width:100%; margin-block-start:7px; padding:9px 13px; border-radius:inherit; background:var(--rr-surface); border:1px solid var(--rr-border); }
+@container role-chat (max-width: 760px) { .role-with-progress .role-chat-body { padding-inline:11px; } }
 .role-chat-current { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
 .role-chat-archive { min-height: 0; overflow-y: auto; }
 .role-chat-original-link { display: flex; justify-content: flex-end; padding: 4px 12px; }
-.role-chat-messages { min-height:0; overflow:auto; padding:16px; }
+.role-chat-messages { min-height:0; overflow:auto; padding:18px clamp(12px, 3cqi, 22px) 0; background:var(--rr-canvas); }
+.role-chat-messages :deep(.rr-chat-row:not(.role-with-progress) .bubble) {
+  background:var(--rr-surface); border:1px solid var(--rr-border); max-width:42em;
+  border-radius:var(--rr-radius-l); border-start-start-radius:var(--rr-radius-s);
+}
+.role-chat-messages :deep(.rr-chat-row.mine:not(.role-with-progress) .bubble) {
+  background:var(--rr-accent-surface); border-color:var(--rr-accent-border);
+  border-start-start-radius:var(--rr-radius-l); border-start-end-radius:var(--rr-radius-s);
+}
+.role-chat-messages :deep(.rr-chat-row:not(.next)) { padding-bottom:16px; }
 .role-chat, .role-chat-current { grid-template-columns:minmax(0,1fr); }
 </style>

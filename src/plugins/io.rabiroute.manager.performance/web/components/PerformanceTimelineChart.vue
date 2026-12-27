@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import RrEmptyState from "../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue";
 
 type PerformanceChartSeries = {
@@ -9,6 +10,7 @@ type PerformanceChartSeries = {
   values: Array<{ time: string; value: number }>;
 };
 
+const { t } = useI18n();
 const props = defineProps<{
   title: string;
   eyebrow: string;
@@ -60,7 +62,7 @@ function displayValue(value: number): string {
         <span>{{ eyebrow }}</span>
         <h3>{{ title }}</h3>
       </div>
-      <strong>{{ displayValue(maximum) }}</strong>
+      <strong v-if="values.length"><small>{{ t("峰值") }}</small> {{ displayValue(maximum) }}</strong>
     </header>
     <div v-if="values.length" class="perf-chart-canvas">
       <svg :viewBox="`0 0 ${width} ${height}`" role="img" :aria-label="title">
@@ -105,20 +107,21 @@ function displayValue(value: number): string {
 </template>
 
 <style scoped>
-.perf-chart { --rr-chart-duration: calc(var(--rr-duration-slow) * 2); min-width: 0; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l); padding: 18px; background: var(--rr-surface); box-shadow: var(--rr-shadow-card); color: var(--rr-text); }
-.perf-chart header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; margin-bottom: 10px; }
-.perf-chart header span { color: var(--rr-accent-text); font-size: 10px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
-.perf-chart h3 { margin: 3px 0 0; font-family: var(--rr-font-sans); font-size: 18px; font-weight: 600; }
-.perf-chart header strong { color: var(--rr-warning-text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.perf-chart { --rr-chart-duration: calc(var(--rr-duration-slow) * 2); min-width: 0; border: 1px solid var(--rr-border); border-radius: var(--rr-radius-l); padding: 16px; background: var(--rr-surface); color: var(--rr-text); }
+.perf-chart header { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px 14px; flex-wrap:wrap; margin-bottom: 10px; }
+.perf-chart header span { display:none; }
+.perf-chart h3 { margin: 0; font-family: var(--rr-font-sans); font-size: 16px; font-weight: 600; }
+.perf-chart header strong small { color:var(--rr-muted); font-weight:400; font-size:13px; }
+.perf-chart header strong { color: var(--rr-accent-text); font-size: 14px; font-variant-numeric: tabular-nums; }
 .perf-chart-canvas { overflow: hidden; border-radius: var(--rr-radius-l); background: var(--rr-subtle); }
-.perf-chart svg { display: block; width: 100%; height: 220px; }
+.perf-chart svg { display:block; width:100%; height:auto; max-height:246px; aspect-ratio:760/220; }
 .axis { stroke: var(--rr-border); stroke-width: 1; }
 .data-point { stroke: var(--rr-surface); stroke-width: 2; animation: rr-chart-point var(--rr-duration-base) var(--rr-ease-out) both; }
 .perf-chart-line { animation: rr-chart-draw var(--rr-chart-duration) var(--rr-ease-out) both; }
 @keyframes rr-chart-draw { from { stroke-dasharray: 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1; stroke-dashoffset: 0; } }
 @keyframes rr-chart-point { from { opacity: 0; } to { opacity: 1; } }
 .perf-chart-empty { height: 220px; align-content: center; }
-.perf-chart footer { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; color: var(--rr-muted); font-size: 11px; }
+.perf-chart footer { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; color: var(--rr-muted); font-size: 13px; }
 .perf-chart footer span { display: inline-flex; align-items: center; gap: 6px; }
 .perf-chart footer i { width: 14px; height: 3px; border-radius: 999px; }
 </style>
