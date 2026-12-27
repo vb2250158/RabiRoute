@@ -314,7 +314,7 @@ test("paired hero titles keep the subject intact and switching themes updates ev
   const themes=[];
   for(const dark of [false,true]){
     render("custom",{...view,dark});
-    const title=current().children[2];
+    const title=content().find(node=>node.className==="hero-pair");
     assert.equal(title.attributes["aria-label"],item.title);
     assert.deepEqual(title.children.map(x=>x.label),["项目简报","表格与群消息"]);
     assert.equal(content().find(node=>node.className==="hero-unread").label,"120 条未读");
@@ -353,8 +353,8 @@ test("changing home shortcuts in place preserves order, card choice and the save
   pins[2].click();
   assert.equal(pins[2].attributes["aria-pressed"],"true");
   assert.equal(pins[0].attributes["aria-pressed"],"false");
-  const hero=content().find(node=>node.className==="dash-hero");
-  assert.equal(hero.children[2].label,"第二个");
+  const feature=content().find(node=>node.className==="featured-copy");
+  assert.equal(feature.children.find(node=>node.tag==="h2").label,"第二个");
   content().find(node=>node.label==="保存首页").click();
   assert.deepEqual(JSON.parse(JSON.stringify(events.pop())),{action:"saveHome",options:{
     shortcuts:["voiceTask","records","history"],cover:3,hero:"b",hidePending:false,hideRecent:false

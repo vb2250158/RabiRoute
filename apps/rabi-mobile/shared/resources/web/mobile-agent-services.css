@@ -49,7 +49,7 @@ input:focus { outline:none }
 svg { display:block; width:20px; height:20px; fill:none; flex:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; stroke:currentColor }
 [data-icon] { flex:none }
 header,.split,.filter,.search,.details,.tools,.groups,.stat-line { display:flex; align-items:center }
-header { flex:none; min-height:60px; padding:8px 0; margin-right:-10px }
+header { flex:none; min-height:66px; padding:8px 0; margin-right:-10px }
 header .icon svg { width:22px; height:22px }
 h1,h2,h3,p { margin:0; overflow-wrap:anywhere }
 h1,h2,h3,strong,b { color:var(--heading) }
@@ -69,7 +69,7 @@ section:not(#sessions) h2:first-child { margin-top:8px }
 .filter { gap:10px; flex:none }
 #devices,#usageDevice { max-width:42%; flex:none; min-width:var(--hit) }
 #deviceIcon { display:flex }
-.search { overflow:hidden; gap:7px; background:var(--quiet); border-radius:var(--radius); padding-left:13px; min-height:var(--hit); color:var(--muted); flex:1 }
+.search { overflow:hidden; gap:7px; border:1px solid var(--border); background:var(--quiet); border-radius:var(--card); padding-left:9px; min-height:var(--hit); color:var(--muted); flex:1 }
 .search svg { width:19px; height:19px }
 .search input { text-overflow:ellipsis; flex:1; font-size:0.875rem; color:var(--text); width:100%; padding:9px 6px 9px 0 }
 input::-webkit-search-cancel-button { display:none }
@@ -77,7 +77,8 @@ input::placeholder,textarea::placeholder { color:var(--muted); opacity:.92 }
 #clear { margin-left:-8px }
 nav { display:flex; flex:none; align-items:center; overflow-x:auto; scrollbar-width:none; box-shadow:0 -1px var(--line) inset }
 nav button { position:relative; color:var(--muted); min-height:var(--hit); font-size:0.875rem; font-weight:500; flex-shrink:0 }
-#states { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto; gap:8px; margin-top:4px; padding-right:2px }
+#sessions { --agent-size:38px; --agent-gap:10px; --row-inset:7px }
+#states { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto; gap:8px; margin-block:6px; padding-right:2px }
 #states button:last-child { justify-content:flex-end }
 #states button { min-height:48px; min-width:var(--hit); white-space:nowrap; gap:5px }
 #states button:first-child { justify-content:flex-start }
@@ -93,7 +94,11 @@ nav button[aria-pressed=true] { color:var(--accent); font-weight:650 }
 #feed { position:relative; overflow-anchor:none }
 .task,.item { display:flex; align-items:center; width:100%; justify-content:flex-start; gap:var(--agent-gap); position:relative; min-height:74px; padding:12px 0; font-weight:400; border-radius:11px }
 .task+.task::after,.item+.item::after { position:absolute; content:""; left:calc(var(--agent-size) + var(--agent-gap)); right:0; top:0; height:1px; background:var(--line) }
-.task.pinned { background:color-mix(in srgb,var(--soft) 58%,transparent) }
+.task { min-height:80px; padding-inline:var(--row-inset) }
+.task+.task::after { left:calc(var(--agent-size) + var(--agent-gap) + var(--row-inset)); right:var(--row-inset) }
+.task.pinned { background:var(--soft) }
+.task.pinned+.task::after, .task+.task.pinned::after { display:none }
+.task .avatar { border-radius:var(--layout-radius-control,11px) }
 .avatar { display:grid; place-items:center; overflow:hidden; background:var(--quiet); border-radius:31%; width:var(--agent-size); height:var(--agent-size); flex:none; color:var(--accent) }
 .avatar img { width:67%; height:67%; object-fit:contain }
 .avatar svg { width:23px; height:23px }
@@ -124,14 +129,14 @@ nav button[aria-pressed=true] { color:var(--accent); font-weight:650 }
 .tag:is([data-kind=running],[data-kind=waiting],[data-kind=pending],[data-kind=failed]) { font-weight:600; border-radius:7px; padding:2px 7px }
 .tag[data-kind=running] { background:var(--soft); color:var(--accent) }
 .tag[data-kind=waiting],.tag[data-kind=failed],.tag[data-kind=pending] { background:var(--warm); color:var(--warn) }
-.tag[data-kind=completed] { color:var(--good) }
+.task .tag { min-height:22px; padding:1px 6px; border-radius:var(--layout-radius-chip,7px) }
 .tag svg { stroke-width:2 }
 .tools { gap:12px; flex-wrap:wrap; justify-content:center; margin:8px 0 0 }
 .tools:empty { display:none }
 .tools .link { min-height:var(--hit); gap:6px; padding:4px 8px; max-width:100%; font-size:0.875rem }
 .hint,#notice,#usageNotice,#receipt { font-size:0.8125rem; line-height:1.6; color:var(--muted); overflow-wrap:anywhere }
 #usageNotice:not(:empty),#receipt:not(:empty) { padding:10px 0 4px }
-#notice:not(:empty) { display:flex; align-items:center; gap:12px; min-height:var(--hit); border-bottom:1px solid var(--border) }
+#notice:not(:empty) { display:flex; align-items:center; gap:12px; min-height:var(--hit); margin-block:6px 10px; padding:6px 10px; background:var(--warm); color:var(--warn); border-radius:var(--radius) }
 #notice[data-history=true] { position:sticky; top:0; z-index:2; background:var(--surface) }
 #feed:has(#notice[data-history=true]) { scroll-padding-top:var(--hit) }
 #notice > span { padding-block:6px }
@@ -242,7 +247,8 @@ dialog .search { flex:none; margin-bottom:10px }
 /* Keep the retry action visible above Android's bottom navigation in landscape. */
 @media (max-height:440px) {
   #sessions header { min-height:var(--hit); padding-block:2px }
-  #states { margin-top:0 }
+  #states { margin-block:0 }
+  .task { min-height:70px; padding-block:8px }
   #states button { min-height:var(--hit) }
   #feed .blank { margin:12px auto 8px; max-width:560px }
   #feed .blank .avatar { display:none }
@@ -258,6 +264,11 @@ dialog .search { flex:none; margin-bottom:10px }
 }
 @media(max-width:360px) {
   :root { --agent-gap:10px; --agent-size:38px }
+  #sessions { --gap:10px; --agent-size:32px; --agent-gap:8px; --row-inset:3px }
+  .task .tag { padding-inline:3px }
+  .task .details { font-size:.75rem }
+  .task .who { flex-wrap:wrap; gap:1px }
+  .task .device-title { max-width:100% }
   #states { gap:4px }
   #states button { gap:0 3px; flex-wrap:wrap; align-content:center }
   #states .count { flex:none }

@@ -425,13 +425,13 @@
         pin.append(icon("pin"));
         heading.append(pin);
       }
-      if (timeLabel) heading.append(element("time", "meta", timeLabel));
       const summary = element("span", "summary");
       if (conversation.source) {
         const source = element("span", showSource ? "source" : "source accessible", conversation.source);
         source.setAttribute("aria-label", "角色来源电脑：" + conversation.source);
-        summary.append(source);
+        heading.append(source);
       }
+      if (timeLabel) heading.append(element("time", "meta", timeLabel));
       summary.append(element("span", "preview", conversation.preview ||
         (showSource ? "" : conversation.source) || conversation.destination || ""));
       if (conversation.unread > 0) {

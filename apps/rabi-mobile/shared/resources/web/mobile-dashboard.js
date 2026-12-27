@@ -199,12 +199,15 @@ function createMobileDashboard({element, icon, avatarView, emit, showStatus, nav
     start.append(icon("arrow"));
     const origin=item ? originLabel(item) : data.voice?"交代任务，或和角色聊天":"选择角色开始聊天";
     const detail=element("div","byline");
-    if(item?.avatar || item?.avatarTicket) detail.append(avatarView(item.title,item.avatar,item));
     if(origin) detail.append(element("span","origin",origin));
     if(item?.unread>0) detail.append(element("span","hero-unread",item.unread+" 条未读"));
     if(item) start.setAttribute("aria-label",[start.textContent,item.title,origin].filter(Boolean).join("，"));
-    box.append(pic(artwork()[config.cover] || artwork()[0]),title,
-      heroTitle(item?.title || (data.voice?"语音助手":"角色聊天")),detail,start);
+    const featuredRow=element("div","featured");
+    if(item?.avatar || Number.isSafeInteger(item?.avatarTicket)) featuredRow.append(avatarView(item.title,item.avatar,item));
+    const copy=element("div","featured-copy");
+    copy.append(heroTitle(item?.title || (data.voice?"语音助手":"角色聊天")),detail);
+    featuredRow.append(copy);
+    box.append(pic(artwork()[config.cover] || artwork()[0]),title,featuredRow,start);
     return box;
   }
   function activityRows() {
