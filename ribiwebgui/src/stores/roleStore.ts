@@ -25,7 +25,7 @@ export function roleForDisplay(role: RoleSummary, source = ""): RoleSummary {
   }
   return role;
 }
-type RoleCatalog = { items: RoleSummary[]; partial: boolean; error: string; loading: boolean; loaded: boolean; cached: boolean };
+export type RoleCatalog = { items: RoleSummary[]; partial: boolean; error: string; loading: boolean; loaded: boolean; cached: boolean };
 type CatalogReadOptions = { signal?: AbortSignal; connect?: boolean };
 const emptyCatalog: Readonly<RoleCatalog> = { items: [], partial: false, error: "", loading: false, loaded: false, cached: false };
 type CatalogDevice = { deviceId: string; name: string };

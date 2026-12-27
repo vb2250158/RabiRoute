@@ -538,6 +538,7 @@ onMounted(() => {
     catch { /* A malformed observation cannot replace the last confirmed state. */ }
   });
   managerEvents.addEventListener("route_catalog_activation_changed", event => {
+    if (route.path === "/home") void refreshManagementMetadata();
     try {
       const { operationId } = JSON.parse((event as MessageEvent<string>).data);
       if (typeof operationId === "string") void store.refreshRouteActivation(operationId);

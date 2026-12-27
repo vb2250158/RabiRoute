@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.213",
+      "version": "0.1.214",
       "enabled": true,
       "config": {},
       "grants": []
@@ -86,7 +86,7 @@
     {
       "id": "manager:social-media",
       "package": "io.rabiroute.manager.social-media",
-      "version": "0.1.32",
+      "version": "0.1.33",
       "enabled": true,
       "config": {},
       "grants": []

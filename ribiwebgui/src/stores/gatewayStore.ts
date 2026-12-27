@@ -93,6 +93,7 @@ export const useGatewayStore = defineStore("gateway", () => {
   const routeBootstrapError = ref("");
   const routeCatalogRevisionHash = ref("");
   const managerLifecycleKey = ref("");
+  const pendingMetaReads = ref(0);
   const managerError = ref("");
   const networkOptions = ref<NetworkOptions>({ adapters: {}, localAddresses: [], httpServers: [], websocketClients: [] });
   const configFiles = ref<Record<string, string>>({});
@@ -101,7 +102,7 @@ export const useGatewayStore = defineStore("gateway", () => {
   const routeConfigLoaded = ref(false);
   let routeConfigRead: Promise<void> | undefined;
   let routeSummaryRead: Promise<void> | undefined;
-  let routeSummariesLoaded = false;
+  const routeSummariesLoaded = ref(false);
   const loading = ref(false);
   const diagnosticsLoading = ref(false);
   const diagnosticsLoaded = ref(false);
@@ -154,6 +155,14 @@ export const useGatewayStore = defineStore("gateway", () => {
       message: "RabiLink Relay 全局连接已关闭。"
     },
     computerName: ""
+  });
+
+  const emptyRouteCatalog = computed(() => {
+    const catalog = meta.value.routeLifecycle?.catalog;
+    return !pendingMetaReads.value && !!managerLifecycleKey.value && catalog?.state === "ready" && !!routeCatalogRevisionHash.value
+      && catalog.routeConfigHash === routeCatalogRevisionHash.value && routeSummariesLoaded.value
+      && !routeBootstrapLoading.value && !routeBootstrapError.value && !managerError.value
+      && !loading.value && !saving.value && !dirty.value && !error.value && !managerRows.value.length && !gateways.value.length;
   });
 
   const selectedIndex = computed(() => gateways.value.findIndex(gateway => gateway.id === selectedGatewayId.value));
@@ -287,6 +296,7 @@ export const useGatewayStore = defineStore("gateway", () => {
   }
 
   async function loadMeta(required = false): Promise<string> {
+    pendingMetaReads.value++;
     try {
       const response = await fetch(`${apiBase}/meta`);
       if (!response.ok) throw new Error(`Manager /meta failed (HTTP ${response.status}).`);
@@ -299,9 +309,9 @@ export const useGatewayStore = defineStore("gateway", () => {
       const nextLifecycleKey = `${applicationGenerationId}\u0000${managerInstanceId}`;
       if (managerLifecycleKey.value !== nextLifecycleKey) {
         routeCatalogRevisionHash.value = "";
+        routeSummariesLoaded.value = false;
         if (meta.value.managerInstanceId) {
           routeConfigLoaded.value = false;
-          routeSummariesLoaded = false;
           diagnosticsLoaded.value = false;
         }
       }
@@ -315,6 +325,8 @@ export const useGatewayStore = defineStore("gateway", () => {
         throw new Error(metaError instanceof Error ? metaError.message : String(metaError));
       }
       return "";
+    } finally {
+      pendingMetaReads.value--;
     }
   }
 
@@ -369,9 +381,9 @@ export const useGatewayStore = defineStore("gateway", () => {
       applyRouteCatalogVersion(body.routeCatalog);
       managerError.value = managerErrorOf(body.data.manager);
       routeSummaries.value = routeSummariesFrom(managerRows.value);
-      routeSummariesLoaded = true;
+      routeSummariesLoaded.value = Array.isArray(body.data.manager);
     } catch (loadError) {
-      routeSummariesLoaded = false;
+      routeSummariesLoaded.value = false;
       routeCatalogRevisionHash.value = "";
       routeBootstrapError.value = loadError instanceof Error ? loadError.message : String(loadError);
       managerError.value = routeBootstrapError.value;
@@ -382,7 +394,7 @@ export const useGatewayStore = defineStore("gateway", () => {
   }
 
   function ensureRouteSummaries(): Promise<void> {
-    if (routeSummariesLoaded) return Promise.resolve();
+    if (routeSummariesLoaded.value) return Promise.resolve();
     if (!routeSummaryRead) routeSummaryRead = loadRouteSummaries().finally(() => { routeSummaryRead = undefined; });
     return routeSummaryRead;
   }
@@ -402,7 +414,7 @@ export const useGatewayStore = defineStore("gateway", () => {
       applyRouteCatalogVersion(body.routeCatalog);
       managerError.value = managerErrorOf(body.data.manager);
       routeSummaries.value = routeSummariesFrom(managerRows.value);
-      routeSummariesLoaded = true;
+      routeSummariesLoaded.value = Array.isArray(body.data.manager);
       diagnosticsLoaded.value = false;
       if (!dirty.value || options.replaceDirtyConfig) {
         emptyRoleConnections.clear();
@@ -1173,6 +1185,7 @@ export const useGatewayStore = defineStore("gateway", () => {
     gateways,
     managerRows,
     routeSummaries,
+    emptyRouteCatalog,
     ensureRouteConfig,
     ensureRouteSummaries,
     routeBootstrapLoading,

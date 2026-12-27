@@ -61,7 +61,7 @@ async function identity() {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return base + ":" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
 }
-async function access(layout?: HomeLayout): Promise<HomeLayout> {
+async function access(layout?: HomeLayout): Promise<HomeLayout | undefined> {
   const key = await identity();
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("rabiroute-home", 1);
@@ -75,12 +75,18 @@ async function access(layout?: HomeLayout): Promise<HomeLayout> {
         const op = layout ? store.put(layout, key) : store.get(key);
         txn.onabort = () => reject(txn.error);
         txn.oncomplete = () => {
-          try { resolve(layout ?? cleanLayout(op.result)); } catch (e) { reject(e); }
+          try { resolve(layout ?? (op.result === undefined ? undefined : cleanLayout(op.result))); } catch (e) { reject(e); }
         };
       } catch (e) { reject(e); }
       finally { db.close(); }
     };
   });
 }
-export const readHome = () => access();
-export const saveHome = (draft: HomeLayout) => access(cleanLayout(draft));
+// Only a successful read with no stored record is a fresh layout. A saved default is still a user's choice.
+export const readSavedHome = () => access();
+export const readHome = async () => (await readSavedHome()) ?? defaultHome();
+export async function saveHome(draft: HomeLayout) {
+  const layout = cleanLayout(draft);
+  await access(layout);
+  return layout;
+}

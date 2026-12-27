@@ -76,11 +76,11 @@ Choose a card and reorder Home sections. Filter the conversation list by status.
 
 #### Workbench
 
-Connect assets, prompts and generation steps on a canvas, then preview the output in the project. Commands, Agent tasks and human review can be part of the same workflow.
+Connect the scene description and color notes to an image generation node, then add a human review step. Choose **Run** to see the options. Once the image is ready, preview it in the project. You can also add commands and Agent tasks to the canvas.
 
 [Build and run a Workbench canvas](docs/workbench-canvas_en.md) · [How it works](assets/feature-guide/workbench-en.svg)
 
-[![Workbench in the WebGUI with sample data](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
+[![Workbench canvas in Chinese with two inputs for a cover illustration, followed by image generation and human review](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
 
 #### Connected devices
 
@@ -114,11 +114,11 @@ Browse roles by computer, including roles on connected hosts. The host name dist
 
 ##### Voice assistant
 
-Speak into the microphone, send the transcript to the selected chat model and hear the reply. The assistant maintains its own conversation history.
+Select a role and check the chat model, speech recognition and speech playback under **Current conversation**. Choose **Start voice** and speak into the microphone to hear the reply. The voice assistant keeps its own conversation history.
 
 [Set up voice conversations and models](src/plugins/io.rabiroute.manager.voice-assistant/README_en.md) · [How it works](assets/feature-guide/voice-en.svg)
 
-[![Voice assistant in the WebGUI with sample data](assets/screenshots/guide-voice.png)](assets/screenshots/guide-voice.png)
+[![Voice assistant in Chinese with Rabi selected, the conversation settings visible and Start voice ready](assets/screenshots/guide-voice.png)](assets/screenshots/guide-voice.png)
 
 ##### Role settings
 

@@ -236,6 +236,8 @@ export type NetworkOptions = {
 };
 
 export type MetaPayload = {
+  health?: { state: string; live: boolean; businessReady: boolean };
+  routeLifecycle?: { catalog?: { state: string; routeConfigHash?: string } };
   applicationGenerationId?: string;
   managerInstanceId?: string;
   version: string;

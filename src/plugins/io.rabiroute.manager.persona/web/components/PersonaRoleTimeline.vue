@@ -412,9 +412,13 @@ onBeforeUnmount(() => {
           <div class="date-toolbar">
             <input :value="localDate(reviewTime)" :max="localDate(Date.now())" type="date" :aria-label="t('跳转日期')" @change="jumpDate(($event.target as HTMLInputElement).value)" />
             <v-spacer />
-            <v-btn variant="text" prepend-icon="mdi-chevron-left" :disabled="!adjacent(1) && !canLoadOlder" @click="navigate(1)">{{ t("上一个事件") }}</v-btn>
-            <v-btn variant="text" append-icon="mdi-chevron-right" :disabled="!adjacent(-1)" @click="navigate(-1)">{{ t("下一个事件") }}</v-btn>
-            <v-btn variant="text" :aria-pressed="live" @click="goLive">{{ t("回到实时") }}</v-btn>
+            <v-btn variant="text" prepend-icon="mdi-chevron-left" :aria-label="t('上一个事件')" :disabled="!adjacent(1) && !canLoadOlder" @click="navigate(1)">
+              <span class="event-label">{{ t("上一个事件") }}</span><span class="event-short">{{ t("上一个") }}</span>
+            </v-btn>
+            <v-btn variant="text" append-icon="mdi-chevron-right" :aria-label="t('下一个事件')" :disabled="!adjacent(-1)" @click="navigate(-1)">
+              <span class="event-label">{{ t("下一个事件") }}</span><span class="event-short">{{ t("下一个") }}</span>
+            </v-btn>
+            <v-btn class="timeline-live" variant="text" :aria-pressed="live" @click="goLive">{{ t("回到实时") }}</v-btn>
             <v-btn icon="mdi-minus" variant="text" :disabled="span >= maxSpan" :aria-label="t('缩小时间轴')" @click="zoom(2)" />
             <v-btn icon="mdi-plus" variant="text" :disabled="span <= minSpan" :aria-label="t('放大时间轴')" @click="zoom(.5)" />
           </div>
@@ -460,8 +464,7 @@ onBeforeUnmount(() => {
 .role-timeline .recording-preview a, .role-timeline .recording-preview img { position: absolute; inset: 0; }
 .role-timeline .preview-time { pointer-events: none; }
 .role-timeline .events-scroller::after { content: none; }
-.role-timeline .lane-name { max-width: 96px; text-overflow: ellipsis; overflow: hidden; }
 .role-timeline .timeline-event { transform: translateX(-50%); }
 .role-timeline .recording-event-row b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media(max-width: 650px) { .role-timeline .time-ticks time:nth-child(even) { display: none; } }
+@container timeline-dock (max-width: 540px) { .role-timeline .time-ticks time:nth-child(even) { display: none; } }
 </style>

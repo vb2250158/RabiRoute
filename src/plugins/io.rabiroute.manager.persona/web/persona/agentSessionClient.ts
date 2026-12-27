@@ -85,7 +85,11 @@ export async function readSessionDirectory(request: typeof fetch, signal: AbortS
     }
     if (source.provider && source.agentId) group.sources.push(source);
   }
-  return { groups, ready: data.ready, peerReady: data.peerReady };
+  // The visible groups omit unsupported providers and non-root tasks. Only the unfiltered snapshot can confirm emptiness.
+  const confirmedEmpty = data.ready === true && data.peerReady === true && data.sources.every(source =>
+    source.threadCount === 0 && !source.items?.length && !source.hasMore &&
+    (source.state === 'unsupported' || (source.state === 'ready' && source.complete === true)));
+  return { groups, ready: data.ready, peerReady: data.peerReady, confirmedEmpty };
 }
 export type SessionDirectory = Awaited<ReturnType<typeof readSessionDirectory>>;
 

@@ -9,6 +9,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Home shows three steps for the first delivery once the local service is ready and no roles, routes, conversations or saved layout are present. Existing conversations and custom layouts keep their usual place.
+- Role services `io.rabiroute.manager.persona` 0.1.214 hides invalid companion history, matches desktop input heights and removes the black line under the empty player. On narrow screens, previous and next events share a row below the date and live controls.
+- The post editor in `io.rabiroute.manager.social-media` 0.1.33 grows with the text and returns to the first line when focus leaves the field.
+- The Chinese and English READMEs now show the current Workbench and Voice assistant screens with matching instructions.
+
 - The new Starlight courier home illustration follows the light or dark theme. New and reset home cards use it by default. Existing selections stay in place. The menu browser shows a search result count and a clear action. Model services distinguish low, depleted and last-known quotas. The installed plugin list shows issues inline. Node management separates execution instances from recent tasks.
 - Persona `io.rabiroute.manager.persona` 0.1.213 and the core UI `io.rabiroute.manager.core` 0.1.219 show the role and its device in lists, settings and chat. Updated messaging, companion activity, language style, pet previews, skills, shortcuts, automation, plans and the daily timeline. Session and message previews use separate rows with keyboard navigation. Device filters and the scope of RabiLink settings are easier to see.
 - Desktop settings `io.rabiroute.manager.desktop` 0.1.29 preview the collapsed sidebar. The text selection menu preview follows the read-aloud switch. Voice Assistant `io.rabiroute.manager.voice-assistant` 1.1.119 flags missing settings before a call. Speech `io.rabiroute.manager.speech` 0.1.28 groups audio streams, playback queues and engine status.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, defineAsyncComponent, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "../i18n";
 import { useDisplay } from "vuetify";
 import { useRouter } from "vue-router";
@@ -15,13 +15,18 @@ import { useDirectory } from "./directory";
 import HomeBanner from "./HomeBanner.vue";
 import HomeComputers from "./HomeComputers.vue";
 import HomeUpdates from "../updates/HomeUpdates.vue";
-import { readHome, defaultHome, homeBlocks, type HomeLayout, type HomeBlock } from "./homeLayout";
+import { pluginCatalogStore } from "../pluginCatalogStore";
+import { isWebPageRouteActive } from "../pluginPages";
+import { webCommandForHandler } from "../pluginCommands";
+import { useGatewayStore } from "../stores/gatewayStore";
+import { canStartSetup, firstDeliverySteps } from "./firstDelivery";
+import { readSavedHome, defaultHome, homeBlocks, type HomeLayout, type HomeBlock } from "./homeLayout";
 
 const HomeEditor = defineAsyncComponent(() => import("./HomeEditor.vue"));
 const { t, locale } = useI18n();
 const { width } = useDisplay();
 const router = useRouter();
-const { sessions, devices, canContinue: last, loading, finding, partial, error, deviceError, drawer,
+const { roles, sessions, noSessions, devices, canContinue: last, loading, finding, partial, error, deviceError, drawer,
   agentAccess, deviceAccess, target, deviceLink, sessionLink, providerLabel, links, panel, refreshThreads, refreshDevices } = useDirectory();
 const profile = inject<{ name: string }>("rr-chat-profile");
 const now = useDisplayTime(() => nextHomeChange);
@@ -29,6 +34,17 @@ const date = computed(() => now.value.toLocaleDateString(locale.value, { month: 
 const greeting = computed(() => t(homePeriod(now.value).greeting));
 const editor = ref<"" | "card" | "modules">("");
 const layout = ref(defaultHome());
+const noSavedLayout = ref(false);
+const gateways = useGatewayStore();
+const checkRoutes = computed(() => noSavedLayout.value && !editor.value && noSessions.value
+  && !finding.value && !deviceError.value && !roles.selectedRoleId && !roles.sourceDeviceId
+  && pluginCatalogStore.status.value === "ready" && !pluginCatalogStore.partial.value && !pluginCatalogStore.lastRefreshError.value
+  && links.value.has("route.overview") && links.value.has("route.persona")
+  && !!webCommandForHandler(pluginCatalogStore.commands.value, "web.create-role")
+  && isWebPageRouteActive(pluginCatalogStore.pages.value, "route.adapters")
+  && canStartSetup(gateways.meta, roles.catalogFor("")));
+watch([checkRoutes, () => gateways.meta], ([eligible]) => { if (eligible) void gateways.ensureRouteSummaries(); });
+const firstDelivery = computed(() => checkRoutes.value && gateways.emptyRouteCatalog);
 const themeBusy = ref(false);
 const dark = ref(document.documentElement.dataset.rabirouteTheme === "dark");
 const themeWatcher = new MutationObserver(() => { dark.value = document.documentElement.dataset.rabirouteTheme === "dark"; });
@@ -40,12 +56,15 @@ const results = computed(() => sessions.value.filter(row => active.value === "al
 const showMore = ref(false);
 const recent = ref<HTMLElement>();
 const hero = computed(() => layout.value.action ? links.value.get(layout.value.action) : undefined);
-const selected = computed(() => hero.value?.to || (last.value ? sessionLink(last.value) :
+const selected = computed(() => firstDelivery.value ? target("route.overview") : hero.value?.to || (last.value ? sessionLink(last.value) :
   agentAccess.value ? target("role.agent-sessions") : links.value.get("route.overview")?.to || "/plugins"));
-const heroTitle = computed(() => layout.value.headline || hero.value?.title || last.value?.title ||
+const heroTitle = computed(() => firstDelivery.value ? t("连接你的 Agent") : layout.value.headline || hero.value?.title || last.value?.title ||
   t(loading.value ? "正在同步会话…" : agentAccess.value ? "从一段新会话开始" : "连接你的 Agent"));
 const intro = computed(() => !!layout.value.headline || !!hero.value);
-function visible(block: HomeBlock) { return !layout.value.hidden.includes(block); }
+function visible(block: HomeBlock) {
+  if (firstDelivery.value) return block === "banner" || (block === "devices" && devices.value.length > 0);
+  return !layout.value.hidden.includes(block);
+}
 function order(block: HomeBlock) { return layout.value.order.indexOf(block); }
 const hasAside = computed(() => (deviceAccess.value && visible("devices")) || (agentAccess.value && visible("pending")));
 const pendingFirst = computed(() => pending.value.length > 0 && visible("pending")
@@ -61,7 +80,7 @@ async function toggleTheme() {
   } catch (e) { notify(userFacingError(e), "error"); }
   finally { themeBusy.value = false; }
 }
-function apply(value: HomeLayout) { layout.value = value; editor.value = ""; notify(t("首页已保存")); }
+function apply(value: HomeLayout) { noSavedLayout.value = false; layout.value = value; editor.value = ""; notify(t("首页已保存")); }
 function time(value: string) { return sessionTime(value, locale.value, now.value); }
 function write() {
   if (links.value.has("role.chat")) void router.push(target("role.chat"));
@@ -70,8 +89,13 @@ function write() {
 }
 onMounted(async () => {
   themeWatcher.observe(document.documentElement, { attributes: true, attributeFilter: ["data-rabiroute-theme"] });
-  try { const saved = await readHome(); if (!disposed && !editor.value) layout.value = saved; }
-  catch { if (!disposed) notify(t("本次无法读取自定义首页，已显示默认布局。"), "warning"); }
+  try {
+    const initial = layout.value;
+    const saved = await readSavedHome();
+    if (disposed || editor.value || layout.value !== initial) return;
+    if (saved) layout.value = saved;
+    else noSavedLayout.value = true;
+  } catch { if (!disposed) notify(t("本次无法读取自定义首页，已显示默认布局。"), "warning"); }
 });
 onBeforeUnmount(() => { disposed = true; themeWatcher.disconnect(); });
 </script>
@@ -117,9 +141,9 @@ onBeforeUnmount(() => { disposed = true; themeWatcher.disconnect(); });
           </div>
           <div class="hero-actions">
             <router-link data-no-i18n class="hero-action" :to="selected">
-              {{ hero?.title || t(last ? '继续会话' : agentAccess ? '打开 Agent 服务' : '开始设置') }} <v-icon icon="mdi-arrow-right" size="small" />
+              {{ hero?.title || t(last ? '继续会话' : agentAccess && !firstDelivery ? '打开 Agent 服务' : '开始设置') }} <v-icon icon="mdi-arrow-right" size="small" />
             </router-link>
-            <router-link v-if="deviceAccess && !intro" class="hero-remote" :to="deviceLink()" :aria-label="t('远程控制')">
+            <router-link v-if="deviceAccess && !intro && !firstDelivery" class="hero-remote" :to="deviceLink()" :aria-label="t('远程控制')">
               <v-icon icon="mdi-remote-desktop" size="small" /><span>{{ t("远程控制") }}</span>
             </router-link>
           </div>
@@ -128,6 +152,21 @@ onBeforeUnmount(() => { disposed = true; themeWatcher.disconnect(); });
           <v-icon icon="mdi-palette-outline" /><span>{{ t("编辑卡片") }}</span>
         </button>
       </HomeBanner>
+      <section v-if="firstDelivery" class="first-delivery" aria-labelledby="first-delivery-title">
+        <header>
+          <h2 id="first-delivery-title">{{ t("发出第一条消息") }}</h2>
+          <span>{{ t("以 Codex Desktop 为例") }}</span>
+        </header>
+        <ol>
+          <li v-for="(step, index) in firstDeliverySteps" :key="step.title">
+            <span aria-hidden="true">{{ index + 1 }}</span>
+            <div>
+              <h3>{{ t(step.title) }}</h3>
+              <p>{{ t(step.detail) }}</p>
+            </div>
+          </li>
+        </ol>
+      </section>
       <div class="home-content" :class="{ 'no-aside': !hasAside, 'no-main': !visible('recent') || !agentAccess, 'pending-first': pendingFirst }">
         <section v-if="visible('recent') && agentAccess" ref="recent" class="home-recent" :style="{ '--recent-order': order('recent') }">
           <header>

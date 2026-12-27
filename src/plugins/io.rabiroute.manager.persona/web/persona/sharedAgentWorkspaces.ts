@@ -67,6 +67,9 @@ export function useSharedDirectory(enabled: () => boolean) {
   const sessions = shallowRef<SharedSession[]>([]);
   const unavailable = shallowRef<string[]>([]);
   const loading = ref(false), loaded = ref(false), error = ref('');
+  const loginRequired = ref(false);
+  const confirmedEmpty = computed(() => loaded.value && !loading.value && !sessions.value.length && !unavailable.value.length
+    && (!error.value || (accountId.value === null && loginRequired.value)));
   const byKey = computed(() => new Map(sessions.value.map(row => ['shared:' + row.key, row])));
   const byNative = computed(() => new Map(sessions.value.flatMap(s => s.native?.local
     ? [[s.native.sourceId + '\u0000' + s.native.id, s] as const] : [])));
@@ -103,6 +106,7 @@ export function useSharedDirectory(enabled: () => boolean) {
     }
   }
   function clear() {
+    loginRequired.value = false;
     sessions.value = []; unavailable.value = [];
     list.value = { me: '', spaces: [], computers: [] };
   }
@@ -112,9 +116,12 @@ export function useSharedDirectory(enabled: () => boolean) {
     job?.abort();
     const task = job = new AbortController();
     loading.value = true;
+    loginRequired.value = false;
+    let receivedList = false;
     try {
       const current = await workspaceRequest<WorkspaceList>('list', {}, task.signal);
       if (task.signal.aborted) return;
+      receivedList = true;
       list.value = current;
       const allowed = new Set(current.spaces.flatMap(s => s.grants.map(g => g.id)));
       sessions.value = sessions.value.filter(row => row.access.every(a => allowed.has(a.grantId)));
@@ -129,6 +136,9 @@ export function useSharedDirectory(enabled: () => boolean) {
     } catch (reason) {
       if (task.signal.aborted) return;
       clear();
+      // A first local delivery needs no account. Never treat a failed session read or an expired login as an empty directory.
+      const failure = reason as { code?: string; status?: number } | null;
+      loginRequired.value = !receivedList && failure?.status === 401 && failure.code === 'WORKSPACE_LOGIN_REQUIRED';
       error.value = sharedError(reason);
     } finally {
       if (job === task) { job = undefined; loaded.value = true; loading.value = false; }
@@ -149,5 +159,5 @@ export function useSharedDirectory(enabled: () => boolean) {
     });
   }, { immediate: true });
   onScopeDispose(() => { disconnect(); job?.abort(); });
-  return { accountId, list, sessions, unavailable, byKey, byNative, loading, loaded, error, refresh, revision };
+  return { accountId, list, sessions, unavailable, byKey, byNative, loading, loaded, error, confirmedEmpty, refresh, revision };
 }

@@ -58,6 +58,28 @@ function component(client: {
   });
 }
 
+test("previous activity requires a readable name and only displays valid playback positions", () => {
+  const panel = component({
+    async companionRequest() { throw new Error("Unexpected request"); },
+    async setCompanionMode() { throw new Error("Unexpected mode switch"); }
+  });
+  panel.accept({ presets, session: null });
+  function previous(data: unknown) {
+    panel.lastSummary.value = data;
+    const value = panel.previousActivity.value;
+    return value && { ...value };
+  }
+  assert.equal(previous(null), null);
+  assert.equal(previous({}), null);
+  assert.equal(previous({ title: "   ", presetId: " ", positionSeconds: 3 }), null);
+  for (const positionSeconds of [undefined, null, -1, Infinity, NaN, "12"]) {
+    assert.deepEqual(previous({ title: "  春日手记  ", positionSeconds }), { label: "春日手记", seconds: null });
+  }
+  assert.deepEqual(previous({ title: " ", presetId: "work", positionSeconds: 0 }), { label: "工作陪伴", seconds: 0 });
+  assert.deepEqual(previous({ title: 12, presetId: "custom", positionSeconds: 36.9 }), { label: "custom", seconds: 36 });
+  assert.deepEqual(previous(session({ title: "早读", positionSeconds: 2.5 })), { label: "早读", seconds: 2 });
+});
+
 test("desktop start uses the selected directory mode", async () => {
   const requests: { action?: string; body?: any }[] = [];
   const panel = component({

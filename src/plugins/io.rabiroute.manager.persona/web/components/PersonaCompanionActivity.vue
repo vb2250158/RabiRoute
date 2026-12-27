@@ -99,6 +99,17 @@ async function loadRecordingPart(offset: number, part: RecordingPart, kind: "vid
 const video = ref<HTMLVideoElement | null>(null), fileInput = ref<HTMLInputElement | null>(null), subtitleInput = ref<HTMLInputElement | null>(null);
 const videoUrl = ref(""), subtitleUrl = ref(""), source = ref<"window" | "player" | null>(null);
 const lastSummary = ref<CompanionSession | null>(null), microphoneRecording = ref(false);
+const previousActivity = computed(() => {
+  const last = lastSummary.value;
+  if (!last) return null;
+  const name = typeof last.title === "string" ? last.title.trim() : "";
+  const presetId = typeof last.presetId === "string" ? last.presetId.trim() : "";
+  const label = name || snapshot.value.presets.find(preset => preset.id === presetId)?.label || presetId;
+  if (!label) return null;
+  const position = last.positionSeconds;
+  const seconds = typeof position === "number" && Number.isFinite(position) && position >= 0 ? Math.floor(position) : null;
+  return { label, seconds };
+});
 const companionState = computed(() => {
   if (!active.value) return { label: "未开始" };
   if (session.value?.status === "paused") return { label: "已暂停", color: "warning" };
@@ -377,8 +388,9 @@ onBeforeUnmount(() => {
     </div>
     <v-alert v-if="error || session?.error" type="error" variant="tonal" class="my-3">{{ error || session?.error }}</v-alert>
     <div class="companion-settings">
-      <v-autocomplete v-model="mode" :items="snapshot.presets" item-title="label" item-value="id" label="陪伴方式" :disabled="busy" @update:model-value="changeMode" />
-      <v-text-field v-model="title" label="活动名称（可选）" maxlength="200" :disabled="active" />
+      <v-autocomplete v-model="mode" :items="snapshot.presets" item-title="label" item-value="id" label="陪伴方式"
+        variant="outlined" density="comfortable" hide-details :disabled="busy" @update:model-value="changeMode" />
+      <v-text-field v-model="title" label="活动名称（可选）" maxlength="200" hide-details :disabled="active" />
     </div>
     <div class="companion-preferences">
       <v-radio-group :model-value="deliveryMode" :disabled="busy" inline hide-details @update:model-value="changeDelivery">
@@ -445,7 +457,7 @@ onBeforeUnmount(() => {
     <div v-if="session?.notes.length" class="companion-notes" aria-live="polite">
       <p v-for="(note, index) in session.notes.slice(-8)" :key="`${session.id}-${note.at}-${index}`"><b>{{ note.speaker === 'user' ? '你' : '回应' }}</b> {{ note.text }}</p>
     </div>
-    <p v-if="!active && lastSummary" class="section-note">上次：{{ lastSummary.title || lastSummary.presetId }}<span v-if="lastSummary.positionSeconds !== null"> · {{ Math.floor(lastSummary.positionSeconds) }} 秒</span>。开启陪伴模式后继续。</p>
+    <p v-if="!active && previousActivity" class="section-note companion-previous">上次：<span data-no-i18n>{{ previousActivity.label }}</span><span v-if="previousActivity.seconds !== null"> · {{ previousActivity.seconds }} 秒</span>。开启陪伴模式后继续。</p>
   </v-card>
 </template>
 
@@ -455,7 +467,7 @@ onBeforeUnmount(() => {
 .companion-identity { flex:1; display:grid; min-width:0; overflow-wrap:anywhere; }
 .companion-identity strong { font-size:18px; color:var(--rr-heading); }
 .companion-identity span { font-size:13px; color:var(--rr-muted); }
-.companion-preferences { display:flex; flex-wrap:wrap; gap:8px 24px; align-items:start; margin-block:6px 14px; }
+.companion-preferences { display:flex; flex-wrap:wrap; gap:8px 24px; align-items:start; margin-block:14px; }
 .companion-preferences > * { flex:1 1 310px; min-width:0; }
 .companion-scope {
   display:flex; align-items:baseline; gap:10px; padding:12px 14px; background:var(--rr-subtle);
@@ -463,11 +475,12 @@ onBeforeUnmount(() => {
 }
 .companion-scope .v-icon { color:var(--rr-accent-text); }
 .companion-settings { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(240px, 2fr); gap: 16px; margin-top: 20px; }
+.companion-previous { overflow-wrap:anywhere; }
 .companion-options { display:grid; gap:2px; }
 .companion-controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
 .companion-controls { margin: 16px 0; }
 .companion-video { display: block; width: 100%; max-height: 55vh; background: #111; border-radius: 12px; }
-.companion-video-empty { height: 1px; }
+.companion-video-empty { display: none; }
 .companion-discussion { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
 .companion-notes { max-height: 260px; overflow: auto; margin-top: 16px; }
 .companion-notes p { margin: 10px 0; white-space: pre-wrap; }
@@ -478,7 +491,8 @@ onBeforeUnmount(() => {
 .recording-parts { margin: 8px 0; max-height: 240px; overflow: auto; }
 .recording-part { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
 @container companion (max-width:700px) {
-  .companion-settings, .recording-range { grid-template-columns:minmax(0,1fr); gap:0; }
+  .companion-settings { grid-template-columns:minmax(0,1fr); gap:16px; }
+  .recording-range { grid-template-columns:minmax(0,1fr); gap:0; }
   .companion-discussion { flex-wrap:wrap; }
 }
 </style>

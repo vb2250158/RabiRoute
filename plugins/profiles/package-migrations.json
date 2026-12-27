@@ -58,9 +58,10 @@
         "0.1.28",
         "0.1.29",
         "0.1.30",
-        "0.1.31"
+        "0.1.31",
+        "0.1.32"
       ],
-      "toVersion": "0.1.32"
+      "toVersion": "0.1.33"
     },
     {
       "packageId": "io.rabiroute.manager.agent-usage",
@@ -1255,9 +1256,10 @@
         "0.1.209",
         "0.1.210",
         "0.1.211",
-        "0.1.212"
+        "0.1.212",
+        "0.1.213"
       ],
-      "toVersion": "0.1.213"
+      "toVersion": "0.1.214"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

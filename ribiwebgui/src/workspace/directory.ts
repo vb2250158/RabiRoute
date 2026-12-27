@@ -118,6 +118,7 @@ function createDirectory(api: Workspace) {
   const error = ref(""), deviceError = ref("");
   const loading = ref(false), finding = ref(false);
   const partial = ref(false);
+  const connected = ref(false), emptySnapshot = ref(false);
   const agentAccess = computed(() => readers.value > 0 && api.links.value.has("role.agent-sessions"));
   const deviceAccess = computed(() => readers.value > 0 && api.links.value.has("global.device-link"));
   const shared = useSharedDirectory(() => agentAccess.value);
@@ -132,6 +133,8 @@ function createDirectory(api: Workspace) {
     }
     return newest(rows);
   });
+  const noSessions = computed(() => connected.value && emptySnapshot.value && !loading.value && !partial.value && !error.value
+    && shared.confirmedEmpty.value && !allSessions.value.length);
   const canContinue = computed(() => {
     const saved = readAgentSessionSelection(api.roles.sourceDeviceId, api.roles.selectedRoleId);
     return sessions.value.find(r => r.entry === saved?.entry && r.thread === saved?.taskId)
@@ -141,6 +144,7 @@ function createDirectory(api: Workspace) {
   let subscription: EventSource | undefined;
   let retry = 0, timer = 0, pending = false;
   function schedule() {
+    emptySnapshot.value = false;
     if (!agentAccess.value || document.hidden) return;
     if (loading.value) { pending = true; return; }
     if (!timer) timer = window.setTimeout(() => { timer = 0; void refreshThreads(); }, 450);
@@ -153,6 +157,7 @@ function createDirectory(api: Workspace) {
       const snapshot = await readSessionDirectory(fetch, task.signal);
       if (task.signal.aborted) return;
       const rows = directoryRows(snapshot, sessions.value);
+      emptySnapshot.value = snapshot.confirmedEmpty && !pending;
       partial.value = !snapshot.ready || snapshot.peerReady === false;
       if (!partial.value || rows.length || !sessions.value.length) sessions.value = rows;
       else sessions.value = sessions.value.map(row => ({ ...row, status: "stale" }));
@@ -198,6 +203,7 @@ function createDirectory(api: Workspace) {
   function stopThreads() {
     directory?.abort();
     subscription?.close();
+    connected.value = emptySnapshot.value = false;
     loading.value = pending = partial.value = false;
     retry = 0;
     clearTimeout(timer);
@@ -217,10 +223,23 @@ function createDirectory(api: Workspace) {
     }
     subscription = managerEventSource("/api/events");
     subscription.addEventListener("agent_thread_directory_changed", schedule);
-    let connected = false;
+    let refreshOnReady = false;
+    subscription.addEventListener("error", () => {
+      connected.value = false;
+      refreshOnReady = true;
+    });
     subscription.addEventListener("ready", () => {
-      if (connected) schedule();
-      connected = true;
+      if (refreshOnReady) {
+        schedule();
+        // Empty catalogs may have changed while their notifications were disconnected.
+        if (!sessions.value.length) {
+          void shared.refresh();
+          const local = api.roles.catalogFor("");
+          if (!role && !source && !local.items.length && !local.loading) void api.roles.loadCatalog("").catch(() => {});
+        }
+      }
+      connected.value = true;
+      refreshOnReady = true;
     });
     void refreshThreads();
   }, { immediate: true });
@@ -236,5 +255,5 @@ function createDirectory(api: Workspace) {
     discovery?.abort();
     document.removeEventListener("visibilitychange", visible);
   });
-  return { ...api, readers, sessions: allSessions, devices, canContinue, loading, finding, error, deviceError, refreshThreads, refreshDevices, partial, agentAccess, deviceAccess };
+  return { ...api, readers, sessions: allSessions, noSessions, devices, canContinue, loading, finding, error, deviceError, refreshThreads, refreshDevices, partial, agentAccess, deviceAccess };
 }

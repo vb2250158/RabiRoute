@@ -143,6 +143,10 @@ function endpointTitle(type: string) {
 let stopStream: (() => void) | undefined;
 let targetRevision = 0;
 
+function showNoteStart(event: FocusEvent) {
+  if (event.target instanceof HTMLTextAreaElement) event.target.scrollTop = 0;
+}
+
 function clearTarget() {
   targetRevision++;
   closeStream();
@@ -503,7 +507,8 @@ onMounted(load);
         <v-autocomplete v-model="publish.kind" :items="kindItems" :label="t('投稿类型')" density="compact" hide-details />
         <v-text-field v-model="publish.title" :label="titleLabel" density="compact" hide-details />
         <v-text-field v-if="publish.kind === 'video' && takes('file')" v-model="publish.file" :label="t('视频文件路径')" density="compact" hide-details />
-        <v-textarea v-if="publish.kind === 'note' && takes('note') && !isX" v-model="publish.note" :label="t('图文正文')" density="compact" hide-details rows="2" />
+        <v-textarea v-if="publish.kind === 'note' && takes('note') && !isX" v-model="publish.note" :label="t('图文正文')"
+          density="compact" hide-details rows="4" auto-grow max-rows="12" @blur="showNoteStart" />
         <v-textarea v-if="publish.kind === 'note' && takes('images')" v-model="publish.images" rows="2"
           :label="isX ? t('媒体文件路径（每行一个，最多 4 个）') : t('图片路径（每行一个）')" density="compact" hide-details />
         <v-text-field v-if="publish.kind === 'article' && takes('contentFile')" v-model="publish.contentFile" :label="t('文章内容文件')" density="compact" hide-details />

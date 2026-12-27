@@ -22,6 +22,8 @@ For private sharing, send the JSON file directly. The recipient can open it in *
 
 ## Personalize Home and the sidebar
 
+On first use, Home shows three setup steps once the local service is ready and confirms there are no roles, message routes, conversations or saved Home layout. Choose **Get started** to open the role list. You can also follow the [first delivery guide](first-route_en.md).
+
 - On Home, choose **Edit card**, or open **Settings → Desktop → Customize Home → Featured card**. New cards use Starlight courier, with a paper plane in light mode and a glowing route in dark mode. Existing saved cards keep their design. You can also select Mountain lake, follow the theme, or use a picture, GIF, video or HTML. Images can be up to 16 MB and videos up to 64 MB. HTML can contain static markup and CSS animations up to 96 KB. Scripts and external assets are disabled. Leave the title empty to use the conversation name, or choose another destination for the card.
 - In **Customize Home → Home sections**, reorder the card, recent conversations, pending replies and devices. Keep at least one section and choose **Save changes**.
 - Choose **Customize menu** under **Settings → Desktop** or next to **All features**. Rename groups, drag links between them or hide links, then choose **Save menu**. Home stays visible. Hidden links remain in **All features**.

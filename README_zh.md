@@ -76,11 +76,11 @@
 
 #### 工作台
 
-把素材、提示词和生成步骤连成一张画布，运行后在项目里预览作品。命令、Agent 任务和人工检查也可以接进同一流程。
+把分镜提示词和配色要求接到插画生成节点，再安排人工检查。点击「运行」查看运行选项，生成后可在项目里预览作品。画布也能接入命令和 Agent 任务。
 
 [搭建并运行工作台画布](docs/workbench-canvas.md) · [功能图解](assets/feature-guide/workbench-zh.svg)
 
-[![工作台的 WebGUI 示例界面](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
+[![工作台画布示例，分镜和配色两条支线汇入插画生成，再由人工检查构图与配色](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
 
 #### 设备互联
 
@@ -114,11 +114,11 @@
 
 ##### 语音助手
 
-对着麦克风说话，助手识别语音、交给选定的对话模型，再把回答读出来。语音助手保留自己的对话记录。
+选择角色，在「当前对话」里核对对话模型、语音识别和语音播报设置。点击「开始语音」后对着麦克风说话，助手会读出回答。语音助手单独保留对话记录。
 
 [配置语音助手与对话模型](src/plugins/io.rabiroute.manager.voice-assistant/README.md) · [功能图解](assets/feature-guide/voice-zh.svg)
 
-[![语音助手的 WebGUI 示例界面](assets/screenshots/guide-voice.png)](assets/screenshots/guide-voice.png)
+[![语音助手已选中拉比，右侧列出当前对话设置，等待点击「开始语音」](assets/screenshots/guide-voice.png)](assets/screenshots/guide-voice.png)
 
 ##### 角色配置
 

@@ -29,6 +29,22 @@ h2 { font-size: 22px; } .muted { color: rgb(var(--v-theme-on-surface)); opacity:
   font:14px var(--rr-font-sans); color:var(--rr-heading); border:1px solid var(--rr-border);
   padding:6px 10px; border-radius:var(--rr-radius-m); background:var(--rr-input); max-width:100%; min-width:0;
 }
+.event-short { display: none; }
+@container timeline-dock (max-width: 43rem) {
+  .date-toolbar {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) 44px 44px;
+    gap: 4px; padding: 6px 8px;
+  }
+  .date-toolbar .v-spacer { display: none; }
+  .date-toolbar input { grid-area: 1 / 1 / 2 / 3; justify-self: start; }
+  .date-toolbar .timeline-live { grid-area: 1 / 3 / 2 / -1; justify-self: end; }
+  .date-toolbar .v-btn { min-width: 0; height: 44px; padding-inline: 4px; letter-spacing: normal; }
+  .date-toolbar .v-btn--icon { width: 44px; }
+}
+@container timeline-dock (max-width: 26rem) {
+  .event-label { display: none; }
+  .event-short { display: inline; }
+}
 .navigation-message { padding: 0 14px 8px; font-size: 12px; opacity: .7; }
 .events-scroller { position: relative; height: var(--event-list-height); overflow-y: auto; overflow-anchor: none; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 10px; }
 .events-scroller::after { content: ''; flex: 0 0 calc(var(--event-list-height) - 80px); }
@@ -46,4 +62,4 @@ h2 { font-size: 22px; } .muted { color: rgb(var(--v-theme-on-surface)); opacity:
 .recording-event-row time { flex:none; font-size:12px; color:var(--rr-muted); font-variant-numeric: tabular-nums; }
 .recording-event-row div { flex: 1; min-width: 0; } .recording-event-row p { color:var(--rr-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; margin-top: 4px; }
 .no-events { text-align:center; padding:32px; color:var(--rr-muted); }
-@media(max-width: 650px) { .recording-preview { height: 240px; } .date-toolbar { gap: 0; padding: 4px; flex-wrap: wrap; } .recording-event-row { gap: 10px; padding: 12px; } }
+@media(max-width: 650px) { .recording-preview { height: 240px; } .recording-event-row { gap: 10px; padding: 12px; } }
