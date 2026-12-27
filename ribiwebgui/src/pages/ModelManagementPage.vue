@@ -723,7 +723,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
             </v-menu>
           </div>
         </template>
-        <template #default="{ apiRows, serviceRows, apiLoading, subscriptionsLoading, apiFailed, editApiModel, codexQuotaRevision, openAccounts }">
+        <template #default="{ apiRows, serviceRows, apiLoading, subscriptionsLoading, apiFailed, editApiModel, codexQuotaRevision, openAccounts, codexRemoved }">
           <v-alert v-for="(error, index) in remoteCatalogErrors" :key="index" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
           <template v-if="servicesOpen">
             <v-btn v-if="focusedService" style="justify-self: start" variant="text" size="small" prepend-icon="mdi-arrow-left"
@@ -739,7 +739,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
                 </span>
               </div>
               <ModelLibraryTable services :rows="[]" :api-rows="serviceRows" :visible-services="apiRows" :labels="{ ...copy, modelLibrary: serviceLabel }"
-                :loading="apiLoading" :device-id="deviceId" :codex-quota-revision="codexQuotaRevision" @api-details="editApiModel" @accounts="openAccounts" />
+                :loading="apiLoading" :device-id="deviceId" :codex-quota-revision="codexQuotaRevision" @api-details="editApiModel" @accounts="openAccounts" @codex-removed="codexRemoved" />
               <div v-if="!apiRows.length && !apiLoading && !apiFailed" class="service-empty" role="status">
                 <template v-if="search?.trim()">
                   {{ isEnglish ? "No matching services" : "没有匹配的服务" }}

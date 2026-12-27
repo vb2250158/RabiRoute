@@ -50,6 +50,7 @@ defineSlots<{
   default(props: { apiRows: ApiModelLibraryRow[]; serviceRows: ApiModelLibraryRow[]; apiLoading: boolean; subscriptionsLoading: boolean; apiFailed: boolean;
     editApiModel: (id: string, modelId?: string) => void;
     openAccounts: (provider?: LoginProvider, accountId?: string) => void;
+    codexRemoved: (empty: boolean) => void;
     canAddApi: boolean; addApi: () => void; codexQuotaRevision: number }): unknown;
   "add-model"(props: { canAddApi: boolean; addApi: () => void }): unknown;
 }>();
@@ -300,6 +301,13 @@ function openQuotaAccounts(provider?: LoginProvider, accountId?: string) {
   openAccounts(provider, accountId, provider === "codex");
 }
 
+function codexRemoved(empty: boolean) {
+  if (empty) return accountsChanged("codex", true);
+  // Keep the quota dialog and its scroll position while refreshing the model list.
+  writePersistentPreview(subscriptionsPreviewKey, undefined);
+  void loadSubscriptions(true);
+}
+
 function accountsChanged(provider: LoginProvider, removed: boolean) {
   codexQuotaRevision.value += 1;
   if (removed || provider === "workbuddy") {
@@ -480,7 +488,7 @@ onBeforeUnmount(() => {
       {{ error || subscriptionError }} <v-btn variant="text" size="small" @click="error ? load(true) : loadSubscriptions()">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
     <slot :api-rows="rows" :service-rows="serviceRows" :api-loading="apiLoading" :subscriptions-loading="subscriptionsLoading" :api-failed="apiFailed" :edit-api-model="editApiModel"
-      :open-accounts="openQuotaAccounts" :can-add-api="canAddApi" :add-api="addApi" :codex-quota-revision="codexQuotaRevision" />
+      :open-accounts="openQuotaAccounts" :codex-removed="codexRemoved" :can-add-api="canAddApi" :add-api="addApi" :codex-quota-revision="codexQuotaRevision" />
     <SubscriptionAccounts v-if="accountsOpen" :initial="accountsOpen.provider" :account-id="accountsOpen.accountId"
       :sign-in="accountsOpen.signIn" @close="accountsOpen = undefined" @changed="accountsChanged" />
     <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable

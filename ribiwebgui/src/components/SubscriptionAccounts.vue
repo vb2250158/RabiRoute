@@ -3,15 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
 import { requestApiModel, type DesktopProfile, type LoginProvider } from "./apiModelCatalog";
 import { filterPlatforms, loginPlatforms, platformList } from "./subscriptionPlatforms";
+import { subscriptionWriteOptions, type Account, type Roster } from "./subscriptionRoster";
 
-type Account = { id: string; username: string | null; authorizationRequired: boolean; active?: boolean };
-type Roster = {
-  accounts: Account[];
-  available: Account[];
-  desktop?: (DesktopProfile & { id?: string; username?: string | null })[];
-  writable: boolean;
-  identity: { applicationGenerationId: string; managerInstanceId: string };
-};
 type Challenge = { loginId: string; userCode?: string; verificationUrl: string; expiresAt: number };
 type Result = { state: "waiting" | "connected" | "cancelled"; username?: string };
 
@@ -127,18 +120,8 @@ async function load(next = provider.value) {
   } finally { loading.value = false; }
 }
 
-function write<T>(url: string, body?: object, closing = false) {
-  const { applicationGenerationId, managerInstanceId } = roster.value!.identity;
-  return requestApiModel<T>(url, {
-    method: body ? "POST" : "DELETE", cache: "no-store", keepalive: closing,
-    signal: closing ? undefined : AbortSignal.any([controller.signal, AbortSignal.timeout(40_000)]),
-    headers: {
-      "x-rabiroute-expected-application-generation-id": applicationGenerationId,
-      "x-rabiroute-expected-manager-instance-id": managerInstanceId,
-      ...(body && { "content-type": "application/json" }),
-    },
-    body: body && JSON.stringify(body),
-  });
+function write<T>(url: string, action: object | "DELETE", closing = false) {
+  return requestApiModel<T>(url, subscriptionWriteOptions(roster.value!.identity, controller.signal, action, closing));
 }
 
 async function update(account: Account, action: "activate" | "add" | "remove") {
@@ -148,7 +131,7 @@ async function update(account: Account, action: "activate" | "add" | "remove") {
   try {
     const remove = action === "remove";
     roster.value = provider.value === "workbuddy" ? await write<Roster>(path(), { action, id: account.id })
-      : remove ? await write<Roster>(path() + "/" + account.id) : await write<Roster>(path(), { id: account.id });
+      : remove ? await write<Roster>(path() + "/" + account.id, "DELETE") : await write<Roster>(path(), { id: account.id });
     if (remove && target.value === account.id) target.value = undefined;
     removing.value = undefined;
     status.value = (remove ? label("已移除 ", "Removed ") : label("已连接 ", "Connected ")) + accountName(account);

@@ -84,8 +84,11 @@ async function save() {
     <div class="quota-heading">
       <button type="button" class="model-quota-account-name" :title="label('编辑 Markdown 备注','Edit Markdown note')" @click="edit"><strong>{{ name }}</strong></button>
       <CodexPlan :account="account" />
-      <v-btn variant="text" color="primary" size="x-small" prepend-icon="mdi-pencil-outline"
-        :aria-label="label('编辑备注', 'Edit note') + ' · ' + name" @click="edit">{{ label("编辑", "Edit") }}</v-btn>
+      <div class="note-actions">
+        <v-btn variant="text" color="primary" size="x-small" prepend-icon="mdi-pencil-outline"
+          :aria-label="label('编辑备注', 'Edit note') + ' · ' + name" @click="edit">{{ label("编辑", "Edit") }}</v-btn>
+        <slot name="actions" :busy="busy || editing" />
+      </div>
     </div>
     <details v-if="compact && note" class="note-fold">
       <summary>{{ label("查看备注","Show note") }}</summary>
@@ -124,6 +127,7 @@ async function save() {
 .note-fold summary { cursor:pointer; font-size:12px; color:var(--rr-muted); margin-top:3px; }
 .quota-identity { min-width: 0; }
 .quota-heading { display:flex; align-items:center; flex-wrap:wrap; gap:2px 6px; }
+.note-actions { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
 .model-quota-account-name, .quota-owner { color:var(--rr-text); overflow-wrap:anywhere; min-width:0; }
 .model-quota-account-name { text-align:start; cursor:pointer; }
 .model-quota-account-name:is(:hover,:focus-visible) { color:var(--rr-accent); text-decoration:underline; text-underline-offset:3px; }

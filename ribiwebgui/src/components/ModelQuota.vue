@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
 import { peerManagerPath } from "../peerManagerTarget";
 import { useCodexDesktopAccount } from "./codexDesktopAccount";
+import { useCodexAccountRemoval } from "./codexAccountRemoval";
 import { isMediaQuotaSource, type ModelQuotaSource } from "./modelLibraryPresentation";
 
 import ModelQuotaReadings from "./ModelQuotaReadings.vue";
@@ -10,10 +11,10 @@ import PelicanBatch from "./PelicanBatch.vue";
 import { groupQuotaAccounts, type AccountStatus, type QuotaAccount, type QuotaBucket } from "./modelQuotaPresentation";
 
 const props = defineProps<{ serviceName?: string; source?: "codex" | ModelQuotaSource; connectionId?: string; deviceId?: string; fallbackUrl?: string }>();
-const emit = defineEmits<{ accounts: [provider: "codex" | "workbuddy", accountId?: string] }>();
+const emit = defineEmits<{ accounts: [provider: "codex" | "workbuddy", accountId?: string]; codexRemoved: [empty: boolean] }>();
 const canManage = computed(() => !props.deviceId && (props.source === "codex-subscription" || props.source === "workbuddy-http"));
 function manage(id?: string) {
-  if (!canManage.value) return;
+  if (!canManage.value || removing.value) return;
   detailsOpen.value = false;
   emit("accounts", props.source === "workbuddy-http" ? "workbuddy" : "codex", id);
 }
@@ -48,6 +49,17 @@ const counts = computed<{ key: AccountStatus; count: number; label: string }[]>(
   .map(key => ({ key, count: groups.value[key].length, label: statusLabels.value[key] })));
 const visibleAccounts = computed(() => filter.value && groups.value[filter.value].length
   ? groups.value[filter.value] : accounts.value);
+const { removing, remove, removalNotice } = useCodexAccountRemoval(
+  account => desktopVisible.value && !desktop.value?.busy && !loading.value && visibleAccounts.value.includes(account),
+  id => {
+    accounts.value = accounts.value.filter(account => account.id !== id);
+    if (filter.value && !groups.value[filter.value].length) filter.value = undefined;
+    if (accounts.value.length < 2) detailsOpen.value = false;
+    if (desktopVisible.value) void refreshDesktop();
+    emit("codexRemoved", !accounts.value.length);
+  },
+  label,
+);
 const detailsTitle = computed(() => [props.serviceName, label("账号额度", "Account quotas")].filter(Boolean).join(" · "));
 const showQuotaLink = computed(() => props.source !== "codex" && isMediaQuotaSource(props.source) && props.fallbackUrl &&
   (configurationRequired.value || failed.value || accounts.value.some(account => account.authorizationRequired || account.unavailable)));
@@ -81,7 +93,8 @@ function resetCountdown(resetsAt: string, expires = false) {
 }
 
 async function load(preload = false) {
-  if (!props.source || request) return;
+  if (!props.source || request || removing.value) return;
+  removalNotice.value = undefined;
   if (!preload) void refreshDesktop();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort("timeout"), 45_000);
@@ -187,7 +200,8 @@ onBeforeUnmount(() => {
           {{ item.label }} <b>{{ item.count }}</b>
         </span>
       </div>
-      <v-dialog v-model="detailsOpen" scrollable :max-width="desktop ? 864 : 760" :aria-label="detailsTitle" @after-leave="filter = undefined">
+      <v-dialog v-model="detailsOpen" :persistent="!!removing" scrollable :max-width="desktop ? 864 : 760"
+        :aria-label="detailsTitle" @after-leave="filter = undefined; removalNotice = undefined">
         <template #activator="{ props: activator }">
           <div class="account-links">
           <v-btn v-bind="activator" color="primary" size="small" variant="text" class="quota-details" append-icon="mdi-chevron-right">
@@ -197,7 +211,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <v-card :title="detailsTitle">
-          <div class="quota-filters" role="group" :aria-label="label('按额度状态筛选', 'Filter by quota status')">
+          <div class="quota-filters" :inert="!!removing" role="group" :aria-label="label('按额度状态筛选', 'Filter by quota status')">
             <v-btn size="small" :variant="!filter ? 'tonal' : 'text'" :aria-pressed="!filter" color="primary" @click="filter = undefined">
               {{ label("全部", "All") }} {{ accounts.length }}
             </v-btn>
@@ -206,11 +220,14 @@ onBeforeUnmount(() => {
               {{ item.label }} {{ item.count }}
             </v-btn>
           </div>
+          <v-alert v-if="removalNotice" :type="removalNotice.type" variant="tonal" density="compact" closable
+            @click:close="removalNotice = undefined">{{ removalNotice.message }}</v-alert>
           <v-card-text :key="filter" class="quota-scroll">
             <ModelQuotaReadings :accounts="visibleAccounts" :now="quotaClock" :codex="source === 'codex-subscription'" detailed :can-manage="canManage"
+              :loading="loading" :removing="removing" @remove="remove"
               :desktop="desktop" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
           </v-card-text>
-          <v-card-actions class="flex-wrap">
+          <v-card-actions class="flex-wrap" :inert="!!removing">
             <v-btn prepend-icon="mdi-refresh" :loading="loading" @click="load()">{{ refreshLabel }}</v-btn>
             <v-btn v-if="canManage" color="primary" prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
             <PelicanBatch v-if="canManage && source === 'codex-subscription'" :accounts="accounts" :quota-loading="loading" @refresh-quota="load()"
@@ -222,13 +239,16 @@ onBeforeUnmount(() => {
       </v-dialog>
     </template>
     <ModelQuotaReadings v-else :accounts="accounts" :now="quotaClock" :codex="source === 'codex-subscription'" :can-manage="canManage"
+      :loading="loading" :removing="removing" @remove="remove"
       :desktop="desktop" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
-    <v-btn v-if="canManage && accounts.length <= 1" class="quota-details" color="primary" size="small" variant="text"
+    <v-alert v-if="accounts.length <= 1 && removalNotice" :type="removalNotice.type" variant="tonal" density="compact" closable
+      @click:close="removalNotice = undefined">{{ removalNotice.message }}</v-alert>
+    <v-btn v-if="canManage && accounts.length <= 1" :disabled="!!removing" class="quota-details" color="primary" size="small" variant="text"
       prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
     <a v-if="showQuotaLink" :href="fallbackUrl" target="_blank" rel="noreferrer" class="model-quota-link">
       {{ label("查看用量", "Check usage") }} <v-icon size="12">mdi-open-in-new</v-icon>
     </a>
-    <v-btn variant="text" size="small" icon="mdi-refresh" :loading="loading" class="model-quota-refresh"
+    <v-btn variant="text" size="small" icon="mdi-refresh" :disabled="!!removing" :loading="loading" class="model-quota-refresh"
       :title="refreshLabel" :aria-label="[serviceName, refreshLabel].filter(Boolean).join(' · ')" @click="load()" />
   </div>
   <details v-else class="model-quota" @toggle="handleToggle">

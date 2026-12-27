@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Model services `io.rabiroute.manager.core` 0.1.227 adds **Remove account** to Codex API account quotas, including accounts that need to sign in again. After confirmation, RabiRoute updates the local account list and counts while keeping notes and the desktop sign-in.
 - Model services `io.rabiroute.manager.voice-assistant` 1.1.125 renews saved Codex sign-ins every 24 hours and catches up after startup or wake. Quota and model requests can retry once after a 401. Network errors, rate limits and access restrictions now appear separately from sign-in failures.
 - Codex accounts now show plan badges and support local Markdown notes. Batch pelican tests keep compatible selections when switching models, support manual trials of unlisted models, show live output and tool events per account, and cache the latest results.
 - In `io.rabiroute.manager.core` 0.1.226, batch pelican tests show each account’s remaining quota by time window. Refresh quotas directly from the results. Choose **Sign in** on a completed card or in its details, including cached results. Confirm **Switch and restart** to change the local Codex sign-in. **In use** marks the current account. Choose **Check again** to refresh the status after a failed switch.

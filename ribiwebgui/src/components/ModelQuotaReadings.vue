@@ -7,8 +7,8 @@ import CodexDesktopAction from "./CodexDesktopAction.vue";
 import CodexDesktopNotice from "./CodexDesktopNotice.vue";
 import QuotaAccountNote from "./QuotaAccountNote.vue";
 
-const props = defineProps<{ accounts: QuotaAccount[]; now: number; codex: boolean; detailed?: boolean; canManage?: boolean; desktop?: DesktopAccountView }>();
-const emit = defineEmits<{ signin: [id?: string]; switch: [account: QuotaAccount]; refreshDesktop: [] }>();
+const props = defineProps<{ accounts: QuotaAccount[]; now: number; codex: boolean; detailed?: boolean; canManage?: boolean; desktop?: DesktopAccountView; loading?: boolean; removing?: string }>();
+const emit = defineEmits<{ signin: [id?: string]; switch: [account: QuotaAccount]; refreshDesktop: []; remove: [account: QuotaAccount] }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const accountName = (account: QuotaAccount) => account.username || label("账号 ", "Account ") + account.number;
@@ -43,10 +43,17 @@ const windowName = (minutes: number | null) => quotaWindowName(minutes, label);
 </script>
 
 <template>
-  <div class="quota-readings" :class="{ 'quota-detail': detailed, 'quota-with-desktop': desktop?.supported || desktop?.currentId }">
+  <div class="quota-readings" :inert="!!removing" :class="{ 'quota-detail': detailed, 'quota-with-desktop': desktop?.supported || desktop?.currentId }">
     <CodexDesktopNotice :desktop="desktop" @refresh-desktop="emit('refreshDesktop')" @signin="emit('signin', $event)" />
     <section v-for="account in orderedAccounts" :key="account.id ?? account.number" class="model-quota-account">
-      <QuotaAccountNote v-if="codex && canManage && account.id" :account-id="account.id" :account="account" :name="accountName(account)" />
+      <QuotaAccountNote v-if="codex && canManage && account.id" :account-id="account.id" :account="account" :name="accountName(account)">
+        <template #actions="{ busy }">
+          <v-btn variant="text" color="error" size="x-small" prepend-icon="mdi-delete-outline"
+            :aria-label="label('删除账号', 'Remove account') + ' · ' + accountName(account)"
+            :loading="removing === account.id" :disabled="busy || loading || desktop?.busy || !!removing"
+            @click="emit('remove', account)">{{ label("删除账号", "Remove account") }}</v-btn>
+        </template>
+      </QuotaAccountNote>
       <strong v-else-if="codex" class="model-quota-account-name">{{ accountName(account) }}</strong>
       <strong v-else-if="detailed" class="model-quota-account-name">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
       <div class="account-windows">

@@ -16,7 +16,9 @@ A PC import includes the saved connection and manually added models. The destina
 
 The destination stores its own encrypted copy of the API key or selected Codex or Grok grant. It can make calls while the source is offline. Changes and removals do not sync. Importing an identical connection or an existing account leaves it unchanged. Provider token rotation may require a new sign-in. Desktop-only logins and local endpoints are unavailable for import. If confirmation is lost, refresh the destination list before retrying.
 
-## Switch the desktop Codex account from account quotas
+## Manage Codex accounts from account quotas
+
+In the local account quota list, choose **Remove account** under the account name, check the account and confirm. You can remove an account even if it needs to sign in again. RabiRoute stops using its models and keeps its local notes. This leaves Codex Desktop signed in and the OpenAI account intact. To clear notes too, choose **Edit**, clear the text and save before removing the account.
 
 In **Model services → Services → Codex API**, open account quotas. **In use** identifies the current local Codex sign-in. Choose **Switch** on another row, check the target, then choose **Switch and restart**. Save your work first. Quitting Codex can interrupt running tasks. Rabi waits for the desktop app and its backend to exit, changes the login, reopens the app with its configured launcher and checks the account. Model and proxy settings stay in place. CLI clients using the same login file also pick up the change.
 
