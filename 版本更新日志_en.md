@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- In `io.rabiroute.manager.core` 0.1.226, batch pelican tests show each account’s remaining quota by time window. Refresh quotas directly from the results. Choose **Sign in** on a completed card or in its details, including cached results. Confirm **Switch and restart** to change the local Codex sign-in. **In use** marks the current account. Choose **Check again** to refresh the status after a failed switch.
+
 - Home shows three steps for the first delivery once the local service is ready and no roles, routes, conversations or saved layout are present. Existing conversations and custom layouts keep their usual place.
 - Role services `io.rabiroute.manager.persona` 0.1.214 hides invalid companion history, matches desktop input heights and removes the black line under the empty player. On narrow screens, previous and next events share a row below the date and live controls.
 - The post editor in `io.rabiroute.manager.social-media` 0.1.33 grows with the text and returns to the first line when focus leaves the field.

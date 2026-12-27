@@ -28,14 +28,7 @@ export function roleForDisplay(role: RoleSummary, source = ""): RoleSummary {
 export type RoleCatalog = { items: RoleSummary[]; partial: boolean; error: string; loading: boolean; loaded: boolean; cached: boolean };
 type CatalogReadOptions = { signal?: AbortSignal; connect?: boolean };
 const emptyCatalog: Readonly<RoleCatalog> = { items: [], partial: false, error: "", loading: false, loaded: false, cached: false };
-type CatalogDevice = { deviceId: string; name: string };
-const devicePreviewKey = ["role-catalog-computers"];
-export function readRoleDevices(): CatalogDevice[] {
-  return readPreview<CatalogDevice[]>(devicePreviewKey) ?? [];
-}
-export function rememberRoleDevices(devices: CatalogDevice[] | undefined): void {
-  writePreview(devicePreviewKey, devices?.map(({ deviceId, name }) => ({ deviceId, name })));
-}
+export { readRoleDevices, rememberRoleDevices } from "./roleDevicePreview";
 
 const catalogPreviewKey = (source: string) => ["role-catalog", source];
 function rememberCatalog(source: string, value: RoleSummary[] | undefined): void {

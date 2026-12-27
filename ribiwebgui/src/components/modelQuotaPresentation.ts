@@ -1,16 +1,60 @@
 type QuotaWindow = { remainingPercent: number; durationMinutes: number | null; resetsAt: string | null };
 export type QuotaBucket = { id: string; name: string | null; windows: QuotaWindow[] };
+export function quotaWindowName(minutes: number | null, label: (zh: string, en: string) => string) {
+  if (!minutes) return label("额度周期", "Quota window");
+  if (minutes % 1440 === 0) return label(`${minutes / 1440} 天`, `${minutes / 1440}d`);
+  if (minutes % 60 === 0) return label(`${minutes / 60} 小时`, `${minutes / 60}h`);
+  return label(`${minutes} 分钟`, `${minutes}m`);
+}
+
+export function quotaTone(remainingPercent: number) {
+  if (remainingPercent <= 0) return "empty";
+  if (remainingPercent <= 15) return "low";
+  return "normal";
+}
+
+export function codexQuotaWindows(account?: QuotaAccount) {
+  if (!account || account.authorizationRequired || account.unavailable) return [];
+  // Additional feature limits are independent of the main Codex allowance.
+  return account.buckets.find(bucket => bucket.id === "codex")?.windows.filter(
+    window => Number.isFinite(window.remainingPercent) && window.remainingPercent >= 0 && window.remainingPercent <= 100
+  ) ?? [];
+}
+
 type QuotaCredit = { remaining: number; resetsAt: string | null; expiresAt?: string; unit?: "cny" | "characters" };
 export type QuotaAccount = {
   number: number;
   id?: string;
   username?: string | null;
+  plan?: string;
+  confirmedModels?: string[];
+  planFromLogin?: boolean;
   buckets: QuotaBucket[];
   credits?: QuotaCredit[];
   unavailable?: boolean;
   stale?: boolean;
   authorizationRequired?: boolean;
+  quotaIssue?: "missing_refresh" | "refresh_expired" | "refresh_revoked" | "refresh_reused" | "refresh_invalid" |
+    "region_restricted" | "access_denied" | "refresh_unavailable" | "rate_limited" | "desktop_refresh" | "session_rejected";
 };
+
+// Only render local strings. Older services omit the reason and newer ones may add codes.
+export function codexQuotaMessage(issue: QuotaAccount["quotaIssue"], label: (zh: string, en: string) => string) {
+  switch (issue) {
+    case "missing_refresh": return label("此登录缺少续期凭据", "No refresh credentials for this sign-in");
+    case "refresh_expired": return label("登录授权已过期", "Sign-in expired");
+    case "refresh_revoked": return label("登录授权已撤销", "Sign-in revoked");
+    case "refresh_reused": return label("续期凭据已使用", "Refresh token already used");
+    case "refresh_invalid": return label("登录授权已失效", "Sign-in is no longer valid");
+    case "region_restricted": return label("服务暂不支持当前地区", "Service unavailable in this region");
+    case "access_denied": return label("服务拒绝访问，请检查账号权限", "Access denied. Check account permissions.");
+    case "refresh_unavailable": return label("暂时无法续期，请稍后重试", "Could not renew the session. Try again later.");
+    case "rate_limited": return label("请求过于频繁，请稍后重试", "Too many requests. Try again later.");
+    case "desktop_refresh": return label("由 Codex 桌面端续期，请检查桌面端登录", "Check your sign-in in Codex Desktop, which manages renewal.");
+    case "session_rejected": return label("服务未接受当前登录，请稍后重试", "The service rejected this session. Try again later.");
+    default: return "";
+  }
+}
 
 // Different windows reset independently. A zero in any window is significant,
 // and a previous reading must never count towards the live totals.

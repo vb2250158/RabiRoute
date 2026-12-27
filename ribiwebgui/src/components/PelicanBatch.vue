@@ -1,0 +1,468 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
+import { useDisplayTime } from "../displayClock";
+import { useI18n } from "../i18n/index";
+import type { DesktopAccountView } from "./codexDesktopAccount";
+import CodexDesktopAction from "./CodexDesktopAction.vue";
+import CodexDesktopNotice from "./CodexDesktopNotice.vue";
+import { accountStatus, type QuotaAccount } from "./modelQuotaPresentation";
+import { pelicanLoginAccount, pelicanPrompt, pelicanTargets, previewDocument } from "./pelicanTest";
+import CodexPlan from "./CodexPlan.vue";
+import CodexQuotaSummary from "./CodexQuotaSummary.vue";
+import QuotaAccountNote from "./QuotaAccountNote.vue";
+
+const props = defineProps<{ accounts: QuotaAccount[]; desktop?: DesktopAccountView; quotaLoading: boolean }>();
+const emit = defineEmits<{ switch: [account: QuotaAccount]; signin: [id: string]; refreshDesktop: []; refreshQuota: [] }>();
+const { isEnglish } = useI18n();
+const t = (zh: string, en: string) => isEnglish.value ? en : zh;
+const byId = computed(() => new Map(props.accounts.flatMap(a => a.id ? [[a.id, a] as const] : [])));
+const title = computed(() => t("批量鹈鹕测试", "Batch pelican test"));
+const open = ref(false);
+const loading = ref(false);
+const failed = ref(false);
+const model = ref("");
+const effort = ref("medium");
+const levels = computed(() => [
+  { title:t("低","Low"), value:"low" }, { title:t("中","Medium"), value:"medium" },
+  { title:t("高","High"), value:"high" }, { title:t("极高","Extra high"), value:"xhigh" }
+]);
+const targets = shallowRef(new Map<string, Map<string, string>>());
+const candidates = shallowRef(new Map<string, Map<string, string>>());
+const succeeded = ref(new Set<string>());
+const selected = ref<string[]>([]);
+const choices = computed(() => props.accounts.flatMap(a => {
+  if (!a.id) return [];
+  const state = accountStatus(a);
+  const listed = targets.value.get(model.value)?.get(a.id);
+  const service = listed ?? candidates.value.get(model.value)?.get(a.id);
+  const verified = !!service && (succeeded.value.has(service) || !!a.confirmedModels?.includes(model.value));
+  const trial = !listed && !verified && !!service;
+  const reason = state === "auth" ? t("需登录", "Sign in") : state === "empty" ? t("已用完", "Empty")
+    : !service ? t("不可调用", "Unavailable") : trial ? t("未列出 · 可试用", "Unlisted · Try") :
+      verified ? t("已实测","Verified") : "";
+  return [{ id:a.id, name:a.username || "#" + a.number, service, reason, trial, verified, disabled:!service || state === "auth" || state === "empty" }];
+}));
+const enabled = computed(() => choices.value.filter(a => !a.disabled));
+const picked = computed(() => enabled.value.filter(a => selected.value.includes(a.id)));
+type Tool = { index:number; name:string; state:string };
+function toolStatus(state:string) {
+  return state === 'completed' ? t('已完成','Completed') : state === 'started' ? t('调用中','Calling')
+    : state === 'failed' ? t('未完成','Incomplete') : t('已报告','Reported');
+}
+type Result = { tools:Tool[]; name:string; service:string; account:string; phase:string; reason?:string; start:number; end?:number; html:string; text:string };
+const results = ref<Result[]>([]);
+const current = ref(0);
+const result = computed(() => results.value[current.value]);
+const running = ref(false);
+const done = computed(() => results.value.filter(r => r.html).length);
+let controller: AbortController | undefined;
+const preferenceKey = "rabiroute.codex.pelican.settings.v1";
+const unavailableModel = ref("");
+function chooseModel(next:string | null) {
+  if (!next || next === model.value || !targets.value.has(next)) return;
+  model.value = next;
+  selected.value = picked.value.filter(a=>!a.trial).map(account => account.id);
+  remember();
+}
+function remember(nextModel = model.value, nextEffort = effort.value) {
+  if (!nextModel || !levels.value.some(level => level.value === nextEffort)) return;
+  try {
+    localStorage.setItem(preferenceKey, JSON.stringify({model:nextModel, effort:nextEffort}));
+    unavailableModel.value = "";
+  } catch { cacheError.value = true; }
+}
+async function refresh() {
+  loading.value = true;
+  failed.value = false;
+  selected.value = [];
+  try {
+    const response = await fetch("/api/model-services/shared?kind=llm", { cache:"no-store", signal:AbortSignal.timeout(30000) });
+    if (!response.ok) throw Error();
+    const data = (await response.json()).data;
+    const missing = new Map<string, Map<string,string>>();
+    const catalog = await pelicanTargets(props.accounts.flatMap(a => a.id ? [a.id] : []), data.services, missing);
+    candidates.value = missing;
+    if (!catalog.size) throw Error();
+    targets.value = catalog;
+    let preferred = model.value;
+    try {
+      const saved = JSON.parse(localStorage.getItem(preferenceKey) || 'null');
+      if (typeof saved?.model === 'string') preferred = saved.model;
+      if (levels.value.some(level => level.value === saved?.effort)) effort.value = saved.effort;
+    } catch { cacheError.value = true; }
+    unavailableModel.value = catalog.has(preferred) ? "" : preferred;
+    model.value = catalog.has(preferred) ? preferred : [...catalog].sort(([a,x],[b,y]) => y.size - x.size || b.localeCompare(a))[0]![0];
+  } catch { failed.value = true; }
+  finally { loading.value = false; }
+}
+const cacheKey = 'rabiroute.codex.pelican.last.v1';
+const savedAt = ref(0);
+const restored = ref(false);
+const cacheError = ref(false);
+const pinned = ref(false);
+const grid = ref(true);
+const resultsTop = ref<HTMLElement>();
+function changeView(tiles:boolean, index?:number) {
+  if (index !== undefined) selectRow(index);
+  grid.value = tiles;
+  void nextTick(() => {
+    const panel = resultsTop.value;
+    if (!panel) return;
+    panel.scrollIntoView({block:'nearest'});
+    panel.parentElement?.querySelector<HTMLElement>(tiles ? '.tile[aria-current="true"] .tile-details' : '.queue button[aria-pressed="true"]')?.focus();
+  });
+}
+const quarterSecond = () => 250;
+const now = useDisplayTime(() => running.value ? quarterSecond : undefined);
+const source = ref<HTMLElement>();
+const finished = computed(() => results.value.filter(r => r.end !== undefined).length);
+const errors = computed(() => results.value.filter(r => r.phase === 'error').length);
+const stopped = computed(() => results.value.filter(r => r.phase === 'stopped').length);
+const elapsed = (r: Result) => Math.max(0, ((r.end ?? now.value.getTime()) - r.start) / 1000).toFixed(1) + ' s';
+function status(r: Result) {
+  switch (r.phase) {
+    case "sending": return t("正在提交","Submitting");
+    case "waiting": return t("等待首字","Waiting for output");
+    case "output": return r.tools?.some(tool => tool.state === 'started') ? t("工具调用中","Calling tool") : r.text ? t("正在输出","Streaming") : t("等待正文","Waiting for text");
+    case "ready": return t("可预览","Ready");
+    case "recovered": return t("已恢复预览","Recovered preview");
+    case "stopped": return t("已停止等待","Stopped waiting");
+    default: return r.reason || t("请求失败","Failed");
+  }
+}
+function reason(code:string) {
+  if (/RATE_LIMIT|QUOTA|429/.test(code)) return t("额度不足或请求受限","Quota or rate limit");
+  if (/SIGNIN|LOGIN|401/.test(code)) return t("需要重新登录","Sign in again");
+  if (/UNAVAILABLE/.test(code)) return t("模型不可用，请刷新账号","Model unavailable. Refresh accounts.");
+  if (/TIMEOUT/.test(code)) return t("等待超过 10 分钟，已超时","Timed out after 10 minutes");
+  if (/INCOMPLETE/.test(code)) return t("输出中断，未收到完整结果","Output ended early");
+  if (/ACCESS_DENIED|SHARING_DISABLED/.test(code)) return t("没有此模型的调用权限","Model access denied");
+  if (/CONNECTION_CHANGED/.test(code)) return t("模型连接已变化，请重新选择","Model connection changed");
+  if (/HTTP_[0-9]+/.test(code)) return t("上游服务返回错误 ","Provider returned ") + code.split('_').pop();
+  if (/OPERATION_FAILED/.test(code)) return t("模型调用失败，服务未返回具体原因","Model request failed without a specific reason");
+  if (/OUTPUT_LIMIT/.test(code)) return t("输出超过长度限制","Output limit reached");
+  return t("生成失败","Generation failed") + (code ? " · " + code.replace(/^MODEL_SERVICE_/,'') : "");
+}
+function selectRow(index:number) { pinned.value = true; current.value = index; }
+function recover(row:Result) {
+  row.html = previewDocument(row.text, true);
+  row.phase = row.html ? 'recovered' : 'error';
+}
+function show() {
+  open.value = true;
+  if (results.value.length || loading.value) return;
+  try {
+    const saved = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+    if (saved?.prompt === pelicanPrompt && saved.rows?.length && saved.rows.every((r:Result) => props.accounts.some(a => a.id === r.account))) {
+      results.value = saved.rows.map((r:Result) => {
+        const account = props.accounts.find(a => a.id === r.account)!;
+        const row = {...r, name:account.username || '#'+account.number, html:r.phase === 'ready' ? previewDocument(r.text) : ''};
+        if (r.phase === 'recovered' || (r.phase === 'error' && /连接中断|Connection lost|输出中断|Output ended early|超时|Timed out/.test(r.reason ?? ''))) recover(row);
+        return row;
+      });
+      model.value = saved.model;
+      effort.value = saved.effort;
+      if (!localStorage.getItem(preferenceKey)) remember();
+      savedAt.value = saved.time;
+      current.value = Math.max(0,results.value.findIndex(r => r.html));
+      restored.value = true;
+      return;
+    }
+  } catch { cacheError.value = true; }
+  void refresh();
+}
+function saveLast() {
+  if (!results.value.some(r => r.text || r.tools.length)) return;
+  const time = Date.now();
+  try {
+    const rows = results.value.map(({html,name,...r}) => r);
+    localStorage.setItem(cacheKey,JSON.stringify({prompt:pelicanPrompt,model:model.value,effort:effort.value,time,rows}));
+    savedAt.value = time;
+    cacheError.value = false;
+  } catch { cacheError.value = true; }
+}
+function clearLast() {
+  try { localStorage.removeItem(cacheKey); savedAt.value = 0; cacheError.value = false; }
+  catch { cacheError.value = true; }
+}
+function stop() { controller?.abort(); }
+onBeforeUnmount(stop);
+async function run() {
+  if (running.value || !picked.value.length) return;
+  remember();
+  const batch = new AbortController();
+  controller = batch;
+  running.value = true;
+  restored.value = false;
+  savedAt.value = 0;
+  pinned.value = false;
+  grid.value = true;
+  current.value = 0;
+  const start = Date.now();
+  results.value = picked.value.map(a => ({account:a.id,name:a.name,service:a.service!,phase:'sending',tools:[],start,html:'',text:''}));
+  const timeout = AbortSignal.timeout(625000);
+  let failure = t('连接中断，结果未确认','Connection lost. Result unknown.');
+  try {
+    const response = await fetch('/api/model-services/codex-batch', {
+      method:'POST', headers:{'Content-Type':'application/json',Accept:'text/event-stream'},
+      body:JSON.stringify({ids:results.value.map(r=>r.service),trials:results.value.filter(r=>candidates.value.get(model.value)?.has(r.account)).map(r=>r.service),model:model.value,input:pelicanPrompt,reasoningEffort:effort.value}),
+      signal:AbortSignal.any([batch.signal,timeout])
+    });
+    if (!response.ok || !response.body) {
+      const problem = await response.json().catch(()=>null);
+      failure = reason(problem?.message || 'HTTP '+response.status);
+      return;
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    while (true) {
+      const {value,done:ended} = await reader.read();
+      if (ended && !buffer) break;
+      buffer += ended ? '\n' : value;
+      const lines = buffer.split('\n');
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const frame = JSON.parse(line.slice(5));
+        const data = frame.data ?? frame;
+        if (data.state === 'started') {
+          results.value.forEach(r => { r.phase = 'waiting'; });
+          continue;
+        }
+        const row = results.value[data.index];
+        if (!row || row.end !== undefined) continue;
+        if (typeof data.text === 'string') {
+          const offset = data.offset ?? 0;
+          if (!Number.isSafeInteger(offset) || offset < 0 || offset > row.text.length) throw Error('STREAM_GAP');
+          row.text = row.text.slice(0,offset) + data.text;
+        }
+        if (Array.isArray(data.tools)) row.tools = data.tools;
+        if (data.state === 'output') {
+          row.phase = 'output';
+          if (data.index === current.value && source.value) {
+            const el = source.value;
+            if (el.scrollTop + el.clientHeight >= el.scrollHeight - 36)
+              void nextTick(() => { el.scrollTop = el.scrollHeight; });
+          }
+          continue;
+        }
+        row.end = Date.now();
+        if (data.state === 'complete') { succeeded.value.add(row.service); row.html = previewDocument(row.text); }
+        row.phase = row.html ? 'ready' : 'error';
+        if (!row.html) row.reason = data.state === 'complete' ? t('未找到 SVG','No SVG found') : reason(data.code || '');
+        if (!row.html && /INCOMPLETE|TIMEOUT/.test(data.code || '')) recover(row);
+        if (row.html && done.value === 1 && !pinned.value) current.value = data.index;
+      }
+    }
+  } catch { if (timeout.aborted) failure = reason('TIMEOUT'); }
+  finally {
+    for (const row of results.value) {
+      if (row.end !== undefined) continue;
+      row.end = Date.now();
+      row.phase = batch.signal.aborted ? 'stopped' : 'error';
+      row.reason = failure;
+      if (!batch.signal.aborted) recover(row);
+    }
+    batch.abort();
+    running.value = false;
+    controller = undefined;
+    saveLast();
+  }
+}
+</script>
+
+<template>
+  <v-btn color="primary" prepend-icon="mdi-play-outline" @click="show">{{ title }}</v-btn>
+  <v-dialog v-model="open" :persistent="running" :max-width="results.length && grid ? 1380 : 1000" scrollable :aria-label="title">
+    <v-card :title="title">
+      <v-card-text>
+        <p class="prompt">{{ pelicanPrompt }}</p>
+        <v-progress-linear v-if="loading" indeterminate color="primary" />
+        <div v-else-if="failed" role="alert">{{ t("没有读到可用的 Codex 模型","No callable Codex models found") }}
+          <v-btn variant="text" @click="refresh">{{ t("重试","Retry") }}</v-btn>
+        </div>
+        <template v-else-if="!results.length">
+          <div class="settings">
+          <v-autocomplete :model-value="model" :items="[...targets.keys()]" :label="t('测试模型','Test model')" variant="outlined"
+            density="compact" hide-details @update:model-value="chooseModel" />
+          <v-autocomplete v-model="effort" :items="levels" :label="t('思考强度','Reasoning effort')" variant="outlined" density="compact" hide-details @update:model-value="remember(model, $event)" />
+          </div>
+          <p v-if="unavailableModel" class="hint">{{ t("上次模型暂不可用","Previous model unavailable") }} · {{ unavailableModel }} → {{ model }}</p>
+          <div class="tools">
+            <v-btn variant="text" color="primary" @click="selected = enabled.filter(a=>!a.trial || selected.includes(a.id)).map(a => a.id)">{{ t("全选可用账号","Select available") }}</v-btn>
+            <v-btn variant="text" @click="selected = []">{{ t("清空","Clear") }}</v-btn>
+            <span>{{ t("已选","Selected") }} {{ picked.length }} / {{ choices.length }}</span>
+          </div>
+          <p v-if="enabled.some(a=>a.trial)" class="hint mb-2">{{ t("全选会跳过未列出此模型的账号。可单独勾选试用，成功后会记住。","Select all skips unlisted accounts. Check them individually to try. Successful calls are remembered.") }}</p>
+          <div class="choices">
+            <div v-for="a in choices" :key="a.id" class="choice" :class="{ unavailable:a.disabled, chosen:!a.disabled && selected.includes(a.id) }">
+              <v-checkbox-btn v-model="selected" :value="a.id" :disabled="a.disabled" :aria-label="a.name" color="primary" />
+              <div class="choice-account">
+                <QuotaAccountNote compact :account-id="a.id" :account="byId.get(a.id)" :name="a.name" />
+                <CodexQuotaSummary :account="byId.get(a.id)" />
+              </div>
+              <small v-if="a.reason" :class="{'text-success':a.verified && !a.disabled,'text-warning':a.trial && !a.disabled}">{{ a.reason }}</small>
+            </div>
+          </div>
+          <p class="hint">{{ t("所有选中账号同时发送，每个账号消耗一次请求额度。最近一批结果缓存在当前浏览器。","One concurrent request per account uses subscription quota. Desktop login stays unchanged.") }}</p>
+        </template>
+        <template v-else>
+          <div ref="resultsTop" class="summary" aria-live="polite">
+            <div class="view-switch" role="group" :aria-label="t('结果视图','Result layout')">
+              <v-btn size="small" :variant="grid ? 'tonal' : 'text'" color="primary" :aria-pressed="grid" @click="changeView(true)">{{ t("网格","Grid") }}</v-btn>
+              <v-btn size="small" :variant="!grid ? 'tonal' : 'text'" color="primary" :aria-pressed="!grid" @click="changeView(false)">{{ t("详情","Details") }}</v-btn>
+            </div>
+            <span>{{ model }} · {{ t("思考强度","Reasoning effort") }} {{ levels.find(l => l.value === effort)?.title }}</span>
+            <v-btn v-if="!running" size="small" color="primary" variant="text" prepend-icon="mdi-refresh"
+              :loading="quotaLoading" :disabled="desktop?.busy" @click="emit('refreshQuota')">{{ t("刷新额度","Refresh quota") }}</v-btn>
+            <strong>{{ t("已结束","Finished") }} {{ finished }} / {{ results.length }}</strong>
+            <span v-if="running">{{ t("生成中","Running") }} {{ results.length - finished }}</span>
+            <span class="text-success">{{ t("可预览","Ready") }} {{ done }}</span>
+            <span v-if="errors" class="text-error">{{ t("失败","Failed") }} {{ errors }}</span>
+            <span v-if="stopped">{{ t("已停止","Stopped") }} {{ stopped }}</span>
+          </div>
+          <v-progress-linear class="mb-4" :model-value="100 * finished / results.length" color="secondary" rounded height="5" />
+          <div v-if="grid" class="result-grid">
+            <article v-for="(r,i) in results" :key="r.service" class="tile" :aria-current="i === current">
+              <div class="line tile-head">
+                <strong :title="r.name">{{ r.name }}</strong><CodexPlan :account="byId.get(r.account)" />
+                <div class="line tile-quota"><CodexQuotaSummary :account="byId.get(r.account)" /><time>{{ elapsed(r) }}</time></div>
+              </div>
+              <div class="tile-media">
+                <iframe v-if="r.html" sandbox="allow-scripts" tabindex="-1" loading="lazy"
+                  referrerpolicy="no-referrer" :srcdoc="r.html" :title="r.name" />
+                <pre v-else-if="r.text" dir="ltr">{{ r.text.slice(-600) }}</pre>
+                <template v-else>
+                  <v-progress-circular v-if="!r.end" indeterminate size="26" width="3" color="secondary" />
+                  <span :class="{'text-error':r.phase==='error'}">{{ status(r) }}</span>
+                </template>
+              </div>
+              <div class="line tile-info">
+                <span v-if="r.text" :class="{'text-success':r.html,'text-error':r.phase==='error'}">{{ status(r) }}</span>
+                <span v-if="r.text">{{ r.text.length }} {{ t("字","chars") }}</span>
+                <span v-if="r.tools?.length">{{ r.tools[r.tools.length - 1].name }} · {{ toolStatus(r.tools[r.tools.length - 1].state) }}</span>
+                <div class="tile-actions">
+                  <button type="button" class="tile-details" :aria-label="t('查看详情','Details') + ' · ' + r.name" @click="changeView(false,i)">{{ t("查看详情","Details") }} ↗</button>
+                  <CodexDesktopAction login :desktop="desktop" :account="pelicanLoginAccount(r, byId)" @switch="emit('switch', $event)" />
+                </div>
+              </div>
+            </article>
+          </div>
+          <div v-else class="review">
+            <div class="queue">
+              <button v-for="(r,i) in results" :key="r.service" :aria-pressed="i === current" @click="selectRow(i)">
+                <strong :title="r.name">{{ r.name }}</strong><CodexPlan :account="byId.get(r.account)" />
+                <CodexQuotaSummary :account="byId.get(r.account)" />
+                <span class="line">
+                  <v-progress-circular v-if="!r.end" indeterminate size="13" width="2" color="secondary" />
+                  <span :class="{'text-success':r.html,'text-error':r.phase==='error'}">{{ status(r) }}</span>
+                  <span v-if="r.text">{{ r.text.length }} {{ t("字","chars") }}</span>
+                  <time>{{ elapsed(r) }}</time>
+                </span>
+              </button>
+            </div>
+            <div v-if="result" class="stage">
+              <div class="line">
+                <strong>{{ result.name }}</strong><CodexPlan :account="byId.get(result.account)" />
+                <CodexQuotaSummary :account="byId.get(result.account)" /><time>{{ elapsed(result) }}</time>
+                <CodexDesktopAction login :desktop="desktop" :account="pelicanLoginAccount(result, byId)" @switch="emit('switch', $event)" />
+              </div>
+              <div class="tools-log">
+                <strong>{{ t("工具调用","Tool calls") }}</strong>
+                <span v-if="!result.tools?.length">{{ t("未收到工具调用","No tool calls reported") }}</span>
+                <span v-for="tool in result.tools" :key="tool.index">{{ tool.name }} · {{ toolStatus(tool.state) }}</span>
+              </div>
+              <p v-if="result.phase==='recovered'" class="hint">{{ t("未收到完成确认，已用收到的源码恢复预览。","Completion unconfirmed. Preview restored from received source.") }}</p>
+              <iframe v-if="result.html" :key="result.service" sandbox="allow-scripts" referrerpolicy="no-referrer"
+                :srcdoc="result.html" :title="result.name" />
+              <div v-else-if="result.text" class="live">
+                <div class="line"><strong>{{ result.end ? status(result) : t("实时输出","Live output") }}</strong>{{ result.text.length }} {{ t("字","chars") }}</div>
+                <pre ref="source" :key="result.service">{{ result.text }}</pre>
+              </div>
+              <div v-else class="waiting">
+                <v-progress-circular v-if="!result.end" indeterminate size="36" width="3" color="secondary" />
+                <strong>{{ status(result) }}</strong>
+                <span v-if="!result.end">{{ t("收到内容后会在这里实时显示源码。","Source will appear here as output arrives.") }}</span>
+                <span v-else-if="result.phase==='stopped'">{{ t("已提交的请求仍可能消耗额度。","Submitted requests may still use quota.") }}</span>
+              </div>
+              <details v-if="result.html && result.end" :key="result.service + '-raw'"><summary>{{ t("查看原文","View source") }}</summary><pre>{{ result.text }}</pre></details>
+            </div>
+          </div>
+          <p v-if="savedAt" class="hint">{{ restored ? t("上次结果","Last run") : t("已缓存到当前浏览器","Saved in this browser") }} · {{ new Date(savedAt).toLocaleString() }}</p>
+          <p v-if="cacheError" class="text-warning">{{ t("无法读写本地缓存，请检查浏览器存储空间。","Cache unavailable. Check browser storage.") }}</p>
+        </template>
+      </v-card-text>
+      <v-card-actions class="flex-wrap">
+        <CodexDesktopNotice v-if="finished" :desktop="desktop" :defer-sign-in="running"
+          @refresh-desktop="emit('refreshDesktop')" @signin="emit('signin', $event)" />
+        <v-btn v-if="savedAt && results.length" @click="clearLast">{{ t("清除缓存","Clear cache") }}</v-btn>
+        <v-btn v-if="results.length && !running" @click="results = []; refresh()">{{ t("重新选择账号","New selection") }}</v-btn>
+        <v-spacer />
+        <v-btn v-if="running" color="warning" @click="stop">{{ t("停止全部","Stop all") }}</v-btn>
+        <v-btn v-else @click="open = false">{{ t("关闭","Close") }}</v-btn>
+        <v-btn v-if="!results.length" color="primary" variant="flat" :disabled="loading || failed || !picked.length" @click="run">{{ t("开始测试","Start test") }} ({{ picked.length }})</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+</template>
+
+<style scoped>
+.settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr)); gap:12px; }
+.prompt { border-inline-start:3px solid rgb(var(--v-theme-primary)); padding:10px 14px; margin-bottom:16px; background:rgba(var(--v-theme-primary),.06); }
+.tools,.choice { display:flex; align-items:center; gap:8px; }
+.tools { margin:10px 0; flex-wrap:wrap; }
+.choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:8px 12px; align-items:start; }
+.choice { border:1px solid var(--rr-border); min-height:58px; border-radius:10px; padding:8px 12px 8px 6px; overflow-wrap:anywhere; }
+.choice.chosen { background:rgba(0,155,148,.065); border-color:rgba(0,155,148,.52); }
+.choice:not(.unavailable):is(:hover,:focus-within) { border-color:var(--rr-accent); }
+.choice small { margin-inline-start:auto; flex-shrink:0; }
+.choice.unavailable { background:rgba(var(--v-theme-on-surface),.025); }
+.tools span { margin-inline-start:auto; font-weight:600; color:var(--rr-accent); }
+.tile-head { gap:6px; }
+.choice-account { min-width:0; }
+@media(max-width:540px) { .choice { flex-wrap:wrap; } .choice-account { flex:1; } .choice small { max-width:6em; } }
+.choices .v-checkbox-btn { flex:0 0 auto; }
+.choices .unavailable,.hint,small { color:var(--rr-muted); }
+small { margin-inline-start:auto; white-space:nowrap; }
+.hint { margin-top:16px; font-size:var(--rr-text-sm); }
+.summary,.line { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; }
+.summary { margin:14px 0 10px; }
+.summary strong { margin-inline-start:auto; }
+.view-switch { display:flex; gap:2px; }
+.result-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:14px; }
+.tile { position:relative; min-width:0; border:1px solid var(--rr-border); border-radius:10px; overflow:hidden; display:flex; flex-direction:column; }
+.tile:hover,.tile:focus-within { border-color:var(--rr-accent); box-shadow:inset 0 0 0 1px var(--rr-accent); }
+.tile-head,.tile-info { padding:10px 12px; font-size:var(--rr-text-sm); }
+.line.tile-head { gap:6px; }
+.tile-quota { flex-basis:100%; }
+.tile-head strong { flex:1; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.tile-head time,.tile-info,.tile-media { color:var(--rr-muted); }
+.tile-media { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:rgba(var(--v-theme-primary),.04); height:clamp(170px,22vh,270px); text-align:center; overflow-wrap:anywhere; }
+.tile-media iframe { width:100%; height:100%; border:0; pointer-events:none; }
+.tile-media pre { width:100%; display:flex; flex-direction:column; justify-content:flex-end; white-space:pre-wrap; overflow:hidden; text-align:start; padding:12px; font:12px/1.5 monospace; color:var(--rr-text); }
+.tile-info { margin-top:auto; }
+.tile-actions { display:flex; margin-inline-start:auto; align-items:center; gap:10px; }
+.tile-details { color:var(--rr-accent-text); white-space:nowrap; cursor:pointer; }
+.tile-details::after { content:""; position:absolute; inset:0; }
+/* Keep the login control above the card-wide Details hit area. */
+.tile-actions :deep(.v-btn) { position:relative; z-index:1; }
+.v-card-actions .desktop-notice { flex-basis:100%; padding:0 8px; font-size:var(--rr-text-sm); }
+.line { overflow-wrap:anywhere; gap:6px; }
+.line time { font-variant-numeric:tabular-nums; margin-inline-start:auto; }
+.queue .line { color:var(--rr-muted); font-size:var(--rr-text-sm); margin-top:5px; }
+.tools-log { display:flex; gap:6px 12px; flex-wrap:wrap; font-size:var(--rr-text-sm); color:var(--rr-muted); overflow-wrap:anywhere; }
+.stage>.line,.live .line,.tools-log { padding:8px 12px; border-bottom:1px solid var(--rr-border); }
+.stage { border:1px solid var(--rr-border); border-radius:8px; overflow:hidden; align-self:start; }
+.waiting { display:grid; place-content:center; justify-items:center; min-height:clamp(180px,36vh,370px); gap:12px; padding:16px; color:var(--rr-muted); text-align:center; }
+.live pre,.stage details { padding:12px; }
+.stage .live pre { max-height:42vh; font-size:13px; line-height:1.6; background:rgba(var(--v-theme-primary),.035); }
+.review { display:grid; grid-template-columns:minmax(180px,28%) minmax(0,1fr); gap:16px; }
+.queue { overflow:auto; max-height:55vh; }
+.queue button { width:100%; text-align:start; display:grid; padding:10px; overflow-wrap:anywhere; border-bottom:1px solid var(--rr-border); }
+.queue button:hover { background:rgba(var(--v-theme-primary),.06); }
+.queue button[aria-pressed=true] { color:rgb(var(--v-theme-primary)); background:rgba(var(--v-theme-primary),.13); }
+.stage iframe { width:100%; height:min(52vh,460px); border:1px solid var(--rr-border); }
+.stage pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:220px; overflow:auto; }
+.stage summary { cursor:pointer; }
+@media(max-width:680px){.review{grid-template-columns:minmax(0,1fr)}.queue{max-height:20vh}}
+</style>

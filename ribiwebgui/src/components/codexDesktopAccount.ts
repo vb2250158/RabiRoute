@@ -23,6 +23,7 @@ function failure(code: string, label: Label) {
     MODEL_SERVICE_MANAGER_CHANGED: label("服务已重启，请刷新列表。", "Service restarted. Refresh the list."),
     MODEL_SERVICE_CODEX_DESKTOP_CHANGED: label("Codex 或当前账号已变更，请核对后再切换。", "Codex or its account changed. Check the current account before switching."),
     MODEL_SERVICE_CODEX_DESKTOP_BUSY: label("Codex 正在切换账号，请稍候。", "Codex is already switching accounts. Please wait."),
+    MODEL_SERVICE_CODEX_REFRESH_UNAVAILABLE: label("暂时无法续期，请稍后重试。", "Could not renew the session. Try again later."),
     MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE: label("请检查 Windows 版 Codex 和本机登录文件。", "Check Codex for Windows and its local sign-in file."),
     MODEL_SERVICE_CODEX_DESKTOP_EXIT_FAILED: label("未确认 Codex 已退出，账号未切换。", "Could not confirm Codex exited. The account was not switched."),
     MODEL_SERVICE_CODEX_DESKTOP_ROLLED_BACK: label("切换失败，已恢复原登录。", "Could not switch accounts. The previous sign-in was restored."),

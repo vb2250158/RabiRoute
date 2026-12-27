@@ -6,7 +6,8 @@ import { createImmediateRouteComponent } from "../../../../../ribiwebgui/src/imm
 import RouteLoadingPage from "../../../../../ribiwebgui/src/components/RouteLoadingPage.vue";
 import RouteLoadErrorPage from "../../../../../ribiwebgui/src/components/RouteLoadErrorPage.vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
-import { readRoleDevices, rememberRoleDevices, useRoleStore, type RoleSummary } from "../../../../../ribiwebgui/src/stores/roleStore";
+import { useRoleStore, type RoleSummary } from "../../../../../ribiwebgui/src/stores/roleStore";
+import { readRoleDevices, rememberRoleDevices } from "../../../../../ribiwebgui/src/stores/roleDevicePreview";
 import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 import MessageConnectorIcon from "../../../io.rabiroute.manager.message-adapter-control/web/components/MessageConnectorIcon.vue";

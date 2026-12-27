@@ -97,3 +97,29 @@ test("leaving the local Codex view invalidates an open confirmation", async t =>
   assert.equal(calls.length, 1);
   assert.equal(desktop.value, undefined);
 });
+
+test("localized errors preserve desktop recovery instructions and never replay a switch", async t => {
+  let code = "MODEL_SERVICE_CODEX_DESKTOP_ROLLED_BACK";
+  const { desktop, switchDesktop, calls, refreshDesktop } = await setup(t, request => {
+    if (!request.method) return state(first);
+    const response = Response.json({ code: -1, message: code }, { status: code.endsWith("UNAVAILABLE") ? 503 : 409 });
+    response.json = async () => ({ code: -1, message: "操作失败，详情见日志" });
+    return response;
+  });
+  for (const [reason, message] of [
+    ["MODEL_SERVICE_CODEX_DESKTOP_ROLLED_BACK", /已恢复原登录/],
+    ["MODEL_SERVICE_CODEX_REFRESH_UNAVAILABLE", /暂时无法续期/],
+    ["MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED", /重新登录目标账号/],
+  ] as const) {
+    code = reason;
+    const result = switchDesktop(target);
+    settleConfirmDialog(true);
+    await result;
+    assert.match(desktop.value!.message, message);
+    assert.equal(desktop.value?.retryLogin, reason.endsWith("SIGNIN_REQUIRED") ? target.id : undefined);
+    assert.equal(desktop.value?.currentId, first);
+    await refreshDesktop();
+    assert.equal(desktop.value?.error, false);
+  }
+  assert.equal(calls.filter(call => call.method === "POST").length, 3);
+});

@@ -6,6 +6,7 @@ import { useCodexDesktopAccount } from "./codexDesktopAccount";
 import { isMediaQuotaSource, type ModelQuotaSource } from "./modelLibraryPresentation";
 
 import ModelQuotaReadings from "./ModelQuotaReadings.vue";
+import PelicanBatch from "./PelicanBatch.vue";
 import { groupQuotaAccounts, type AccountStatus, type QuotaAccount, type QuotaBucket } from "./modelQuotaPresentation";
 
 const props = defineProps<{ serviceName?: string; source?: "codex" | ModelQuotaSource; connectionId?: string; deviceId?: string; fallbackUrl?: string }>();
@@ -207,11 +208,13 @@ onBeforeUnmount(() => {
           </div>
           <v-card-text :key="filter" class="quota-scroll">
             <ModelQuotaReadings :accounts="visibleAccounts" :now="quotaClock" :codex="source === 'codex-subscription'" detailed :can-manage="canManage"
-              :desktop="desktop" @switch="switchDesktop" @signin="manage" />
+              :desktop="desktop" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
           </v-card-text>
-          <v-card-actions>
+          <v-card-actions class="flex-wrap">
             <v-btn prepend-icon="mdi-refresh" :loading="loading" @click="load()">{{ refreshLabel }}</v-btn>
             <v-btn v-if="canManage" color="primary" prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
+            <PelicanBatch v-if="canManage && source === 'codex-subscription'" :accounts="accounts" :quota-loading="loading" @refresh-quota="load()"
+              :desktop="desktop" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
             <v-spacer />
             <v-btn @click="detailsOpen = false">{{ label("关闭", "Close") }}</v-btn>
           </v-card-actions>
@@ -219,7 +222,7 @@ onBeforeUnmount(() => {
       </v-dialog>
     </template>
     <ModelQuotaReadings v-else :accounts="accounts" :now="quotaClock" :codex="source === 'codex-subscription'" :can-manage="canManage"
-      :desktop="desktop" @switch="switchDesktop" @signin="manage" />
+      :desktop="desktop" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
     <v-btn v-if="canManage && accounts.length <= 1" class="quota-details" color="primary" size="small" variant="text"
       prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
     <a v-if="showQuotaLink" :href="fallbackUrl" target="_blank" rel="noreferrer" class="model-quota-link">

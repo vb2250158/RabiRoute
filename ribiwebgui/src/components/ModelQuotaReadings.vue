@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "../i18n/index";
-import type { QuotaAccount } from "./modelQuotaPresentation";
+import { codexQuotaMessage, quotaTone, quotaWindowName, type QuotaAccount } from "./modelQuotaPresentation";
 import type { DesktopAccountView } from "./codexDesktopAccount";
-import RrStatusBadge from "./ui/RrStatusBadge.vue";
+import CodexDesktopAction from "./CodexDesktopAction.vue";
+import CodexDesktopNotice from "./CodexDesktopNotice.vue";
+import QuotaAccountNote from "./QuotaAccountNote.vue";
 
 const props = defineProps<{ accounts: QuotaAccount[]; now: number; codex: boolean; detailed?: boolean; canManage?: boolean; desktop?: DesktopAccountView }>();
-const emit = defineEmits<{ signin: [id?: string]; switch: [account: QuotaAccount] }>();
+const emit = defineEmits<{ signin: [id?: string]; switch: [account: QuotaAccount]; refreshDesktop: [] }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const accountName = (account: QuotaAccount) => account.username || label("账号 ", "Account ") + account.number;
@@ -36,43 +38,32 @@ function resetCountdown(resetsAt: string, expires = false) {
   return parts.filter(Boolean).join(" ") + (expires ? label(" 后到期", " until expiry") : label(" 后重置", " until reset"));
 }
 
-function windowName(minutes: number | null): string {
-  if (!minutes) return label("额度周期", "Quota window");
-  if (minutes % 1440 === 0) return label(`${minutes / 1440} 天`, `${minutes / 1440}d`);
-  if (minutes % 60 === 0) return label(`${minutes / 60} 小时`, `${minutes / 60}h`);
-  return label(`${minutes} 分钟`, `${minutes}m`);
-}
-
-function quotaTone(remainingPercent: number): "empty" | "low" | "normal" {
-  if (remainingPercent <= 0) return "empty";
-  if (remainingPercent <= 15) return "low";
-  return "normal";
-}
+const windowName = (minutes: number | null) => quotaWindowName(minutes, label);
 
 </script>
 
 <template>
   <div class="quota-readings" :class="{ 'quota-detail': detailed, 'quota-with-desktop': desktop?.supported || desktop?.currentId }">
-    <div v-if="desktop?.message" role="status" class="desktop-notice" :class="{ 'text-warning': desktop.error }">
-      <v-progress-circular v-if="desktop.busy" indeterminate size="16" width="2" color="primary" />
-      <span>{{ desktop.message }}</span>
-      <v-btn v-if="desktop.retryLogin" size="small" color="primary" variant="text" @click="emit('signin', desktop.retryLogin)">
-        {{ label("重新登录", "Sign in again") }}
-      </v-btn>
-    </div>
+    <CodexDesktopNotice :desktop="desktop" @refresh-desktop="emit('refreshDesktop')" @signin="emit('signin', $event)" />
     <section v-for="account in orderedAccounts" :key="account.id ?? account.number" class="model-quota-account">
-      <strong v-if="codex" class="model-quota-account-name">{{ accountName(account) }}</strong>
+      <QuotaAccountNote v-if="codex && canManage && account.id" :account-id="account.id" :account="account" :name="accountName(account)" />
+      <strong v-else-if="codex" class="model-quota-account-name">{{ accountName(account) }}</strong>
       <strong v-else-if="detailed" class="model-quota-account-name">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
       <div class="account-windows">
         <p v-if="account.authorizationRequired" class="model-quota-unavailable">
-          {{ codex ? label("该账号需要重新授权", "Authorization required") : label("需要重新登录或检查密钥", "Sign in again or check the key") }}
+          {{ codex ? codexQuotaMessage(account.quotaIssue, label) || label("该账号需要重新授权", "Authorization required") : label("需要重新登录或检查密钥", "Sign in again or check the key") }}
           <v-btn v-if="canManage" variant="text" size="small" color="primary" @click="emit('signin', account.id)">
             {{ label("重新登录", "Sign in again") }}
           </v-btn>
         </p>
-        <p v-else-if="account.unavailable" class="model-quota-unavailable">{{ label("读取失败，请重试", "Could not read quota. Retry") }}</p>
+        <p v-else-if="account.unavailable" class="model-quota-unavailable">
+          {{ (codex && codexQuotaMessage(account.quotaIssue, label)) || label("读取失败，请重试", "Could not read quota. Retry") }}
+        </p>
         <p v-else-if="!account.buckets.length && !account.credits?.length">{{ label("暂无可查询的额度", "No quota data") }}</p>
-        <p v-else-if="account.stale" class="model-quota-stale">{{ label("上次记录", "Last known quota") }}</p>
+        <template v-else-if="account.stale">
+          <p v-if="codex && account.quotaIssue" class="model-quota-unavailable">{{ codexQuotaMessage(account.quotaIssue, label) }}</p>
+          <p class="model-quota-stale">{{ label("上次记录", "Last known quota") }}</p>
+        </template>
         <p v-for="(credit, index) in account.credits" :key="index" class="model-quota-reading">
           <span v-if="credit.unit === 'cny'">{{ label("账户余额", "Account balance") }} <strong class="model-quota-credit">{{ cny.format(credit.remaining) }}</strong></span>
           <span v-else-if="credit.unit === 'characters'">{{ label("资源包剩余", "Package remaining") }} <strong class="model-quota-credit">{{ points.format(credit.remaining) }}</strong> {{ label("字符", "characters") }}</span>
@@ -102,12 +93,7 @@ function quotaTone(remainingPercent: number): "empty" | "low" | "normal" {
         </div>
       </div>
       <div v-if="desktop && account.id && (desktop.supported || account.id === desktop.currentId)" class="quota-desktop-action">
-        <RrStatusBadge v-if="account.id === desktop.currentId && !desktop.busy" tone="success" :label="label('当前使用', 'In use')" />
-        <v-btn v-else-if="desktop.supported && !account.authorizationRequired && account.id !== desktop.retryLogin" size="small" color="secondary" variant="tonal" prepend-icon="mdi-swap-horizontal"
-          :aria-label="label('切换到 ', 'Switch to ') + accountName(account)"
-          :disabled="desktop.busy" :loading="desktop.pending === account.id" @click="emit('switch', account)">
-          {{ label("切换", "Switch") }}
-        </v-btn>
+        <CodexDesktopAction :desktop="desktop" :account="account" @switch="emit('switch', $event)" />
       </div>
     </section>
   </div>
@@ -125,7 +111,6 @@ function quotaTone(remainingPercent: number): "empty" | "low" | "normal" {
   padding-block: 12px;
 }
 .quota-detail .model-quota-account + .model-quota-account { border-top: 1px solid var(--rr-border); }
-.desktop-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-block: 8px; overflow-wrap: anywhere; }
 .quota-detail .desktop-notice { position: sticky; top: 0; z-index: 1; background: var(--rr-surface); }
 .quota-detail.quota-with-desktop .model-quota-account { grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) 108px; }
 .quota-desktop-action { display: flex; justify-content: flex-end; }

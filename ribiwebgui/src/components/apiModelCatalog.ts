@@ -20,6 +20,14 @@ export function isApiModelProvider(id: string, credentialMode?: string) {
 export async function requestApiModel<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   if (!response.ok && response.status === 404) throw Object.assign(Error("HTTP_404"), { status: response.status });
+  // Manager localizes response.json().message. Account recovery needs the wire
+  // code (e.g. rolled back vs. unconfirmed), never a translated sentence.
+  if (!response.ok) {
+    const raw = await response.clone().json().catch(() => undefined);
+    if (typeof raw?.message === "string" && /^MODEL_SERVICE_[A-Z0-9_]+$/.test(raw.message)) {
+      throw Object.assign(Error(raw.message), { status: response.status });
+    }
+  }
   const body = await response.json().catch(cause => {
     if (!response.ok) throw Object.assign(Error(`HTTP_${response.status}`), { status: response.status });
     throw cause;

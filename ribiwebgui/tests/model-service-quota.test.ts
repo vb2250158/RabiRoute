@@ -1,12 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { accountStatus, groupQuotaAccounts, type QuotaAccount } from "../src/components/modelQuotaPresentation";
+import { accountStatus, codexQuotaMessage, codexQuotaWindows, groupQuotaAccounts, quotaTone, quotaWindowName, type QuotaAccount } from "../src/components/modelQuotaPresentation";
 import { apiModelLibraryRows } from "../src/components/modelLibraryPresentation";
 
 const sample = (number: number, ...percentages: number[]): QuotaAccount => ({
   number, buckets: [{ id: "plan", name: null, windows: percentages.map(remainingPercent => ({
     remainingPercent, durationMinutes: 300, resetsAt: null
   })) }]
+});
+
+test("Codex result summaries keep both allowance windows, excluding feature-only and missing readings", () => {
+  const account = sample(1, 78.5, 0);
+  const main = account.buckets[0]!;
+  main.id = "codex";
+  main.windows[1]!.durationMinutes = 10080;
+  account.buckets.unshift(...sample(2, 41).buckets);
+  assert.deepEqual(codexQuotaWindows(account).map(w => w.remainingPercent), [78.5, 0]);
+  assert.deepEqual(codexQuotaWindows({ ...account, stale: true }).map(w => quotaWindowName(w.durationMinutes, zh => zh)), ["5 小时", "7 天"]);
+  assert.deepEqual([0, 15, 16].map(quotaTone), ["empty", "low", "normal"]);
+  assert.deepEqual(codexQuotaWindows(sample(3, 100)), []);
+  assert.deepEqual(codexQuotaWindows({ ...account, unavailable: true }), []);
+  assert.deepEqual(codexQuotaWindows({ ...account, authorizationRequired: true }), []);
+  assert.deepEqual(codexQuotaWindows(), []);
 });
 
 test("a failed or cached read never changes another account's live quota", () => {
@@ -20,6 +35,19 @@ test("a failed or cached read never changes another account's live quota", () =>
     { remaining: [4, 7], empty: [1], stale: [2, 8], auth: [6], failed: [3], unknown: [5] });
   assert.equal(accountStatus({ ...sample(1), credits: [{ remaining: 0, resetsAt: null }] }), "empty");
   assert.equal(accountStatus({ ...sample(1), credits: [{ remaining: 0, resetsAt: null }, { remaining: 10, resetsAt: null }] }), "remaining");
+});
+
+test("only rejected refresh grants prompt for sign-in, including on mixed-version hosts", () => {
+  const zh = (value: string) => value;
+  const en = (_: string, value: string) => value;
+  assert.equal(accountStatus({ ...sample(1), authorizationRequired: true, quotaIssue: "refresh_reused" }), "auth");
+  assert.equal(accountStatus({ ...sample(2), unavailable: true, quotaIssue: "region_restricted" }), "failed");
+  assert.equal(accountStatus({ ...sample(3, 100), stale: true, quotaIssue: "refresh_unavailable" }), "stale");
+  assert.match(codexQuotaMessage("region_restricted", zh), /地区/);
+  assert.match(codexQuotaMessage("refresh_unavailable", en), /Try again/);
+  assert.match(codexQuotaMessage("refresh_revoked", en), /revoked/);
+  assert.equal(codexQuotaMessage(undefined, en), "");
+  assert.equal(codexQuotaMessage("unknown" as QuotaAccount["quotaIssue"], zh), "");
 });
 
 test("service search includes capabilities and preserves the provider for quota reads", () => {
