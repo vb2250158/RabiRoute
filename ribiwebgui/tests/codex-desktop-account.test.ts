@@ -287,13 +287,15 @@ test("localized errors preserve desktop recovery instructions and never replay a
   let code = "MODEL_SERVICE_CODEX_DESKTOP_ROLLED_BACK";
   const { desktop, switchDesktop, calls, refreshDesktop } = await setup(t, request => {
     if (!request.method) return state(first);
-    const response = Response.json({ code: -1, message: code }, { status: code.endsWith("UNAVAILABLE") ? 503 : 409 });
+    const response = Response.json({ code: -1, message: code }, { status: code.endsWith("UNAVAILABLE") || code.endsWith("PROXY_REQUIRED") ? 503 : 409 });
     response.json = async () => ({ code: -1, message: "操作失败，详情见日志" });
     return response;
   });
   for (const [reason, message] of [
     ["MODEL_SERVICE_CODEX_DESKTOP_ROLLED_BACK", /已恢复原登录/],
     ["MODEL_SERVICE_CODEX_REFRESH_UNAVAILABLE", /暂时无法续期/],
+    ["MODEL_SERVICE_CODEX_PROXY_REQUIRED", /代理和绕过设置/],
+    ["MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE", /检查代理服务/],
     ["MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED", /重新登录目标账号/],
   ] as const) {
     code = reason;
@@ -306,5 +308,5 @@ test("localized errors preserve desktop recovery instructions and never replay a
     await refreshDesktop();
     assert.equal(desktop.value?.error, false);
   }
-  assert.equal(calls.filter(call => call.method === "POST").length, 3);
+  assert.equal(calls.filter(call => call.method === "POST").length, 5);
 });

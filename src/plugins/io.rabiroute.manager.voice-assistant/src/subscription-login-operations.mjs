@@ -1,3 +1,5 @@
+import { codexProxyStatuses } from './codex-authorization.mjs';
+
 const empty = { type: 'object', additionalProperties: false };
 const id = { type: 'string', pattern: '^[a-f0-9]{64}$' };
 const generation = 'x-rabiroute-expected-application-generation-id';
@@ -6,6 +8,7 @@ const text = { type: 'string', minLength: 1 };
 const response = { mediaType: 'application/json', schema: { type: 'object', additionalProperties: true } };
 const headers = { 'cache-control': 'no-store' };
 const errors = {
+  ...codexProxyStatuses,
   MODEL_SERVICE_ACCESS_DENIED: 403, MODEL_SERVICE_MANAGER_CHANGED: 409, MODEL_SERVICE_LOGIN_INVALID: 400,
   MODEL_SERVICE_LOGIN_EXPIRED: 409, MODEL_SERVICE_LOGIN_FAILED: 409, MODEL_SERVICE_LOGIN_BUSY: 409,
   MODEL_SERVICE_LOGIN_SAVE_FAILED: 503, MODEL_SERVICE_CODEX_CLI_UNAVAILABLE: 503,

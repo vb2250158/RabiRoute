@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
 import { requestApiModel, type DesktopProfile, type LoginProvider } from "./apiModelCatalog";
+import { codexProxyMessage } from "./modelQuotaPresentation";
 import { filterPlatforms, loginPlatforms, platformList } from "./subscriptionPlatforms";
 import { subscriptionWriteOptions, type Account, type Roster } from "./subscriptionRoster";
 import QuotaAccountNote from "./QuotaAccountNote.vue";
@@ -90,7 +91,8 @@ function message(cause: unknown) {
     MODEL_SERVICE_LOGIN_EXPIRED: label("本次登录已过期，请重新开始。", "Sign-in expired. Start again."),
     MODEL_SERVICE_LOGIN_SAVE_FAILED: label("无法确认账号是否已保存，请刷新列表。", "Could not confirm the save. Refresh the list."),
   };
-  return copy[cause instanceof Error ? cause.message : ""] ?? label("操作结果暂未确认，请刷新列表。", "Could not confirm the result. Refresh the list.");
+  const code = cause instanceof Error ? cause.message : "";
+  return copy[code] || codexProxyMessage(code, label) || label("操作结果暂未确认，请刷新列表。", "Could not confirm the result. Refresh the list.");
 }
 
 function selectPlatform(next: LoginProvider) {
@@ -404,7 +406,7 @@ onBeforeUnmount(() => {
 .platform-heading .back { display: none; }
 .account-selector { container: subscription-picker / inline-size; }
 .v-card.account-dialog > .v-card-text.account-layout { display: grid; grid-template-columns: 228px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: 0; overflow: hidden; }
-.accounts { overflow-y: auto; padding: 16px 22px 22px; grid-template-columns: minmax(0, 1fr); }
+.accounts { overflow-y: auto; padding: 16px 22px 22px; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
 .providers { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; border-inline-end: 1px solid var(--rr-border); padding: 16px 14px; }
 .platform-list { overflow-y: auto; display: grid; align-content: start; gap: 4px; }
 .platform-option { height: 44px; padding: 0 12px; }

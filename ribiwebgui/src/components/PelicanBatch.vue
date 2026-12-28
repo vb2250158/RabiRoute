@@ -5,7 +5,8 @@ import { useI18n } from "../i18n/index";
 import type { DesktopAccountView } from "./codexDesktopAccount";
 import CodexDesktopAction from "./CodexDesktopAction.vue";
 import CodexDesktopNotice from "./CodexDesktopNotice.vue";
-import { accountStatus, type QuotaAccount } from "./modelQuotaPresentation";
+import { accountStatus, codexProxyMessage, type QuotaAccount } from "./modelQuotaPresentation";
+import { requestApiModel } from "./apiModelCatalog";
 import { pelicanLoginAccount, pelicanPrompt, pelicanTargets } from "./pelicanTest";
 import { usePelicanJob } from "./pelicanJob";
 import { confirmDialog } from "./ui/confirmDialog";
@@ -26,7 +27,7 @@ const showBatch = ref(false);
 const title = computed(() => t("批量鹈鹕测试", "Batch pelican test"));
 const open = ref(false);
 const loading = ref(false);
-const failed = ref(false);
+const failed = ref("");
 const model = ref("");
 const effort = ref("medium");
 const levels = computed(() => [
@@ -47,7 +48,8 @@ const choices = computed(() => props.accounts.flatMap(a => {
   const reason = state === "auth" ? t("需登录", "Sign in") : state === "empty" ? t("已用完", "Empty")
     : !service ? t("不可调用", "Unavailable") : trial ? t("未列出 · 可试用", "Unlisted · Try") :
       verified ? t("已实测","Verified") : "";
-  return [{ last:history.value.get(a.id), id:a.id, name:a.username || "#" + a.number, service, reason, trial, verified, disabled:!service || state === "auth" || state === "empty" }];
+  return [{ last:history.value.get(a.id), id:a.id, name:a.username || "#" + a.number, service, reason, trial, verified,
+    proxy:codexProxyMessage(a.quotaIssue, t), disabled:!service || state === "auth" || state === "empty" }];
 }));
 const enabled = computed(() => choices.value.filter(a => !a.disabled));
 const picked = computed(() => enabled.value.filter(a => selected.value.includes(a.id)));
@@ -83,14 +85,13 @@ function remember(nextModel = model.value, nextEffort = effort.value) {
 }
 async function refresh() {
   loading.value = true;
-  failed.value = false;
+  failed.value = "";
   selected.value = [];
   targets.value = new Map();
   candidates.value = new Map();
   try {
-    const response = await fetch("/api/model-services/shared?kind=llm", { cache:"no-store", signal:AbortSignal.timeout(30000) });
-    if (!response.ok) throw Error();
-    const data = (await response.json()).data;
+    const data = await requestApiModel<{ services: Parameters<typeof pelicanTargets>[1] }>(
+      "/api/model-services/shared?kind=llm", { cache:"no-store", signal:AbortSignal.timeout(30000) });
     const missing = new Map<string, Map<string,string>>();
     const catalog = await pelicanTargets(props.accounts.flatMap(a => a.id ? [a.id] : []), data.services, missing);
     candidates.value = missing;
@@ -104,7 +105,10 @@ async function refresh() {
     } catch { cacheError.value = true; }
     unavailableModel.value = catalog.has(preferred) ? "" : preferred;
     model.value = catalog.has(preferred) ? preferred : [...catalog].sort(([a,x],[b,y]) => y.size - x.size || b.localeCompare(a))[0]![0];
-  } catch { failed.value = true; }
+  } catch (cause) {
+    failed.value = codexProxyMessage(cause instanceof Error ? cause.message : "", t) ||
+      t("没有读到可用的 Codex 模型","No callable Codex models found");
+  }
   finally { loading.value = false; }
 }
 const pinned = ref(false);
@@ -139,6 +143,8 @@ function status(r: Result) {
   }
 }
 function reason(code:string) {
+  const proxy = codexProxyMessage(code, t);
+  if (proxy) return proxy;
   if (/RATE_LIMIT|QUOTA|429/.test(code)) return t("额度不足或请求受限","Quota or rate limit");
   if (/SIGNIN|LOGIN|401/.test(code)) return t("需要重新登录","Sign in again");
   if (/UNAVAILABLE/.test(code)) return t("模型不可用，请刷新账号","Model unavailable. Refresh accounts.");
@@ -252,7 +258,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
         <p v-if="cacheError" class="text-warning">{{ t("无法读写本地缓存，请检查浏览器存储空间。","Cache unavailable. Check browser storage.") }}</p>
         <v-progress-linear v-if="syncing || loading || (showBatch && !results.length && !warning)" indeterminate color="primary" />
         <template v-else-if="!results.length">
-          <div v-if="failed" role="alert">{{ t("没有读到可用的 Codex 模型","No callable Codex models found") }}
+          <div v-if="failed" role="alert">{{ failed }}
             <v-btn variant="text" @click="refresh">{{ t("重试","Retry") }}</v-btn>
           </div>
           <div v-else class="settings">
@@ -276,6 +282,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
                 <QuotaAccountNote :account-id="a.id" :account="byId.get(a.id)" :name="a.name" />
                 <div class="line">
                   <CodexQuotaSummary :account="byId.get(a.id)" />
+                  <span v-if="a.proxy" class="text-warning text-caption">{{ a.proxy }}</span>
                   <small v-if="a.reason" :class="{'text-success':a.verified && !a.disabled,'text-warning':a.trial && !a.disabled}">{{ a.reason }}</small>
                 </div>
               </div>
@@ -389,7 +396,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
         <v-spacer />
         <v-btn v-if="running" :loading="stopping" color="warning" @click="stop">{{ t("停止全部","Stop all") }}</v-btn>
         <v-btn @click="open = false">{{ t("关闭","Close") }}</v-btn>
-        <v-btn v-if="!showBatch && !reviewing" color="primary" variant="flat" :disabled="syncing || loading || failed || !!warning || !picked.length" @click="run">{{ t("开始测试","Start test") }} ({{ picked.length }})</v-btn>
+        <v-btn v-if="!showBatch && !reviewing" color="primary" variant="flat" :disabled="syncing || loading || !!failed || !!warning || !picked.length" @click="run">{{ t("开始测试","Start test") }} ({{ picked.length }})</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

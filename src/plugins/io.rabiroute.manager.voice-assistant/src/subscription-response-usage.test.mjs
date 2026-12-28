@@ -6,12 +6,13 @@ import { Readable } from "node:stream";
 import { EventEmitter } from "node:events";
 import childProcess from "node:child_process";
 import https from "node:https";
+import { createServer } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { createModelCallHistory } from "../../io.rabiroute.manager.video/modelCallStore.mjs";
 import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota, searchWithDshCodex } from "./codex-dsh-http.mjs";
 import { refreshSubscriptionAccount } from "./subscription-oauth.mjs";
-import { createMachineQuotaProxy, readSubscriptionText } from "./subscription-responses-http.mjs";
+import { createMachineQuotaProxy, readSubscriptionText, requireCodexProxy, withSubscriptionResponse } from "./subscription-responses-http.mjs";
 
 const event = obj => "data: " + JSON.stringify(obj) + "\n\n";
 
@@ -57,6 +58,7 @@ test("quota respects destination bypass and prefers valid process settings witho
   const lookup = createMachineQuotaProxy({ readUserProxy: () => { registryReads++; } });
   assert.equal(await lookup(quotaUrl, { env: { HTTPS_PROXY: fixtureProxy } }), fixtureProxy);
   assert.equal(await lookup(quotaUrl, { env: { HTTPS_PROXY: "http://", https_proxy: fixtureProxy } }), fixtureProxy);
+  assert.equal(await lookup(quotaUrl, { env: { HTTPS_PROXY: "http://", HTTP_PROXY: fixtureProxy }, strict: true }), undefined);
   assert.equal(await lookup(quotaUrl, { env: { HTTP_PROXY: fixtureProxy, NO_PROXY: "localhost,127.0.0.1,chatgpt.com:80" } }), fixtureProxy);
   assert.equal(await lookup(quotaUrl, { env: { HTTPS_PROXY: fixtureProxy, NO_PROXY: "chatgpt.com:443" } }), undefined);
   assert.equal(await lookup("https://quota.example.test/", { env: { no_proxy: ".example.test" } }), undefined);
@@ -177,6 +179,13 @@ test("Codex renewal follows the same TLS and network settings as model and quota
   const request = t.mock.method(https, "request", (url, options, callback) => {
     const { pathname } = new URL(url);
     calls.push({ path: pathname, proxy: options.agent?.proxy?.hostname });
+    if (options.agent.proxy.hostname === 'secure.invalid') {
+      assert.equal(options.agent.secureProxy, true);
+      assert.equal(options.agent.proxy.rejectUnauthorized, true);
+      assert.equal(options.agent.proxy.servername, 'secure.invalid');
+      assert.equal(options.agent.proxy.port, 443);
+      assert.deepEqual(options.agent.proxy.ALPNProtocols, ['http/1.1']);
+    }
     assert.equal(options.rejectUnauthorized, true);
     if (pathname.endsWith('/oauth/token')) assert.equal(options.headers.authorization, undefined);
     const pending = new EventEmitter();
@@ -209,34 +218,81 @@ test("Codex renewal follows the same TLS and network settings as model and quota
   await refreshSubscriptionAccount("codex", { refreshToken: "fixture" });
   await refreshSubscriptionAccount("codex", { refreshToken: "fixture", proxyUrl: "http://account.invalid:3128" });
   await readDshCodexQuota({ proxyUrl: "http://account.invalid:3128" });
+  await readDshCodexQuota({ proxyUrl: "https://secure.invalid" });
   await discoverDshCodexModels({ proxyUrl: "http://account.invalid:3128" });
   const search = account => searchWithDshCodex(account, 'model', 'query');
   assert.equal((await search({})).summary, 'completed answer');
   assert.equal(await generateWithDshCodex({}, 'model', 'request', []), 'completed answer');
   await search({proxyUrl: 'http://account.invalid:3128'});
-  process.env.NO_PROXY = 'chatgpt.com:443,auth.openai.com';
-  await refreshSubscriptionAccount("codex", { refreshToken: "fixture" });
-  await discoverDshCodexModels({});
-  await search({});
   await generateWithDshCodex({}, 'model', 'request', [], undefined, undefined, undefined, 'high');
   assert.deepEqual(efforts, [undefined, { effort: 'high' }]);
-  await search({proxyUrl: 'http://account.invalid:3128'});
+  const blocked = { message: 'MODEL_SERVICE_CODEX_PROXY_REQUIRED' };
+  await assert.rejects(search({proxyUrl:'invalid'}), blocked);
+  process.env.NO_PROXY = 'chatgpt.com:443,auth.openai.com';
+  await assert.rejects(refreshSubscriptionAccount("codex", { refreshToken: "fixture" }), blocked);
+  await assert.rejects(readDshCodexQuota({}), blocked);
+  await assert.rejects(discoverDshCodexModels({}), blocked);
+  await assert.rejects(search({}), blocked);
+  await assert.rejects(generateWithDshCodex({}, 'model', 'request', []), blocked);
+  await assert.rejects(search({proxyUrl: 'http://account.invalid:3128'}), blocked);
+  await assert.rejects(withSubscriptionResponse('CODEX', quotaUrl, {}, undefined, () => {}), blocked);
   assert.deepEqual(calls, [
     { path: "/backend-api/wham/usage", proxy: "fixture.invalid" },
     { path: "/backend-api/codex/models", proxy: "fixture.invalid" },
     { path: "/oauth/token", proxy: "fixture.invalid" },
     { path: "/oauth/token", proxy: "account.invalid" },
     { path: "/backend-api/wham/usage", proxy: "account.invalid" },
+    { path: "/backend-api/wham/usage", proxy: "secure.invalid" },
     { path: "/backend-api/codex/models", proxy: "account.invalid" },
     { path: "/backend-api/codex/responses", proxy: "fixture.invalid" },
     { path: "/backend-api/codex/responses", proxy: "fixture.invalid" },
     { path: "/backend-api/codex/responses", proxy: "account.invalid" },
-    { path: "/oauth/token", proxy: undefined },
-    { path: "/backend-api/codex/models", proxy: undefined },
-    { path: "/backend-api/codex/responses", proxy: undefined },
-    { path: "/backend-api/codex/responses", proxy: undefined },
-    { path: "/backend-api/codex/responses", proxy: "account.invalid" },
+    { path: "/backend-api/codex/responses", proxy: "fixture.invalid" },
   ]);
+});
+
+test('Codex needs a usable proxy even when discovery fails, and honours cancellation', async () => {
+  const blocked = { message: 'MODEL_SERVICE_CODEX_PROXY_REQUIRED' };
+  for (const lookup of [() => undefined, () => 'socks://localhost:1', () => 'http://localhost:0',
+    async () => { throw Error('unavailable settings'); }]) {
+    await assert.rejects(requireCodexProxy(quotaUrl, undefined, undefined, lookup), blocked);
+  }
+  const signal = AbortSignal.abort();
+  await assert.rejects(requireCodexProxy(quotaUrl, signal), { name: 'AbortError' });
+});
+
+test('a refused or rejected CONNECT cannot reach the origin or invalidate an account', async t => {
+  const proxy = createServer();
+  const tunnels = [];
+  proxy.on('connect', (req, socket, head) => {
+    tunnels.push([req.url, !!req.headers.authorization, head.length]);
+    socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
+  });
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  const port = proxy.address().port;
+  const original = https.request, bypass = process.env.NO_PROXY;
+  process.env.NO_PROXY = 'localhost';
+  const attempts = [];
+  const guard = t.mock.method(https, 'request', (url, options, done) => {
+    attempts.push(options.agent?.proxy?.port);
+    if (options.agent?.proxy?.host !== '127.0.0.1' || options.agent.proxy.port !== port)
+      throw Error('Only the loopback proxy is allowed in this test');
+    return original(url, options, done);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    proxy.close();
+    guard.mock.restore(); syncBuiltinESMExports();
+    if (bypass === undefined) delete process.env.NO_PROXY; else process.env.NO_PROXY = bypass;
+  });
+  const account = { proxyUrl: 'http://127.0.0.1:' + port, accountId: 'example', accessToken: 'fixture', refreshToken: 'fixture' };
+  const unavailable = { message: 'MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE', quotaIssue: 'proxy_unavailable' };
+  await assert.rejects(refreshSubscriptionAccount('codex', account, AbortSignal.timeout(3000)), unavailable);
+  await assert.rejects(readDshCodexQuota(account, AbortSignal.timeout(3000)), unavailable);
+  await new Promise(resolve => proxy.close(resolve));
+  await assert.rejects(generateWithDshCodex(account, 'model', 'test', [], AbortSignal.timeout(3000)), unavailable);
+  assert.deepEqual(tunnels, [['auth.openai.com:443', false, 0], ['chatgpt.com:443', false, 0]]);
+  assert.deepEqual(attempts, [port, port, port]);
 });
 
 test('stream reports only provider tool labels and public output', async () => {

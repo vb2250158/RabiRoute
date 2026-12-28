@@ -5,9 +5,8 @@ import { join, toNamespacedPath } from 'node:path';
 import { createInterface } from 'node:readline';
 import { discoverLocalCli } from '../../io.rabiroute.manager.video/workbenchCli.mjs';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
-import { createMachineQuotaProxy } from './subscription-responses-http.mjs';
+import { requireCodexProxy } from './subscription-responses-http.mjs';
 
-const machineProxy = createMachineQuotaProxy();
 const browserUrl = 'https://auth.openai.com/oauth/authorize';
 const deviceUrl = 'https://auth.openai.com/codex/device';
 const unavailable = () => Error('MODEL_SERVICE_CODEX_CLI_UNAVAILABLE');
@@ -109,7 +108,7 @@ async function authenticate(child, directory, signal, show, startTimeoutMs, type
 
 /** Only the challenge goes to the UI. The account owner awaits completion and stores the grant. */
 export async function startCodexLogin({
-  signal, mode = 'browser', locate = discoverLocalCli, spawnProcess = spawn, proxyFor = machineProxy, startTimeoutMs = 30_000,
+  signal, mode = 'browser', locate = discoverLocalCli, spawnProcess = spawn, proxyFor, startTimeoutMs = 30_000,
 } = {}) {
   if (mode !== 'browser' && mode !== 'device') throw failed();
   const type = mode === 'browser' ? 'chatgpt' : 'chatgptDeviceCode';
@@ -118,10 +117,11 @@ export async function startCodexLogin({
   let command;
   try { command = await locate('codex'); } catch { throw unavailable(); }
   if (!command) throw unavailable();
-  const proxy = await proxyFor(mode === 'browser' ? browserUrl : deviceUrl, { signal: deadline });
+  const proxy = await requireCodexProxy(mode === 'browser' ? browserUrl : deviceUrl, deadline, undefined, proxyFor);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|USERPROFILE|HOME|APPDATA|LOCALAPPDATA)$/i.test(key)));
-  if (proxy) env.HTTPS_PROXY = proxy;
+  env.HTTPS_PROXY = proxy;
+  env.HTTP_PROXY = proxy;
   const challenge = Promise.withResolvers();
   const completion = (async () => {
     const home = await mkdtemp(join(tmpdir(), 'rabi-codex-login-'));

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota, searchWithDshCodex } from './codex-dsh-http.mjs';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { readSubscriptionQuotas } from './subscription-quota.mjs';
-import { codexFailure, needsCodexLogin } from './codex-authorization.mjs';
+import { codexFailure, codexIssue, isCodexProxyIssue, needsCodexLogin } from './codex-authorization.mjs';
 
 const searchModels = ['gpt-6-luna', 'gpt-6.2-sol'];
 const rateLimited = 'MODEL_SERVICE_CODEX_RATE_LIMITED';
@@ -11,7 +11,8 @@ const signInRequired = 'MODEL_SERVICE_CODEX_SIGNIN_REQUIRED';
 export function codexSubscriptionServices({ confirmed, lifecycleSignal, importedAccounts = async () => [], discoverModels = discoverDshCodexModels, readQuota = readDshCodexQuota, searchAccount = searchWithDshCodex, snapshots, catalogSnapshots } = {}) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), lifecycleSignal, signal].filter(Boolean));
   const idFor = (identity, model) => 'codex-sub-' + createHash('sha256').update(identity + '\0' + model).digest('hex').slice(0, 40);
-  let cache = { rows: [], accountByService: new Map(), expires: 0 };
+  const emptyCache = () => ({ rows: [], accountByService: new Map(), blocked: new Map(), expires: 0 });
+  let cache = emptyCache();
   let flight, restoring, restored, revision = 0;
   const searchCooldowns = new Map();
   const catalogKey = account => 'codex:' + account.id;
@@ -34,6 +35,8 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
     if (account.quotaIssue) throw codexFailure(account.quotaIssue);
     try { return await request(account); }
     catch (error) {
+      const issue = codexIssue(error);
+      if (isCodexProxyIssue(issue)) throw codexFailure(issue);
       if (error?.status === 403) throw codexFailure('access_denied');
       if (error?.status !== 401 || !importedAccounts.renewRejected) throw error;
       signal.throwIfAborted();
@@ -42,6 +45,8 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
       if (!renewed) throw codexFailure('refresh_unavailable');
       try { return await request(renewed); }
       catch (retryError) {
+        const retryIssue = codexIssue(retryError);
+        if (isCodexProxyIssue(retryIssue)) throw codexFailure(retryIssue);
         if (retryError?.status === 401) throw codexFailure('session_rejected');
         throw retryError;
       }
@@ -49,7 +54,8 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
   }
 
   async function discover(account, current) {
-    const models = new Map(account.models.map(({ id, name }) => [id, name]));
+    if (account.quotaIssue) throw codexFailure(account.quotaIssue);
+    const models = new Map((account.models ?? []).map(({ id, name }) => [id, name]));
     for (const model of confirmed?.list(account.id) ?? []) if (!models.has(model)) models.set(model, model);
     try {
       const signal = deadline(18_000);
@@ -67,19 +73,24 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
   }
 
   async function refresh(current) {
-    const accounts = await importedAccounts().catch(() => []);
+    const accounts = await accountsWithStatus().catch(() => []);
     const results = await Promise.allSettled(accounts.map(account => discover(account, current)));
     const rows = [];
     const accountByService = new Map();
+    const blocked = new Map();
     for (const [index, result] of results.entries()) {
-      if (result.status !== 'fulfilled') continue;
+      if (result.status !== 'fulfilled') {
+        const issue = codexIssue(result.reason);
+        if (isCodexProxyIssue(issue)) blocked.set(accounts[index].id, issue);
+        continue;
+      }
       for (const row of result.value) {
         rows.push(row);
         accountByService.set(row.id, accounts[index].id);
       }
     }
     if (current !== revision) return list();
-    cache = { rows, accountByService, expires: Date.now() + (rows.length ? 60_000 : 10_000) };
+    cache = { rows, accountByService, blocked, expires: Date.now() + (rows.length && !blocked.size ? 60_000 : 10_000) };
     restored = undefined;
     return rows;
   }
@@ -89,6 +100,24 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
     const current = revision;
     flight ??= refresh(current).finally(() => { if (current === revision) flight = undefined; });
     return flight;
+  }
+
+  // A failed discovery must not hide other providers or turn an invocation
+  // into a missing-model error. Never authorize a call from display metadata.
+  function checkBatchProxy({ ids, model }) {
+    for (const [accountId, issue] of cache.blocked) {
+      if (ids.includes(idFor(accountId, model))) throw codexFailure(issue);
+    }
+  }
+
+  async function get(id) {
+    const rows = await list();
+    const row = rows.find(item => item.id === id);
+    if (!row && cache.blocked.size) {
+      if (!rows.length) throw codexFailure(cache.blocked.values().next().value);
+      for (const model of new Set(rows.map(item => item.model))) checkBatchProxy({ ids: [id], model });
+    }
+    return row;
   }
 
   async function restoreCatalog(current) {
@@ -175,12 +204,13 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
     flight = undefined;
     restoring = undefined;
     restored = undefined;
-    cache = { rows: [], accountByService: new Map(), expires: 0 };
+    cache = emptyCache();
     searchCooldowns.clear();
   }
 
   async function batchRow(id, model) {
     const rows = await list();
+    checkBatchProxy({ ids: [id], model });
     if (!rows.some(row => row.model === model)) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
     const account = (await accountsWithStatus()).find(a => idFor(a.id,model) === id);
     if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
@@ -189,7 +219,7 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
   }
 
   async function generate(id, prompt, parts, signal, onPreview, onUsage, reasoningEffort, onTool, generationTimeoutMs = 150000, outputLimit, trialModel) {
-    const row = trialModel ? await batchRow(id, trialModel) : (await list()).find(item => item.id === id);
+    const row = trialModel ? await batchRow(id, trialModel) : await get(id);
     if (!row) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
     if (parts.some(part => part.type !== 'image_url')) throw Error('MODEL_SERVICE_ATTACHMENT_UNSUPPORTED');
     const account = (await accountsWithStatus()).find(entry => trialModel
@@ -208,7 +238,7 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
   }
 
   async function search(id, query, signal, onUsage) {
-    const row = (await list()).find(item => item.id === id);
+    const row = await get(id);
     if (!row) throw Error('MODEL_SERVICE_CODEX_SEARCH_UNAVAILABLE');
     const account = (await accountsWithStatus()).find(entry => entry.id === cache.accountByService.get(id));
     if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
@@ -245,7 +275,7 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
       const account = accounts.get(accountId);
       if (!account) continue;
       if (account.quotaIssue) {
-        failure ??= codexFailure(account.quotaIssue);
+        if (!failure || isCodexProxyIssue(account.quotaIssue)) failure = codexFailure(account.quotaIssue);
         continue;
       }
       const cooldownKey = idFor(accountId, model);
@@ -274,7 +304,7 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
     throw failure ?? Error(signInRequired);
   }
 
-  return { batchRow, belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, readLiveQuotaForSwitch, generate, search, listSearch, searchPool, invalidate, displayList,
+  return { batchRow, checkBatchProxy, get, belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, readLiveQuotaForSwitch, generate, search, listSearch, searchPool, invalidate, displayList,
     pending: () => Boolean(flight || restoring), displaySnapshot: () =>
     cache.expires > Date.now() ? cache.rows : restored?.expires > Date.now() ? restored.rows : [] };
 }

@@ -246,7 +246,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     assertWritable();
     const subscription=subscriptionServices.find(([prefix])=>id.startsWith(prefix))?.[1];
     if (subscription) {
-      const service=trialModel && subscription===codexServices ? await codexServices.batchRow(id,trialModel) : (await subscription.list()).find(service=>service.id===id);
+      const service=trialModel && subscription===codexServices ? await codexServices.batchRow(id,trialModel)
+        : subscription===codexServices || subscription===planServices ? await subscription.get(id)
+        : (await subscription.list()).find(service=>service.id===id);
       assertWritable();
       if (!service) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
       const {modelLabel,accountUsername,...row}=service;
@@ -1399,6 +1401,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       }
       return {requests:null,metrics:{},source:'unavailable'};
     },
+    checkCodexBatchProxy: codexServices.checkBatchProxy,
     async chatModelServiceRevision(id, trialModel){return hash(JSON.stringify((await registeredChatModel(id, trialModel)).row));},
     async generateModelServiceText({id,revision,input,parts=[],onPreview,callContext,reasoningEffort,onTool,generationTimeoutMs,batchStream,trialModel}, requestSignal, authorize=()=>{}){
       authorize();

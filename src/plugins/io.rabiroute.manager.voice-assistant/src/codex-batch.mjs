@@ -51,8 +51,10 @@ export async function prepareCodexBatch(input, owner, run, authorizeModel, reply
   const { services } = await run(() => owner.sharedModelServices('llm', () => true));
   const matches = services.filter(s => s.provider === 'codex-subscription' && s.model === model && s.callable && s.invocation === 'generate-text');
   if (!matches.length || trials.some(id=>!ids.includes(id)) || !ids.every(id =>
-    matches.some(s=>s.id===id) || (trials.includes(id) && !services.some(s=>s.id===id))))
+    matches.some(s=>s.id===id) || (trials.includes(id) && !services.some(s=>s.id===id)))) {
+    owner.checkCodexBatchProxy?.({ ids, model });
     throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+  }
 
   const controller = new AbortController();
   const signal = AbortSignal.any([input.signal,controller.signal].filter(Boolean));

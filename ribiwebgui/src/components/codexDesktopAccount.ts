@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import { requestApiModel } from "./apiModelCatalog";
-import { accountStatus, type AccountStatus, type QuotaAccount } from "./modelQuotaPresentation";
+import { accountStatus, codexProxyMessage, type AccountStatus, type QuotaAccount } from "./modelQuotaPresentation";
 import { confirmDialog } from "./ui/confirmDialog";
 
 const path = "/api/model-services/codex-desktop-account";
@@ -84,7 +84,7 @@ function failure(code: string, label: Label) {
     MODEL_SERVICE_CODEX_DESKTOP_ROLLED_BACK: label("切换失败，已恢复原登录。", "Could not switch accounts. The previous sign-in was restored."),
     [uncertain]: label("暂未确认重启或登录结果，请打开 Codex 核对。", "Open Codex to check whether it restarted and signed in."),
   };
-  return messages[code] ?? messages[uncertain];
+  return messages[code] || codexProxyMessage(code, label) || messages[uncertain];
 }
 
 export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, accounts?: Ref<readonly QuotaAccount[]>) {
@@ -213,7 +213,7 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, acco
     const openedIn = view;
     const name = account.username || label("账号 ", "Account ") + account.number;
     const status = accountStatus(account, true);
-    const warning = quotaWarning(status, label);
+    const warning = codexProxyMessage(account.quotaIssue, label) || quotaWarning(status, label);
     const confirmed = await confirmDialog({
       title: label("切换 Codex 账号？", "Switch Codex account?"),
       message: [

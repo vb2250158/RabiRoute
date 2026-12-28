@@ -88,7 +88,7 @@ async function mountAccounts(t: test.TestContext, props: { initial: catalog.Logi
     "./QuotaAccountNote.vue": {}
   };
   runInNewContext(compiled.outputText, {
-    window, document, module, exports: module.exports, AbortController, AbortSignal, clearTimeout, setTimeout,
+    window, document, module, exports: module.exports, AbortController, AbortSignal, clearTimeout, setTimeout, Error,
     setInterval: () => assert.fail("account discovery must not poll"),
     require: (name: string) => mocks[name] ?? required(name)
   });
@@ -137,6 +137,16 @@ test("renewal follows the selected ID across browser and device sign-in, while a
   assert.match(state.error.value, /账号已不存在/);
   assert.equal(state.renewalAccount.value, undefined);
   assert.deepEqual(starts, ["second", "first", undefined]);
+});
+
+test("a proxy rejection during sign-in keeps the selected account and offers actionable guidance", async t => {
+  const { state, stop } = await mountAccounts(t, { initial: "codex", signIn: true, accountId: "first" }, async path => {
+    if (path.endsWith("-accounts")) return { accounts: [{ id: "first", username: "first@example.com" }], writable: true, identity: {} };
+    throw Error("MODEL_SERVICE_CODEX_PROXY_REQUIRED");
+  });
+  t.after(stop);
+  assert.match(state.error.value, /代理和绕过设置/);
+  assert.equal(state.renewalAccount.value?.id, "first");
 });
 
 test("the WorkBuddy account dialog refreshes on return and stops when closed", async t => {

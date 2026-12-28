@@ -35,8 +35,19 @@ export type QuotaAccount = {
   stale?: boolean;
   authorizationRequired?: boolean;
   quotaIssue?: "missing_refresh" | "refresh_expired" | "refresh_revoked" | "refresh_reused" | "refresh_invalid" |
-    "region_restricted" | "access_denied" | "refresh_unavailable" | "rate_limited" | "desktop_refresh" | "session_rejected";
+    "region_restricted" | "access_denied" | "refresh_unavailable" | "rate_limited" | "desktop_refresh" | "session_rejected" |
+    "proxy_required" | "proxy_unavailable";
 };
+
+export function codexProxyMessage(code: string | undefined, label: (zh: string, en: string) => string) {
+  switch (code) {
+    case "MODEL_SERVICE_CODEX_PROXY_REQUIRED":
+    case "proxy_required": return label("Codex 需要代理，请检查代理和绕过设置", "Codex requires a proxy. Check the proxy and bypass settings.");
+    case "MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE":
+    case "proxy_unavailable": return label("代理连接失败，请检查代理服务", "Proxy connection failed. Check the proxy service.");
+    default: return "";
+  }
+}
 
 // Only render local strings. Older services omit the reason and newer ones may add codes.
 export function codexQuotaMessage(issue: QuotaAccount["quotaIssue"], label: (zh: string, en: string) => string) {
@@ -52,7 +63,7 @@ export function codexQuotaMessage(issue: QuotaAccount["quotaIssue"], label: (zh:
     case "rate_limited": return label("请求过于频繁，请稍后重试", "Too many requests. Try again later.");
     case "desktop_refresh": return label("由 Codex 桌面端续期，请检查桌面端登录", "Check your sign-in in Codex Desktop, which manages renewal.");
     case "session_rejected": return label("服务未接受当前登录，请稍后重试", "The service rejected this session. Try again later.");
-    default: return "";
+    default: return codexProxyMessage(issue, label);
   }
 }
 

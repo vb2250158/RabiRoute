@@ -1,5 +1,6 @@
 <script lang="ts">
 import { apiModelCatalogPreview, apiModelServicePreviews, isApiModelProvider as isApiProvider, readApiModelCatalog, readSharedApiModels, requestApiModel as request, type ApiModelCatalog as Catalog, type ApiModelService as Service, type SharedApiModelService } from "./apiModelCatalog";
+import { codexProxyMessage } from "./modelQuotaPresentation";
 const catalogPreviewKey = ["api-model-library", "configured"];
 const subscriptionsPreviewKey = ["api-model-library", "subscriptions"];
 const sharedPreviewKey = (deviceId: string, kind: string) => ["api-model-library", "shared", deviceId, kind];
@@ -162,7 +163,7 @@ function serviceError(cause: unknown) {
     SPEECH_ENDPOINT_REQUIRES_TLS: label("请输入 HTTPS 接口地址。本机环回地址也可使用 HTTP。", "Use an HTTPS endpoint. Loopback endpoints can also use HTTP."),
     HTTP_404: label("当前运行版本尚未提供 API 模型服务。", "API model services are unavailable in the running version.")
   };
-  return messages[code] || userFacingError(cause);
+  return messages[code] || codexProxyMessage(code, label) || userFacingError(cause);
 }
 
 async function load(refresh = false, report = false): Promise<PageRefreshResult | undefined> {

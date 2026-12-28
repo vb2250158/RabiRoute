@@ -3,7 +3,7 @@ import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
-import { codexIssue, needsCodexLogin } from './codex-authorization.mjs';
+import { codexFailure, codexIssue, isCodexProxyIssue, needsCodexLogin } from './codex-authorization.mjs';
 
 const unavailable = () => Error('MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE');
 const changed = () => Error('MODEL_SERVICE_CODEX_DESKTOP_CHANGED');
@@ -246,6 +246,7 @@ export function createCodexDesktopAccount({
           if (!await persist([...accounts.values()])) throw unavailable();
         };
         function renewalError(issue) {
+          if (isCodexProxyIssue(issue)) return codexFailure(issue);
           return needsCodexLogin(issue) ? signIn() : Error('MODEL_SERVICE_CODEX_REFRESH_UNAVAILABLE');
         }
         const issue = failure(target);

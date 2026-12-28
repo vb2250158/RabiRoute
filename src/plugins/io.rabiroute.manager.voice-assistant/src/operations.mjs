@@ -1,4 +1,5 @@
 import { codexBatchOperation } from './codex-batch.mjs';
+import { codexProxyStatuses } from './codex-authorization.mjs';
 import { codexBatchJobOperations } from './codex-batch-jobs.mjs';
 import {mobileAsrAudioLimit,mobileAsrDurationMs} from './mobile-asr-stream.mjs';
 import {mobileTtsAudioLimit,mobileTtsTextLimit} from './mobile-tts.mjs';
@@ -41,7 +42,7 @@ async function readBoundedAudio(body, signal) {
 function modelReplyError(error, fallback) {
   const message=/^(?:MODEL_SERVICE|ASSISTANT|SPEECH|WEB_SEARCH|ASR_SAMPLE)_[A-Z0-9_]{1,100}$/.test(error?.message) ? error.message : fallback;
   const status=['MODEL_SERVICE_ACCESS_DENIED','MODEL_SERVICE_SHARING_DISABLED'].includes(message) ? 403
-    : message==='MODEL_SERVICE_SHARING_UNAVAILABLE' ? 503 : message==='MODEL_SERVICE_ASR_AUDIO_TOO_LARGE' ? 413 : 409;
+    : message==='MODEL_SERVICE_SHARING_UNAVAILABLE' || Object.hasOwn(codexProxyStatuses,message) ? 503 : message==='MODEL_SERVICE_ASR_AUDIO_TOO_LARGE' ? 413 : 409;
   return {status,headers:modelHeaders,body:{code:-1,message}};
 }
 
@@ -122,7 +123,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       pathTemplate:'/api/model-services/codex-subscription-quota',exposure:'public',transport:'http',
       description:'Read remaining usage and reset windows for the imported Codex subscription accounts.',
       request:{path:object,query:{...object,properties:{view:{enum:['preview']}}},headers:object,body:{kind:'none'}},
-      responses:{200:response,403:response,409:response},
+      responses:{200:response,403:response,409:response,503:response},
       effects:{mode:'read',description:'Reads subscription usage without running a model or returning credentials.'},
       recovery:{strategy:'repeatable-read',description:'Retry the quota read for the current subscription accounts.'},validators:[]},
     async handler(input) {

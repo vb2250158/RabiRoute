@@ -60,6 +60,8 @@ test('Codex defaults to browser sign-in without a device code, DSH or existing c
   assert.equal(cli.env.CODEX_HOME, cli.cwd);
   assert.notEqual(cli.env.CODEX_HOME, process.env.CODEX_HOME);
   assert.equal(cli.env.HTTPS_PROXY, 'http://localhost:3128');
+  assert.equal(cli.env.HTTP_PROXY, cli.env.HTTPS_PROXY);
+  assert.equal(cli.env.NO_PROXY, undefined);
   assert.equal(cli.env.DSH_HOME, undefined);
   assert.equal(cli.env.OPENAI_API_KEY, undefined);
   assert.equal(cli.env.CODEX_ACCESS_TOKEN, undefined);
@@ -75,6 +77,15 @@ test('Codex defaults to browser sign-in without a device code, DSH or existing c
     refreshToken: 'private-refresh', idToken: tokens.id_token, expiresAt: exp * 1000, plan: 'plus',
   });
   assert.equal(existsSync(cli.cwd), false);
+});
+
+test('missing proxy blocks browser and device login before starting the CLI', async () => {
+  for (const mode of ['browser', 'device']) {
+    const cli = fixture();
+    await assert.rejects(startCodexLogin({ ...cli, mode, proxyFor: async () => undefined }),
+      { message: 'MODEL_SERVICE_CODEX_PROXY_REQUIRED' });
+    assert.equal(cli.cwd, undefined);
+  }
 });
 
 test('explicit device mode keeps cross-device sign-in available', async () => {

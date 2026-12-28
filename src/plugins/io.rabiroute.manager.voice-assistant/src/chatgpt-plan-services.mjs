@@ -1,15 +1,33 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { transformWindowsSecret } from '../../../../packages/desktop-voice-service/src/windows-secrets.mjs';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
-import { observedResponseTokens } from './subscription-responses-http.mjs';
+import { observedResponseTokens, openCodexResponse } from './subscription-responses-http.mjs';
+import { codexIssue, isCodexProxyIssue } from './codex-authorization.mjs';
 
 const endpoint = 'https://api.openai.com/v1';
 const digest = value => createHash('sha256').update(value).digest('hex');
 
+// Legacy plan accounts appear under the same Codex API in Model Services.
+// Use the same CONNECT transport for refresh, discovery and generation.
+async function planRequest(url, { method = 'GET', headers, body, signal }) {
+  if (body instanceof URLSearchParams) {
+    headers = { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8', ...headers };
+    body = body.toString();
+  }
+  const reply = await openCodexResponse(url, { method, headers, body, signal });
+  const status = reply.statusCode;
+  if (status !== 200) {
+    reply.destroy();
+    return { ok: false, status };
+  }
+  return new Response(Readable.toWeb(reply), { status });
+}
+
 export function chatGPTPlanServices({directory=process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA,'RabiRoute','model-accounts','chatgpt'),
-  fetcher=fetch,protect=transformWindowsSecret}={}) {
+  fetcher=planRequest,protect=transformWindowsSecret}={}) {
   const refreshing = new Map();
   async function credential(file) {
     const account=JSON.parse(protect(await readFile(file,'utf8'),true));
@@ -33,7 +51,7 @@ export function chatGPTPlanServices({directory=process.env.LOCALAPPDATA && path.
     return refreshing.get(file);
   }
   let cached=[],until=0;
-  async function catalog() {
+  async function catalog(forCall = false) {
     if(!directory) return [];
     const files=await readdir(directory).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
     const entries=files.filter(f=>/^[a-f0-9]{64}\.dpapi$/.test(f)).sort();
@@ -51,14 +69,18 @@ export function chatGPTPlanServices({directory=process.env.LOCALAPPDATA && path.
         model:m.id,kind:'llm',provider:'chatgpt-plan',credentialMode:'subscription',configured:true,endpoint:endpoint+'/responses'}}));
     }));
     cached=results.flatMap(r=>r.status==='fulfilled'?r.value:[]);
+    if (forCall && !cached.length) {
+      const blocked = results.find(r => r.status === 'rejected' && isCodexProxyIssue(codexIssue(r.reason)));
+      if (blocked) throw blocked.reason;
+    }
     until=Date.now()+60000;
     return cached;
   }
   return {
     async list(){return (await catalog()).map(x=>x.row);},
-    async get(id){return (await catalog()).find(x=>x.row.id===id)?.row;},
+    async get(id){return (await catalog(true)).find(x=>x.row.id===id)?.row;},
     async generate(id,input,parts,signal,onPreview,onUsage){
-      const item=(await catalog()).find(x=>x.row.id===id);
+      const item=(await catalog(true)).find(x=>x.row.id===id);
       if(!item)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
       if(parts.some(part=>part.type!=='image_url'))throw Error('MODEL_SERVICE_ATTACHMENT_UNSUPPORTED');
       const grant=await credential(path.join(directory,item.file));

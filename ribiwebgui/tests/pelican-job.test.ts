@@ -38,6 +38,25 @@ test("gaps never generate a false preview and stopping retains partial text with
   assert.equal(result.text, "<svg></svg>");
 });
 
+test("a blocked batch keeps the original proxy code after localization and does not replay the request", async ctx => {
+  let posts = 0;
+  ctx.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.endsWith("/current")) return Response.json({ code: 0, data: { job: null } });
+    assert.ok(url.endsWith("/start"));
+    posts++;
+    const response = Response.json({ code: -1, message: "MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE" }, { status: 503 });
+    response.json = async () => ({ code: -1, message: "操作失败，详情见日志" });
+    return response;
+  });
+  const scope = effectScope();
+  ctx.after(() => scope.stop());
+  const state = scope.run(() => usePelicanJob(computed(() => new Map([["a", "Alice"]])), t, String, () => {}))!;
+  await state.sync({ ids: ["test"], trials: [], model: "demo", reasoningEffort: "medium" });
+  assert.equal(state.warning.value, "MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE");
+  assert.equal(state.running.value, false);
+  assert.equal(posts, 1);
+});
+
 test("a lost start receipt reconnects once by job ID and unmount only disconnects the reader", async ctx => {
   const names = computed(() => new Map([["a", "Alice"]]));
   const ids = [await pelicanServiceId("removed", "demo"), await pelicanServiceId("a", "demo")];

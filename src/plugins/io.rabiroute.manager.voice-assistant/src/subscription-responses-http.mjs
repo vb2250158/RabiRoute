@@ -1,9 +1,10 @@
 import { request } from 'node:https';
+import { isIP } from 'node:net';
 import { execFile } from 'node:child_process';
 import proxyAgent from 'https-proxy-agent';
 const { HttpsProxyAgent } = proxyAgent;
 import { createInterface } from 'node:readline';
-import { codexDenial } from './codex-authorization.mjs';
+import { codexDenial, codexFailure } from './codex-authorization.mjs';
 
 function normalizeProxy(value) {
   if (typeof value !== 'string') return undefined;
@@ -66,12 +67,12 @@ function awaitProxy(pending, signal) {
 export function createMachineQuotaProxy({ readUserProxy = registryProxy, now = Date.now } = {}) {
   let current;
   let pending;
-  return async (url, { env = process.env, signal } = {}) => {
+  return async (url, { env = process.env, signal, strict = false } = {}) => {
     signal?.throwIfAborted();
     if (bypassedHost(url, env)) return undefined;
     for (const value of [env.HTTPS_PROXY, env.https_proxy, env.HTTP_PROXY, env.http_proxy]) {
       const proxy = normalizeProxy(value);
-      if (proxy) return proxy;
+      if (proxy || (strict && value?.trim())) return proxy;
     }
     if (!current || now() >= current.expiresAt) {
       pending ??= Promise.resolve().then(readUserProxy).catch(() => undefined).then(settings => {
@@ -87,29 +88,87 @@ export function createMachineQuotaProxy({ readUserProxy = registryProxy, now = D
 
 const machineProxy = createMachineQuotaProxy();
 
-export async function withSubscriptionResponse(provider, url, account, signal, consume, body, extraHeaders = {}, { useMachineProxy = false, renewal = false } = {}) {
-  let proxy = account.proxyUrl;
-  if (!proxy && useMachineProxy) {
-    proxy = await machineProxy(url, { signal });
-    signal?.throwIfAborted();
-  }
-  const agent = proxy ? new HttpsProxyAgent(proxy) : undefined;
-  let response;
+// A bypass is not permission to make a direct Codex request. Never pass an
+// empty agent to https.request, including when a registry lookup fails.
+export async function requireCodexProxy(url, signal, accountProxy, lookup = machineProxy) {
+  signal?.throwIfAborted();
+  if (bypassedHost(url, process.env)) throw codexFailure('proxy_required');
+  let proxy;
   try {
-    response = await new Promise((resolve, reject) => {
-      const req = request(url, {
-        method: body === undefined ? 'GET' : 'POST', signal, agent,
-        ...(useMachineProxy ? { rejectUnauthorized: true } : {}),
-        headers: {
-          ...(account.accessToken ? { authorization:'Bearer '+account.accessToken } : {}),
-          accept: body ? 'text/event-stream' : 'application/json',
-          ...(body ? { 'content-type': 'application/json' } : {}),
-          ...extraHeaders,
-        },
-      }, resolve);
-      req.once('error', reject);
+    proxy = normalizeProxy(accountProxy ?? await lookup(url, { signal, strict: true }));
+  } catch {
+    signal?.throwIfAborted();
+    throw codexFailure('proxy_required');
+  }
+  signal?.throwIfAborted();
+  if (!proxy || new URL(proxy).port === '0') throw codexFailure('proxy_required');
+  return proxy;
+}
+
+export async function openCodexResponse(url, { method, signal, headers, body }, accountProxy) {
+  const proxy = await requireCodexProxy(url, signal, accountProxy);
+  let agent;
+  try {
+    const { protocol, hostname, port, username, password } = new URL(proxy);
+    const host = hostname.replace(/^\[|\]$/g, '');
+    // v5's default ALPN identifier is "http 1.1". A strict TLS proxy
+    // rejects that handshake before it receives our CONNECT.
+    agent = new HttpsProxyAgent({
+      protocol, hostname: host, port: Number(port || (protocol === 'https:' ? 443 : 80)),
+      ...(username || password ? { auth: decodeURIComponent(username) + ':' + decodeURIComponent(password) } : {}),
+      ...(protocol === 'https:' && {
+        ALPNProtocols: ['http/1.1'], rejectUnauthorized: true, servername: isIP(host) ? undefined : host,
+      }),
+    });
+  }
+  catch { throw codexFailure('proxy_required'); }
+  try {
+    const response = await new Promise((resolve, reject) => {
+      const req = request(url, { method, signal, headers, agent, rejectUnauthorized: true }, resolve);
+      // Once the tunnel has delivered a verified TLS connection, an upstream
+      // interruption is not proof that the configured proxy is unavailable.
+      let connected = false;
+      req.once('socket', socket => socket.once('secureConnect', () => { connected = true; }));
+      req.once('error', error => reject(connected ? error : codexFailure('proxy_unavailable')));
       req.end(body);
     });
+    // https-proxy-agent replays a failed CONNECT on a plain socket. A proxy
+    // denial must never be treated as an upstream account or token rejection.
+    if (response.statusCode === 407 || (response.socket && !response.socket.encrypted)) {
+      response.destroy();
+      throw codexFailure('proxy_unavailable');
+    }
+    response.once('close', () => agent.destroy());
+    return response;
+  } catch (error) {
+    agent.destroy();
+    signal?.throwIfAborted();
+    throw error;
+  }
+}
+
+export async function withSubscriptionResponse(provider, url, account, signal, consume, body, extraHeaders = {}, { useMachineProxy = false, renewal = false } = {}) {
+  const method = body === undefined ? 'GET' : 'POST';
+  const headers = {
+    ...(account.accessToken ? { authorization:'Bearer '+account.accessToken } : {}),
+    accept: body ? 'text/event-stream' : 'application/json',
+    ...(body ? { 'content-type': 'application/json' } : {}),
+    ...extraHeaders,
+  };
+  let response, agent;
+  try {
+    if (provider.toUpperCase() === 'CODEX') {
+      response = await openCodexResponse(url, { method, signal, headers, body }, account.proxyUrl);
+    } else {
+      const proxy = account.proxyUrl || (useMachineProxy && await machineProxy(url, { signal }));
+      signal?.throwIfAborted();
+      agent = proxy ? new HttpsProxyAgent(proxy) : undefined;
+      response = await new Promise((resolve, reject) => {
+        const req = request(url, { method, signal, headers, agent, ...(useMachineProxy && { rejectUnauthorized: true }) }, resolve);
+        req.once('error', reject);
+        req.end(body);
+      });
+    }
     const code = 'MODEL_SERVICE_' + provider + '_';
     if (provider === 'CODEX' && (response.statusCode === 403 ||
         (renewal && (response.statusCode === 400 || response.statusCode === 401)))) {

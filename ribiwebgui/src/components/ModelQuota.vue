@@ -10,7 +10,7 @@ import ModelQuotaReadings from "./ModelQuotaReadings.vue";
 import PelicanBatch from "./PelicanBatch.vue";
 import { deletePelicanHistory } from "./pelicanHistory";
 import CodexDesktopAutoSwitch from "./CodexDesktopAutoSwitch.vue";
-import { groupQuotaAccounts, type AccountStatus, type QuotaAccount, type QuotaBucket } from "./modelQuotaPresentation";
+import { codexProxyMessage, groupQuotaAccounts, type AccountStatus, type QuotaAccount, type QuotaBucket } from "./modelQuotaPresentation";
 
 const props = defineProps<{ serviceName?: string; source?: "codex" | ModelQuotaSource; connectionId?: string; deviceId?: string; fallbackUrl?: string }>();
 const emit = defineEmits<{ accounts: [provider: "codex" | "workbuddy", accountId?: string]; codexRemoved: [empty: boolean] }>();
@@ -32,6 +32,7 @@ const quotaLoaded = ref(false);
 const switchedSource = ref<QuotaAccount>();
 const loading = ref(false);
 const failed = ref(false);
+const proxyFailure = ref("");
 const configurationRequired = ref(false);
 const unsupportedHost = ref(false);
 const detailsOpen = ref(false);
@@ -115,6 +116,7 @@ async function load(preload = false) {
   request = controller;
   loading.value = true;
   failed.value = false;
+  proxyFailure.value = "";
   unsupportedHost.value = false;
   try {
     const subscription = accountQuota.value;
@@ -145,15 +147,16 @@ async function load(preload = false) {
       configurationRequired.value = false;
       throw new Error("QUOTA_ACCESS_UNAVAILABLE");
     }
-    const body = await response.json();
+    const body = await (response.ok ? response : response.clone()).json();
+    if (controller.signal.aborted) return;
     if (!response.ok || body.code !== 0 || !Array.isArray(subscription ? body.data?.accounts : body.data?.buckets)) {
+      if (props.source === "codex-subscription") proxyFailure.value = codexProxyMessage(body.message, label);
       if (body.message === "MODEL_SERVICE_NOT_FOUND" || body.message === "MODEL_SERVICE_LLM_UNAVAILABLE") {
         accounts.value = [];
         configurationRequired.value = false;
       }
       throw new Error("CODEX_QUOTA_UNAVAILABLE");
     }
-    if (controller.signal.aborted) return;
     updateQuotaClock();
     if (subscription) {
       accounts.value = body.data.accounts;
@@ -207,7 +210,7 @@ onBeforeUnmount(() => {
   <div v-if="accountQuota" class="model-quota-summary" :aria-busy="loading">
     <p v-if="loading && !accounts.length" role="status">{{ label("正在查询额度…", "Checking quota…") }}</p>
     <p v-else-if="unsupportedHost" role="status">{{ label("所选电脑还未支持额度查询", "The selected computer does not support quota reads yet") }}</p>
-    <p v-else-if="failed && !accounts.length" role="status">{{ label("暂时无法读取额度", "Could not read quota") }}</p>
+    <p v-else-if="failed && !accounts.length" role="status">{{ proxyFailure || label("暂时无法读取额度", "Could not read quota") }}</p>
     <p v-else-if="configurationRequired" role="status">{{ label("模型服务电脑未配置额度查询凭据", "Quota credentials are missing on the model host") }}</p>
     <p v-else-if="!accounts.length" role="status">{{ label("没有可查询的账号", "No account available") }}</p>
     <template v-else-if="accounts.length > 1">
@@ -227,6 +230,7 @@ onBeforeUnmount(() => {
           </div>
         </template>
         <v-card :title="detailsTitle">
+          <v-alert v-if="proxyFailure" type="warning" variant="tonal" density="compact">{{ proxyFailure }}</v-alert>
           <div class="quota-filters" :inert="!!removing" role="group" :aria-label="label('按额度状态筛选', 'Filter by quota status')">
             <v-btn size="small" :variant="!filter ? 'tonal' : 'text'" :aria-pressed="!filter" color="primary" @click="filter = undefined">
               {{ label("全部", "All") }} {{ accounts.length }}
@@ -270,6 +274,7 @@ onBeforeUnmount(() => {
     <CodexDesktopAutoSwitch v-if="quotaLoaded && canManage && source === 'codex-subscription' && accounts.length <= 1"
       @quota-stale="markQuotaStale"
       :accounts="accounts" :current-id="desktop?.currentId" :busy="desktop?.busy || !!removing" @refresh-desktop="refreshDesktop()" />
+    <p v-if="proxyFailure && accounts.length" role="status" class="text-warning">{{ proxyFailure }}</p>
     <a v-if="showQuotaLink" :href="fallbackUrl" target="_blank" rel="noreferrer" class="model-quota-link">
       {{ label("查看用量", "Check usage") }} <v-icon size="12">mdi-open-in-new</v-icon>
     </a>

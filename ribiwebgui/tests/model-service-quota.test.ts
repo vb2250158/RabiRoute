@@ -4,7 +4,7 @@ import test from "node:test";
 import { parse } from "@vue/compiler-sfc";
 import { h } from "vue";
 import { renderToString } from "vue/server-renderer";
-import { accountStatus, codexQuotaMessage, codexQuotaWindows, groupQuotaAccounts, quotaTone, quotaWindowName, type QuotaAccount } from "../src/components/modelQuotaPresentation";
+import { accountStatus, codexProxyMessage, codexQuotaMessage, codexQuotaWindows, groupQuotaAccounts, quotaTone, quotaWindowName, type QuotaAccount } from "../src/components/modelQuotaPresentation";
 import { apiModelLibraryRows } from "../src/components/modelLibraryPresentation";
 
 test("a saved Codex note appears inline without a reveal action and an empty note takes no space", async () => {
@@ -91,6 +91,23 @@ test("only rejected refresh grants prompt for sign-in, including on mixed-versio
   assert.match(codexQuotaMessage("refresh_revoked", en), /revoked/);
   assert.equal(codexQuotaMessage(undefined, en), "");
   assert.equal(codexQuotaMessage("unknown" as QuotaAccount["quotaIssue"], zh), "");
+});
+
+test("proxy failures have the same local guidance for calls and quota without prompting sign-in", () => {
+  const zh = (value: string) => value;
+  const en = (_: string, value: string) => value;
+  for (const [issue, code, guidance, english] of [
+    ["proxy_required", "MODEL_SERVICE_CODEX_PROXY_REQUIRED", /代理和绕过设置/, /bypass settings/],
+    ["proxy_unavailable", "MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE", /检查代理服务/, /proxy service/],
+  ] as const) {
+    assert.equal(accountStatus({ ...sample(1), unavailable: true, quotaIssue: issue }), "failed");
+    assert.equal(accountStatus({ ...sample(2, 70), stale: true, quotaIssue: issue }), "stale");
+    assert.equal(codexQuotaMessage(issue, zh), codexProxyMessage(code, zh));
+    assert.match(codexQuotaMessage(issue, zh), guidance);
+    assert.match(codexProxyMessage(code, en), english);
+    assert.doesNotMatch(codexQuotaMessage(issue, zh), /登录/);
+  }
+  assert.equal(codexProxyMessage("MODEL_SERVICE_CODEX_PROXY_UNKNOWN", zh), "");
 });
 
 test("service search includes capabilities and preserves the provider for quota reads", () => {

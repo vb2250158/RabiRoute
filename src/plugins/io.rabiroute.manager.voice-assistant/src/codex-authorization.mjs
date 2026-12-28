@@ -3,16 +3,23 @@
 const terminal = new Set(['missing_refresh', 'refresh_expired', 'refresh_revoked', 'refresh_reused', 'refresh_invalid']);
 const other = new Set(['access_denied', 'region_restricted', 'rate_limited', 'refresh_unavailable', 'desktop_refresh', 'session_rejected']);
 export const needsCodexLogin = issue => terminal.has(issue);
+export const codexProxyStatuses = Object.freeze({
+  MODEL_SERVICE_CODEX_PROXY_REQUIRED: 503, MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE: 503,
+});
+export const isCodexProxyIssue = issue => issue === 'proxy_required' || issue === 'proxy_unavailable';
 
 export function codexIssue(error) {
   const issue = error?.quotaIssue;
-  if (terminal.has(issue) || other.has(issue)) return issue;
+  if (error?.message === 'MODEL_SERVICE_CODEX_PROXY_REQUIRED') return 'proxy_required';
+  if (error?.message === 'MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE') return 'proxy_unavailable';
+  if (terminal.has(issue) || other.has(issue) || isCodexProxyIssue(issue)) return issue;
   if (error?.status === 403) return 'access_denied';
   if (error?.status === 429 || error?.message === 'MODEL_SERVICE_CODEX_RATE_LIMITED') return 'rate_limited';
 }
 
 export function codexFailure(issue) {
   const code = needsCodexLogin(issue) ? 'SIGNIN_REQUIRED'
+    : isCodexProxyIssue(issue) ? issue.toUpperCase()
     : issue === 'rate_limited' ? 'RATE_LIMITED'
     : issue === 'access_denied' || issue === 'region_restricted' ? 'ACCESS_DENIED'
     : 'REFRESH_UNAVAILABLE';

@@ -1,4 +1,5 @@
 import { computed, onScopeDispose, ref, shallowRef, type ComputedRef } from "vue";
+import { requestApiModel } from "./apiModelCatalog";
 import { type PelicanResult, type PelicanTool, savePelicanHistory } from "./pelicanHistory";
 import { pelicanPrompt, pelicanServiceId, previewDocument } from "./pelicanTest";
 
@@ -76,14 +77,13 @@ export function usePelicanJob(
   const unseen = computed(() => !!job.value && (running.value || viewed.value !== job.value.id));
 
   async function request(path: string, method = "GET", body?: object) {
-    const res = await fetch(api + path, {
+    const data = await requestApiModel<{ job: PelicanJob | null }>(api + path, {
       method, cache: "no-store", keepalive: method !== "GET",
       signal: method === "GET" ? AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
       ...(body && {headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)}),
     });
-    const data = await res.json();
-    if (!res.ok || data.code !== 0 || !("job" in data.data)) throw Error(data.message || "MODEL_SERVICE_OPERATION_FAILED");
-    return data.data.job as PelicanJob | null;
+    if (!data || !("job" in data)) throw Error("MODEL_SERVICE_OPERATION_FAILED");
+    return data.job;
   }
 
   async function follow(batch: PelicanJob, controller: AbortController) {

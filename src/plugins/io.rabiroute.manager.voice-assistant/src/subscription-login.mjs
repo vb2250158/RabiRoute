@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { codexProxyStatuses } from './codex-authorization.mjs';
 
 const expired = 'MODEL_SERVICE_LOGIN_EXPIRED';
 const knownErrors = new Set([
+  ...Object.keys(codexProxyStatuses),
   'MODEL_SERVICE_CODEX_CLI_UNAVAILABLE', 'MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH',
   'MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE', 'MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED',
   'MODEL_SERVICE_ACCESS_DENIED', 'MODEL_SERVICE_MANAGER_CHANGED', expired,
@@ -45,7 +47,7 @@ export function createSubscriptionLogin({ drivers, signal, lifetime = 600_000 })
       const { verificationUrl, userCode, completion } = await drivers[provider].start(options);
       completion.then(grant => {
         if (!controller.signal.aborted) entry.grant = grant;
-      }, () => { entry.error = 'MODEL_SERVICE_LOGIN_FAILED'; });
+      }, error => { entry.error = Object.hasOwn(codexProxyStatuses, error?.message) ? error.message : 'MODEL_SERVICE_LOGIN_FAILED'; });
       guard();
       if (controller.signal.aborted) throw Error(expired);
       return { state: 'waiting', loginId: id, verificationUrl, ...(userCode && { userCode }), expiresAt: entry.expiresAt };

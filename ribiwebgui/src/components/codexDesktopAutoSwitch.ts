@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, type Ref } from "vue";
 import { requestApiModel } from "./apiModelCatalog";
-import { accountStatus, codexQuotaWindows, type QuotaAccount } from "./modelQuotaPresentation";
+import { accountStatus, codexProxyMessage, codexQuotaWindows, type QuotaAccount } from "./modelQuotaPresentation";
 import { subscriptionWriteOptions, type Roster } from "./subscriptionRoster";
 import { confirmDialog } from "./ui/confirmDialog";
 
@@ -141,6 +141,8 @@ export function useCodexDesktopAutoSwitch(accounts: Ref<readonly QuotaAccount[]>
 
   function failure(cause: unknown) {
     const code = cause instanceof Error ? cause.message : "";
+    const proxy = codexProxyMessage(code, t);
+    if (proxy) return proxy;
     const status = (cause as { status?: number })?.status;
     if (status === 404) return t("请更新账号服务以使用自动切换。", "Update the account service to use automatic switching.");
     if (status === 403) return t("当前连接没有管理账号的权限。", "This connection cannot manage accounts.");

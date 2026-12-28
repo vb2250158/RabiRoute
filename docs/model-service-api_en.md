@@ -18,6 +18,10 @@ The destination stores its own encrypted copy of the API key or selected Codex o
 
 ## Manage Codex accounts from account quotas
 
+Both Codex API subscription paths require an HTTP or HTTPS proxy on the model host. This covers Pelican tests, catalogs, quota checks, search, text generation and server-side renewal. Check the account proxy, then the process settings `HTTPS_PROXY` and `HTTP_PROXY`, then Windows user settings. A system tunnel alone does not provide a proxy address.
+
+If a proxy is required, check the address and any bypass rules such as `NO_PROXY` for `chatgpt.com`, `auth.openai.com` or `api.openai.com`. If the proxy is unavailable, check its listener and service. Retry after fixing the settings. Rabi never retries directly. It also checks for a proxy before launching the sign-in helper. Browser traffic, Codex Desktop and the proxy's own outbound routing follow their respective settings.
+
 Choose **Sign in again** on a row to see the account and its local note above the approval steps. If you cancel and choose **Use a device code**, the same account stays selected. **Add a different account** clears the account and note from the sign-in panel.
 
 In the local account quota list, choose **Remove account** under the account name, check the account and confirm. You can remove an account even if it needs to sign in again. RabiRoute stops using its models and keeps its local notes. This leaves Codex Desktop signed in and the OpenAI account intact. To clear notes too, choose **Edit**, clear the text and save before removing the account.
