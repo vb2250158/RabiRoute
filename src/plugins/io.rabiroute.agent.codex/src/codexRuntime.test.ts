@@ -108,6 +108,31 @@ test("Codex model catalog keeps visible models and reasoning metadata", () => {
   });
 });
 
+test("Codex quota survives a cold app-server read beyond the model catalog budget", async t => {
+  const runtime = createCodexRuntime({
+    createDesktopBridge: () => ({
+      close() {},
+      async isReady() { return false; },
+      async deliver() { throw new Error("Quota fixture must not deliver a Desktop message."); },
+      threadActiveSince() { return null; }
+    }),
+    createQuotaMetadataClient: () => ({
+      async request(method: string) {
+        assert.equal(method, "account/rateLimits/read");
+        await new Promise(resolve => setTimeout(resolve, 8_100));
+        return { rateLimits: { primary: { usedPercent: 24, windowDurationMins: 10080, resetsAt: 1_800_000_000 } } };
+      },
+      close() {}
+    })
+  });
+  t.after(() => runtime.disposeCodexAdapterTransport());
+
+  const started = Date.now();
+  const response = await runtime.readCodexQuota(process.cwd(), AbortSignal.timeout(20_000));
+  assert.ok(Date.now() - started >= 8_000);
+  assert.deepEqual(response, { rateLimits: { primary: { usedPercent: 24, windowDurationMins: 10080, resetsAt: 1_800_000_000 } } });
+});
+
 test("Primary Codex turns apply the Route model and reasoning effort together", () => {
   assert.deepEqual(resolvePrimaryCodexTurnOptions({
     agentModel: " gpt-5.6-terra ",

@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- `io.rabiroute.agent.codex` 0.1.81 gives desktop quota reads a separate 60-second default timeout to avoid reporting an unavailable account during a slow startup.
 - `io.rabiroute.manager.video` 0.2.236 logs the HTTP method, error type and known error code for unexpected video request failures. It omits raw messages and stack traces.
 
 - `io.rabiroute.manager.core` 0.1.232 and `io.rabiroute.manager.voice-assistant` 1.1.129 keep Codex account notes visible. Pelican tests continue when you close the page. Reopen to see progress or completed results. After viewing the finished batch, reopen to select accounts and see the latest result for each one.

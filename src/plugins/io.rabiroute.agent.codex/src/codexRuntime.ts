@@ -86,7 +86,9 @@ type CodexTaskBootstrap = {
 type GuardedCodexThreadCreate = CodexThreadCreateParams & { assertCurrent?: () => void };
 
 export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDesktopBridgeOptions; createDesktopBridge?: (options: CodexDesktopBridgeOptions) =>
-  Pick<CodexDesktopBridge, "close" | "deliver" | "isReady" | "threadActiveSince"> & Partial<Pick<CodexDesktopBridge, "watchProgress">> } = {}) {
+  Pick<CodexDesktopBridge, "close" | "deliver" | "isReady" | "threadActiveSince"> & Partial<Pick<CodexDesktopBridge, "watchProgress">>;
+  createQuotaMetadataClient?: (cwd: string) => Pick<CodexAppServerClient, "request" | "close">;
+} = {}) {
 
   function resolvePrimaryCodexTurnOptions(settings: {
     agentModel?: string;
@@ -325,9 +327,13 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
 
 
   async function readCodexQuota(cwd: string, signal: AbortSignal): Promise<unknown> {
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("agent.codex.models", 8000))]);
+    // Quota reads start a fresh app-server and are metadata reads. Reusing the
+    // short model-catalog budget makes a cold start over eight seconds look
+    // like an unavailable account even though the server can answer shortly
+    // afterwards.
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("agent.codex.metadataRead", 60_000))]);
     deadline.throwIfAborted();
-    const client = createCodexMetadataClient(cwd);
+    const client = options.createQuotaMetadataClient?.(cwd) ?? createCodexMetadataClient(cwd);
     const close = () => client.close();
     deadline.addEventListener("abort", close, { once: true });
     try {
