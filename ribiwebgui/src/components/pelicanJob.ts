@@ -18,11 +18,17 @@ function generated(row: PelicanResult): row is PelicanResult & { end: number } {
     (row.phase === "error" && !!row.text && noSvg.some(reason => reason === row.reason)));
 }
 
-export function comparePelicanDuration(a?: PelicanResult, b?: PelicanResult) {
+type Quotas = ReadonlyMap<string, number | null>;
+const durationBandMs = 100_000;
+
+export function comparePelicanDuration(a?: PelicanResult, b?: PelicanResult, quotas?: Quotas) {
   if (!a || !b) return Number(!a) - Number(!b);
   if (!generated(a)) return generated(b) ? 1 : 0;
   if (!generated(b)) return -1;
-  return (a.end - a.start) - (b.end - b.start);
+  const left = a.end - a.start, right = b.end - b.start;
+  return Math.floor(left / durationBandMs) - Math.floor(right / durationBandMs)
+    || (quotas?.get(b.account) ?? -1) - (quotas?.get(a.account) ?? -1)
+    || left - right;
 }
 
 export async function* pelicanFrames(stream: NonNullable<Response["body"]>) {
@@ -65,6 +71,7 @@ export function applyPelicanFrame(row: PelicanResult, data: Frame, reason: (code
 export function usePelicanJob(
   names: ComputedRef<Map<string, string>>, t: Label, reason: (code: string) => string,
   onFrame: (row: PelicanResult, complete: boolean) => void,
+  quotas?: ComputedRef<Quotas>,
 ) {
   const job = shallowRef<PelicanJob>();
   const rows = ref<PelicanResult[]>([]);
@@ -78,7 +85,7 @@ export function usePelicanJob(
   // Keep the stream's service order until every terminal frame has arrived,
   // including when replaying an already finished job.
   const displayRows = computed(() => saved.value === job.value?.id
-    ? [...rows.value].sort(comparePelicanDuration) : rows.value);
+    ? [...rows.value].sort((a, b) => comparePelicanDuration(a, b, quotas?.value)) : rows.value);
   const lifetime = new AbortController();
   let subscription: AbortController | undefined;
   onScopeDispose(() => lifetime.abort());

@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core 0.1.238 groups pelican results into 100-second bands and shows accounts with more quota first within each band. Choose **Authorize and switch** to sign in locally and confirm the desktop restart.
 - Voice Assistant 1.1.134 syncs both Codex account lists, notes, tested models and pelican results in one exchange, even when access cannot be verified. Only verified access is shared for model calls.
 - Core 0.1.237 sorts pelican test accounts and completed batches by generation time, fastest first, and keeps the selected account in view.
 - Voice Assistant 1.1.133 lets you view and edit Codex account notes directly on the same computer using its own LAN IPv4 address. Access from other devices and forwarded connections stays blocked.

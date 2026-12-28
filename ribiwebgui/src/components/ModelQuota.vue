@@ -7,6 +7,7 @@ import { useCodexAccountRemoval } from "./codexAccountRemoval";
 import { isMediaQuotaSource, type ModelQuotaSource } from "./modelLibraryPresentation";
 
 import ModelQuotaReadings from "./ModelQuotaReadings.vue";
+import SubscriptionAccounts from "./SubscriptionAccounts.vue";
 import PelicanBatch from "./PelicanBatch.vue";
 import { deletePelicanHistory } from "./pelicanHistory";
 import CodexDesktopAutoSwitch from "./CodexDesktopAutoSwitch.vue";
@@ -42,7 +43,7 @@ const unsupportedHost = ref(false);
 const detailsOpen = ref(false);
 const desktopVisible = computed(() => canManage.value && props.source === "codex-subscription" &&
   (detailsOpen.value || accounts.value.length === 1));
-const { desktop, refreshDesktop, switchDesktop } = useCodexDesktopAccount(desktopVisible, label, accounts);
+const { desktop, refreshDesktop, requestSwitch, authorization, authorized } = useCodexDesktopAccount(desktopVisible, label, accounts);
 const filter = ref<AccountStatus>();
 const groups = computed(() => groupQuotaAccounts(accounts.value, props.source === "codex-subscription"));
 const statusLabels = computed<Record<AccountStatus, string>>(() => ({
@@ -111,10 +112,14 @@ function resetCountdown(resetsAt: string, expires = false) {
   return parts.filter(Boolean).join(" ") + (expires ? label(" 后到期", " until expiry") : label(" 后重置", " until reset"));
 }
 
-async function load(preload = false) {
+async function load(preload = false, afterLogin = false) {
+  if (afterLogin) {
+    request?.abort();
+    request = undefined;
+  }
   if (!props.source || request || removing.value) return;
   removalNotice.value = undefined;
-  if (!preload) void refreshDesktop();
+  if (!preload && !afterLogin) void refreshDesktop();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort("timeout"), 45_000);
   request = controller;
@@ -193,6 +198,11 @@ async function refreshAfterSync() {
   return !failed.value;
 }
 
+async function reloadAfterLogin() {
+  await load(false, true);
+  return !failed.value && !loading.value && !removing.value;
+}
+
 function handleToggle(event: Event) {
   if ((event.currentTarget as HTMLDetailsElement).open) void load();
 }
@@ -258,7 +268,7 @@ onBeforeUnmount(() => {
           <v-card-text :key="filter" class="quota-scroll">
             <ModelQuotaReadings :accounts="visibleAccounts" :now="quotaClock" :codex="source === 'codex-subscription'" detailed :can-manage="canManage"
               :loading="loading" :removing="removing" @remove="remove"
-              :desktop="desktop" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
+              :desktop="desktop" @switch="requestSwitch" @signin="manage" @refresh-desktop="refreshDesktop" />
           </v-card-text>
           <v-card-actions class="flex-wrap" :inert="!!removing">
             <v-btn prepend-icon="mdi-refresh" :loading="loading" @click="load()">{{ refreshLabel }}</v-btn>
@@ -266,7 +276,7 @@ onBeforeUnmount(() => {
             <v-btn v-if="canSync" color="primary" prepend-icon="mdi-sync" :disabled="loading || desktop?.busy"
               @click="syncOpen = true">{{ label("同步账号", "Sync accounts") }}</v-btn>
             <PelicanBatch v-if="canManage && source === 'codex-subscription'" :accounts="accounts" :quota-loading="loading" @refresh-quota="load()"
-              :desktop="desktop" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
+              :desktop="desktop" @switch="requestSwitch" @signin="manage" @refresh-desktop="refreshDesktop" />
             <CodexDesktopAutoSwitch v-if="canManage && source === 'codex-subscription'" :accounts="accounts"
               @quota-stale="markQuotaStale"
               :current-id="desktop?.currentId" :busy="desktop?.busy || !!removing" @refresh-desktop="refreshDesktop()" />
@@ -278,18 +288,20 @@ onBeforeUnmount(() => {
     </template>
     <ModelQuotaReadings v-else :accounts="accounts" :now="quotaClock" :codex="source === 'codex-subscription'" :can-manage="canManage"
       :loading="loading" :removing="removing" @remove="remove"
-      :desktop="desktop" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
+      :desktop="desktop" @switch="requestSwitch" @signin="manage" @refresh-desktop="refreshDesktop" />
     <v-alert v-if="accounts.length <= 1 && removalNotice" :type="removalNotice.type" variant="tonal" density="compact" closable
       @click:close="removalNotice = undefined">{{ removalNotice.message }}</v-alert>
     <v-btn v-if="canManage && accounts.length <= 1" :disabled="!!removing" class="quota-details" color="primary" size="small" variant="text"
       prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
     <v-btn v-if="canSync && accounts.length <= 1" class="quota-details" color="primary" size="small" variant="text"
       prepend-icon="mdi-sync" :disabled="loading || !!removing || desktop?.busy" @click="syncOpen = true">{{ label("同步账号", "Sync accounts") }}</v-btn>
+    <SubscriptionAccounts v-if="authorization" initial="codex" :account-id="authorization.id" sign-in for-switch
+      @close="authorization = undefined" @authorized="authorized($event, reloadAfterLogin)" />
     <CodexAccountSync v-if="canSync" v-model="syncOpen" :accounts="accounts" :refresh="refreshAfterSync"
       :disabled="loading || !!removing || desktop?.busy" />
     <PelicanBatch v-if="canManage && source === 'codex-subscription' && accounts.length === 1"
       :accounts="accounts" :quota-loading="loading" :desktop="desktop" :disabled="!!removing"
-      @refresh-quota="load()" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
+      @refresh-quota="load()" @switch="requestSwitch" @signin="manage" @refresh-desktop="refreshDesktop" />
     <CodexDesktopAutoSwitch v-if="quotaLoaded && canManage && source === 'codex-subscription' && accounts.length <= 1"
       @quota-stale="markQuotaStale"
       :accounts="accounts" :current-id="desktop?.currentId" :busy="desktop?.busy || !!removing" @refresh-desktop="refreshDesktop()" />

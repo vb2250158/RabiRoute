@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, type Ref } from "vue";
 import { requestApiModel } from "./apiModelCatalog";
-import { accountStatus, codexProxyMessage, codexQuotaWindows, type QuotaAccount } from "./modelQuotaPresentation";
+import { accountStatus, codexProxyMessage, codexRemainingPercent, type QuotaAccount } from "./modelQuotaPresentation";
 import { subscriptionWriteOptions, type Roster } from "./subscriptionRoster";
 import { confirmDialog } from "./ui/confirmDialog";
 
@@ -99,8 +99,7 @@ export function useCodexDesktopAutoSwitch(accounts: Ref<readonly QuotaAccount[]>
   const rows = computed(() => orderedAccounts(accounts.value, order.value).map(({ account, id }, index) => {
     const current = id === rule.value?.currentId;
     const status = accountStatus(account, true);
-    const remaining = status === "empty" || status === "remaining"
-      ? Math.min(...codexQuotaWindows(account).map(window => window.remainingPercent)) : null;
+    const remaining = codexRemainingPercent(account, status);
     const low = remaining !== null && remaining <= (thresholdPercent.value ?? rule.value?.thresholdPercent ?? 0);
     const name = account.username || t("账号 ", "Account ") + account.number;
     return { account, name, id, current, status, rank: index + 1, remaining, low,

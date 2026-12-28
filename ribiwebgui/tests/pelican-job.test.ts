@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { computed, effectScope, watch } from "vue";
+import { computed, effectScope, ref, watch } from "vue";
+import { codexRemainingPercent, type QuotaAccount } from "../src/components/modelQuotaPresentation";
 import { applyPelicanFrame, comparePelicanDuration, pelicanFrames, usePelicanJob } from "../src/components/pelicanJob";
 import { pelicanServiceId } from "../src/components/pelicanTest";
 import type { PelicanResult } from "../src/components/pelicanHistory";
@@ -31,6 +32,36 @@ test("last results rank by generation duration, then failures and stops, then un
   assert.deepEqual(choices.map(a => a.id), [7, 3, 9, 5, 6, 2, 1, 4, 8, 0, 10]);
 });
 
+test("100s bands outrank quota, then higher remaining quota wins, then shorter elapsed time", () => {
+  const samples = [
+    [99999, 0], [100000, 1], [199999, 100], [200000, null],
+    [200900, 0], [207100, 23], [222600, 93], [227700, 0],
+    [235000, 100], [237500, 100], [250900, 97], [300000, 100],
+  ] as const;
+  const quotas = new Map(samples.map(([ms, quota]) => [String(ms), quota]));
+  const rows = samples.map(([ms], i) => ({
+    ...row(), phase: "ready", account: String(ms), start: 1000 * i, end: 1000 * i + ms,
+  }));
+  rows.reverse().sort((a, b) => comparePelicanDuration(a, b, quotas));
+  assert.deepEqual(rows.map(r => r.end - r.start), [
+    99999, 199999, 100000, 235000, 237500, 250900, 222600, 207100, 200900, 227700, 200000, 300000,
+  ]);
+});
+
+test("quota ranking uses the lowest current main window and keeps missing readings distinct from zero", () => {
+  const window = (remainingPercent: number) => ({ remainingPercent, resetsAt: null, durationMinutes: null });
+  const account: QuotaAccount = { number: 1, buckets: [
+    { id: "feature", name: null, windows: [window(0)] },
+    { id: "codex", name: null, windows: [window(100), window(93)] },
+  ] };
+  assert.equal(codexRemainingPercent(account), 93);
+  for (const override of [{ authorizationRequired: true }, { unavailable: true }, { stale: true }, { buckets: [] }]) {
+    assert.equal(codexRemainingPercent({ ...account, ...override }), null);
+  }
+  account.buckets[1].windows[0].remainingPercent = 0;
+  assert.equal(codexRemainingPercent(account), 0);
+});
+
 for (const running of [true, false]) {
   test(`only sort a ${running ? "live" : "resumed"} batch when all frames have arrived`, {timeout:5000}, async ctx => {
     const names = computed(() => new Map([["alice", "Alice"], ["bob", "Bob"]]));
@@ -48,15 +79,20 @@ for (const running of [true, false]) {
     const scope = effectScope();
     ctx.after(() => scope.stop());
     const seen: string[][] = [];
+    const alice = ref(20);
+    const quotas = computed(() => new Map([["alice", alice.value], ["bob", 50]]));
     const state = scope.run(() => usePelicanJob(names, t, String, () => {
       seen.push(state.rows.value.map(r => r.account));
-    }))!;
+    }, quotas))!;
     const finished = new Promise<void>(resolve => scope.run(() => watch(state.saved, () => resolve())));
     await state.sync();
     await finished;
     assert.deepEqual(seen, [["alice", "bob"], ["alice", "bob"]]);
     assert.deepEqual(state.rows.value.map(r => r.account), ["bob", "alice"]);
     assert.deepEqual(state.rows.value.map(r => r.service), [ids[1], ids[0]]);
+    alice.value = 75;
+    assert.deepEqual(state.rows.value.map(r => r.account), ["alice", "bob"]);
+    assert.deepEqual(state.rows.value.map(r => r.service), ids);
   });
 }
 

@@ -10,8 +10,8 @@ import QuotaAccountNote from "./QuotaAccountNote.vue";
 type Challenge = { loginId: string; userCode?: string; verificationUrl: string; expiresAt: number };
 type Result = { state: "waiting" | "connected" | "cancelled"; username?: string };
 
-const props = defineProps<{ initial?: LoginProvider; accountId?: string; signIn?: boolean }>();
-const emit = defineEmits<{ close: []; changed: [provider: LoginProvider, removed: boolean] }>();
+const props = defineProps<{ initial?: LoginProvider; accountId?: string; signIn?: boolean; forSwitch?: boolean }>();
+const emit = defineEmits<{ close: []; changed: [provider: LoginProvider, removed: boolean]; authorized: [id: string] }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const provider = ref(props.initial ?? platformList[0].id);
@@ -37,7 +37,7 @@ const selectedAccount = computed(() => roster.value?.accounts.find(account => ac
 const renewalAccount = computed(() => provider.value === "codex" && roster.value?.writable ? selectedAccount.value : undefined);
 const dialogTitle = computed(() => {
   const account = selectedAccount.value;
-  const renew = label("重新登录", "Sign in again");
+  const renew = props.forSwitch ? label("授权并切换", "Authorize and switch") : label("重新登录", "Sign in again");
   if (account) return renew + " · " + accountName(account);
   return target.value && target.value === props.accountId ? renew : label("添加账号", "Add account");
 });
@@ -115,7 +115,7 @@ async function load(next = provider.value) {
   try {
     const result = await requestApiModel<Roster>(path(), { signal: controller.signal, cache: "no-store" });
     if (controller.signal.aborted) return;
-    if (needsReadback.value) emit("changed", next, true);
+    if (needsReadback.value && !props.forSwitch) emit("changed", next, true);
     roster.value = result;
     needsReadback.value = false;
   } catch (cause) {
@@ -160,12 +160,18 @@ async function poll(current: Challenge, retry = 0) {
     if (controller.signal.aborted || challenge.value !== current) return;
     if (result.state === "connected") {
       challenge.value = undefined;
+      if (props.forSwitch) {
+        if (provider.value === "codex" && target.value && target.value === props.accountId) emit("authorized", target.value);
+        else error.value = message(new Error("MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH"));
+        return;
+      }
       target.value = undefined;
       status.value = label("已连接 ", "Connected ") + (result.username || platform.value.name);
       emit("changed", provider.value, false);
       await load();
       return;
     }
+    if (result.state === "cancelled") { stopLogin(); return; }
     timer = setTimeout(() => poll(current), 2000);
   } catch (cause) {
     if (controller.signal.aborted || challenge.value !== current) return;
@@ -199,6 +205,7 @@ function reserveTab() {
 
 async function start(accountId?: string, mode: "browser" | "device" = "browser") {
   if (loading.value || pending.value || challenge.value || needsReadback.value) return;
+  if (props.forSwitch && (!accountId || accountId !== props.accountId || provider.value !== "codex")) return;
   showDetail.value = true;
   const codex = provider.value === "codex";
   const tab = codex && mode === "browser" ? reserveTab() : null;
@@ -246,8 +253,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <v-dialog class="account-selector" :model-value="true" :persistent="Boolean(pending)" max-width="828" scrollable
-    height="min(var(--account-panel-height, 620px), calc(100dvh - 48px))"
+  <v-dialog class="account-selector" :model-value="true" :persistent="Boolean(pending)" :max-width="forSwitch ? 600 : 828" scrollable
+    :height="forSwitch ? undefined : 'min(var(--account-panel-height, 620px), calc(100dvh - 48px))'"
     :class="{ 'short-picker': !showDetail && platformList.length <= 4 }"
     :aria-label="dialogTitle" @update:model-value="open => { if (!open && !pending) emit('close') }">
     <v-card class="account-dialog">
@@ -257,7 +264,7 @@ onBeforeUnmount(() => {
           :disabled="Boolean(pending)" @click="emit('close')" />
       </v-card-title>
       <v-card-text class="account-layout" :class="{ 'show-detail': showDetail }">
-        <nav class="providers" :aria-label="label('登录平台', 'Sign-in platforms')">
+        <nav v-if="!forSwitch" class="providers" :aria-label="label('登录平台', 'Sign-in platforms')">
           <v-text-field v-model="platformSearch" :placeholder="label('搜索平台', 'Search platforms')"
             :aria-label="label('搜索平台', 'Search platforms')" density="compact" variant="outlined"
             hide-details clearable prepend-inner-icon="mdi-magnify" :disabled="Boolean(pending || challenge)"
@@ -274,7 +281,7 @@ onBeforeUnmount(() => {
           </div>
         </nav>
         <div class="accounts" :key="provider">
-        <div class="platform-heading">
+        <div v-if="!forSwitch" class="platform-heading">
           <v-btn class="back" variant="text" size="small" prepend-icon="mdi-chevron-left"
             :disabled="Boolean(pending || challenge)" @click="showDetail = false">{{ label('平台', 'Platforms') }}</v-btn>
           <h3>{{ platform.name }}</h3>
@@ -313,7 +320,8 @@ onBeforeUnmount(() => {
               <code class="device-code" translate="no">{{ challenge.userCode }}</code>
             </template>
             <template v-else-if="provider === 'codex'">
-              <p v-if="selectedAccount">{{ label('请在模型服务电脑上用此账号登录 ChatGPT，确认后将更新授权。', 'Sign in to ChatGPT with this account on the model host to renew access.') }}</p>
+              <p v-if="forSwitch">{{ label('请用上方账号登录 ChatGPT。授权成功后，确认切换才会重启 Codex。', 'Sign in to ChatGPT with the account above. Codex restarts only after you confirm the switch.') }}</p>
+              <p v-else-if="selectedAccount">{{ label('请在模型服务电脑上用此账号登录 ChatGPT，确认后将更新授权。', 'Sign in to ChatGPT with this account on the model host to renew access.') }}</p>
               <p v-else>{{ label('请在模型服务电脑上确认 ChatGPT 登录，账号会自动加入列表。', 'Confirm ChatGPT sign-in on the model host. Your account will appear here automatically.') }}</p>
               <p class="note">{{ label('在其他设备上操作？取消后选择「跨设备登录」。', 'On a different device? Cancel and choose “Use a device code”.') }}</p>
             </template>
@@ -340,9 +348,9 @@ onBeforeUnmount(() => {
               {{ label('跨设备登录', 'Use a device code') }}
             </v-btn>
             </div>
-            <v-btn v-if="target" variant="text" size="small" :disabled="Boolean(pending)" @click="target = undefined">{{ label('改为添加新账号', 'Add a different account') }}</v-btn>
+            <v-btn v-if="target && !forSwitch" variant="text" size="small" :disabled="Boolean(pending)" @click="target = undefined">{{ label('改为添加新账号', 'Add a different account') }}</v-btn>
           </section>
-          <template v-if="!challenge">
+          <template v-if="!challenge && !forSwitch">
             <details v-if="roster.available.length && roster.writable">
               <summary>{{ label('导入本机已授权账号', 'Import existing sign-ins') }} ({{ roster.available.length }})</summary>
               <div v-for="account in roster.available" :key="account.id" class="row">
@@ -407,6 +415,7 @@ onBeforeUnmount(() => {
 .account-selector { container: subscription-picker / inline-size; }
 .v-card.account-dialog > .v-card-text.account-layout { display: grid; grid-template-columns: 228px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); padding: 0; overflow: hidden; }
 .accounts { overflow-y: auto; padding: 16px 22px 22px; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
+.accounts:only-child { grid-column: 1 / -1; }
 .providers { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; border-inline-end: 1px solid var(--rr-border); padding: 16px 14px; }
 .platform-list { overflow-y: auto; display: grid; align-content: start; gap: 4px; }
 .platform-option { height: 44px; padding: 0 12px; }

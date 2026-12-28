@@ -5,7 +5,7 @@ import { useI18n } from "../i18n/index";
 import type { DesktopAccountView } from "./codexDesktopAccount";
 import CodexDesktopAction from "./CodexDesktopAction.vue";
 import CodexDesktopNotice from "./CodexDesktopNotice.vue";
-import { accountStatus, codexProxyMessage, type QuotaAccount } from "./modelQuotaPresentation";
+import { accountStatus, codexProxyMessage, codexRemainingPercent, type QuotaAccount } from "./modelQuotaPresentation";
 import { requestApiModel } from "./apiModelCatalog";
 import { pelicanLoginAccount, pelicanPrompt, pelicanTargets } from "./pelicanTest";
 import { comparePelicanDuration, usePelicanJob } from "./pelicanJob";
@@ -20,6 +20,7 @@ const emit = defineEmits<{ switch: [account: QuotaAccount]; signin: [id: string]
 const { isEnglish } = useI18n();
 const t = (zh: string, en: string) => isEnglish.value ? en : zh;
 const byId = computed(() => new Map(props.accounts.flatMap(a => a.id ? [[a.id, a] as const] : [])));
+const quotas = computed(() => new Map(Array.from(byId.value, ([id, a]) => [id, codexRemainingPercent(a)] as const)));
 const names = computed(() => new Map(Array.from(byId.value, ([id, a]) => [id, a.username || "#" + a.number])));
 const history = shallowRef(new Map<string, PelicanRecord>());
 const historyWarning = ref("");
@@ -52,7 +53,7 @@ const choices = computed(() => props.accounts.flatMap(a => {
       verified ? t("已实测","Verified") : "";
   return [{ last:history.value.get(a.id), id:a.id, name:a.username || "#" + a.number, service, reason, trial, verified,
     proxy:codexProxyMessage(a.quotaIssue, t), disabled:!service || state === "auth" || state === "empty" }];
-}).sort((a, b) => comparePelicanDuration(a.last, b.last)));
+}).sort((a, b) => comparePelicanDuration(a.last, b.last, quotas.value)));
 const enabled = computed(() => choices.value.filter(a => !a.disabled));
 const picked = computed(() => enabled.value.filter(a => selected.value.includes(a.id)));
 function toolStatus(state:string) {
@@ -60,7 +61,7 @@ function toolStatus(state:string) {
     : state === 'failed' ? t('未完成','Incomplete') : t('已报告','Reported');
 }
 const { job, rows, running, syncing, warning, cacheError, unseen, saved, stopping, sync, stop, markViewed } =
-  usePelicanJob(names, t, reason, onFrame);
+  usePelicanJob(names, t, reason, onFrame, quotas);
 const entry = computed(() => running.value ? t("查看正在进行的测试", "View running test")
   : unseen.value ? t("查看测试结果", "View test results") : title.value);
 const currentService = ref("");

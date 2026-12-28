@@ -89,6 +89,13 @@ export function accountStatus(account: QuotaAccount, codex = account.buckets.som
 
 export type AccountStatus = ReturnType<typeof accountStatus>;
 
+// All main Codex windows must have room. An unknown or expired reading is
+// distinct from a verified zero, and feature-specific limits are independent.
+export function codexRemainingPercent(account: QuotaAccount, status = accountStatus(account, true)) {
+  return status === "empty" || status === "remaining"
+    ? Math.min(...codexQuotaWindows(account).map(window => window.remainingPercent)) : null;
+}
+
 export function groupQuotaAccounts(accounts: readonly QuotaAccount[], codex?: boolean) {
   const groups: Record<AccountStatus, QuotaAccount[]> = {
     remaining: [], empty: [], stale: [], auth: [], failed: [], unknown: [],

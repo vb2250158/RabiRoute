@@ -90,6 +90,8 @@ function failure(code: string, label: Label) {
 export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, accounts?: Ref<readonly QuotaAccount[]>) {
   const state = ref<DesktopAccount>();
   const pending = ref<string>();
+  const authorization = ref<{ id: string; before: DesktopAccount }>();
+  const checking = ref(false);
   const targetName = ref("");
   const recovered = ref(false);
   let missingReceipt: { id: string; before: DesktopAccount } | undefined;
@@ -105,12 +107,14 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, acco
   const desktop = computed(() => {
     if (!enabled.value) return;
     const current = state.value;
-    const busy = Boolean(pending.value || current?.busy);
+    const busy = Boolean(pending.value || current?.busy || checking.value);
     const supported = current && ready(current);
     const check = current?.verification;
     let warning = Boolean(error.value);
     let message = "";
-    if (busy) {
+    if (checking.value) {
+      message = label("正在核对桌面授权和额度…", "Checking desktop sign-in and quota…");
+    } else if (busy) {
       message = pending.value ? label(`正在切换到 ${targetName.value} 并重启 Codex…`, `Switching to ${targetName.value} and restarting Codex…`)
         : label("正在切换账号并重启 Codex…", "Switching accounts and restarting Codex…");
     } else if (error.value) {
@@ -206,6 +210,47 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, acco
     }
   }
 
+  function requestSwitch(account: QuotaAccount) {
+    if (!account.desktopLoginRequired && !account.authorizationRequired) return switchDesktop(account);
+    const before = state.value;
+    if (!before || !desktop.value?.supported || desktop.value.busy || !account.id ||
+      account.id === before.currentId || !accounts?.value.some(item => item.id === account.id)) return;
+    authorization.value = { id: account.id, before };
+  }
+
+  // Only a completed, target-bound login can resume the switch. A successful
+  // sign-in never constitutes consent to restart the desktop app.
+  async function authorized(id: string, reload: () => Promise<boolean>) {
+    const intent = authorization.value;
+    if (!intent || intent.id !== id || !enabled.value || lifetime.signal.aborted) return;
+    authorization.value = undefined;
+    const openedIn = view;
+    checking.value = true;
+    let loaded = false;
+    try {
+      [loaded] = await Promise.all([reload(), refreshDesktop()]);
+    } finally { checking.value = false; }
+    if (openedIn !== view || !enabled.value || lifetime.signal.aborted) return;
+    const current = state.value;
+    if (!current || !desktop.value?.supported || desktop.value.busy) return;
+    const { before } = intent;
+    if (!sameService(before, current)) { error.value = "MODEL_SERVICE_MANAGER_CHANGED"; return; }
+    if (current.currentRevision !== before.currentRevision || current.currentId !== before.currentId) {
+      error.value = changed;
+      return;
+    }
+    if (!loaded) { error.value = "quotaChanged"; return; }
+    const target = accounts?.value.find(item => item.id === id);
+    if (!target) { error.value = "MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND"; return; }
+    if (target.authorizationRequired || target.desktopLoginRequired) {
+      targetName.value = target.username || label("账号 ", "Account ") + target.number;
+      retryLogin.value = id;
+      error.value = signIn;
+      return;
+    }
+    await switchDesktop(target);
+  }
+
   async function switchDesktop(account: QuotaAccount) {
     const before = state.value;
     const id = account.id;
@@ -286,13 +331,14 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, acco
     void refreshDesktop();
     onCleanup(() => {
       view++;
+      authorization.value = undefined;
       reading?.abort();
       clearTimeout(timer);
       state.value = undefined;
     });
   }, { immediate: true });
   onScopeDispose(() => lifetime.abort());
-  return { desktop, refreshDesktop, switchDesktop };
+  return { desktop, refreshDesktop, switchDesktop, requestSwitch, authorization, authorized };
 }
 
 export type DesktopAccountView = ReturnType<typeof useCodexDesktopAccount>["desktop"]["value"];
