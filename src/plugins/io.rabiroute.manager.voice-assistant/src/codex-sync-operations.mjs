@@ -125,7 +125,7 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
         task.counts = {...snapshot.stats,...accepted.counts};
         const {rows} = await owner.codexSyncRecords(task.allowed,undefined,verify);
         task.phase = 'finish';
-        const remote = await post('apply',{ticket:id,packet:{grants:snapshot.grants,keys:snapshot.keys,rows}});
+        const remote = await post('apply',{ticket:id,packet:{grants:snapshot.grants,depleted:snapshot.depleted,keys:snapshot.keys,rows}});
         check('done');
         const here = summary(task.counts), there = summary(remote);
         return {local:here, remote:there, unverified:here.unavailable+there.unavailable};
@@ -145,7 +145,7 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
         check('preparing');
         const snapshot = await owner.codexSyncSnapshot(verify);
         task.stats = snapshot.stats;
-        await post('offer',{ticket:id,packet:{grants:snapshot.grants,keys:snapshot.keys}});
+        await post('offer',{ticket:id,packet:{grants:snapshot.grants,depleted:snapshot.depleted,keys:snapshot.keys}});
         check('preparing');
         task.phase = 'apply';
         return {accepted:true};

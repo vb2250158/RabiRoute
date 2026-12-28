@@ -104,7 +104,11 @@ export function createCodexAccountSync({
       if (!verified) stats.invalid++;
       else if (!available(account)) stats.unavailable++;
       else if (outcomes[index] === 'ok') return [verified];
-      else stats[outcomes[index]]++;
+      else {
+        stats[outcomes[index]]++;
+        // A successful usage read proves access even while quota is exhausted.
+        if (outcomes[index] === 'empty') return [{ ...verified, depleted: true }];
+      }
       return [];
     });
   }
@@ -117,15 +121,16 @@ export function createCodexAccountSync({
       const clean = entry?.provider === 'codex' && grant(entry);
       if (!clean || seen.has(clean.id)) throw invalid();
       seen.add(clean.id);
-      return clean;
+      return entry.depleted === true ? { ...clean, depleted: true } : clean;
     });
     const before = await snapshot(authorize);
-    const rejected = new Set();
+    const checked = new Map();
     await Promise.all(grants.map(async candidate => {
       const current = before.get(candidate.id);
       if (!current || current.accountId !== candidate.accountId || member(current) !== member(candidate) ||
-          current.accessToken === candidate.accessToken || newer(candidate, current) || !available(current)) return;
-      if (await probe(current, authorize) === 'invalid') rejected.add(current.accessToken);
+          current.accessToken === candidate.accessToken || !available(current) ||
+          (!candidate.depleted && newer(candidate, current))) return;
+      checked.set(current.accessToken, await probe(current, authorize));
     }));
     return enqueue(async () => {
       const guard = () => check(authorize);
@@ -136,6 +141,7 @@ export function createCodexAccountSync({
         const current = accounts.get(candidate.id);
         if (!grant(candidate) || (!current && before.has(candidate.id))) continue;
         if (!current) {
+          if (candidate.depleted) continue;
           if ([...accounts.values()].some(a => a.accountId === candidate.accountId &&
               (!member(a) || member(a) === member(candidate)))) continue;
           const { provider, ...access } = candidate;
@@ -145,8 +151,14 @@ export function createCodexAccountSync({
           if (current.accountId !== candidate.accountId || member(current) !== member(candidate)) continue;
           result.ids[candidate.id] = current.id;
           const active = codexServiceAccount(current, desktopId);
-          if (current.id === desktopId || active.accessToken === candidate.accessToken ||
-              (!invalidAccess(active) && !newer(candidate, active) && !rejected.has(active.accessToken))) continue;
+          if (current.id === desktopId) continue;
+          const status = checked.get(active.accessToken);
+          if (!invalidAccess(active) && status !== 'invalid') {
+            if (active.accessToken === candidate.accessToken) continue;
+            // Prefer usable quota, then issuance time. A timeout is not a rejection.
+            if (candidate.depleted && status !== 'empty') continue;
+            if (!newer(candidate, active) && (candidate.depleted || status !== 'empty')) continue;
+          }
           const { accessToken, expiresAt, plan, username } = candidate;
           accounts.set(current.id, { ...current,
             syncedAccess: { accessToken, expiresAt, plan, username, local: fingerprint(current) },

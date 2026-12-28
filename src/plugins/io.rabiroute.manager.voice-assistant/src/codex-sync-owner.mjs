@@ -28,9 +28,13 @@ export function createCodexSyncOwner(accounts, records, invalidate, writable, cu
       writable();
       const rows = await roster(authorize);
       const stats = {};
-      const grants = await accounts.syncAccounts(rows.map(a => a.id), authorize, stats);
+      const verified = await accounts.syncAccounts(rows.map(a => a.id), authorize, stats);
       authorize();
-      return {grants,keys:rows.map(matchKey).filter(Boolean),stats:{...stats,live:grants.length}};
+      // Older peers ignore the separate recovery list and keep their existing
+      // rule of importing only accounts with usable quota.
+      const grants = verified.filter(row => !row.depleted);
+      const depleted = verified.filter(row => row.depleted);
+      return {grants,depleted,keys:rows.map(matchKey).filter(Boolean),stats:{...stats,live:grants.length}};
     },
     async codexSyncAccept(packet, authorize) {
       if (!Array.isArray(packet?.keys) || packet.keys.length > 128 ||
@@ -39,10 +43,14 @@ export function createCodexSyncOwner(accounts, records, invalidate, writable, cu
       }
       const guard = () => { authorize(); writable(); };
       guard();
-      const {ids,added,updated,skipped} = await accounts.mergeAccounts(packet.grants, guard);
+      const {grants,depleted = []} = packet;
+      if (!Array.isArray(grants) || !Array.isArray(depleted) || grants.length + depleted.length > 128 ||
+          depleted.some(row => row?.depleted !== true)) throw Error('MODEL_SERVICE_SYNC_UNAVAILABLE');
+      const incoming = grants.concat(depleted);
+      const {ids,added,updated,skipped} = await accounts.mergeAccounts(incoming, guard);
       if (added || updated) invalidate();
       const keys = new Set(packet.keys);
-      const offered = new Set(packet.grants.map(grant => grant.id));
+      const offered = new Set(incoming.map(grant => grant.id));
       const allowed = (await roster(guard)).filter(row => offered.has(row.id)
         ? ids[row.id] === row.id : keys.has(matchKey(row))).map(row => row.id);
       return {allowed,counts:{added,updated,skipped}};

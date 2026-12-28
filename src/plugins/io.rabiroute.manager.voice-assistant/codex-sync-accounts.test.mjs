@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createDshSubscriptionAccountSource } from './src/dsh-subscription-import.mjs';
 import { codexFailure } from './src/codex-authorization.mjs';
 import { codexSubscriptionServices } from './src/codex-subscription-services.mjs';
+import { createCodexSyncOwner } from './src/codex-sync-owner.mjs';
 
 const permit = () => {};
 const quota = (remainingPercent = 50) => [{ id: 'codex', windows: [{ remainingPercent }] }];
@@ -39,7 +40,7 @@ async function fixture(t, overrides = {}) {
   return { home, open, source, save, snapshot, saved };
 }
 
-test('export verifies only selected live grants, skips empty quotas and never rotates or exports local secrets', async t => {
+test('export verifies selected live grants, marks depleted quota and never rotates or exports local secrets', async t => {
   const probed = [];
   let renewals = 0;
   const { source, save } = await fixture(t, {
@@ -55,12 +56,53 @@ test('export verifies only selected live grants, skips empty quotas and never ro
   const ids = await Promise.all(['a', 'empty', 'bad', 'network', 'omitted'].map(name => save(login(name))));
   const stats = {};
   const grants = await source.syncAccounts(new Set(ids.slice(0, 4)), permit, stats);
-  assert.deepEqual(grants.map(g => g.id), [ids[0]]);
+  assert.deepEqual(grants.map(g => g.id), [ids[0],ids[1]]);
+  assert.equal(grants[1].depleted,true);
   assert.deepEqual(probed, ids.slice(0, 4));
   assert.deepEqual(stats, { empty: 1, invalid: 1, unavailable: 1 });
   assert.deepEqual(Object.keys(grants[0]).sort(),
     ['accessToken', 'accountId', 'expiresAt', 'id', 'plan', 'provider', 'username']);
   assert.equal(renewals, 0);
+});
+
+test('an exhausted but authenticated account repairs a rejected grant without adding an unusable account', async t => {
+  const owner = f => createCodexSyncOwner(f.source, {}, permit, permit, permit);
+  const peer = await fixture(t, { syncQuota: async () => quota(0) });
+  const prior = login('member');
+  const id = await peer.save(prior);
+  const packet = await owner(peer).codexSyncSnapshot(permit);
+  assert.equal(packet.grants.length,0);
+  assert.equal(packet.depleted.length,1);
+  assert.equal(packet.stats.empty,1);
+  assert.equal(packet.stats.live,0);
+  const missing = await fixture(t);
+  assert.equal((await owner(missing).codexSyncAccept(packet,permit)).counts.added,0);
+  assert.equal((await missing.source.roster()).accounts.length,0);
+  const rejected = await fixture(t, {syncQuota:denied});
+  const current = login('member',-50);
+  await rejected.save(current);
+  const result = await owner(rejected).codexSyncAccept(packet,permit);
+  assert.deepEqual(result.allowed,[id]);
+  assert.equal(result.counts.updated,1);
+  assert.equal((await rejected.source())[0].accessToken,prior.accessToken);
+  assert.equal((await rejected.saved())[0].refreshToken,current.refreshToken);
+  assert.equal((await owner(rejected).codexSyncAccept(packet,permit)).counts.updated,0);
+  assert.equal((await owner(rejected).codexSyncAccept({grants:[],keys:packet.keys},permit)).counts.updated,0);
+});
+
+test('usable quota wins in both directions, then newer issuance for two exhausted authorizations', async t => {
+  const a = await fixture(t), b = await fixture(t,{syncQuota:async () => quota(0)});
+  const id = await a.save(login('member',-300));
+  await b.save(login('member',-100));
+  const usable = await a.source.syncAccounts([id],permit);
+  const empty = await b.source.syncAccounts([id],permit);
+  assert.equal((await a.source.mergeAccounts(empty,permit)).updated,0);
+  assert.equal((await b.source.mergeAccounts(usable,permit)).updated,1);
+  assert.equal((await b.source())[0].accessToken,usable[0].accessToken);
+  const unreachable = a.open({syncQuota:async()=>{throw codexFailure('proxy_unavailable');}});
+  assert.equal((await unreachable.mergeAccounts(empty,permit)).updated,0);
+  const alsoEmpty = a.open({syncQuota:async()=>quota(0)});
+  assert.equal((await alsoEmpty.mergeAccounts(empty,permit)).updated,1);
 });
 
 test('two-way merge chooses newer access, keeps local refresh family separate, and is idempotent after restart', async t => {

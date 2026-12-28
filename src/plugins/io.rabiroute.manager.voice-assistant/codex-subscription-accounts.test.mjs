@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import { compileApiOperation, readApiOperationInput, validateApiOperationResult } from '../../manager/apiOperationContract.ts';
+import { markAuthenticatedConnectionRequest } from '../../manager/connectionRequestAccess.ts';
 import { codexSubscriptionServices } from './src/codex-subscription-services.mjs';
 import { createDshSubscriptionAccountSource } from './src/dsh-subscription-import.mjs';
 import { accountNote } from './src/codex-account-note.mjs';
@@ -51,15 +52,16 @@ test('Codex account HTTP operations manage the private roster and fence an outda
   }, fn => fn(), identity).filter(item => item.contract.operationId.includes('codex-subscription-accounts.'));
   const [get, add, remove, readNote, saveNote] = operations.map(compileApiOperation);
   const address = 'http://127.0.0.1/api/model-services/codex-subscription-accounts';
-  async function call(operation, suffix = '', body, extra = {}) {
+  async function call(operation, suffix = '', body, extra = {}, connection = {}) {
     const request = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
-    request.socket = { remoteAddress: '127.0.0.1' };
+    request.socket = { remoteAddress: '127.0.0.1', ...connection.socket };
     request.headers = {
       host: '127.0.0.1',
       'x-rabiroute-expected-application-generation-id': identity.applicationGenerationId,
       'x-rabiroute-expected-manager-instance-id': identity.managerInstanceId,
       ...(body ? { 'content-type': 'application/json' } : {}), ...extra,
     };
+    if (connection.admitted) markAuthenticatedConnectionRequest(request, connection.guard);
     const input = await readApiOperationInput(operation, request, new URL(address + suffix), {});
     const response = await operation.handler(input);
     validateApiOperationResult(operation, response);
@@ -77,6 +79,25 @@ test('Codex account HTTP operations manage the private roster and fence an outda
   assert.equal((await call(readNote, '/' + beta + '/note')).body.data.markdown, '');
   assert.equal((await call(saveNote, suffix, draft)).status, 409);
   assert.equal((await call(readNote, suffix, undefined, {'x-rabiroute-peer-proxy':'1'})).status, 403);
+  const self = { remoteAddress: '::ffff:192.0.2.8', localAddress: '192.0.2.8', localPort: 1319 };
+  const direct = { socket: self, admitted: true };
+  const lan = { host: '192.0.2.8:1319', origin: 'http://192.0.2.8:1319', 'sec-fetch-site': 'same-origin' };
+  assert.equal((await call(readNote, suffix, undefined, { host: lan.host }, direct)).body.data.markdown, draft.markdown);
+  const other = { ...direct, socket: { ...self, remoteAddress: '192.0.2.9' } };
+  const betaNote = '/' + beta + '/note';
+  assert.equal((await call(saveNote, betaNote, draft, lan, other)).status, 403);
+  assert.equal((await call(saveNote, betaNote, draft, lan, direct)).status, 200);
+  assert.equal((await call(readNote, betaNote, undefined, lan, direct)).body.data.markdown, draft.markdown);
+  for (const connection of [other, { socket: self }, { ...direct, guard: () => { throw Error('revoked'); } }]) {
+    assert.equal((await call(readNote, suffix, undefined, lan, connection)).status, 403);
+  }
+  for (const extra of [
+    { host: 'other.example.test' }, { host: '192.0.2.8:1320' }, { origin: 'http://other.example.test' },
+    { 'sec-fetch-site': 'cross-site' }, { 'x-forwarded-for': '192.0.2.8' }, { forwarded: '' },
+    { 'x-rabilink-tunnel-local': '1' }, { 'x-rabiroute-relay-proxy': '1' }, { 'x-rabilink-internal-hop': '1' },
+  ]) {
+    assert.equal((await call(readNote, suffix, undefined, { ...lan, ...extra }, direct)).status, 403);
+  }
   const [{ id: gamma }] = initial.available;
   assert.doesNotMatch(JSON.stringify(initial), /fake-token|accountId|refreshToken/);
   assert.equal((await services.list()).length, 2);

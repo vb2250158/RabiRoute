@@ -9,6 +9,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core 0.1.237 sorts pelican test accounts and completed batches by generation time, fastest first, and keeps the selected account in view.
+- Voice Assistant 1.1.133 lets you view and edit Codex account notes directly on the same computer using its own LAN IPv4 address. Access from other devices and forwarded connections stays blocked.
+- Voice Assistant 1.1.132 checks Codex access and quota before comparing grant age. Verified access at zero quota can restore a matching account with rejected credentials on another computer.
+
 - Model services (Core 0.1.236 and Voice Assistant 1.1.131) can sync verified Codex access, account notes, tested models and the latest pelican results between two trusted computers. Each side confirms the exchange and keeps its own refresh credentials and desktop sign-in.
 
 - `io.rabiroute.manager.core` 0.1.235 adds **Sign in** to the batch pelican account list. You can switch accounts before testing without changing your selection.

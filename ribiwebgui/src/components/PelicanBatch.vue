@@ -8,7 +8,7 @@ import CodexDesktopNotice from "./CodexDesktopNotice.vue";
 import { accountStatus, codexProxyMessage, type QuotaAccount } from "./modelQuotaPresentation";
 import { requestApiModel } from "./apiModelCatalog";
 import { pelicanLoginAccount, pelicanPrompt, pelicanTargets } from "./pelicanTest";
-import { usePelicanJob } from "./pelicanJob";
+import { comparePelicanDuration, usePelicanJob } from "./pelicanJob";
 import { confirmDialog } from "./ui/confirmDialog";
 import { syncPelicanHistory, clearPelicanHistory, type PelicanRecord, type PelicanResult as Result } from "./pelicanHistory";
 import CodexPlan from "./CodexPlan.vue";
@@ -52,7 +52,7 @@ const choices = computed(() => props.accounts.flatMap(a => {
       verified ? t("已实测","Verified") : "";
   return [{ last:history.value.get(a.id), id:a.id, name:a.username || "#" + a.number, service, reason, trial, verified,
     proxy:codexProxyMessage(a.quotaIssue, t), disabled:!service || state === "auth" || state === "empty" }];
-}));
+}).sort((a, b) => comparePelicanDuration(a.last, b.last)));
 const enabled = computed(() => choices.value.filter(a => !a.disabled));
 const picked = computed(() => enabled.value.filter(a => selected.value.includes(a.id)));
 function toolStatus(state:string) {
@@ -63,10 +63,10 @@ const { job, rows, running, syncing, warning, cacheError, unseen, saved, stoppin
   usePelicanJob(names, t, reason, onFrame);
 const entry = computed(() => running.value ? t("查看正在进行的测试", "View running test")
   : unseen.value ? t("查看测试结果", "View test results") : title.value);
-const current = ref(0);
+const currentService = ref("");
 const results = computed(() => reviewing.value ? [reviewing.value] : showBatch.value
   ? rows.value.filter(r => byId.value.has(r.account)) : []);
-const result = computed(() => results.value[current.value]);
+const result = computed(() => results.value.find(r => r.service === currentService.value) ?? results.value[0]);
 const resultModel = computed(() => reviewing.value?.model ?? job.value?.model);
 const resultEffort = computed(() => reviewing.value?.effort ?? job.value?.reasoningEffort);
 const done = computed(() => results.value.filter(r => r.html).length);
@@ -116,8 +116,8 @@ async function refresh() {
 const pinned = ref(false);
 const grid = ref(true);
 const resultsTop = ref<HTMLElement>();
-function changeView(tiles:boolean, index?:number) {
-  if (index !== undefined) selectRow(index);
+function changeView(tiles:boolean, row?:Result) {
+  if (row) selectRow(row);
   grid.value = tiles;
   void nextTick(() => {
     const panel = resultsTop.value;
@@ -159,7 +159,7 @@ function reason(code:string) {
   if (/OUTPUT_LIMIT/.test(code)) return t("输出超过长度限制","Output limit reached");
   return t("生成失败","Generation failed") + (code ? " · " + code.replace(/^MODEL_SERVICE_/,'') : "");
 }
-function selectRow(index:number) { pinned.value = true; current.value = index; }
+function selectRow(row:Result) { pinned.value = true; currentService.value = row.service; }
 function onFrame(row:Result, complete:boolean) {
   if (complete) succeeded.value.add(row.service);
   if (!row.end && row === result.value && source.value) {
@@ -167,7 +167,7 @@ function onFrame(row:Result, complete:boolean) {
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 36)
       void nextTick(() => { el.scrollTop = el.scrollHeight; });
   }
-  if (row.html && done.value === 1 && !pinned.value) current.value = Math.max(0, results.value.indexOf(row));
+  if (row.html && done.value === 1 && !pinned.value) currentService.value = row.service;
 }
 const timestamp = (time:number) => new Date(time).toLocaleString(isEnglish.value ? "en" : "zh-CN", {
   month:"short", day:"numeric", hour:"2-digit", minute:"2-digit",
@@ -175,7 +175,7 @@ const timestamp = (time:number) => new Date(time).toLocaleString(isEnglish.value
 function resetView() {
   pinned.value = false;
   grid.value = true;
-  current.value = 0;
+  currentService.value = "";
   reviewing.value = undefined;
 }
 let historyRevision = 0;
@@ -199,7 +199,7 @@ async function selectAccounts() {
 }
 function viewHistory(record:PelicanRecord) {
   reviewing.value = record;
-  changeView(false, 0);
+  changeView(false, record);
 }
 function backToList() {
   if (reviewing.value) resetView();
@@ -345,7 +345,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
           </div>
           <v-progress-linear class="mb-4" :model-value="100 * finished / results.length" color="secondary" rounded height="5" />
           <div v-if="grid" class="result-grid">
-            <article v-for="(r,i) in results" :key="r.service" class="tile" :aria-current="i === current">
+            <article v-for="r in results" :key="r.service" class="tile" :aria-current="r === result">
               <div class="line tile-head">
                 <strong :title="r.name">{{ r.name }}</strong><CodexPlan :account="byId.get(r.account)" />
                 <div class="line tile-quota"><CodexQuotaSummary :account="byId.get(r.account)" /><time>{{ elapsed(r) }}</time></div>
@@ -364,7 +364,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
                 <span v-if="r.text">{{ r.text.length }} {{ t("字","chars") }}</span>
                 <span v-if="r.tools?.length">{{ r.tools[r.tools.length - 1].name }} · {{ toolStatus(r.tools[r.tools.length - 1].state) }}</span>
                 <div class="tile-actions">
-                  <button type="button" class="tile-details" :aria-label="t('查看详情','Details') + ' · ' + r.name" @click="changeView(false,i)">{{ t("查看详情","Details") }} ↗</button>
+                  <button type="button" class="tile-details" :aria-label="t('查看详情','Details') + ' · ' + r.name" @click="changeView(false,r)">{{ t("查看详情","Details") }} ↗</button>
                   <CodexDesktopAction login :desktop="desktop" :account="pelicanLoginAccount(r, byId)" @switch="emit('switch', $event)" />
                 </div>
               </div>
@@ -372,7 +372,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
           </div>
           <div v-else class="review">
             <div class="queue">
-              <button v-for="(r,i) in results" :key="r.service" :aria-pressed="i === current" @click="selectRow(i)">
+              <button v-for="r in results" :key="r.service" :aria-pressed="r === result" @click="selectRow(r)">
                 <strong :title="r.name">{{ r.name }}</strong><CodexPlan :account="byId.get(r.account)" />
                 <CodexQuotaSummary :account="byId.get(r.account)" />
                 <span class="line">
