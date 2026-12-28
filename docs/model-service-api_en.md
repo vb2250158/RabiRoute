@@ -71,7 +71,9 @@ Requests run concurrently using subscription quota without switching desktop log
 
 If the test finishes in the background, select **View test results** to see the full batch. Once you have seen it, close and reopen to return to account selection. This browser saves each account’s latest result, including failures and stops. Retesting a subset leaves the other accounts’ results intact. **Clear cache** removes the saved results from this browser.
 
-The results show remaining quota for each time window. Refreshing quota does not run the test again. Once an account finishes, choose **Sign in** on its card or in Details. Check the account and confirm **Switch and restart** to change the local Codex sign-in. The current account is marked **In use**. This also works for cached results.
+In the account list, choose **Sign in** next to **Edit** without checking the account or running a test first. Review the account and confirm **Switch and restart** to switch the local Codex sign-in. Your test selections stay unchanged. **Signed in** marks the current account.
+
+The results show remaining quota for each time window. Refreshing quota does not run the test again. Once an account finishes, you can also choose **Sign in** on its card or in Details. This also works for cached results.
 
 `POST /api/model-services/codex-batch` accepts `ids` (1–64 same-model Codex service IDs), `model`, `input` and `reasoningEffort` (`low`, `medium`, `high`, `xhigh`). SSE `progress` events carry output snapshots, tool status and terminal results by `index`. Do not replay disconnected requests. Single `generate-text` calls also accept optional `reasoningEffort`.
 

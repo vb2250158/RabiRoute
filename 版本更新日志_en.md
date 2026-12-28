@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- `io.rabiroute.manager.core` 0.1.235 adds **Sign in** to the batch pelican account list. You can switch accounts before testing without changing your selection.
 - `io.rabiroute.manager.voice-assistant` 1.1.130 and `io.rabiroute.manager.core` 0.1.234 require a proxy for Codex subscription APIs and Pelican tests. Missing, bypassed or unreachable proxies stop the request and prompt a proxy check while preserving account authorization.
 - When you view sessions from another computer, `io.rabiroute.manager.agent-thread-control` 0.1.29 combines refresh requests during slow scans and pauses before the next scan. Cached sessions stay visible and activity updates still arrive in real time.
 - CodeBuddy `io.rabiroute.agent.codebuddy` 0.1.5 and Copilot CLI `io.rabiroute.agent.copilot-cli` 0.1.11 read local sessions asynchronously. Cline `io.rabiroute.agent.cline` 0.1.3 reads history on a separate thread. These changes reduce connection timeouts on other computers when disk access is slow.

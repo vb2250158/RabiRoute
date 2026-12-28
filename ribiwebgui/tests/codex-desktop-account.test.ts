@@ -69,6 +69,20 @@ test("desktop switch is explicitly confirmed, bound to the displayed account and
   assert.doesNotMatch(desktop.value!.message, /已连接|已响应|已继续/);
 });
 
+test("signing in from the account list targets the chosen ID even before a test or after reordering", async t => {
+  const chosen = main(85);
+  const other = { ...chosen, id: "c".repeat(64), number: 3 };
+  const { switchDesktop, accounts, calls } = await setup(t, req => state(req.method ? chosen.id : first), [other, chosen]);
+  const action = switchDesktop(accounts!.value[1]!);
+  assert.ok(confirmDialogState.open);
+  accounts!.value = [chosen, other];
+  settleConfirmDialog(true);
+  await action;
+  const writes = calls.filter(req => req.method === "POST");
+  assert.equal(writes.length, 1);
+  assert.equal(JSON.parse(String(writes[0]!.body)).id, chosen.id);
+});
+
 test("one confirmation includes only relevant quota risks and warns when the source is unlisted", async t => {
   const { switchDesktop, calls } = await setup(t, () => state(null));
   const extra = { ...main(0).buckets[0], id: "extra" };

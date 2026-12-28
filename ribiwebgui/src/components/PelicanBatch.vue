@@ -279,7 +279,11 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
                 <v-checkbox-btn v-model="selected" :value="a.id" :disabled="a.disabled" :aria-label="a.name" color="primary" />
               </div>
               <div class="choice-account">
-                <QuotaAccountNote :account-id="a.id" :account="byId.get(a.id)" :name="a.name" />
+                <QuotaAccountNote :account-id="a.id" :account="byId.get(a.id)" :name="a.name">
+                  <template #actions>
+                    <CodexDesktopAction login :desktop="desktop" :account="byId.get(a.id)" @switch="emit('switch', $event)" />
+                  </template>
+                </QuotaAccountNote>
                 <div class="line">
                   <CodexQuotaSummary :account="byId.get(a.id)" />
                   <span v-if="a.proxy" class="text-warning text-caption">{{ a.proxy }}</span>
@@ -389,7 +393,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
         </template>
       </v-card-text>
       <v-card-actions class="flex-wrap">
-        <CodexDesktopNotice v-if="finished" :desktop="desktop" :defer-sign-in="running"
+        <CodexDesktopNotice v-if="!results.length || finished" :desktop="desktop" :defer-sign-in="running"
           @refresh-desktop="emit('refreshDesktop')" @signin="emit('signin', $event)" />
         <v-btn v-if="!results.length && history.size && !running" @click="clearLast">{{ t("清除缓存","Clear cache") }}</v-btn>
         <v-btn v-if="results.length && !running && (reviewing || saved === job?.id)" @click="backToList">{{ t("返回账号列表","Back to accounts") }}</v-btn>
