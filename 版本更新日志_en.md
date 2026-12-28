@@ -9,6 +9,16 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Voice Assistant 1.1.137 shares one asynchronous Windows proxy lookup across concurrent requests, with a three-second timeout. Cancelling a request leaves other accounts unaffected.
+- Core 0.1.239 and Voice Assistant 1.1.136 add **Include desktop sign-ins**. Select it on both computers to fill missing or invalid sign-ins while keeping independent sessions and current accounts.
+- Core 0.1.238 groups pelican results into 100-second bands and shows accounts with more quota first within each band. Choose **Authorize and switch** to sign in locally and confirm the desktop restart.
+- Voice Assistant 1.1.134 syncs both Codex account lists, notes, tested models and pelican results in one exchange, even when access cannot be verified. Only verified access is shared for model calls.
+- Core 0.1.237 sorts pelican test accounts and completed batches by generation time, fastest first, and keeps the selected account in view.
+- Voice Assistant 1.1.133 lets you view and edit Codex account notes directly on the same computer using its own LAN IPv4 address. Access from other devices and forwarded connections stays blocked.
+- Voice Assistant 1.1.132 checks Codex access and quota before comparing grant age. Verified access at zero quota can restore a matching account with rejected credentials on another computer.
+
+- Model services (Core 0.1.236 and Voice Assistant 1.1.131) can sync verified Codex access, account notes, tested models and the latest pelican results between two trusted computers. Each side confirms the exchange and keeps its own refresh credentials and desktop sign-in.
+
 - `io.rabiroute.manager.core` 0.1.235 adds **Sign in** to the batch pelican account list. You can switch accounts before testing without changing your selection.
 - `io.rabiroute.manager.voice-assistant` 1.1.130 and `io.rabiroute.manager.core` 0.1.234 require a proxy for Codex subscription APIs and Pelican tests. Missing, bypassed or unreachable proxies stop the request and prompt a proxy check while preserving account authorization.
 - When you view sessions from another computer, `io.rabiroute.manager.agent-thread-control` 0.1.29 combines refresh requests during slow scans and pauses before the next scan. Cached sessions stay visible and activity updates still arrive in real time.
@@ -90,6 +100,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.267 - 2026-12-28
 
+- Voice Assistant 1.1.135 reads the Windows proxy settings without starting an extra process. Concurrent checks share the lookup. A cancelled check leaves the others running, and Codex requests still require a proxy.
+- If a connection closes before a request finishes, the Manager waits for cleanup and handles late errors without replaying the request.
 - Closed connections no longer hold up a plugin switch. After a request times out, the Manager tracks its original work until cleanup completes before allowing a replacement. On busy computers, API registration yields and tries once more if the timeout occurs before compilation starts.
 - Cursor CLI 0.1.4 restores skill checks and syncing on computers where only the label was visible. Cursor CLI, AstrBot 0.1.12, Grok Bot 0.1.9 and Trae 0.1.4 now declare status reporting in their packages. Device Agent 0.1.11 declares that the device manages its own runtime. Persona 0.1.215 shows capabilities for the installed versions and restores skill checks for Copilot CLI and Roo Code. Message Adapter Control 0.1.56 uses the updated RabiLink icon in the route selector.
 - Active requests can finish when a device latency probe times out. Repeated probes cannot extend the wait indefinitely or replay a request.

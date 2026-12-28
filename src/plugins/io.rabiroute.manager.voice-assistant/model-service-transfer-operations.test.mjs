@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
@@ -12,6 +13,9 @@ import {RabiLinkAccountTunnel} from '../../manager/rabiLinkAccountTunnel.ts';
 import {rabiLinkAgentDevicePrincipal,rabiLinkConnectionScope} from '../../manager/rabiLinkAgentDeviceConnection.ts';
 import {issueInternalManagerHopHeaders} from '../../shared/internalManagerHop.ts';
 import {createVoiceAssistantOperations} from './src/operations.mjs';
+import {createDshSubscriptionAccountSource} from './src/dsh-subscription-import.mjs';
+import {createCodexSyncOwner} from './src/codex-sync-owner.mjs';
+import {createCodexSyncRecords} from './src/codex-sync-records.mjs';
 import {createModelServiceTransfer} from './src/model-service-transfer.mjs';
 import {openSettingsStore} from '../../../apps/desktop-assistant/src/settings-store.mjs';
 import {createChatModel} from '../../../packages/desktop-voice-service/src/chat-model.mjs';
@@ -22,7 +26,7 @@ const secret = 'fake-sensitive-value';
 const request = headers => ({socket:{remoteAddress:'127.0.0.1'},headers:{host:'127.0.0.1:8000',...headers}});
 
 // In-memory wire, real Manager hop authentication, separate account sessions and operation owners.
-function fixture() {
+function fixture(base = '/api/model-services/transfer/', extend = () => ({})) {
   const computers = new Map();
   const state = {prepared:0,saved:[],wire:[],shared:true};
   function pc(deviceId) {
@@ -50,6 +54,7 @@ function fixture() {
       rabiLinkHostAccount:{relay:()=>account},rabiLinkAgentDevicePrincipal,
     };
     const owner = {
+      ...extend(deviceId),
       async transferableServices(kind,allowed) {
         return allowed(kind,'api:saved-llm')?[{id:selection.id,name:'Example',model:'example',provider:'compatible',apiKey:secret}]:[];
       },
@@ -90,6 +95,129 @@ function fixture() {
   }
   return {state,source:pc('source'),target:pc('target')};
 }
+
+const syncPath = '/api/model-services/codex-sync/';
+const allow = {deviceId:'target'}, run = {deviceId:'source'};
+function pair() {
+  return fixture(syncPath, device => ({
+    async codexSyncSnapshot(guard) {
+      guard();
+      return {grants:[{secret,from:device}],keys:[],stats:{live:1,secret}};
+    },
+    async codexSyncAccept(packet,guard) {
+      guard();
+      assert.equal(packet.grants[0].from,device === 'source'?'target':'source');
+      return {allowed:['ok'],counts:{updated:1,secret}};
+    },
+    async codexSyncRecords(ids,rows,guard) {
+      guard();
+      assert.deepEqual(ids,['ok']);
+      if (rows) assert.equal(rows[0].note,secret);
+      return {rows:[{note:secret}],counts:{notes:1,results:1,secret}};
+    },
+  }));
+}
+
+test('Codex sync requires consent on both PCs and only exposes counts to the caller',async()=>{
+  const {state,source,target} = pair();
+  const compiled = Object.values(target.operations).map(compileApiContract);
+  assert.deepEqual(compiled.filter(op=>op.contract.exposure==='public').map(op=>op.contract.pathTemplate),
+    ['allow','cancel','run'].map(action=>syncPath+action));
+  assert.equal((await source.receive('target','allow',allow)).status,403);
+  assert.equal((await target.local('run',run)).status,409);
+  assert.equal((await source.local('allow',allow)).status,200);
+  assert.equal((await source.local('cancel',allow)).status,200);
+  assert.equal((await target.local('run',run)).status,409);
+  assert.equal((await source.local('allow',allow)).status,200);
+  state.wire.length = 0;
+  const reply = await target.local('run',run);
+  assert.equal(reply.status,200);
+  assert.doesNotMatch(JSON.stringify(reply),/fake-sensitive-value|ticket|secret/);
+  for (const side of [reply.body.data.local,reply.body.data.remote]) {
+    assert.equal(side.live,1);
+    assert.equal(side.updated,1);
+    assert.equal(side.notes,1);
+    assert.equal(side.results,1);
+  }
+  assert.deepEqual(state.wire.map(o=>o.action),['begin','claim','offer','apply','finish']);
+  assert.equal((await target.receive('source','finish',state.wire.at(-1).body)).status,409);
+  assert.equal((await target.local('run',run)).status,409);
+});
+
+test('one Codex exchange merges both rosters and their records but sends only verified access',async t=>{
+  const permit = () => {};
+  const expected = [];
+  const now = Math.floor(Date.now()/1000);
+  async function pc() {
+    const home = await mkdtemp(join(tmpdir(),'codex-roster-'));
+    t.after(()=>rm(home,{recursive:true,force:true}));
+    const vault = new Map();
+    const open = () => createDshSubscriptionAccountSource({
+      provider:'codex',manage:true,dshHome:home,codexHome:home,snapshotFile:join(home,'accounts'),
+      assertWritable:()=>true,
+      protect(value) { const key = 'sealed-'+vault.size; vault.set(key,value); return key; },
+      unprotect:key=>vault.get(key),
+      async syncQuota(account) {
+        if (account.username === 'ok@example.test') return [{id:'codex',windows:[{remainingPercent:70}]}];
+        if (account.username === 'offline@example.test') throw Error('MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE');
+        throw Object.assign(Error('denied'),{status:401});
+      },
+    });
+    const accounts = open(), records = createCodexSyncRecords(home);
+    async function seed(name) {
+      const accountId = 'workspace-'+name, username = name+'@example.test';
+      const claims = {iat:now-60,exp:now+3600,
+        'https://api.openai.com/auth':{chatgpt_account_id:accountId,chatgpt_user_id:name}};
+      const accessToken = 'fixture.'+Buffer.from(JSON.stringify(claims)).toString('base64url')+'.fixture';
+      const {id} = await accounts.saveLogin({accountId,username,accessToken,expiresAt:claims.exp*1000,
+        refreshToken:'local-refresh-'+name,idToken:'local-identity-'+name},permit);
+      const model = 'test-'+name;
+      const service = 'codex-sub-'+createHash('sha256').update(id+'\0'+model).digest('hex').slice(0,40);
+      const row = {id,note:{markdown:secret+'-'+name,updatedAt:now*1000},confirmed:{[model]:now*1000},
+        pelican:{account:id,service,model,start:10,end:20,effort:'low',phase:'ready',tools:[],
+          prompt:'创建一个HTML，内容是SVG绘制一个鹈鹕骑自行车的 2D 动画，不要看本地任何文件',text:'<svg>'+name+'</svg>'}};
+      records.merge([row],[id],permit);
+      expected.push(row);
+      return {id,accessToken};
+    }
+    return {seed,open,records,owner:createCodexSyncOwner(accounts,records,permit,permit,permit)};
+  }
+  const left = await pc(), right = await pc();
+  const denied = await left.seed('denied'), valid = await left.seed('ok'), offline = await right.seed('offline');
+  const {state,source,target} = fixture(syncPath,device=>(device==='source'?left:right).owner);
+  assert.equal((await source.local('allow',allow)).status,200);
+  const reply = await target.local('run',run);
+  assert.equal(reply.status,200);
+  assert.deepEqual(state.wire.map(o=>o.action),['begin','claim','offer','apply','finish']);
+  const wire = JSON.stringify(state.wire);
+  assert.ok(wire.includes(valid.accessToken));
+  for (const account of [denied,offline]) assert.ok(!wire.includes(account.accessToken));
+  assert.doesNotMatch(wire,/local-refresh-|local-identity-|refreshToken|idToken/);
+  const browser = JSON.stringify(reply);
+  assert.doesNotMatch(browser,/fake-sensitive-value|example\.test|workspace-|fixture\.|<svg>|ticket|Token/);
+  const ids = expected.map(row=>row.id);
+  for (const id of ids) assert.ok(!browser.includes(id));
+  for (const [side,missing] of [[left,offline],[right,denied]]) {
+    const reopened = side.open();
+    const rows = (await reopened.roster()).accounts;
+    assert.deepEqual(rows.map(row=>row.id).sort(),[...ids].sort());
+    assert.equal(rows.find(row=>row.id===missing.id).authorizationRequired,true);
+    assert.equal(rows.find(row=>row.id===valid.id).authorizationRequired,false);
+    const usable = await reopened();
+    assert.ok(!usable.some(row=>row.id===missing.id));
+    assert.equal(usable.find(row=>row.id===valid.id).accessToken,valid.accessToken);
+    assert.deepEqual(side.records.read(ids),expected);
+  }
+});
+
+test('Codex sync binds a pending permit to the authenticated tunnel and generation',async()=>{
+  const {source,target,state} = pair();
+  assert.equal((await source.local('allow',allow,{'x-rabiroute-expected-manager-instance-id':'old'})).status,409);
+  assert.equal((await source.local('allow',allow)).status,200);
+  source.tunnel = {...source.tunnel};
+  assert.equal((await target.local('run',run)).status,409);
+  assert.deepEqual(state.wire.map(o=>o.action),['begin']);
+});
 
 test('only list/import are public, and secrets travel on a reverse POST to the initiating PC',async()=>{
   const {state,target} = fixture();

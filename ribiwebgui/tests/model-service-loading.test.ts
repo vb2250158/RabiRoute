@@ -70,7 +70,7 @@ test("platform search works across a long list, including aliases and spaced nam
   assert.deepEqual(filterPlatforms(list, "unknown"), []);
 });
 
-async function mountAccounts(t: test.TestContext, props: { initial: catalog.LoginProvider; accountId?: string; signIn?: boolean },
+async function mountAccounts(t: test.TestContext, props: { initial: catalog.LoginProvider; accountId?: string; signIn?: boolean; forSwitch?: boolean },
   requestApiModel: (path: string, init: RequestInit) => Promise<unknown>) {
   const dialog = new URL("../src/components/SubscriptionAccounts.vue", import.meta.url);
   const script = compileScript(parse(readFileSync(dialog, "utf8")).descriptor, { id: "accounts" });
@@ -80,7 +80,8 @@ async function mountAccounts(t: test.TestContext, props: { initial: catalog.Logi
   const window = new EventTarget();
   const document = Object.assign(new EventTarget(), { hidden: false });
   const module = { exports: {} };
-  let start: () => void, stop: () => void, changes = 0;
+  let start: () => void, stop: () => void;
+  const events: unknown[][] = [];
   const mocks: Record<string, unknown> = {
     vue: { ...vue, onMounted: (fn: typeof start) => { start = fn; }, onBeforeUnmount: (fn: typeof stop) => { stop = fn; } },
     "../i18n/index": { useI18n: () => ({ isEnglish: vue.ref(false) }) },
@@ -96,15 +97,16 @@ async function mountAccounts(t: test.TestContext, props: { initial: catalog.Logi
   const scope = vue.effectScope();
   t.after(() => scope.stop());
   const state = scope.run(() => dialogComponent.default.setup!(props, {
-    expose() {}, emit: (event: string) => { if (event === "changed") changes++; }
+    expose() {}, emit: (...args: unknown[]) => { events.push(args); }
   } as vue.SetupContext)) as {
     dialogTitle: vue.ComputedRef<string>; accountSearch: vue.Ref<string>;
     renewalAccount: vue.ComputedRef<{ id: string } | undefined>; error: vue.Ref<string>;
+    challenge: vue.Ref<{ loginId: string } | undefined>; poll(current: { loginId: string }): Promise<void>;
     start(id?: string, mode?: "device"): Promise<void>; stopLogin(): void;
   };
   start!();
   await settle();
-  return { window, document, state, stop: stop!, changes: () => changes };
+  return { window, document, state, stop: stop!, events, changes: () => events.filter(([name]) => name === "changed").length };
 }
 
 test("renewal follows the selected ID across browser and device sign-in, while adding has no target", async t => {
@@ -137,6 +139,57 @@ test("renewal follows the selected ID across browser and device sign-in, while a
   assert.match(state.error.value, /账号已不存在/);
   assert.equal(state.renewalAccount.value, undefined);
   assert.deepEqual(starts, ["second", "first", undefined]);
+});
+
+async function mountRenewal(t: test.TestContext, forSwitch: boolean, poll: () => Promise<unknown>) {
+  const accounts = [{ id: "first", username: "first@example.com" }, { id: "second", username: "second@example.com" }];
+  const requests: unknown[] = [];
+  const dialog = await mountAccounts(t, { initial: "codex", signIn: true, accountId: "second", forSwitch }, async (path, init) => {
+    if (path.endsWith("-accounts")) return { accounts, writable: true, identity: {} };
+    const body = JSON.parse(String(init.body));
+    requests.push(body);
+    if (body.action === "poll") return poll();
+    return { loginId: "login-2" };
+  });
+  t.after(dialog.stop);
+  assert.deepEqual(requests, [{ action: "start", provider: "codex", accountId: "second", mode: "browser" }]);
+  const challenge = dialog.state.challenge.value!;
+  assert.equal(challenge.loginId, "login-2");
+  return { ...dialog, requests, poll: () => dialog.state.poll(challenge) };
+}
+
+test("only switch authorization returns the selected ID once, ordinary renewal just refreshes accounts", async t => {
+  for (const forSwitch of [true, false]) {
+    const { state, events, poll, requests } = await mountRenewal(t, forSwitch, async () => ({ state: "connected" }));
+    await poll();
+    await poll();
+    assert.deepEqual(requests.slice(1), [{ action: "poll", provider: "codex", loginId: "login-2" }]);
+    assert.deepEqual(events, forSwitch ? [["authorized", "second"]] : [["changed", "codex", false]]);
+    assert.equal(state.challenge.value, undefined);
+  }
+});
+
+test("cancelling a switch ignores a late successful sign-in for the same challenge", async t => {
+  const pending = Promise.withResolvers<unknown>();
+  const { state, events, poll, requests } = await mountRenewal(t, true, () => pending.promise);
+  const reading = poll();
+  state.stopLogin();
+  pending.resolve({ state: "connected" });
+  await reading;
+  assert.deepEqual(requests.at(-1), { action: "cancel", provider: "codex", loginId: "login-2" });
+  assert.deepEqual(events, []);
+});
+
+test("a mismatched account or failed sign-in never proceeds to a desktop switch", async t => {
+  for (const [code, message] of [
+    ["MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH", /账号不符/], ["MODEL_SERVICE_LOGIN_FAILED", /授权未完成/]
+  ] as const) {
+    const { state, events, poll } = await mountRenewal(t, true, async () => { throw Error(code); });
+    await poll();
+    assert.match(state.error.value, message);
+    assert.equal(state.renewalAccount.value?.id, "second");
+    assert.deepEqual(events, []);
+  }
 });
 
 test("a proxy rejection during sign-in keeps the selected account and offers actionable guidance", async t => {

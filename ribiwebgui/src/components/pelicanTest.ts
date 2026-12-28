@@ -1,3 +1,4 @@
+import { sha256 } from "@noble/hashes/sha256";
 import type { QuotaAccount } from "./modelQuotaPresentation";
 
 export const pelicanPrompt = "创建一个HTML，内容是SVG绘制一个鹈鹕骑自行车的 2D 动画，不要看本地任何文件";
@@ -11,9 +12,10 @@ export function pelicanLoginAccount(row: { account: string; phase: string; end?:
 
 type Service = { provider: string; model: string; id: string; callable: boolean; invocation: string };
 
-export async function pelicanServiceId(id: string, model: string) {
+// Keep ID checks synchronous inside IndexedDB transactions and on HTTP LAN origins.
+export function pelicanServiceId(id: string, model: string) {
   const bytes = new TextEncoder().encode(id + "\0" + model);
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const digest = sha256(bytes);
   return "codex-sub-" + Array.from(digest.slice(0, 20), b => b.toString(16).padStart(2, "0")).join("");
 }
 

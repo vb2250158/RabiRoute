@@ -12,10 +12,10 @@ test("a saved Codex note appears inline without a reveal action and an empty not
   const template = parse(await readFile(file, "utf8")).descriptor.template!.content;
   const row = {
     template,
-    props: ["note", "readonly"],
+    props: ["note", "readonly", "denied"],
     setup: () => ({
       name: "demo", account: {}, busy: false, editing: false, failed: false,
-      edit() {}, label: (zh: string) => zh,
+      localOnly: "Use localhost", edit() {}, label: (zh: string) => zh,
     }),
     components: {
       CodexPlan: () => null, VDialog: () => null, VCard: () => null, VCardText: () => null,
@@ -31,6 +31,13 @@ test("a saved Codex note appears inline without a reveal action and an empty not
   assert.match(renewal, /demo[\s\S]*Project A/);
   assert.doesNotMatch(renewal, /编辑|button/);
   assert.doesNotMatch(await renderToString(h(row, { note: "" })), /quota-note/);
+  const restricted = await renderToString(h(row, { denied: true }, {
+    actions: ({ busy }: { busy: boolean }) => h("button", { disabled: busy }, "Remove account")
+  }));
+  assert.match(restricted, /Use localhost/);
+  assert.match(restricted, /<button(?=[^>]*disabled)(?=[^>]*aria-label="编辑备注)[^>]*>/);
+  assert.match(restricted, /<button>Remove account<\/button>/);
+  assert.doesNotMatch(restricted, /model-quota-account-name/);
 });
 
 const sample = (number: number, ...percentages: number[]): QuotaAccount => ({

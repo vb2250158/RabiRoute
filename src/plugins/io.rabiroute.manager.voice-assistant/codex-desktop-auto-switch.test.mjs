@@ -96,6 +96,25 @@ async function fixture(t, currentQuota = quota(0)) {
     reads, switches, steps, snapshot, recoveries };
 }
 
+test('a model-only grant cannot arm a Desktop target and a restored rule skips it in priority order', async t => {
+  const f = await fixture(t);
+  const quotaAccounts = f.source.quotaAccounts;
+  const blocked = new Set([first]);
+  f.source.quotaAccounts = async (preview, forDesktop) => {
+    assert.equal(preview, true);
+    assert.equal(forDesktop, true);
+    return (await quotaAccounts()).map(account => ({ ...account, desktopLoginRequired: blocked.has(account.id) }));
+  };
+  await assert.rejects(f.enable(), /DESKTOP_CHANGED/);
+  blocked.clear();
+  await f.enable();
+  blocked.add(first);
+  const restored = await f.restart();
+  await restored.check();
+  assert.deepEqual(f.reads, [current, second, current]);
+  assert.deepEqual(f.switches.map(change => change.id), [second]);
+});
+
 for (const [label, value] of [
   ['positive fractional balance', quota(0.01)],
   ['only an additional bucket is empty', [...quota(75), { id: 'extra', windows: [window(0)] }]],

@@ -69,6 +69,59 @@ test("desktop switch is explicitly confirmed, bound to the displayed account and
   assert.doesNotMatch(desktop.value!.message, /已连接|已响应|已继续/);
 });
 
+test("authorizing a synced account checks the same account again and waits for a separate restart confirmation", async t => {
+  const synced = { ...main(42), desktopLoginRequired: true };
+  const { requestSwitch, authorization, authorized, accounts, calls } = await setup(t,
+    req => state(req.method ? synced.id : first), [synced]);
+  requestSwitch(synced);
+  assert.equal(authorization.value?.id, synced.id);
+  assert.equal(confirmDialogState.open, false);
+  await authorized(first, () => assert.fail("wrong account"));
+  const resume = authorized(synced.id, async () => {
+    accounts!.value = [{ ...main(90), id: first }, main(0)];
+    return true;
+  });
+  await settle();
+  assert.equal(authorization.value, undefined);
+  assert.match(confirmDialogState.options!.message, /剩余 0%/);
+  assert.ok(confirmDialogState.options!.message.includes(target.username));
+  assert.equal(calls.filter(c => c.method).length, 0);
+  settleConfirmDialog(false);
+  await resume;
+  await authorized(synced.id, () => assert.fail("already consumed"));
+  assert.equal(calls.filter(c => c.method).length, 0);
+  const direct = requestSwitch(accounts!.value[1]!);
+  settleConfirmDialog(true);
+  await direct;
+  assert.deepEqual(calls.filter(c => c.method).map(c => JSON.parse(String(c.body)).id), [synced.id]);
+});
+
+test("switch authorization cannot survive a closed view, a changed login or an unverified target", async t => {
+  const renew = { ...main(50), authorizationRequired: true };
+  let current = first;
+  const { requestSwitch, authorization, authorized, accounts, desktop, enabled, calls } =
+    await setup(t, () => state(current), [renew]);
+  requestSwitch(renew);
+  enabled.value = false;
+  await nextTick();
+  assert.equal(authorization.value, undefined);
+  enabled.value = true;
+  await settle();
+  await authorized(renew.id, () => assert.fail("closed"));
+  for (const outcome of ["failed", "missing", "still needs login", "changed"]) {
+    accounts!.value = [renew];
+    requestSwitch(renew);
+    await authorized(renew.id, async () => {
+      if (outcome === "changed") current = "c".repeat(64);
+      accounts!.value = outcome === "missing" ? [] : outcome === "still needs login" ? [renew] : [main(50)];
+      return outcome !== "failed";
+    });
+    assert.equal(desktop.value?.error, true, outcome);
+    assert.equal(confirmDialogState.open, false);
+    assert.equal(calls.filter(c => c.method).length, 0);
+  }
+});
+
 test("signing in from the account list targets the chosen ID even before a test or after reordering", async t => {
   const chosen = main(85);
   const other = { ...chosen, id: "c".repeat(64), number: 3 };

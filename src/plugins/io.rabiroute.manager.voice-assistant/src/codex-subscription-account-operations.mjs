@@ -1,3 +1,5 @@
+import { isIPv4 } from 'node:net';
+
 const path = '/api/model-services/codex-subscription-accounts';
 const empty = { type: 'object', additionalProperties: false };
 const text = { type: 'string', minLength: 1 };
@@ -34,6 +36,26 @@ const statuses = {
 const headers = { 'cache-control': 'no-store' };
 const json = schema => ({ mediaType: 'application/json', schema });
 const errorResponse = json({ type: 'object', properties: { code: { type: 'integer' }, message: text } });
+
+const forwardingHeaders = [
+  'x-rabilink-internal-hop', 'x-rabiroute-peer-proxy', 'x-rabiroute-relay-proxy',
+  'x-rabilink-computer-webgui', 'x-rabilink-tunnel-local', 'x-rabilink-tunnel-device-id',
+  'forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip',
+];
+const address = value => value?.replace(/^::ffff:/i, '');
+
+// Manager admission alone also covers other computers. Require a direct connection to this PC.
+function localNoteRequest({ socket, headers }) {
+  if (forwardingHeaders.some(key => headers[key] !== undefined)) return false;
+  const remote = address(socket?.remoteAddress);
+  if (remote === '127.0.0.1' || remote === '::1') return true;
+  if (!isIPv4(remote) || remote !== address(socket?.localAddress) || !socket.localPort) return false;
+  const scheme = socket.encrypted ? 'https' : 'http';
+  const origin = new URL(`${scheme}://${remote}:${socket.localPort}`);
+  return headers.host === origin.host
+    && (headers.origin === undefined || headers.origin === origin.origin)
+    && (headers['sec-fetch-site'] === undefined || headers['sec-fetch-site'] === 'same-origin');
+}
 
 export function codexSubscriptionAccountOperations(owner, run, identity, authorizeRequest) {
   const manager = {
@@ -82,9 +104,7 @@ export function codexSubscriptionAccountOperations(owner, run, identity, authori
       async handler(input) {
         const authorize = () => {
           authorizeRequest(input);
-          if (note && (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(input.request.socket?.remoteAddress)
-            || ['x-rabilink-internal-hop','x-rabiroute-peer-proxy','x-rabiroute-relay-proxy','x-rabilink-computer-webgui','forwarded','x-forwarded-for']
-              .some(key => input.request.headers[key] !== undefined))) throw Error('MODEL_SERVICE_ACCESS_DENIED');
+          if (note && !localNoteRequest(input.request)) throw Error('MODEL_SERVICE_ACCESS_DENIED');
           if (!read && (!manager.applicationGenerationId || !manager.managerInstanceId ||
             input.request.headers[identityHeader.generation] !== manager.applicationGenerationId ||
             input.request.headers[identityHeader.manager] !== manager.managerInstanceId)) {

@@ -5,10 +5,31 @@ import { pelicanPrompt, pelicanServiceId, previewDocument } from "./pelicanTest"
 
 const api = "/api/model-services/codex-batch";
 const viewedKey = "rabiroute.codex.pelican.viewed.v1";
+const noSvg = ["未找到 SVG", "No SVG found"] as const;
 type Label = (zh: string, en: string) => string;
 type Selection = { ids: string[]; trials: string[]; model: string; reasoningEffort: string };
 export type PelicanJob = Omit<Selection, "trials"> & { id: string; start: number; running: boolean };
 type Frame = { index: number; state: string; text?: string; offset?: number; tools?: PelicanTool[]; code?: string; end?: number };
+
+// A complete non-SVG response still has a generation time. Saved results
+// identify it by the same localized reason that the live job records.
+function generated(row: PelicanResult): row is PelicanResult & { end: number } {
+  return row.end !== undefined && (row.phase === "ready" || row.phase === "recovered" ||
+    (row.phase === "error" && !!row.text && noSvg.some(reason => reason === row.reason)));
+}
+
+type Quotas = ReadonlyMap<string, number | null>;
+const durationBandMs = 100_000;
+
+export function comparePelicanDuration(a?: PelicanResult, b?: PelicanResult, quotas?: Quotas) {
+  if (!a || !b) return Number(!a) - Number(!b);
+  if (!generated(a)) return generated(b) ? 1 : 0;
+  if (!generated(b)) return -1;
+  const left = a.end - a.start, right = b.end - b.start;
+  return Math.floor(left / durationBandMs) - Math.floor(right / durationBandMs)
+    || (quotas?.get(b.account) ?? -1) - (quotas?.get(a.account) ?? -1)
+    || left - right;
+}
 
 export async function* pelicanFrames(stream: NonNullable<Response["body"]>) {
   const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
@@ -43,13 +64,14 @@ export function applyPelicanFrame(row: PelicanResult, data: Frame, reason: (code
   const complete = data.state === "complete";
   if (complete || /INCOMPLETE|TIMEOUT/.test(data.code ?? "")) row.html = previewDocument(row.text, !complete);
   row.phase = row.html ? (complete ? "ready" : "recovered") : "error";
-  if (!row.html) row.reason = complete ? t("未找到 SVG", "No SVG found") : reason(data.code || "");
+  if (!row.html) row.reason = complete ? t(...noSvg) : reason(data.code || "");
 }
 
 // The Manager owns generation. Only the event subscription belongs to the dialog.
 export function usePelicanJob(
   names: ComputedRef<Map<string, string>>, t: Label, reason: (code: string) => string,
   onFrame: (row: PelicanResult, complete: boolean) => void,
+  quotas?: ComputedRef<Quotas>,
 ) {
   const job = shallowRef<PelicanJob>();
   const rows = ref<PelicanResult[]>([]);
@@ -60,6 +82,10 @@ export function usePelicanJob(
   const cacheError = ref(false);
   const viewed = ref("");
   const saved = ref("");
+  // Keep the stream's service order until every terminal frame has arrived,
+  // including when replaying an already finished job.
+  const displayRows = computed(() => saved.value === job.value?.id
+    ? [...rows.value].sort((a, b) => comparePelicanDuration(a, b, quotas?.value)) : rows.value);
   const lifetime = new AbortController();
   let subscription: AbortController | undefined;
   onScopeDispose(() => lifetime.abort());
@@ -174,5 +200,5 @@ export function usePelicanJob(
     } catch { warning.value = t("未确认停止，请重新查看进度。", "Stop unconfirmed. Check progress again."); }
     finally { stopping.value = false; }
   }
-  return { job, rows, running, syncing, warning, cacheError, unseen, saved, stopping, sync, stop, markViewed };
+  return { job, rows: displayRows, running, syncing, warning, cacheError, unseen, saved, stopping, sync, stop, markViewed };
 }

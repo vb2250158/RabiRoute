@@ -34,11 +34,10 @@ function catalog(rows) {
   })};
 }
 
-export function modelServiceTransferOperations(owner, run, identity, ports, modelSharingForRequest, settingsAllowed) {
-  const pending = new Map();
+export function modelTransferConnection(identity, ports, settingsAllowed, route = base, errors = statuses) {
   const currentTunnel = () => ports.activePeerRuntime?.accountTunnel?.runtime();
 
-  function connection(input, local) {
+  return function connection(input, local) {
     const {request,signal} = input;
     if (!settingsAllowed(request)) throw Error(denied);
     if (local) {
@@ -67,18 +66,22 @@ export function modelServiceTransferOperations(owner, run, identity, ports, mode
     async function post(action, body) {
       guard();
       // Only the native account tunnel. The generic peer proxy also permits HTTP relay fallback.
-      const response = await tunnel.fetch(device,'manager',base+action,{
+      const response = await tunnel.fetch(device,'manager',route+action,{
         method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body), signal,
       }).catch(() => { throw Error(unavailable); });
       const reply = await response.json().catch(() => null);
       guard();
       if (response.status === 404) throw Error('MODEL_SERVICE_TRANSFER_UPGRADE_REQUIRED');
-      if (!response.ok || reply?.code !== 0) throw Error(statuses.has(reply?.message) ? reply.message : failed);
+      if (!response.ok || reply?.code !== 0) throw Error(errors.has(reply?.message) ? reply.message : failed);
       return reply.data;
     }
     return {device,tunnel,guard,post};
-  }
+  };
+}
 
+export function modelServiceTransferOperations(owner, run, identity, ports, modelSharingForRequest, settingsAllowed) {
+  const pending = new Map();
+  const connection = modelTransferConnection(identity, ports, settingsAllowed);
   async function execute(action, input, local) {
     const {kind,id,ticket} = input.body;
     const {device,tunnel,guard,post} = connection(input,local);

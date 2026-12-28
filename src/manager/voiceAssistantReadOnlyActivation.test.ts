@@ -72,12 +72,22 @@ async function activateReadOnlyPackage(directory: string, packageRoot: string) {
       "manager.model-services.codex-desktop-account.switch",
       "manager.model-services.codex-desktop-auto-switch.read",
       "manager.model-services.codex-desktop-auto-switch.update",
+      "manager.model-services.codex-pelican-history.read",
+      "manager.model-services.codex-pelican-history.save",
       "manager.model-services.codex-subscription-accounts.add",
       "manager.model-services.codex-subscription-accounts.note-read",
       "manager.model-services.codex-subscription-accounts.note-save",
       "manager.model-services.codex-subscription-accounts.read",
       "manager.model-services.codex-subscription-accounts.remove",
       "manager.model-services.codex-subscription-quota.read",
+      "manager.model-services.codex-sync.allow",
+      "manager.model-services.codex-sync.apply",
+      "manager.model-services.codex-sync.begin",
+      "manager.model-services.codex-sync.cancel",
+      "manager.model-services.codex-sync.claim",
+      "manager.model-services.codex-sync.finish",
+      "manager.model-services.codex-sync.offer",
+      "manager.model-services.codex-sync.run",
       "manager.model-services.generate-text",
       "manager.model-services.models.read",
       "manager.model-services.provider-quota.read",
@@ -114,6 +124,16 @@ async function activateReadOnlyPackage(directory: string, packageRoot: string) {
     }, body: { kind: "llm", deviceId: "test-pc", id: "fixture" } });
     assert.equal(blockedTransfer.status, 503, JSON.stringify(blockedTransfer.body));
     assert.equal(blockedTransfer.body.message, "MODEL_SERVICE_TRANSFER_UNAVAILABLE");
+    for (const action of ["allow", "run"]) {
+      const sync = operations.find(item => item.contract.operationId === "manager.model-services.codex-sync." + action);
+      const blocked = await sync.handler({ request: {
+        socket: { remoteAddress: "127.0.0.1" },
+        headers: { host: "localhost", "x-rabiroute-expected-application-generation-id": applicationIdentity.applicationGenerationId,
+          "x-rabiroute-expected-manager-instance-id": applicationIdentity.managerInstanceId }
+      }, body: { deviceId: "test-pc" } });
+      assert.equal(blocked.status, 503);
+      assert.equal(blocked.body.message, "MODEL_SERVICE_SYNC_UNAVAILABLE");
+    }
     const start = operations.find(item => item.contract.operationId === "manager.model-services.codex-batch.start");
     const blockedBatch = await start.handler({ request: {
       socket: { remoteAddress: "127.0.0.1" }, headers: { host: "localhost" }
