@@ -7,6 +7,39 @@ import { validQqAccount, qqProfile } from '../qqWindow.mjs';
 
 const account = '12345678@qq.com';
 
+test('QQ web expires only pending logins without probing in the background', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1000 });
+  const lifetime = new AbortController();
+  t.after(() => lifetime.abort());
+  let state = 'waiting', probes = 0, releases = 0;
+  const web = createQqWebmail({ access: () => true }, lifetime.signal, process.cwd(), () => ({ clear() {} }),
+    async (_, expected, signal) => {
+      signal.addEventListener('abort', () => { releases++; });
+      return { probe: async () => { probes++; return { state }; } };
+    });
+  const run = action => web.operation.handler({ body: { action, account } });
+  assert.equal((await run('start')).body.data.state, 'waiting');
+  t.mock.timers.tick(599999);
+  assert.equal(probes, 1);
+  assert.equal(releases, 0);
+  t.mock.timers.tick(1);
+  assert.equal(releases, 1);
+  assert.equal((await run('status')).body.data.state, 'closed');
+  state = 'ready';
+  assert.equal((await run('start')).body.data.state, 'ready');
+  t.mock.timers.tick(600001);
+  assert.equal(probes, 2);
+  assert.equal(web.active().length, 1);
+  state = 'waiting';
+  assert.equal(await web.active()[0].validate(), false);
+  t.mock.timers.tick(600000);
+  assert.equal(releases, 2);
+  await run('start');
+  lifetime.abort();
+  t.mock.timers.tick(600000);
+  assert.equal(releases, 3);
+});
+
 test('QQ Web only opens a provider window for an authorized numeric mailbox. Verification, replacement and close invalidate access', async t => {
   const lifetime = new AbortController();
   t.after(() => lifetime.abort());
