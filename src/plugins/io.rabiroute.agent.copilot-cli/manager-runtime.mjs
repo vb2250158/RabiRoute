@@ -1,7 +1,7 @@
 // Generated from the endpoint-owned sources. Shared owners enter through host ports.
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-export const hostModules = ["agentAdapters/managerNativeOperations","agentAdapters/managerScanShared","agentAdapters/stateReporter","config","observability/dataMutationAudit","runtime/windowsProcessTree","shared/agentProviderControlContract","shared/npmCli","shared/timeoutSettings"];
+export const hostModules = ["agentAdapters/agentSkillInstallation","agentAdapters/managerNativeOperations","agentAdapters/managerScanShared","agentAdapters/mcpInstallationShared","agentAdapters/stateReporter","config","observability/dataMutationAudit","runtime/windowsProcessTree","shared/agentProviderControlContract","shared/npmCli","shared/timeoutSettings"];
 export function createImplementation(__endpointHostPorts) {
 const __endpointModuleUrl = import.meta.url;
 const __endpointEnvironment = Object.freeze({ ...process.env, ...__endpointHostPorts.environment });
@@ -84,7 +84,7 @@ var endpointImplementation = (() => {
           return false;
         }
       },
-      realpath = import_node_fs.default.realpathSync
+      realpath: realpath2 = import_node_fs.default.realpathSync
     } = options;
     try {
       return resolveNpmCli({ execPath, env, platform, isFile });
@@ -101,7 +101,7 @@ var endpointImplementation = (() => {
         if (!isFile(shim)) continue;
         let actual;
         try {
-          actual = realpath(shim);
+          actual = realpath2(shim);
         } catch {
           continue;
         }
@@ -341,7 +341,7 @@ var endpointImplementation = (() => {
   }
 
   // src/plugins/io.rabiroute.agent.copilot-cli/src/agentAdapters/copilotManagerApi.ts
-  var import_node_fs3 = __toESM(__require("node:fs"), 1);
+  var import_node_fs2 = __toESM(__require("node:fs"), 1);
   var import_node_os2 = __toESM(__require("node:os"), 1);
   var import_node_path3 = __toESM(__require("node:path"), 1);
 
@@ -355,13 +355,14 @@ var endpointImplementation = (() => {
   var collectAgentCwdOptions = owner5["collectAgentCwdOptions"];
 
   // src/plugins/io.rabiroute.agent.copilot-cli/src/copilotSessions.ts
-  var import_node_fs2 = __toESM(__require("node:fs"), 1);
+  var import_promises = __toESM(__require("node:fs/promises"), 1);
   var import_node_os = __toESM(__require("node:os"), 1);
   var import_node_path2 = __toESM(__require("node:path"), 1);
   function copilotSessionHome() {
     return __endpointEnvironment.COPILOT_HOME?.trim() || import_node_path2.default.join(import_node_os.default.homedir(), ".copilot");
   }
   var FULL_SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  var SESSION_READ_CONCURRENCY = 4;
   function yamlValue(text, key) {
     const value = text.match(new RegExp(`^${key}:[ \\t]*(.+)$`, "m"))?.[1].trim();
     if (!value) return void 0;
@@ -374,10 +375,10 @@ var endpointImplementation = (() => {
     }
     return value.startsWith("'") && value.endsWith("'") ? value.slice(1, -1).replace(/''/g, "'") : value;
   }
-  function readCopilotSessionDirectory(parent, directory) {
+  async function readCopilotSessionDirectory(parent, directory, signal) {
     if (!FULL_SESSION_ID.test(directory)) return;
     try {
-      const text = import_node_fs2.default.readFileSync(import_node_path2.default.join(parent, directory, "workspace.yaml"), "utf8");
+      const text = await import_promises.default.readFile(import_node_path2.default.join(parent, directory, "workspace.yaml"), { encoding: "utf8", signal });
       const id = yamlValue(text, "id");
       if (!id || id.toLowerCase() !== directory.toLowerCase()) return;
       return {
@@ -392,32 +393,48 @@ var endpointImplementation = (() => {
       return;
     }
   }
-  function readCopilotSessions(home = copilotSessionHome()) {
+  async function readCopilotSessions(home = copilotSessionHome(), signal, threadId) {
+    signal?.throwIfAborted();
+    const target = threadId?.toLowerCase();
     const parent = import_node_path2.default.join(home, "session-state");
-    try {
-      return import_node_fs2.default.readdirSync(parent, { withFileTypes: true }).flatMap((entry) => {
-        const session = entry.isDirectory() && readCopilotSessionDirectory(parent, entry.name);
-        return session ? [session] : [];
-      });
-    } catch {
-      return [];
-    }
+    const entries = await import_promises.default.readdir(parent, { withFileTypes: true }).catch((error) => {
+      signal?.throwIfAborted();
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    signal?.throwIfAborted();
+    const directories = entries.filter((entry) => entry.isDirectory() && FULL_SESSION_ID.test(entry.name) && (target === void 0 || entry.name.toLowerCase() === target));
+    const sessions = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(SESSION_READ_CONCURRENCY, directories.length) }, async () => {
+      while (!signal?.aborted && next < directories.length) {
+        const index = next++;
+        sessions[index] = await readCopilotSessionDirectory(parent, directories[index].name, signal);
+      }
+    }));
+    signal?.throwIfAborted();
+    return sessions.filter((session) => session !== void 0);
   }
   function normalizeWorkspace(value) {
     const normalized = value ? import_node_path2.default.resolve(value).replace(/\\/g, "/").replace(/\/$/, "") : "";
     return process.platform === "win32" ? normalized.toLowerCase() : normalized;
   }
-  function resolveCopilotSessionId(input) {
+  async function resolveCopilotSessionId(input, signal, assertResolved) {
+    signal?.throwIfAborted();
     const parent = import_node_path2.default.join(input.home ?? copilotSessionHome(), "session-state");
     if (input.id) {
-      const exact = readCopilotSessionDirectory(parent, input.id);
-      if (exact?.id) return exact.id;
+      const exact = await readCopilotSessionDirectory(parent, input.id, signal);
+      signal?.throwIfAborted();
+      if (exact?.id) {
+        assertResolved?.(exact);
+        return exact.id;
+      }
       throw new Error("\u627E\u4E0D\u5230\u539F GitHub Copilot CLI \u4F1A\u8BDD\u3002\u8BF7\u5728 Copilot CLI \u6253\u5F00\u8BE5\u4F1A\u8BDD\uFF0C\u5237\u65B0\u5217\u8868\u540E\u91CD\u65B0\u9009\u62E9\u3002");
     }
     if (!input.name) return "";
     const workspace = normalizeWorkspace(input.cwd);
     const name = input.name.toLowerCase();
-    const matches = readCopilotSessions(input.home).filter((session) => session.name.toLowerCase() === name && (!workspace || normalizeWorkspace(session.cwd) === workspace));
+    const matches = (await readCopilotSessions(input.home, signal)).filter((session) => session.name.toLowerCase() === name && (!workspace || normalizeWorkspace(session.cwd) === workspace));
     if (matches.length === 1 && matches[0].id) return matches[0].id;
     if (matches.length === 0 && name === "copilot cli") return "";
     if (matches.length > 1) {
@@ -430,8 +447,8 @@ var endpointImplementation = (() => {
   function readCopilotLoggedIn(copilotHome) {
     try {
       const configPath = import_node_path3.default.join(copilotHome, "config.json");
-      if (import_node_fs3.default.existsSync(configPath)) {
-        const raw = import_node_fs3.default.readFileSync(configPath, "utf8").replace(/^\s*\/\/[^\n]*\n/gm, "");
+      if (import_node_fs2.default.existsSync(configPath)) {
+        const raw = import_node_fs2.default.readFileSync(configPath, "utf8").replace(/^\s*\/\/[^\n]*\n/gm, "");
         const cfg = JSON.parse(raw);
         return Array.isArray(cfg.loggedInUsers) && cfg.loggedInUsers.length > 0;
       }
@@ -463,54 +480,249 @@ var endpointImplementation = (() => {
     return { installed, binPath, loggedIn: readCopilotLoggedIn(copilotHome), copilotHome };
   }
 
-  // endpoint-host-owner:src/agentAdapters/managerNativeOperations.ts
-  var owner6 = __endpointHostPorts.module("agentAdapters/managerNativeOperations");
-  var filterNativeAgentThreads = owner6["filterNativeAgentThreads"];
-  var pageNativeAgentThreadMessages = owner6["pageNativeAgentThreadMessages"];
-  var nativeOperations = owner6["nativeOperations"];
-  var commonManagerOperations = owner6["commonManagerOperations"];
-  var createAgentScanOperations = owner6["createAgentScanOperations"];
-  var bridgeOperations = owner6["bridgeOperations"];
-
-  // src/plugins/io.rabiroute.agent.copilot-cli/src/copilotNativeThreads.ts
-  var import_promises = __toESM(__require("node:fs/promises"), 1);
+  // src/plugins/io.rabiroute.agent.copilot-cli/src/agentAdapters/copilotMcpOwner.ts
+  var import_node_fs4 = __require("node:fs");
+  var import_promises3 = __require("node:fs/promises");
+  var import_node_crypto = __require("node:crypto");
   var import_node_path5 = __toESM(__require("node:path"), 1);
 
-  // src/plugins/io.rabiroute.agent.copilot-cli/src/copilotCli.ts
-  var import_node_fs4 = __toESM(__require("node:fs"), 1);
+  // endpoint-host-owner:src/agentAdapters/mcpInstallationShared.ts
+  var owner6 = __endpointHostPorts.module("agentAdapters/mcpInstallationShared");
+  var MANAGED_MCP_MARKER = owner6["MANAGED_MCP_MARKER"];
+  var runMcpInstallation = owner6["runMcpInstallation"];
+  var mcpEntryFingerprint = owner6["mcpEntryFingerprint"];
+  var isManagedMcpEntry = owner6["isManagedMcpEntry"];
+  var buildStdioMcpEntry = owner6["buildStdioMcpEntry"];
+
+  // src/plugins/io.rabiroute.agent.copilot-cli/src/agentAdapters/copilotMcpInspection.ts
+  var import_node_fs3 = __require("node:fs");
+  var import_promises2 = __require("node:fs/promises");
   var import_node_path4 = __toESM(__require("node:path"), 1);
+  var limit = 1024 * 1024;
+  function record(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+  function copilotMcpTargets(packageRoot) {
+    return {
+      node: import_node_path4.default.join(packageRoot, process.platform === "win32" ? "node.exe" : "node"),
+      script: import_node_path4.default.join(packageRoot, "apps", "rabi-mcp", "knowledge-mcp.mjs")
+    };
+  }
+  async function verifyCopilotMcpTargets(packageRoot) {
+    if (!import_node_path4.default.isAbsolute(packageRoot) || /^[\\/]{2}/.test(packageRoot)) throw new Error("Invalid package root");
+    const targets = copilotMcpTargets(packageRoot);
+    for (const target of [targets.node, targets.script]) {
+      const file = await (0, import_promises2.lstat)(target);
+      if (!file.isFile() || !file.size || import_node_path4.default.relative(target, await (0, import_promises2.realpath)(target)) !== "") throw new Error("Invalid MCP runtime");
+      await (0, import_promises2.access)(target, target === targets.node ? import_node_fs3.constants.X_OK : import_node_fs3.constants.R_OK);
+    }
+    return targets;
+  }
+  async function inspectRegistration(value, packageRoot) {
+    if (!record(value) || !record(value.mcpServers)) return "failed";
+    if (!Object.hasOwn(value.mcpServers, "rabi")) return "missing";
+    const entry = value.mcpServers.rabi;
+    if (!record(entry)) return "failed";
+    if (entry.type === "http" || entry.type === "sse") return "unsupported";
+    if (entry.type !== void 0 && entry.type !== "local" && entry.type !== "stdio") return "failed";
+    if (!Array.isArray(entry.args) || entry.args.length !== 1 || typeof entry.args[0] !== "string" || typeof entry.command !== "string" || !import_node_path4.default.isAbsolute(packageRoot)) return "failed";
+    const { node, script } = copilotMcpTargets(packageRoot);
+    if (!import_node_path4.default.isAbsolute(entry.args[0]) || import_node_path4.default.relative(script, entry.args[0]) !== "" || !import_node_path4.default.isAbsolute(entry.command) || import_node_path4.default.relative(node, entry.command) !== "") return "failed";
+    if (entry.tools !== void 0 && (!Array.isArray(entry.tools) || !entry.tools.every((tool) => typeof tool === "string"))) return "failed";
+    await verifyCopilotMcpTargets(packageRoot);
+    return "ready";
+  }
+  async function verifiedCopilotHome(home) {
+    if (!import_node_path4.default.isAbsolute(home) || /^[\\/]{2}/.test(home) || process.platform === "win32" && !/^[a-z]:[\\/]/i.test(home) || import_node_path4.default.dirname(import_node_path4.default.resolve(home)) === import_node_path4.default.resolve(home)) throw new Error("Invalid Copilot home");
+    const directory = await (0, import_promises2.lstat)(home).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!directory) return void 0;
+    if (!directory.isDirectory() || import_node_path4.default.relative(home, await (0, import_promises2.realpath)(home)) !== "") throw new Error("Indirect Copilot home");
+    return directory;
+  }
+  async function readUserConfig(home, signal) {
+    if (!await verifiedCopilotHome(home)) return void 0;
+    const filename = import_node_path4.default.join(home, "mcp-config.json");
+    const before = await (0, import_promises2.lstat)(filename).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!before) return void 0;
+    if (!before.isFile() || before.nlink !== 1 || before.size > limit) throw new Error("Invalid MCP file");
+    signal?.throwIfAborted();
+    const handle = await (0, import_promises2.open)(filename, import_node_fs3.constants.O_RDONLY | (import_node_fs3.constants.O_NOFOLLOW ?? 0) | (import_node_fs3.constants.O_NONBLOCK ?? 0));
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.size > limit || opened.nlink !== 1) throw new Error("Changed MCP file");
+      const bytes = Buffer.alloc(opened.size + 1);
+      let used = 0;
+      while (used < bytes.length) {
+        signal?.throwIfAborted();
+        const { bytesRead } = await handle.read(bytes, used, bytes.length - used, used);
+        if (!bytesRead) break;
+        used += bytesRead;
+      }
+      const after = await (0, import_promises2.lstat)(filename);
+      if (used !== opened.size || after.dev !== opened.dev || after.ino !== opened.ino || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs || after.size !== opened.size) throw new Error("Unstable MCP file");
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, used));
+    } finally {
+      await handle.close();
+    }
+  }
+  async function inspectCopilotMcp(packageRoot, signal, home = copilotSessionHome()) {
+    signal?.throwIfAborted();
+    try {
+      const source = await readUserConfig(home, signal);
+      const state = source === void 0 ? "missing" : await inspectRegistration(JSON.parse(source), packageRoot);
+      signal?.throwIfAborted();
+      return { mcp: { state } };
+    } catch (error) {
+      signal?.throwIfAborted();
+      const code = error.code;
+      return { mcp: { state: "failed", ...code === "EACCES" || code === "EPERM" ? { reason: "access_denied" } : {} } };
+    }
+  }
+
+  // src/plugins/io.rabiroute.agent.copilot-cli/src/agentAdapters/copilotMcpOwner.ts
+  var unavailable = () => new Error("Copilot MCP setup was not confirmed. Refresh the directory.");
+  async function creationPlan(home, packageRoot) {
+    const directory = await verifiedCopilotHome(home);
+    if (!directory) return;
+    const filename = import_node_path5.default.join(home, "mcp-config.json");
+    try {
+      await (0, import_promises3.lstat)(filename);
+      return;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    await (0, import_promises3.access)(home, import_node_fs4.constants.W_OK);
+    const { node, script } = await verifyCopilotMcpTargets(packageRoot);
+    const { command, args, _rabiManaged } = buildStdioMcpEntry(node, script);
+    const rabi = { type: "local", command, args, tools: ["*"], _rabiManaged };
+    return { directory, filename, contents: JSON.stringify({ mcpServers: { rabi } }, null, 2) + "\n" };
+  }
+  async function assertHome(home, plan) {
+    const current = await verifiedCopilotHome(home);
+    if (!current || current.dev !== plan.directory.dev || current.ino !== plan.directory.ino) throw unavailable();
+  }
+  async function publish(home, plan, guard, verifyInstalled) {
+    const temporary = import_node_path5.default.join(home, `.rabi-mcp-${(0, import_node_crypto.randomUUID)()}.tmp`);
+    await assertHome(home, plan);
+    guard();
+    const handle = await (0, import_promises3.open)(temporary, "wx", 384);
+    const identity = await handle.stat().catch(async () => {
+      await handle.close();
+      throw unavailable();
+    });
+    async function verifyTemporary() {
+      await assertHome(home, plan);
+      const current = await (0, import_promises3.lstat)(temporary);
+      if (!current.isFile() || current.dev !== identity.dev || current.ino !== identity.ino) throw unavailable();
+      return current;
+    }
+    try {
+      try {
+        await handle.writeFile(plan.contents, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      if (await verifyInstalled() !== true) throw unavailable();
+      const staged = await verifyTemporary();
+      if (staged.nlink !== 1 || staged.size !== Buffer.byteLength(plan.contents)) throw unavailable();
+      guard();
+      await (0, import_promises3.link)(temporary, plan.filename);
+    } finally {
+      await verifyTemporary();
+      await (0, import_promises3.unlink)(temporary);
+    }
+  }
+  function copilotMcpOwner(host, lifecycle, home = copilotSessionHome()) {
+    const signalFor = (request) => request ? AbortSignal.any([lifecycle, request]) : lifecycle;
+    return {
+      async "setup.inspect"(_payload, invocation) {
+        const signal = signalFor(invocation?.signal);
+        const result = await inspectCopilotMcp(host.packageRoot, signal, home);
+        if (result.mcp.state !== "missing" || host.readOnly()) return result;
+        const plan = await creationPlan(home, host.packageRoot).catch(() => void 0);
+        signal.throwIfAborted();
+        return plan ? { mcp: { state: "missing", canInstall: true } } : result;
+      },
+      async "setup.install"(payload, invocation) {
+        const signal = signalFor(invocation?.signal);
+        const guard = () => {
+          signal.throwIfAborted();
+          if (host.readOnly() || !invocation?.assertCurrent) throw unavailable();
+          invocation.assertCurrent();
+        };
+        const verify = invocation?.verifyInstalled;
+        if (typeof verify !== "function" || !Array.isArray(payload?.kinds) || Object.keys(payload).length !== 1 || payload.kinds.length !== 1 || payload.kinds[0] !== "mcp") throw unavailable();
+        guard();
+        const result = await runMcpInstallation(home, "copilotCli", async () => {
+          try {
+            const plan = await creationPlan(home, host.packageRoot);
+            if (!plan) throw unavailable();
+            await publish(home, plan, guard, async () => await verify() === true);
+            if ((await inspectCopilotMcp(host.packageRoot, void 0, home)).mcp.state !== "ready") throw unavailable();
+            return { changed: true, message: "Copilot MCP registration verified." };
+          } catch {
+            throw unavailable();
+          }
+        });
+        guard();
+        return result;
+      }
+    };
+  }
+
+  // endpoint-host-owner:src/agentAdapters/managerNativeOperations.ts
+  var owner7 = __endpointHostPorts.module("agentAdapters/managerNativeOperations");
+  var filterNativeAgentThreads = owner7["filterNativeAgentThreads"];
+  var pageNativeAgentThreadMessages = owner7["pageNativeAgentThreadMessages"];
+  var nativeOperations = owner7["nativeOperations"];
+  var commonManagerOperations = owner7["commonManagerOperations"];
+  var createAgentScanOperations = owner7["createAgentScanOperations"];
+  var bridgeOperations = owner7["bridgeOperations"];
+
+  // src/plugins/io.rabiroute.agent.copilot-cli/src/copilotNativeThreads.ts
+  var import_promises4 = __toESM(__require("node:fs/promises"), 1);
+  var import_node_path7 = __toESM(__require("node:path"), 1);
+
+  // src/plugins/io.rabiroute.agent.copilot-cli/src/copilotCli.ts
+  var import_node_fs5 = __toESM(__require("node:fs"), 1);
+  var import_node_path6 = __toESM(__require("node:path"), 1);
   var import_node_child_process2 = __require("node:child_process");
 
   // endpoint-host-owner:src/config.ts
-  var owner7 = __endpointHostPorts.module("config");
-  var runtimeLayout = owner7["runtimeLayout"];
-  var defaultGroupNotificationTemplate = owner7["defaultGroupNotificationTemplate"];
-  var defaultGroupAtNotificationTemplate = owner7["defaultGroupAtNotificationTemplate"];
-  var defaultGroupDirectReplyNotificationTemplate = owner7["defaultGroupDirectReplyNotificationTemplate"];
-  var defaultGroupIndirectReplyNotificationTemplate = owner7["defaultGroupIndirectReplyNotificationTemplate"];
-  var defaultPrivateNotificationTemplate = owner7["defaultPrivateNotificationTemplate"];
-  var defaultHeartbeatNotificationTemplate = owner7["defaultHeartbeatNotificationTemplate"];
-  var defaultVoiceTranscriptNotificationTemplate = owner7["defaultVoiceTranscriptNotificationTemplate"];
-  var parseMessageAdapterType = owner7["parseMessageAdapterType"];
-  var parseMessageAdapterTypes = owner7["parseMessageAdapterTypes"];
-  var normalizeRuntimeRouteProfiles = owner7["normalizeRuntimeRouteProfiles"];
-  var config = owner7["config"];
-  var setBotProfile = owner7["setBotProfile"];
-  var rolePathsFor = owner7["rolePathsFor"];
-  var rolePathsForRoute = owner7["rolePathsForRoute"];
-  var isTargetGroup = owner7["isTargetGroup"];
+  var owner8 = __endpointHostPorts.module("config");
+  var runtimeLayout = owner8["runtimeLayout"];
+  var defaultGroupNotificationTemplate = owner8["defaultGroupNotificationTemplate"];
+  var defaultGroupAtNotificationTemplate = owner8["defaultGroupAtNotificationTemplate"];
+  var defaultGroupDirectReplyNotificationTemplate = owner8["defaultGroupDirectReplyNotificationTemplate"];
+  var defaultGroupIndirectReplyNotificationTemplate = owner8["defaultGroupIndirectReplyNotificationTemplate"];
+  var defaultPrivateNotificationTemplate = owner8["defaultPrivateNotificationTemplate"];
+  var defaultHeartbeatNotificationTemplate = owner8["defaultHeartbeatNotificationTemplate"];
+  var defaultVoiceTranscriptNotificationTemplate = owner8["defaultVoiceTranscriptNotificationTemplate"];
+  var parseMessageAdapterType = owner8["parseMessageAdapterType"];
+  var parseMessageAdapterTypes = owner8["parseMessageAdapterTypes"];
+  var normalizeRuntimeRouteProfiles = owner8["normalizeRuntimeRouteProfiles"];
+  var config = owner8["config"];
+  var setBotProfile = owner8["setBotProfile"];
+  var rolePathsFor = owner8["rolePathsFor"];
+  var rolePathsForRoute = owner8["rolePathsForRoute"];
+  var isTargetGroup = owner8["isTargetGroup"];
 
   // endpoint-host-owner:src/agentAdapters/stateReporter.ts
-  var owner8 = __endpointHostPorts.module("agentAdapters/stateReporter");
-  var reportAgentState = owner8["reportAgentState"];
+  var owner9 = __endpointHostPorts.module("agentAdapters/stateReporter");
+  var reportAgentState = owner9["reportAgentState"];
 
   // endpoint-host-owner:src/observability/dataMutationAudit.ts
-  var owner9 = __endpointHostPorts.module("observability/dataMutationAudit");
-  var createOperationContext = owner9["createOperationContext"];
-  var runWithOperationContext = owner9["runWithOperationContext"];
-  var currentOperationContext = owner9["currentOperationContext"];
-  var installDataMutationAuditSink = owner9["installDataMutationAuditSink"];
-  var recordDataMutationAudit = owner9["recordDataMutationAudit"];
+  var owner10 = __endpointHostPorts.module("observability/dataMutationAudit");
+  var createOperationContext = owner10["createOperationContext"];
+  var runWithOperationContext = owner10["runWithOperationContext"];
+  var currentOperationContext = owner10["currentOperationContext"];
+  var installDataMutationAuditSink = owner10["installDataMutationAuditSink"];
+  var recordDataMutationAudit = owner10["recordDataMutationAudit"];
 
   // src/plugins/io.rabiroute.agent.copilot-cli/src/copilotCli.ts
   var notificationQueue = Promise.resolve();
@@ -536,19 +748,19 @@ var endpointImplementation = (() => {
   function copilotCommand() {
     if (__endpointEnvironment.COPILOT_CLI_BIN?.trim()) return __endpointEnvironment.COPILOT_CLI_BIN.trim();
     if (__endpointEnvironment.LOCALAPPDATA) {
-      const wingetBase = import_node_path4.default.join(__endpointEnvironment.LOCALAPPDATA, "Microsoft", "WinGet", "Packages");
+      const wingetBase = import_node_path6.default.join(__endpointEnvironment.LOCALAPPDATA, "Microsoft", "WinGet", "Packages");
       try {
-        for (const entry of import_node_fs4.default.readdirSync(wingetBase)) {
+        for (const entry of import_node_fs5.default.readdirSync(wingetBase)) {
           if (entry.startsWith("GitHub.Copilot")) {
-            const exe = import_node_path4.default.join(wingetBase, entry, "copilot.exe");
-            if (import_node_fs4.default.existsSync(exe)) return exe;
+            const exe = import_node_path6.default.join(wingetBase, entry, "copilot.exe");
+            if (import_node_fs5.default.existsSync(exe)) return exe;
           }
         }
       } catch {
       }
     }
-    const npmGlobal = __endpointEnvironment.APPDATA ? import_node_path4.default.join(__endpointEnvironment.APPDATA, "npm", "copilot.cmd") : null;
-    if (npmGlobal && import_node_fs4.default.existsSync(npmGlobal)) return npmGlobal;
+    const npmGlobal = __endpointEnvironment.APPDATA ? import_node_path6.default.join(__endpointEnvironment.APPDATA, "npm", "copilot.cmd") : null;
+    if (npmGlobal && import_node_fs5.default.existsSync(npmGlobal)) return npmGlobal;
     return "copilot";
   }
   function copilotCwd() {
@@ -635,7 +847,7 @@ var endpointImplementation = (() => {
     if (process.platform !== "win32") {
       return false;
     }
-    const extension = import_node_path4.default.extname(command).toLowerCase();
+    const extension = import_node_path6.default.extname(command).toLowerCase();
     return extension === ".cmd" || extension === ".bat";
   }
   var CMD_META = /([()\][%!^"`<>&|;, *?])/g;
@@ -648,8 +860,8 @@ var endpointImplementation = (() => {
   }
   function appendJsonl(filePath, item) {
     try {
-      import_node_fs4.default.mkdirSync(import_node_path4.default.dirname(filePath), { recursive: true });
-      import_node_fs4.default.appendFileSync(filePath, `${JSON.stringify(item)}
+      import_node_fs5.default.mkdirSync(import_node_path6.default.dirname(filePath), { recursive: true });
+      import_node_fs5.default.appendFileSync(filePath, `${JSON.stringify(item)}
 `, "utf8");
     } catch (error) {
       recordDataMutationAudit({
@@ -658,8 +870,8 @@ var endpointImplementation = (() => {
         event: "copilot_cli_record_append_failed",
         owner: "copilot-cli",
         action: "append-record",
-        target: { type: "copilot-cli-record", id: import_node_path4.default.basename(filePath) },
-        dataSource: { kind: "ledger", id: import_node_path4.default.basename(filePath) },
+        target: { type: "copilot-cli-record", id: import_node_path6.default.basename(filePath) },
+        dataSource: { kind: "ledger", id: import_node_path6.default.basename(filePath) },
         outcome: "failed",
         error
       });
@@ -670,8 +882,8 @@ var endpointImplementation = (() => {
       event: "copilot_cli_record_appended",
       owner: "copilot-cli",
       action: "append-record",
-      target: { type: "copilot-cli-record", id: import_node_path4.default.basename(filePath) },
-      dataSource: { kind: "ledger", id: import_node_path4.default.basename(filePath) },
+      target: { type: "copilot-cli-record", id: import_node_path6.default.basename(filePath) },
+      dataSource: { kind: "ledger", id: import_node_path6.default.basename(filePath) },
       outcome: "committed"
     });
   }
@@ -701,10 +913,10 @@ var endpointImplementation = (() => {
           try {
             await termination;
           } catch (cause) {
-            reject(new Error(`Copilot CLI timed out after ${timeoutMs}ms. Process tree termination failed.`, { cause }));
+            reject(Object.assign(new Error(`Copilot CLI timed out after ${timeoutMs}ms. Process tree termination failed.`, { cause }), { code: "AGENT_DELIVERY_UNCONFIRMED" }));
             return;
           }
-          reject(new Error(`Copilot CLI timed out after ${timeoutMs}ms.`));
+          reject(Object.assign(new Error(`Copilot CLI timed out after ${timeoutMs}ms.`), { code: "AGENT_DELIVERY_UNCONFIRMED" }));
           return;
         }
         if (processError) {
@@ -712,11 +924,15 @@ var endpointImplementation = (() => {
           return;
         }
         if (signal) {
-          reject(new Error(`Copilot CLI terminated by ${signal}.`));
+          reject(Object.assign(new Error(`Copilot CLI terminated by ${signal}.`), { code: "AGENT_DELIVERY_UNCONFIRMED" }));
           return;
         }
         if (code && code !== 0) {
           reject(new Error(`Copilot CLI exited with code ${code}: ${truncate(stderr || stdout)}`));
+          return;
+        }
+        if (code !== 0) {
+          reject(Object.assign(new Error("Copilot CLI exited without a final status."), { code: "AGENT_DELIVERY_UNCONFIRMED" }));
           return;
         }
         resolve({ stdout, stderr, code, signal });
@@ -744,21 +960,21 @@ var endpointImplementation = (() => {
     child.stdin.end(writePromptToStdin ? childPrompt : void 0);
     return output;
   }
-  async function notifyCopilotCli(message, options = {}, assertCurrent) {
-    notificationQueue = notificationQueue.catch(() => void 0).then(() => {
-      assertCurrent?.();
-      return notifyCopilotCliInternal(message, options);
+  async function notifyCopilotCli(message, options = {}, guard) {
+    notificationQueue = notificationQueue.catch(() => void 0).then(async () => {
+      if (guard) await guard.assertTarget();
+      return notifyCopilotCliInternal(message, options, guard);
     });
     return notificationQueue;
   }
-  async function notifyCopilotCliInternal(message, options) {
+  async function notifyCopilotCliInternal(message, options, guard) {
     const state = readState();
     const now = /* @__PURE__ */ new Date();
     const id = `${now.getTime()}-${Math.random().toString(36).slice(2)}`;
-    const promptPath = import_node_path4.default.join(config.dataDir, "copilot-prompts", `${id}.txt`);
-    const outputPath = import_node_path4.default.join(config.dataDir, "copilot-output.jsonl");
-    import_node_fs4.default.mkdirSync(import_node_path4.default.dirname(promptPath), { recursive: true });
-    import_node_fs4.default.writeFileSync(promptPath, message, "utf8");
+    const promptPath = import_node_path6.default.join(config.dataDir, "copilot-prompts", `${id}.txt`);
+    const outputPath = import_node_path6.default.join(config.dataDir, "copilot-output.jsonl");
+    import_node_fs5.default.mkdirSync(import_node_path6.default.dirname(promptPath), { recursive: true });
+    import_node_fs5.default.writeFileSync(promptPath, message, "utf8");
     let copilotPrompt;
     if (message.length > MAX_INLINE_PROMPT_LENGTH) {
       copilotPrompt = `\u6D88\u606F\u5185\u5BB9\u5DF2\u5199\u5165\u6587\u4EF6\uFF0C\u8BF7\u4F7F\u7528\u6587\u4EF6\u8BFB\u53D6\u5DE5\u5177\u8BFB\u53D6\u4EE5\u4E0B\u8DEF\u5F84\u7684\u5B8C\u6574\u5185\u5BB9\uFF0C\u7136\u540E\u5B8C\u5168\u6309\u7167\u6587\u4EF6\u5185\u7684\u6307\u4EE4\u6267\u884C\uFF08\u4E0D\u8981\u8DF3\u8FC7\u8BFB\u53D6\u6B65\u9AA4\uFF0C\u6587\u4EF6\u4E2D\u6709\u5B8C\u6574\u7684\u4EFB\u52A1\u8BF4\u660E\uFF09\uFF1A
@@ -769,12 +985,13 @@ ${promptPath}`;
     const cwd = options.workspace?.trim() || copilotCwd();
     const sessionName = copilotSessionName();
     try {
-      const sessionId = resolveCopilotSessionId({
+      const sessionId = await resolveCopilotSessionId({
         id: options.sessionId?.trim() || __endpointEnvironment.COPILOT_SESSION_ID?.trim(),
         name: sessionName,
         // The default execution directory does not prove the legacy binding has a configured directory.
         cwd: options.workspace?.trim() || __endpointEnvironment.COPILOT_CWD?.trim()
-      });
+      }, guard?.signal, guard?.assertResolved);
+      guard?.assertCurrent();
       const result = await runCopilotCli(copilotPrompt, promptPath, sessionId, cwd);
       appendJsonl(outputPath, {
         id,
@@ -819,23 +1036,24 @@ ${promptPath}`;
   }
 
   // src/plugins/io.rabiroute.agent.copilot-cli/src/copilotNativeThreads.ts
-  function listCopilotNativeThreads(home = copilotSessionHome()) {
-    return readCopilotSessions(home).flatMap((session) => session.id ? [{
+  async function listCopilotNativeThreads(home = copilotSessionHome(), signal, threadId) {
+    const sessions = await readCopilotSessions(home, signal, threadId);
+    return sessions.flatMap((session) => session.id ? [{
       summary: { id: session.id, title: session.name, cwd: session.cwd, updatedAt: session.updatedAt },
-      transcriptPath: import_node_path5.default.join(home, "session-state", session.directory ?? session.id, "events.jsonl")
+      transcriptPath: import_node_path7.default.join(home, "session-state", session.directory ?? session.id, "events.jsonl")
     }] : []);
   }
   async function readCopilotNativeMessages(thread, signal) {
-    const text = await import_promises.default.readFile(thread.transcriptPath, { encoding: "utf8", signal });
+    const text = await import_promises4.default.readFile(thread.transcriptPath, { encoding: "utf8", signal });
     const lines = text.split(/\r?\n/);
     return lines.flatMap((line, index) => {
       if (!line.trim()) return [];
       let row;
       try {
         row = JSON.parse(line);
-      } catch (error) {
+      } catch {
         if (index === lines.length - 1) return [];
-        throw error;
+        throw new Error("GitHub Copilot CLI native history contains an unreadable record.");
       }
       if (row?.type === "session.start" && typeof row.data?.sessionId === "string" && row.data.sessionId !== thread.summary.id) {
         throw new Error("GitHub Copilot CLI session record changed.");
@@ -846,39 +1064,75 @@ ${promptPath}`;
       return [{ sequence: index + 1, record: { type: "message", role, content, timestamp: typeof row.timestamp === "string" ? row.timestamp : void 0 } }];
     });
   }
-  function createCopilotNativeThreadOperations(readOnly) {
-    const list = () => {
-      const records = listCopilotNativeThreads();
+  function createCopilotNativeThreadOperations(readOnly, lifecycle) {
+    const signalFor = (request) => request ? AbortSignal.any([lifecycle, request]) : lifecycle;
+    const list = async (signal, threadId) => {
+      const records = await listCopilotNativeThreads(void 0, signal, threadId);
       const counts = /* @__PURE__ */ new Map();
       for (const { summary } of records) counts.set(summary.id, (counts.get(summary.id) ?? 0) + 1);
       return records.filter(({ summary }) => counts.get(summary.id) === 1);
     };
-    const find = (id) => list().find((thread) => thread.summary.id === id);
+    const find = async (id, signal) => (await list(signal, id)).find((thread) => thread.summary.id === id);
     return {
-      "threads.list": (input) => filterNativeAgentThreads(list().map((thread) => thread.summary), input),
-      "threads.read": ({ threadId }) => find(threadId)?.summary,
-      "threads.history": async ({ sessionId, cursor, limit }, invocation) => {
-        const thread = find(sessionId);
+      "threads.list": async (input, invocation) => {
+        const threads = await list(signalFor(invocation?.signal));
+        return filterNativeAgentThreads(threads.map((thread) => thread.summary), input);
+      },
+      "threads.read": async ({ threadId }, invocation) => (await find(threadId, signalFor(invocation?.signal)))?.summary,
+      "threads.history": async ({ sessionId, cursor, limit: limit2 }, invocation) => {
+        const signal = signalFor(invocation?.signal);
+        const thread = await find(sessionId, signal);
         if (!thread) throw Object.assign(new Error("GitHub Copilot CLI session is unavailable or has conflicting records."), { statusCode: 404 });
-        const entries = await readCopilotNativeMessages(thread, invocation?.signal);
-        return pageNativeAgentThreadMessages(sessionId, "copilot-cli-native-events", entries, { cursor, limit });
+        const entries = await readCopilotNativeMessages(thread, signal);
+        return pageNativeAgentThreadMessages(sessionId, "copilot-cli-native-events", entries, { cursor, limit: limit2 });
       },
       "threads.send": async ({ threadId, prompt, cwd, imagePaths }, invocation) => {
         if (imagePaths?.length) throw new Error("GitHub Copilot CLI session delivery currently accepts text.");
-        const assertTarget = () => {
-          invocation?.signal?.throwIfAborted();
+        const signal = signalFor(invocation?.signal);
+        const assertCurrent = () => {
+          signal.throwIfAborted();
           invocation?.assertCurrent?.();
           if (readOnly()) throw new Error("Manager is read-only.");
-          const target = find(threadId)?.summary;
-          if (!target?.cwd || target.archived || normalizeComparablePath(target.cwd) !== normalizeComparablePath(cwd)) {
+        };
+        const assertResolved = (target) => {
+          if (!target?.cwd || target.id !== threadId || target.archived || normalizeComparablePath(target.cwd) !== normalizeComparablePath(cwd)) {
             throw new Error("GitHub Copilot CLI session is unavailable in the selected workspace.");
           }
         };
-        assertTarget();
-        await notifyCopilotCli(prompt, { sessionId: threadId, workspace: cwd }, assertTarget);
+        const assertTarget = async () => {
+          assertCurrent();
+          const target = await find(threadId, signal);
+          assertCurrent();
+          assertResolved(target?.summary);
+        };
+        await assertTarget();
+        await notifyCopilotCli(prompt, { sessionId: threadId, workspace: cwd }, { signal, assertCurrent, assertTarget, assertResolved });
         return { threadId, acceptedBy: "github_copilot_cli", transport: "process" };
       }
     };
+  }
+
+  // src/plugins/io.rabiroute.agent.copilot-cli/src/agentAdapters/copilotCliSkillInstallation.ts
+  var import_node_path8 = __toESM(__require("node:path"), 1);
+
+  // endpoint-host-owner:src/agentAdapters/agentSkillInstallation.ts
+  var owner11 = __endpointHostPorts.module("agentAdapters/agentSkillInstallation");
+  var RABI_SKILL_LOCK = owner11["RABI_SKILL_LOCK"];
+  var rabiSharedSkillRoot = owner11["rabiSharedSkillRoot"];
+  var resolveRabiSkillSource = owner11["resolveRabiSkillSource"];
+  var installRabiSkills = owner11["installRabiSkills"];
+  var inspectRabiSkills = owner11["inspectRabiSkills"];
+  var autoSyncRabiSkills = owner11["autoSyncRabiSkills"];
+
+  // src/plugins/io.rabiroute.agent.copilot-cli/src/agentAdapters/copilotCliSkillInstallation.ts
+  function copilotCliSkillDirectory() {
+    return import_node_path8.default.join(copilotSessionHome(), "skills");
+  }
+  function installSkills(packageRoot, names) {
+    return installRabiSkills({ type: "copilotCli", packageRoot, targetRoot: copilotCliSkillDirectory(), names });
+  }
+  function inspectSkills(packageRoot) {
+    return inspectRabiSkills({ packageRoot, targetRoot: copilotCliSkillDirectory() });
   }
 
   // src/plugins/io.rabiroute.agent.copilot-cli/src/agentAdapters/copilotManagerProvider.ts
@@ -895,7 +1149,8 @@ ${promptPath}`;
     });
     return {
       operations: {
-        ...createCopilotNativeThreadOperations(options.host.readOnly),
+        ...createCopilotNativeThreadOperations(() => options.host.readOnly(), signal),
+        ...copilotMcpOwner(options.host, signal),
         ...commonManagerOperations(options, descriptor, signal, {
           model: "copilotModel",
           reasoningEffort: "copilotReasoningEffort"
@@ -904,7 +1159,9 @@ ${promptPath}`;
           rootDir: options.host.rootDir
         }),
         "install": () => service.install(),
-        "login": (_payload, invocation) => service.login(invocation?.callbacks)
+        "login": (_payload, invocation) => service.login(invocation?.callbacks),
+        "skills.sync": (payload) => installSkills(options.host.packageRoot, Array.isArray(payload?.names) ? payload.names : void 0),
+        "skills.inspect": () => inspectSkills(options.host.packageRoot)
       },
       apiOperations: (invoke) => [...createAgentScanOperations(descriptor.type, {}, invoke), ...createCopilotControlOperations({
         installCopilot: () => invoke("install", {}),
@@ -914,6 +1171,9 @@ ${promptPath}`;
         getCopilotStatus: () => invoke("status", {}),
         publishEvent: options.host.publishManagerEvent
       })],
+      start() {
+        if (!options.host.readOnly()) void autoSyncRabiSkills({ type: "copilotCli", packageRoot: options.host.packageRoot, targetRoot: copilotCliSkillDirectory(), signal });
+      },
       dispose: async () => {
         signal.removeEventListener("abort", abort);
         await stop();

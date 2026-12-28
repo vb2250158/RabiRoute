@@ -277,9 +277,21 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
     notification = setTimeout(() => { notification = undefined; ports.changed?.(); workspaceChange?.(); }, 40).unref();
   }
   function changed(a?: Source, b?: Source) {
-    return !a || !b || a.state !== b.state || a.complete !== b.complete ||
-      a.activityComplete !== b.activityComplete || a.computer !== b.computer || a.label !== b.label ||
-      JSON.stringify(a.threads) !== JSON.stringify(b.threads);
+    if (!a || !b || a.deviceId !== b.deviceId || a.instanceId !== b.instanceId ||
+        a.agentId !== b.agentId || a.provider !== b.provider || a.host !== b.host ||
+        a.state !== b.state || a.complete !== b.complete ||
+        a.activityComplete !== b.activityComplete || a.computer !== b.computer || a.label !== b.label ||
+        a.threads.length !== b.threads.length) return true;
+    // A directory page can contain thousands of rows. Compare the normalized projection
+    // in order, stopping at the first change without allocating two JSON documents.
+    for (let i = 0; i < a.threads.length; i++) {
+      const left = a.threads[i]!, right = b.threads[i]!;
+      if (left === right) continue;
+      if (left.id !== right.id || left.state !== right.state || left.updatedAt !== right.updatedAt ||
+          left.title !== right.title || left.cwd !== right.cwd || left.rootSession !== right.rootSession ||
+          left.archived !== right.archived || left.readOnly !== right.readOnly) return true;
+    }
+    return false;
   }
 
   function applyActivity(id: string, active: boolean) {
@@ -424,19 +436,23 @@ export function createAgentThreadDirectory(ports: Ports, options: { now?: () => 
 
   function start() {
     function lane(refresh: () => void | Promise<void>, interval: number) {
-      let pending: Promise<void> | undefined, again = false;
+      let pending: Promise<void> | undefined, again = false, cooling = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const run = () => {
-        if (stop.signal.aborted) return;
+        if (stop.signal.aborted || cooling) return;
         if (pending) { again = true; return; }
         clearTimeout(timer);
         const began = now();
         pending = Promise.resolve().then(refresh).catch(() => {}).finally(() => {
           pending = undefined;
           if (!stop.signal.aborted) {
-            const delay = options.interval ?? (again ? 20 : Math.max(50, interval - (now() - began)));
+            const elapsed = now() - began;
+            // Slow scans already cover the polling interval. Let this lane rest before
+            // retrying even if catalog notifications arrived while it was reading.
+            cooling = elapsed >= interval;
+            const delay = options.interval ?? (cooling ? interval : again ? 20 : Math.max(50, interval - elapsed));
             // event-driven-allow: reconcile providers without push and lost IPC/peer events.
-            timer = setTimeout(run, delay).unref();
+            timer = setTimeout(() => { cooling = false; run(); }, delay).unref();
           }
           again = false;
         });

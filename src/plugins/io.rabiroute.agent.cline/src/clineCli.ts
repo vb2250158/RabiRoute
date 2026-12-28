@@ -7,6 +7,7 @@ import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporte
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import { stopChildProcessTree } from "@rabiroute/host-api/runtime/windowsProcessTree";
 import { CLINE_CLI_COMMAND, CLINE_HISTORY_LIMIT } from "./clineDiscovery.js";
+import { runHistoryProcess, type HistoryCommand, type HistoryOutput } from "./clineHistoryWorker.js";
 import { parseClineHistoryJson, type ClineHistoryRecord } from "./clineSessions.js";
 
 /**
@@ -288,45 +289,20 @@ function spawnCline(plan: ClineExecPlan, prompt: string, timeoutMs: number) {
 
 export type ClineHistoryReadResult = Readonly<{ ok: true; records: ClineHistoryRecord[] } | { ok: false; error: string }>;
 
-function runClineHistory(bin: string, limit: number, timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+export type HistoryRunner = (command: HistoryCommand, signal: AbortSignal) => Promise<HistoryOutput>;
+
+function historyCommand(bin: string, limit: number): HistoryCommand {
   const usesCommandShim = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
   const args = ["history", "--json", "--limit", String(limit)];
   const commandLine = usesCommandShim
     ? [bin.replace(CMD_META, '^$1'), ...args.map(commandScriptArgument)].join(" ")
     : "";
-  return new Promise(resolve => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const finish = (code: number | null): void => {
-      if (settled) return;
-      settled = true;
-      resolve({ code, stdout, stderr });
-    };
-    let child: ChildProcess;
-    try {
-      child = spawn(
-        usesCommandShim ? process.env.ComSpec || "cmd.exe" : bin,
-        usesCommandShim ? ["/d", "/s", "/c", `"${commandLine}"`] : args,
-        {
-          env: process.env,
-          shell: false,
-          windowsHide: true,
-          ...(usesCommandShim ? { windowsVerbatimArguments: true } : {})
-        }
-      );
-    } catch (error) {
-      stderr = error instanceof Error ? error.message : String(error);
-      finish(null);
-      return;
-    }
-    const timer = setTimeout(() => { finish(null); void stopChildProcessTree(child).catch(() => undefined); }, timeoutMs);
-    child.stdout?.on("data", data => { stdout += data.toString(); });
-    child.stderr?.on("data", data => { stderr += data.toString(); });
-    child.once("error", error => { stderr ||= error.message; clearTimeout(timer); finish(null); });
-    child.once("close", code => { clearTimeout(timer); finish(code); });
-    child.stdin?.end();
-  });
+  return {
+    file: usesCommandShim ? process.env.ComSpec || "cmd.exe" : bin,
+    args: usesCommandShim ? ["/d", "/s", "/c", `"${commandLine}"`] : args,
+    windowsVerbatimArguments: usesCommandShim,
+    ...(usesCommandShim ? { shim: bin } : {})
+  };
 }
 
 /**
@@ -334,12 +310,20 @@ function runClineHistory(bin: string, limit: number, timeoutMs: number): Promise
  * updates or deletes a session (only its `delete`/`update`/`export` subcommands do).
  */
 export async function readClineHistory(
-  options: Readonly<{ bin?: string; limit?: number; timeoutMs?: number }> = {}
+  options: Readonly<{ bin?: string; limit?: number; timeoutMs?: number; signal?: AbortSignal; run?: HistoryRunner }> = {}
 ): Promise<ClineHistoryReadResult> {
   const bin = options.bin?.trim() || clineBinary();
   const limit = options.limit ?? CLINE_HISTORY_LIMIT;
   const timeoutMs = options.timeoutMs ?? getTimeoutMs("agent.cline.history", 15_000);
-  const result = await runClineHistory(bin, limit, timeoutMs);
+  options.signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  const command = historyCommand(bin, limit);
+  const result = await (options.run
+    ? options.run(command, signal)
+    : runHistoryProcess(command, signal, child => { void stopChildProcessTree(child).catch(() => undefined); }));
+  options.signal?.throwIfAborted();
+  if (timeout.aborted) return { ok: false, error: "读取 Cline 会话列表超时（" + timeoutMs + "ms）。" };
   if (result.code !== 0) {
     const detail = result.stderr.trim() || result.stdout.trim();
     return { ok: false, error: detail ? `cline history 退出码 ${result.code ?? "null"}：${truncate(detail, 600)}` : `cline history 失败（退出码 ${result.code ?? "null"}）` };

@@ -6,15 +6,16 @@ import { normalizeComparablePath } from "@rabiroute/host-api/agentAdapters/manag
 import { notifyCopilotCli } from "./copilotCli.js";
 import { copilotSessionHome, readCopilotSessions } from "./copilotSessions.js";
 
-export function listCopilotNativeThreads(home = copilotSessionHome()) {
-  return readCopilotSessions(home).flatMap(session => session.id ? [{
+export async function listCopilotNativeThreads(home = copilotSessionHome(), signal?: AbortSignal, threadId?: string) {
+  const sessions = await readCopilotSessions(home, signal, threadId);
+  return sessions.flatMap(session => session.id ? [{
     summary: { id: session.id, title: session.name, cwd: session.cwd, updatedAt: session.updatedAt } satisfies AgentThreadSummary,
     transcriptPath: path.join(home, "session-state", session.directory ?? session.id, "events.jsonl")
   }] : []);
 }
 
 /** Copilot writes numbered-by-position events under the same workspace.yaml-owned session. */
-export async function readCopilotNativeMessages(thread: ReturnType<typeof listCopilotNativeThreads>[number], signal?: AbortSignal) {
+export async function readCopilotNativeMessages(thread: Awaited<ReturnType<typeof listCopilotNativeThreads>>[number], signal?: AbortSignal) {
   const text = await fs.readFile(thread.transcriptPath, { encoding: "utf8", signal });
   const lines = text.split(/\r?\n/);
   return lines.flatMap<NativeThreadMessageEntry>((line, index) => {
@@ -34,36 +35,49 @@ export async function readCopilotNativeMessages(thread: ReturnType<typeof listCo
     return [{ sequence: index + 1, record: { type: "message" as const, role, content, timestamp: typeof row.timestamp === "string" ? row.timestamp : undefined } }];
   });
 }
-export function createCopilotNativeThreadOperations(readOnly: () => boolean): AgentOwnedManager["operations"] {
-  const list = () => {
-    const records = listCopilotNativeThreads();
+export function createCopilotNativeThreadOperations(readOnly: () => boolean, lifecycle: AbortSignal): AgentOwnedManager["operations"] {
+  const signalFor = (request?: AbortSignal) => request ? AbortSignal.any([lifecycle, request]) : lifecycle;
+  const list = async (signal: AbortSignal, threadId?: string) => {
+    const records = await listCopilotNativeThreads(undefined, signal, threadId);
     const counts = new Map<string, number>();
     for (const { summary } of records) counts.set(summary.id, (counts.get(summary.id) ?? 0) + 1);
     return records.filter(({ summary }) => counts.get(summary.id) === 1);
   };
-  const find = (id: string) => list().find(thread => thread.summary.id === id);
+  const find = async (id: string, signal: AbortSignal) => (await list(signal, id)).find(thread => thread.summary.id === id);
   return {
-    "threads.list": input => filterNativeAgentThreads(list().map(thread => thread.summary), input),
-    "threads.read": ({ threadId }) => find(threadId)?.summary,
+    "threads.list": async (input, invocation) => {
+      const threads = await list(signalFor(invocation?.signal));
+      return filterNativeAgentThreads(threads.map(thread => thread.summary), input);
+    },
+    "threads.read": async ({ threadId }, invocation) => (await find(threadId, signalFor(invocation?.signal)))?.summary,
     "threads.history": async ({ sessionId, cursor, limit }, invocation) => {
-      const thread = find(sessionId);
+      const signal = signalFor(invocation?.signal);
+      const thread = await find(sessionId, signal);
       if (!thread) throw Object.assign(new Error("GitHub Copilot CLI session is unavailable or has conflicting records."), { statusCode: 404 });
-      const entries = await readCopilotNativeMessages(thread, invocation?.signal);
+      const entries = await readCopilotNativeMessages(thread, signal);
       return pageNativeAgentThreadMessages(sessionId, "copilot-cli-native-events", entries, { cursor, limit });
     },
     "threads.send": async ({ threadId, prompt, cwd, imagePaths }, invocation) => {
       if (imagePaths?.length) throw new Error("GitHub Copilot CLI session delivery currently accepts text.");
-      const assertTarget = () => {
-        invocation?.signal?.throwIfAborted();
+      const signal = signalFor(invocation?.signal);
+      const assertCurrent = () => {
+        signal.throwIfAborted();
         invocation?.assertCurrent?.();
         if (readOnly()) throw new Error("Manager is read-only.");
-        const target = find(threadId)?.summary as AgentThreadSummary | undefined;
-        if (!target?.cwd || target.archived || normalizeComparablePath(target.cwd) !== normalizeComparablePath(cwd)) {
+      };
+      const assertResolved = (target?: Pick<AgentThreadSummary, "id" | "cwd" | "archived">) => {
+        if (!target?.cwd || target.id !== threadId || target.archived || normalizeComparablePath(target.cwd) !== normalizeComparablePath(cwd)) {
           throw new Error("GitHub Copilot CLI session is unavailable in the selected workspace.");
         }
       };
-      assertTarget();
-      await notifyCopilotCli(prompt, { sessionId: threadId, workspace: cwd }, assertTarget);
+      const assertTarget = async () => {
+        assertCurrent();
+        const target = await find(threadId, signal);
+        assertCurrent();
+        assertResolved(target?.summary);
+      };
+      await assertTarget();
+      await notifyCopilotCli(prompt, { sessionId: threadId, workspace: cwd }, { signal, assertCurrent, assertTarget, assertResolved });
       return { threadId, acceptedBy: "github_copilot_cli", transport: "process" as const };
     }
   };

@@ -7,15 +7,14 @@ import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nati
 import { createClineThreads } from "../clineThreads.js";
 
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
-  // This package owns no long-lived child process: each delivery is an independent
-  // one-shot `cline` run, so there is nothing to stop when the plugin retires.
   const threads = createClineThreads();
+  const readSignal = (request?: AbortSignal) => request ? AbortSignal.any([signal, request]) : signal;
   return {
     operations: {
       ...commonManagerOperations(options, descriptor, signal, { model: "clineModel" }),
-      "threads.list": payload => threads.list(payload),
-      "threads.read": ({ threadId }) => threads.read(threadId),
-      "threads.history": payload => threads.history(payload),
+      "threads.list": (payload, invocation) => threads.list(payload, readSignal(invocation?.signal)),
+      "threads.read": ({ threadId }, invocation) => threads.read(threadId, readSignal(invocation?.signal)),
+      "threads.history": (payload, invocation) => threads.history(payload, readSignal(invocation?.signal)),
       "threads.send": (payload, invocation) => {
         if (options.host.readOnly()) throw new Error("Manager is read-only.");
         return threads.send(payload, invocation?.assertCurrent);

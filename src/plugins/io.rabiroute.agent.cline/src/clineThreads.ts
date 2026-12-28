@@ -1,9 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
-import { notifyCline, readClineHistory, type ClineHistoryReadResult } from "./clineCli.js";
+import { notifyCline, readClineHistory, type ClineHistoryReadResult, type HistoryRunner } from "./clineCli.js";
 import { resolveClineDataDir } from "./clineDiscovery.js";
 import { normalizeClinePath, type ClineHistoryRecord } from "./clineSessions.js";
+import { createClineDirectory, createHistoryWorkerQueue } from "./clineThreadHistory.js";
 
 const NATIVE_HISTORY_LIMIT = 1000;
 
@@ -15,38 +16,44 @@ function sessionSummary(item: ClineHistoryRecord) {
 export function createClineThreads(options: {
   sessionsDir?: string;
   list?: typeof readClineHistory;
+  run?: HistoryRunner;
   notify?: typeof notifyCline;
 } = {}) {
   const sessionsDir = () => options.sessionsDir ?? (process.env.CLINE_SESSION_DATA_DIR?.trim() || path.join(resolveClineDataDir(process.env), "sessions"));
-  async function nativeList(limit: number) {
-    const result: ClineHistoryReadResult = await (options.list ?? readClineHistory)({ limit });
+  const run = createHistoryWorkerQueue(options.run);
+  const directory = createClineDirectory(run, options.list);
+  function sessions(result: ClineHistoryReadResult) {
     if (!result.ok) throw new Error(result.error);
     return result.records.filter(item => !item.isSubagent);
   }
 
-  async function read(threadId: string) {
+  async function read(threadId: string, signal?: AbortSignal) {
     if (!/^[A-Za-z0-9_-]+$/.test(threadId)) throw new Error("An exact Cline CLI session ID is required.");
-    const item = (await nativeList(NATIVE_HISTORY_LIMIT)).find(record => record.sessionId === threadId);
+    const result = await (options.list ?? readClineHistory)({ limit: NATIVE_HISTORY_LIMIT, signal, run });
+    const item = sessions(result).find(record => record.sessionId === threadId);
     if (!item) throw new Error(`Cline CLI did not return the original session ${threadId}.`);
     return sessionSummary(item);
   }
 
   return {
-    async list({ query, limit, offset, allowedWorkspaces }: { query: string; limit: number; offset: number; allowedWorkspaces: string[] }) {
+    async list({ query, limit, offset, allowedWorkspaces }: { query: string; limit: number; offset: number; allowedWorkspaces: string[] }, signal?: AbortSignal) {
       const workspaces = new Set(allowedWorkspaces.map(normalizeClinePath));
       const needle = query.trim().toLowerCase();
-      return (await nativeList(Math.max(NATIVE_HISTORY_LIMIT, limit + offset)))
+      return sessions(await directory(Math.max(NATIVE_HISTORY_LIMIT, limit + offset), signal))
         .filter(item => !workspaces.size || workspaces.has(normalizeClinePath(item.workspace)))
         .filter(item => `${item.name}\n${item.sessionId}\n${item.workspace}`.toLowerCase().includes(needle))
         .slice(offset, offset + limit).map(sessionSummary);
     },
     read,
-    async history({ sessionId, cursor, limit }: { sessionId: string; cursor?: string; limit?: number }) {
-      await read(sessionId);
+    async history({ sessionId, cursor, limit }: { sessionId: string; cursor?: string; limit?: number }, signal?: AbortSignal) {
+      await read(sessionId, signal);
       const file = path.join(sessionsDir(), sessionId, `${sessionId}.messages.json`);
       let stored: { version?: unknown; sessionId?: unknown; messages?: unknown };
-      try { stored = JSON.parse(await fs.readFile(file, "utf8")); }
-      catch (error) { throw new Error(`Cline CLI session ${sessionId} has no readable local messages artifact.`, { cause: error }); }
+      try { stored = JSON.parse(await fs.readFile(file, { encoding: "utf8", signal })); }
+      catch (error) {
+        signal?.throwIfAborted();
+        throw new Error(`Cline CLI session ${sessionId} has no readable local messages artifact.`, { cause: error });
+      }
       if (stored?.version !== 1 || stored.sessionId !== sessionId || !Array.isArray(stored.messages)) {
         throw new Error(`Cline CLI session ${sessionId} has an invalid or mismatched messages artifact.`);
       }

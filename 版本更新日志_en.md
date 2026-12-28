@@ -9,6 +9,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- When you view sessions from another computer, `io.rabiroute.manager.agent-thread-control` 0.1.29 combines refresh requests during slow scans and pauses before the next scan. Cached sessions stay visible and activity updates still arrive in real time.
+- CodeBuddy `io.rabiroute.agent.codebuddy` 0.1.5 and Copilot CLI `io.rabiroute.agent.copilot-cli` 0.1.11 read local sessions asynchronously. Cline `io.rabiroute.agent.cline` 0.1.3 reads history on a separate thread. These changes reduce connection timeouts on other computers when disk access is slow.
+
 - Core `io.rabiroute.manager.core` 0.1.231 updates only the affected rows when a message arrives. The conversation keeps your reading position and expanded messages and progress. Dates refresh at local midnight, with English and Japanese labels in the corresponding languages.
 
 - `io.rabiroute.manager.core` 0.1.230 and `io.rabiroute.manager.voice-assistant` 1.1.128 add a remaining quota threshold from 0% to 99% to automatic account switching. After two readings at or below that threshold, the first selected account above it takes over. Existing rules keep their 0% threshold.

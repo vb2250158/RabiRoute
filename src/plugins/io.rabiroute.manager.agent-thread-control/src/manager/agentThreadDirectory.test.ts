@@ -395,3 +395,173 @@ test('MiniMax index events update the shared list and notify the UI without scan
   assert.equal(other, 1);
   assert.ok(notifications >= 4);
 });
+
+test('an overrun leaves time for peer requests and merges catalog events without a catch-up scan', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hub = new ManagerEventHub();
+  const drain = () => new Promise<void>(resolve => setImmediate(resolve));
+  const target = { instanceId: 'pc', agentId: 'local:codebuddy', provider: 'codebuddy',
+    computer: 'PC', label: 'Local', online: true, supported: true, local: true };
+  let clock = 0, scans = 0, desktop = 0;
+  let finish!: () => void;
+  const held = new Promise<void>(resolve => { finish = resolve; });
+  const directory = createAgentThreadDirectory({
+    events: () => {
+      const stream = hub.open()!;
+      return { frames: stream.frames as AsyncIterable<{ event?: string; data?: unknown }>, cancel: () => stream.cancel(undefined) };
+    },
+    targets: () => [target, { ...target, agentId: 'local:codex', provider: 'codex' }],
+    async list(source) {
+      if (source.provider === 'codex') { desktop++; return { threads: [{ id: 'live', title: 'Live' }] }; }
+      scans++;
+      if (scans === 1) await held;
+      return { threads: [{ id: 'one', title: 'First' }] };
+    },
+    activeCodex: async () => ({ activeSessions: [] }),
+    peerScope: () => '', peers: async () => [], peerRead: async () => ({}),
+    read: async () => ({}), authorize: () => true, peerRequest: () => false
+  }, { now: () => clock });
+  const close = directory.start();
+  t.after(close);
+  await drain();
+  assert.equal(scans, 1);
+  hub.publish('plugin_catalog_changed', {});
+  hub.publish('route_catalog_startup_changed', {});
+  await drain();
+  clock = 17_000;
+  finish();
+  await drain();
+  assert.equal(directory.snapshot(true).ready, true);
+  assert.equal(directory.snapshot(true).sources.find(row => row.provider === target.provider)?.threads[0]?.id, 'one');
+  t.mock.timers.tick(60);
+  await drain();
+  assert.equal(scans, 1);
+  const before = desktop;
+  hub.publish('codex_session_activity', { threadId: 'live', active: true });
+  hub.publish('plugin_catalog_changed', {});
+  await drain();
+  assert.equal(directory.snapshot(true).sources.find(row => row.provider === 'codex')?.threads[0]?.state, 'running');
+  assert.ok(desktop > before);
+  assert.equal(scans, 1);
+  t.mock.timers.tick(14_939);
+  await drain();
+  assert.equal(scans, 1);
+  t.mock.timers.tick(1);
+  await drain();
+  assert.equal(scans, 2);
+  hub.publish('route_catalog_startup_changed', {});
+  await drain();
+  assert.equal(scans, 3);
+});
+
+test('slow inventory without events waits after completion and releases its deferred work on close', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const drain = () => new Promise<void>(resolve => setImmediate(resolve));
+  let scans = 0, clock = 0;
+  const owner = createAgentThreadDirectory({
+    targets: () => [{ instanceId: 'pc', agentId: 'local:codebuddy', provider: 'codebuddy', computer: 'PC',
+      label: 'Local', online: true, supported: true, local: true }],
+    async list() { scans++; clock += 15_000; return { threads: [] }; },
+    activeCodex: async () => ({ activeSessions: [] }),
+    peerScope: () => '', peers: async () => [], peerRead: async () => ({}),
+    read: async () => ({}), authorize: () => true, peerRequest: () => false
+  }, { now: () => clock });
+  const close = owner.start();
+  await drain();
+  t.mock.timers.tick(14_999);
+  await drain();
+  assert.equal(scans, 1);
+  t.mock.timers.tick(1);
+  await drain();
+  assert.equal(scans, 2);
+  await close();
+  t.mock.timers.tick(60_000);
+  await drain();
+  assert.equal(scans, 2);
+});
+
+test('directory notifications follow visible row changes without serializing the entire list', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let notifications = 0;
+  const target = { instanceId: 'pc', agentId: 'local:codebuddy', provider: 'codebuddy',
+    computer: 'PC', label: 'Local', local: true, online: true, supported: true };
+  const rows: Array<Record<string, unknown>> = Array.from({ length: 800 }, (_, id) => ({
+    id: String(id), title: 'Session ' + id, state: 'idle', cwd: 'work', updatedAt: '2026-01-05T00:00:00Z'
+  }));
+  const owner = createAgentThreadDirectory({
+    targets: () => [target], list: async () => ({ threads: rows }),
+    activeCodex: async () => ({ activeSessions: [] }),
+    peerScope: () => '', peers: async () => [], peerRead: async () => ({}),
+    read: async () => ({}), authorize: () => true, peerRequest: () => false,
+    changed: () => { notifications++; }
+  }, { interval: 200 });
+  const drain = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    t.mock.timers.tick(40);
+  };
+  t.after(owner.start());
+  await drain(0);
+  assert.equal(notifications, 1);
+  const stringify = JSON.stringify;
+  let serialized = false;
+  const trap = t.mock.method(JSON, 'stringify', (...args: Parameters<typeof stringify>) => {
+    if (Array.isArray(args[0]) && args[0].length === rows.length) serialized = true;
+    return stringify(...args);
+  });
+  try { await drain(160); } finally { trap.mock.restore(); }
+  assert.equal(serialized, false);
+  assert.equal(notifications, 1);
+  for (const change of [{ title: 'Renamed' }, { updatedAt: '2026-01-06T00:00:00Z' },
+    { state: 'waiting' }, { cwd: 'new' }, { rootSession: true }, { readOnly: true }, { id: 'replaced' }]) {
+    const before: number = notifications;
+    Object.assign(rows.at(-1)!, change);
+    await drain(160);
+    assert.equal(notifications, before + 1);
+  }
+  const before: number = notifications;
+  rows.reverse();
+  await drain(160);
+  assert.equal(notifications, before + 1);
+  rows.pop();
+  await drain(160);
+  assert.equal(notifications, before + 2);
+});
+
+test('peer replacement updates the source link even when the display and sessions did not change', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let notifications = 0;
+  const row = {
+    instanceId: 'original', agentId: 'local:example', provider: 'example', computer: 'Server', label: 'Assistant',
+    state: 'ready', observedAt: 0, complete: true, activityComplete: true, host: false,
+    threads: [{ id: 'session', title: 'Test' }]
+  };
+  const directory = createAgentThreadDirectory({
+    targets: () => [], list: async () => ({ threads: [] }), activeCodex: async () => ({ activeSessions: [] }),
+    peerScope: () => 'scope', peers: async () => [{ deviceId: 'one', name: 'Server', online: true }],
+    peerRead: async () => ({ ready: true, sources: [{ ...row }] }),
+    read: async () => ({}), authorize: () => true, peerRequest: () => false,
+    changed: () => { notifications++; }
+  }, { interval: 200 });
+  t.after(directory.start());
+  const poll = async (delay = 160) => {
+    t.mock.timers.tick(delay);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    t.mock.timers.tick(40);
+  };
+  await poll(0);
+  assert.equal(notifications, 1);
+  const old = directory.snapshot().sources[0].sourceId;
+  await poll();
+  assert.equal(notifications, 1);
+  row.instanceId = 'replacement';
+  await poll();
+  assert.notEqual(directory.snapshot().sources[0].sourceId, old);
+  assert.equal(notifications, 2);
+  for (const change of [{ agentId: 'local:other' }, { provider: 'other' }, { host: true }]) {
+    const count: number = notifications;
+    Object.assign(row, change);
+    await poll();
+    assert.equal(notifications, count + 1);
+  }
+});

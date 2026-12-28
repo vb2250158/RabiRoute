@@ -229,9 +229,10 @@
         "0.1.8",
         "0.1.9-mcp.1",
         "0.1.9-mcp.2",
-        "0.1.9"
+        "0.1.9",
+        "0.1.10"
       ],
-      "toVersion": "0.1.10"
+      "toVersion": "0.1.11"
     },
     {
       "packageId": "io.rabiroute.agent.device-agent",
@@ -630,9 +631,10 @@
         "0.1.24",
         "0.1.25",
         "0.1.26",
-        "0.1.27"
+        "0.1.27",
+        "0.1.28"
       ],
-      "toVersion": "0.1.28"
+      "toVersion": "0.1.29"
     },
     {
       "packageId": "io.rabiroute.manager.bilibili-history",
@@ -1831,9 +1833,10 @@
     {
       "packageId": "io.rabiroute.agent.cline",
       "fromVersions": [
-        "0.1.1"
+        "0.1.1",
+        "0.1.2"
       ],
-      "toVersion": "0.1.2"
+      "toVersion": "0.1.3"
     },
     {
       "packageId": "io.rabiroute.agent.crush",
@@ -2017,9 +2020,10 @@
       "packageId": "io.rabiroute.agent.codebuddy",
       "fromVersions": [
         "0.1.2",
-        "0.1.3"
+        "0.1.3",
+        "0.1.4"
       ],
-      "toVersion": "0.1.4"
+      "toVersion": "0.1.5"
     },
     {
       "packageId": "io.rabiroute.endpoint.telegram",

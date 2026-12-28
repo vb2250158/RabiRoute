@@ -29,7 +29,8 @@ export function createCodebuddyThreads(home: string, lifetime: AbortSignal, read
     check(invocation);
     const query = input.query.trim().toLowerCase();
     const allowed = new Set(input.allowedWorkspaces.map(normalizeWorkspacePath));
-    const page = await readCodebuddyDirectory(home, input.limit, invocation?.signal, input.offset, session => {
+    const signal = invocation?.signal ? AbortSignal.any([lifetime, invocation.signal]) : lifetime;
+    const page = await readCodebuddyDirectory(home, input.limit, signal, input.offset, session => {
       if (allowed.size && !allowed.has(normalizeWorkspacePath(session.projectPath))) return false;
       return !query || [session.name, session.id, session.projectPath].some(value => value?.toLowerCase().includes(query));
     });

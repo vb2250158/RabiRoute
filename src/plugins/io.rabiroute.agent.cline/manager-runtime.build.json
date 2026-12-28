@@ -21,6 +21,10 @@
       "source": "src/plugins/io.rabiroute.agent.cline/src/agentAdapters/clineManagerApi.ts",
       "target": "workers/scan.mjs",
       "mode": "host-factory"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.agent.cline/src/clineHistoryWorker.ts",
+      "target": "workers/cline-history.mjs"
     }
   ],
   "packageId": "io.rabiroute.agent.cline"

@@ -21,7 +21,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
   });
   return {
     operations: {
-      ...createCopilotNativeThreadOperations(() => options.host.readOnly()),
+      ...createCopilotNativeThreadOperations(() => options.host.readOnly(), signal),
       ...copilotMcpOwner(options.host, signal),
       ...commonManagerOperations(options, descriptor, signal, {
         model: 'copilotModel', reasoningEffort: 'copilotReasoningEffort'

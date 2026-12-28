@@ -25,13 +25,14 @@ test("Copilot resolves legacy names only to a unique full native ID", async t =>
   const otherCwd = path.join(home, "b");
   await fixtureSession(home, SESSION_ID, "Session & quote", cwd);
   await fixtureSession(home, OTHER_SESSION_ID, "Session & quote", otherCwd);
-  assert.equal(readCopilotSessions(home).length, 2);
-  assert.equal(resolveCopilotSessionId({ name: "SESSION & QUOTE", cwd, home }), SESSION_ID);
-  assert.equal(resolveCopilotSessionId({ id: SESSION_ID, name: "Renamed", cwd: otherCwd, home }), SESSION_ID);
-  assert.throws(() => resolveCopilotSessionId({ id: SESSION_ID.slice(0, 7), name: "Session & quote", home }), /找不到原/);
-  assert.throws(() => resolveCopilotSessionId({ name: "Session & quote", home }), /多个同名/);
-  assert.throws(() => resolveCopilotSessionId({ name: "Missing", cwd, home }), /未找到旧配置/);
-  assert.equal(resolveCopilotSessionId({ cwd, home }), "");
+  assert.equal((await readCopilotSessions(home)).length, 2);
+  assert.equal(await resolveCopilotSessionId({ name: "SESSION & QUOTE", cwd, home }), SESSION_ID);
+  assert.equal(await resolveCopilotSessionId({ id: SESSION_ID, name: "Renamed", cwd: otherCwd, home }), SESSION_ID);
+  await assert.rejects(resolveCopilotSessionId({ id: SESSION_ID.slice(0, 7), name: "Session & quote", home }), /找不到原/);
+  await assert.rejects(resolveCopilotSessionId({ name: "Session & quote", home }), /多个同名/);
+  await assert.rejects(resolveCopilotSessionId({ name: "Missing", cwd, home }), /未找到旧配置/);
+  assert.equal(await resolveCopilotSessionId({ cwd, home }), "");
+  assert.equal(await resolveCopilotSessionId({ name: "Copilot CLI", home }), "");
 });
 
 test("Copilot session names have a dedicated configuration source", () => {

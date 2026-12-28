@@ -116,7 +116,7 @@ export async function getCopilotStatus(ctx: AgentManagerApiContext): Promise<Rec
   return { installed, binPath, loggedIn: readCopilotLoggedIn(copilotHome), copilotHome };
 }
 export async function scanCopilotAgentAdapter(ctx:AgentManagerApiContext,options:AgentScanOptions={}) {
- const runtimes=getRuntimeList(ctx),copilotSessions=ctx.copilotSessions??readCopilotSessions(),copilotBins=ctx.copilotBins??await detectCopilotBins(ctx.resolveWingetCopilot);
+ const runtimes=getRuntimeList(ctx),copilotSessions=ctx.copilotSessions??await readCopilotSessions(undefined,ctx.scanSignal),copilotBins=ctx.copilotBins??await detectCopilotBins(ctx.resolveWingetCopilot);
  const cwdOptions=ctx.cwdOptions??collectAgentCwdOptions(ctx.rootDir,runtimes,['copilotCwd'],copilotSessions),projects=ctx.projects??projectOptionsFromPaths(cwdOptions);
  const copilotScanSessions:AgentScanSession[]=copilotSessions.map(session=>({id:session.id,name:session.name,projectPath:session.cwd,updatedAt:session.updatedAt,userNamed:session.userNamed}));
  const copilotHome=copilotSessionHome(),copilotLoggedIn=readCopilotLoggedIn(copilotHome);

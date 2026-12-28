@@ -6,7 +6,7 @@ import { config } from "@rabiroute/host-api/config";
 import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporter";
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import { stopChildProcessTree } from "@rabiroute/host-api/runtime/windowsProcessTree";
-import { resolveCopilotSessionId } from "./copilotSessions.js";
+import { resolveCopilotSessionId, type CopilotSessionCheck } from "./copilotSessions.js";
 
 type CopilotCliState = {
   agentAdapterType: "copilotCli";
@@ -297,18 +297,25 @@ function runCopilotCli(message: string, promptPath: string, sessionId: string, c
   return output;
 }
 
-export async function notifyCopilotCli(message: string, options: { sessionId?: string; workspace?: string } = {}, assertCurrent?: () => void): Promise<void> {
+type CopilotDeliveryGuard = {
+  signal: AbortSignal;
+  assertCurrent(): void;
+  assertTarget(): Promise<void>;
+  assertResolved: CopilotSessionCheck;
+};
+
+export async function notifyCopilotCli(message: string, options: { sessionId?: string; workspace?: string } = {}, guard?: CopilotDeliveryGuard): Promise<void> {
   notificationQueue = notificationQueue
     .catch(() => undefined)
-    .then(() => {
-      assertCurrent?.();
-      return notifyCopilotCliInternal(message, options);
+    .then(async () => {
+      if (guard) await guard.assertTarget();
+      return notifyCopilotCliInternal(message, options, guard);
     });
 
   return notificationQueue;
 }
 
-async function notifyCopilotCliInternal(message: string, options: { sessionId?: string; workspace?: string }): Promise<void> {
+async function notifyCopilotCliInternal(message: string, options: { sessionId?: string; workspace?: string }, guard?: CopilotDeliveryGuard): Promise<void> {
   const state = readState();
   const now = new Date();
   const id = `${now.getTime()}-${Math.random().toString(36).slice(2)}`;
@@ -330,12 +337,13 @@ async function notifyCopilotCliInternal(message: string, options: { sessionId?: 
   const cwd = options.workspace?.trim() || copilotCwd();
   const sessionName = copilotSessionName();
   try {
-    const sessionId = resolveCopilotSessionId({
+    const sessionId = await resolveCopilotSessionId({
       id: options.sessionId?.trim() || process.env.COPILOT_SESSION_ID?.trim(),
       name: sessionName,
       // The default execution directory does not prove the legacy binding has a configured directory.
       cwd: options.workspace?.trim() || process.env.COPILOT_CWD?.trim()
-    });
+    }, guard?.signal, guard?.assertResolved);
+    guard?.assertCurrent();
     const result = await runCopilotCli(copilotPrompt, promptPath, sessionId, cwd);
     appendJsonl(outputPath, {
       id,

@@ -55,6 +55,15 @@ function parseRecord(line: string): TranscriptRecord | undefined {
   }
 }
 
+function transcriptEdges(head: Buffer, tail: Buffer, size: number) {
+  const headLines = decodeLines(head);
+  const tailLines = decodeLines(tail);
+  // Drop partial lines at the two inner edges of a bounded read.
+  if (tail.length < size) tailLines.shift();
+  if (head.length < size) headLines.pop();
+  return { head: headLines, tail: tailLines, size };
+}
+
 /** Bounded head and tail of one transcript, with partial edge lines dropped. */
 export function readTranscriptEdges(filePath: string): { head: string[]; tail: string[]; size: number } | undefined {
   let handle: number | undefined;
@@ -70,13 +79,7 @@ export function readTranscriptEdges(filePath: string): { head: string[]; tail: s
     const tailLength = size - tailStart;
     const tailBuffer = Buffer.alloc(tailLength);
     if (tailLength > 0) fs.readSync(handle, tailBuffer, 0, tailLength, tailStart);
-    const headLines = decodeLines(headBuffer);
-    const tailLines = decodeLines(tailBuffer);
-    // The first tail line is incomplete unless the tail starts exactly at 0.
-    if (tailStart > 0) tailLines.shift();
-    // The last head line is incomplete when the file continues past the head window.
-    if (headLength < size) headLines.pop();
-    return { head: headLines, tail: tailLines, size };
+    return transcriptEdges(headBuffer, tailBuffer, size);
   } catch {
     return undefined;
   } finally {
@@ -120,6 +123,12 @@ function titleFromSessionMeta(record: TranscriptRecord): string | undefined {
 export function readCodebuddySession(filePath: string): CodebuddySessionSummary | undefined {
   const edges = readTranscriptEdges(filePath);
   if (!edges) return undefined;
+  let fileUpdatedAt = new Date(0).toISOString();
+  try { fileUpdatedAt = fs.statSync(filePath).mtime.toISOString(); } catch { /* keep epoch */ }
+  return summarizeTranscript(filePath, edges, fileUpdatedAt);
+}
+
+function summarizeTranscript(filePath: string, edges: ReturnType<typeof transcriptEdges>, fileUpdatedAt: string): CodebuddySessionSummary | undefined {
   const fileName = path.basename(filePath, ".jsonl");
   const id = SESSION_ID_PATTERN.test(fileName) ? fileName : undefined;
   if (!id) return undefined;
@@ -162,8 +171,6 @@ export function readCodebuddySession(filePath: string): CodebuddySessionSummary 
   // A zero-byte or unparseable file is not a conversation, even when its name
   // looks like a session ID: interrupted CLI runs leave those behind.
   if (records === 0) return undefined;
-  let fileUpdatedAt = new Date(0).toISOString();
-  try { fileUpdatedAt = fs.statSync(filePath).mtime.toISOString(); } catch { /* keep epoch */ }
   const name = sessionMetaTitle || aiTitle || firstUserText?.replace(/\s+/g, " ").slice(0, 60)
     || `CodeBuddy ${id.slice(0, 8)}`;
   return Object.freeze({
@@ -212,16 +219,108 @@ function listTranscriptFiles(home: string, maxFiles: number): Array<{ filePath: 
   return files.slice(0, Math.max(1, maxFiles));
 }
 
-/** Yield between transcript batches so a large profile cannot starve Manager requests. */
-export async function readCodebuddyDirectory(home: string, limit: number, signal?: AbortSignal, offset = 0,
+// Manager queries share the process with the relay. Keep at most two filesystem
+// operations outstanding across callers, even if an aborted syscall is still pending.
+const MAX_DIRECTORY_SCANS = 2;
+let activeScans = 0;
+const waitingScans = new Set<() => void>();
+
+function runDirectoryScan<T>(signal: AbortSignal | undefined, scan: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const abort = () => {
+      waitingScans.delete(start);
+      reject(signal?.reason);
+    };
+    const start = () => {
+      waitingScans.delete(start);
+      activeScans++;
+      void scan().finally(() => {
+        signal?.removeEventListener("abort", abort);
+        activeScans--;
+        waitingScans.values().next().value?.();
+      }).then(resolve, reject);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (activeScans < MAX_DIRECTORY_SCANS) start();
+    else waitingScans.add(start);
+  });
+}
+
+type DirectoryTranscript = { filePath: string; mtimeMs: number; dev: number; ino: number };
+
+async function directoryTranscripts(home: string, signal?: AbortSignal) {
+  const root = codebuddyProjectsDir(home);
+  const files: DirectoryTranscript[] = [];
+  // Only a missing store confirms an empty inventory. A failed scan lets the Host
+  // mark this source unavailable while retaining its last successful snapshot.
+  const directories = await fs.promises.readdir(root, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  signal?.throwIfAborted();
+  let readableProject = false;
+  let projectError: NodeJS.ErrnoException | undefined;
+  for (const directory of directories) {
+    if (!directory.isDirectory()) continue;
+    const directoryPath = path.join(root, directory.name);
+    const entries = await fs.promises.readdir(directoryPath, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") projectError ??= error;
+      return undefined;
+    });
+    signal?.throwIfAborted();
+    if (!entries) continue;
+    readableProject = true;
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
+      const filePath = path.join(directoryPath, entry.name);
+      const stat = await fs.promises.lstat(filePath).catch(() => undefined);
+      signal?.throwIfAborted();
+      if (!stat?.isFile() || !stat.size) continue;
+      files.push({ filePath, mtimeMs: stat.mtimeMs, dev: stat.dev, ino: stat.ino });
+    }
+  }
+  if (!readableProject && projectError) throw projectError;
+  return files.sort((left, right) => right.mtimeMs - left.mtimeMs);
+}
+
+async function readDirectoryTranscript(file: DirectoryTranscript, signal?: AbortSignal) {
+  const handle = await fs.promises.open(file.filePath, "r");
+  try {
+    signal?.throwIfAborted();
+    const { size, dev, ino, mtime } = await handle.stat();
+    signal?.throwIfAborted();
+    if (!size || dev !== file.dev || ino !== file.ino) return undefined;
+    // One read covers both edges of a short transcript. Never read the middle of a long one.
+    const first = Buffer.alloc(size <= HEAD_BYTES + TAIL_BYTES ? size : HEAD_BYTES);
+    if ((await handle.read(first, 0, first.length, 0)).bytesRead !== first.length) return undefined;
+    signal?.throwIfAborted();
+    const tail = first.length === size ? first.subarray(-TAIL_BYTES) : Buffer.alloc(TAIL_BYTES);
+    if (first.length !== size && (await handle.read(tail, 0, tail.length, size - tail.length)).bytesRead !== tail.length) return undefined;
+    signal?.throwIfAborted();
+    const edges = transcriptEdges(first.subarray(0, HEAD_BYTES), tail, size);
+    return summarizeTranscript(file.filePath, edges, mtime.toISOString());
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Read a filtered page and one matching lookahead in native file order. */
+export function readCodebuddyDirectory(home: string, limit: number, signal?: AbortSignal, offset = 0,
   accept?: (session: CodebuddySessionSummary) => boolean) {
-  const files = listTranscriptFiles(home, Number.MAX_SAFE_INTEGER);
+  return runDirectoryScan(signal, () => scanDirectory(home, limit, signal, offset, accept));
+}
+
+async function scanDirectory(home: string, limit: number, signal: AbortSignal | undefined, offset: number,
+  accept?: (session: CodebuddySessionSummary) => boolean) {
+  const files = await directoryTranscripts(home, signal);
   const sessions: CodebuddySessionSummary[] = [];
   let matched = 0;
-  for (const [index, file] of files.entries()) {
-    if (index % 8 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+  for (const file of files) {
     signal?.throwIfAborted();
-    const session = readCodebuddySession(file.filePath);
+    // Isolate a failed open, read or close to this transcript. Cancellation still ends the page.
+    const session = await readDirectoryTranscript(file, signal).catch(() => undefined);
+    signal?.throwIfAborted();
     if (!session || session.id !== path.basename(file.filePath, ".jsonl") || (accept && !accept(session))) continue;
     if (matched++ < offset) continue;
     if (sessions.length === limit) return { sessions, complete: false };
