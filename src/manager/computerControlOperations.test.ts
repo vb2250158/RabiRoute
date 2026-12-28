@@ -143,6 +143,8 @@ test("API search and describe expose the computer workflow and control lifecycle
     const entry = items.find((item: { operationId: string }) => item.operationId === id);
     assert.match(entry?.summary ?? "", /input\.perform.*自动进入.*capture.*control\.begin.*screen\.wait/);
   }
+  assert.match(results[0].items[0].summary, /只看.*screen\.capture/);
+  assert.doesNotMatch(results[0].items[0].summary, /先看画面时用 control\.begin/);
   const settings = await sdk.search("电脑控制设置");
   assert.match(settings.items[0].operationId, /^manager\.lan-agent\.computer-settings\./);
   const unified = await fetch(f.base + "/api/search?" + new URLSearchParams({ q: "电脑控制", scope: "operations" }));

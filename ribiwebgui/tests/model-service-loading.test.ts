@@ -84,7 +84,8 @@ async function mountAccounts(t: test.TestContext, props: { initial: catalog.Logi
   const mocks: Record<string, unknown> = {
     vue: { ...vue, onMounted: (fn: typeof start) => { start = fn; }, onBeforeUnmount: (fn: typeof stop) => { stop = fn; } },
     "../i18n/index": { useI18n: () => ({ isEnglish: vue.ref(false) }) },
-    "./apiModelCatalog": { requestApiModel }
+    "./apiModelCatalog": { requestApiModel },
+    "./QuotaAccountNote.vue": {}
   };
   runInNewContext(compiled.outputText, {
     window, document, module, exports: module.exports, AbortController, AbortSignal, clearTimeout, setTimeout,
@@ -98,6 +99,7 @@ async function mountAccounts(t: test.TestContext, props: { initial: catalog.Logi
     expose() {}, emit: (event: string) => { if (event === "changed") changes++; }
   } as vue.SetupContext)) as {
     dialogTitle: vue.ComputedRef<string>; accountSearch: vue.Ref<string>;
+    renewalAccount: vue.ComputedRef<{ id: string } | undefined>; error: vue.Ref<string>;
     start(id?: string, mode?: "device"): Promise<void>; stopLogin(): void;
   };
   start!();
@@ -119,13 +121,21 @@ test("renewal follows the selected ID across browser and device sign-in, while a
   });
   t.after(stop);
   assert.equal(state.dialogTitle.value, "重新登录 · second@example.com");
+  assert.equal(state.renewalAccount.value?.id, "second");
   state.stopLogin();
+  assert.equal(state.renewalAccount.value?.id, "second");
   state.accountSearch.value = "second";
   await state.start("first", "device");
   assert.equal(state.dialogTitle.value, "重新登录 · first@example.com");
+  assert.equal(state.renewalAccount.value?.id, "first");
   state.stopLogin();
   await state.start();
   assert.equal(state.dialogTitle.value, "添加账号");
+  assert.equal(state.renewalAccount.value, undefined);
+  state.stopLogin();
+  await state.start("removed");
+  assert.match(state.error.value, /账号已不存在/);
+  assert.equal(state.renewalAccount.value, undefined);
   assert.deepEqual(starts, ["second", "first", undefined]);
 });
 

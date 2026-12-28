@@ -2,7 +2,7 @@ import type { Instruction, InstructionShape } from './deviceInstructionCatalog';
 
 export const instructionPurpose: Record<string, string> = {
   'screen.wait': '使用上一次截图的来源等待同一区域变化，也可以确认当前画面是否与参考截图一致。',
-  'screen.capture': '截取当前画面。需要定位窗口或区域时，可指定截图范围。',
+  'screen.capture': '只查看画面，不接管键鼠。可指定窗口、显示器或区域。',
   'screen.capture.background': '直接截取指定 Windows 窗口的内容，可用于后台观察。',
   'screen.ocr': '从指定画面识别文字。填写查找文字后，可返回匹配的位置。',
   'screen.match-template': '在指定画面中查找 PNG 模板，返回匹配状态、分数和位置。',
@@ -16,7 +16,7 @@ export const instructionPurpose: Record<string, string> = {
   'input.status': '用原请求 ID 查询那次输入的执行状态。',
   'input.cancel': '用原请求 ID 取消尚在执行的输入。',
   'input.gamepad': '按顺序发送手柄状态和各帧的保持时间。',
-  'control.begin': '建立控制会话，取得后续会话输入使用的编号。',
+  'control.begin': '明确需要控制时进入会话并取得控制编号。只看屏幕请用 screen.capture。',
   'control.status': '查询指定会话的控制状态。',
   'control.end': '结束指定会话并释放输入控制。',
   'annotation.show': '在选定画面位置显示标注。',
@@ -51,11 +51,11 @@ export const instructionPurpose: Record<string, string> = {
   'display.open': '打开 Android 独立屏，并取得用于后续操控的目标。',
   'display.close': '关闭指定的 Android 独立屏。',
   list: '查看设备可用的终端类型和现有会话。',
-  open: '打开指定类型的终端，取得会话编号。',
-  get: '按会话编号查看终端状态。',
+  open: '打开交互终端，或提供 command 运行命令。background 随命令结束，resident 保持受管进程，detached 仅确认启动 PID。',
+  get: '按原会话编号查询状态和下一输入序号。结果未知时先查询，不重复发送。',
   input: '向已有终端会话发送输入。',
   resize: '调整终端的行数和列数。',
-  close: '关闭指定终端会话。',
+  close: '关闭指定受管终端及其子进程。已脱离的进程独立运行。',
 };
 
 const commonParameters: Record<string, string> = {

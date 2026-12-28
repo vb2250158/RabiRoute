@@ -18,6 +18,8 @@ Open **Connected devices → Device list**. Switch between cards and a list in t
 
 Select a device name or its settings icon to inspect it. The preview shows a recent image from the device when available. A system illustration takes its place when there is no image. An illustration never shows a live desktop. A failed read keeps the most recent information and is shown separately from an offline device.
 
+Each computer card separates three kinds of work. Open **Desktop** to choose **View screen** or **Remote control**. View screen requests one screenshot and does not enter shared keyboard and mouse control. **Terminal** manages shells, background commands, resident services and session output. **File** manages upload, download, progress, verification and cancellation. Card status shows only the operator, work type and progress. Command text, terminal output and file paths remain in their own panels.
+
 For an online computer with file access enabled, select **File** and enter the path on that computer. For an upload, select a local file as well. Uploads leave existing files untouched. After a download passes verification, choose **Save verified file**. Use the original transfer ID to check or cancel an interrupted upload. You can close the dialog, but keep the device list open until the transfer finishes.
 
 Hosts and remote nodes show their remote control version. It appears green when it matches the current host's general release and yellow when it differs. Offline devices and devices with unknown status show their last reported version. The badge is gray if either version is unavailable. A device link locates the card and opens its settings. Refreshing the list preserves your browsing position and open settings.
@@ -47,7 +49,7 @@ Settings save to the target's existing configuration owner. The UI distinguishes
 
 ## Control a desktop from the browser
 
-Select **Remote control** next to an online computer. The view refreshes automatically and fits the window. Click the desktop to focus its keyboard and mouse. Select **Pause input** to keep watching while using your own computer.
+Open **Desktop → Remote control** on an online computer. The view refreshes automatically and fits the window. Click the desktop to focus its keyboard and mouse. Select **Pause input** to keep watching while using your own computer.
 
 Browsers that support keyboard capture try to enter full screen when you open remote control. Allow keyboard capture if prompted. Once the footer shows **Browser shortcut capture active**, press Alt+Tab or Alt+D to send the shortcut to the remote computer. After leaving full screen, select **Capture shortcuts in full screen** to resume. The operating system still handles its reserved keys locally.
 

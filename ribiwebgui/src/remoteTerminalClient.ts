@@ -3,6 +3,16 @@ import { peerManagerPath } from "./peerManagerTarget";
 export type RemoteTerminal = { terminalId: string; shell: "cmd" | "powershell" | "zsh" | "bash" | "sh"; cwd: string; state: string; pid?: number; createdAt: string; nextInputSequence: number; exitCode?: number };
 const remoteShellLabels: Record<string, string> = { cmd: "CMD", powershell: "PowerShell", zsh: "Zsh", bash: "Bash", sh: "Shell" };
 export const remoteShellLabel = (shell: string) => remoteShellLabels[shell] || shell;
+export function supportsTerminalCommands(version?: string): boolean {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:\+.*)?$/.exec(version?.trim() || "");
+  if (!match) return false;
+  const [, major, minor, patch] = match.map(Number);
+  return major > 0 || minor > 4 || (minor === 4 && patch >= 55);
+}
+
+export function terminalStateLabel(state: string): string {
+  return ({ starting: "正在启动", running: "运行中", closing: "正在结束", exited: "已退出" } as Record<string, string>)[state] ?? "状态待确认";
+}
 export type TerminalEvent = { sequence: number; type: string; data?: string; exitCode?: number };
 
 export class RemoteTerminalClient {

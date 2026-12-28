@@ -45,6 +45,12 @@ export class ComputerControlClient {
     return this.readDirectory(scope === "local" ? "/api/computers?scope=local" : "/api/computers",
       AbortSignal.any([signal, deadline]));
   }
+  async readWork(target: ComputerTarget, signal: AbortSignal) {
+    const owner = target.ownerDeviceId || "";
+    const path = peerManagerPath(owner, "/api/computers?scope=local");
+    const directory = await this.readDirectory(path, AbortSignal.any([signal, AbortSignal.timeout(owner ? 35_000 : 5_000)]));
+    return directory.computers.find(row => row.instanceId === target.instanceId && !row.ownerDeviceId)?.work;
+  }
   async readPeerHost(ownerDeviceId: string, signal: AbortSignal): Promise<ComputerTarget | undefined> {
     const path = peerManagerPath(ownerDeviceId, "/api/computers?scope=local");
     const { computers } = await this.readDirectory(path, AbortSignal.any([signal, AbortSignal.timeout(35_000)]));

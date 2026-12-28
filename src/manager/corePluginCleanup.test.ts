@@ -19,6 +19,8 @@ test("core operation cleanup failure still starts and joins its upgrade owner", 
       registerHttpProxies: () => ({ dispose() {} })
     },
     computerSettingsDefinition: () => ({}),
+    createComputerWork: () => ({}),
+    createPeerRoleOverviewOperation: () => ({}),
     createLanAgentConnectionOperation: () => ({}),
     createManagerEventOperationDefinition: () => ({}),
     createWebguiStaticOperations: () => ({ resources: [], fallback: {} })
@@ -27,7 +29,10 @@ test("core operation cleanup failure still starts and joins its upgrade owner", 
     "createLanAgentReadOperations", "createLanAgentTerminalOperations", "createLanAgentComputerOperations", "createLanAgentManagementOperations"])
     host[factory] = () => [];
   const { module, ports } = await canonicalManagerPluginFixture("core", host);
-  const harness = createPluginTestHarness({ services: [["host.manager.core@2", ports]] });
+  const harness = createPluginTestHarness({ services: [
+    ["host.manager.core@2", ports], ["host.manager.rabilink-relay@2", {}],
+    ["host.manager.http@1", { publishManagerEvent() {} }]
+  ] });
   await harness.activate(module);
   const disposal = harness.dispose().then(() => { settled = true; throw new Error("cleanup must reject"); }, error => {
     settled = true; assert.equal(error, failure);

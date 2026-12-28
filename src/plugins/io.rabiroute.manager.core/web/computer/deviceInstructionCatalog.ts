@@ -1,3 +1,5 @@
+import { computerActionDefinition, terminalActionDefinition } from "@shared/agentInteractiveProtocol";
+
 export type InstructionShape = {
   type?: string | string[];
   description?: string;
@@ -29,6 +31,9 @@ export type InstructionTarget = {
   name: string;
   online: boolean;
   capabilities: string[];
+  enabled?: boolean;
+  terminalShells?: string[];
+  disabledFeatures?: string[];
   target: { kind: string } & Record<string, unknown>;
 };
 
@@ -139,11 +144,30 @@ export function automaticInstructionRequestId(item: Instruction) {
   return item.required.includes('requestId') && !existingRequest.has(item.action);
 }
 
+export function instructionSection(item: Instruction): "desktop" | "terminal" | "files" | "mobile" {
+  if (item.kind !== "computer") return "mobile";
+  if (item.transport === "terminal") return "terminal";
+  return computerActionDefinition(item.action)?.feature === "files" ? "files" : "desktop";
+}
+
 export function instructionAvailability(item: Instruction, target?: InstructionTarget): string {
   if (!target) return '选择设备后试运行';
   if (!target.online) return '设备离线';
   if (target.target.kind !== item.kind) return '设备不支持此指令';
-  if (item.transport === 'terminal') return '';
+  if (item.kind === "computer") {
+    const terminal = item.transport === "terminal";
+    const desktop = terminal ? undefined : computerActionDefinition(item.action);
+    const recovery = terminal ? terminalActionDefinition(item.action)?.recovery : desktop?.recovery;
+    const feature = terminal ? "terminal" : desktop?.feature ?? (item.transport === "vision" ? "observation" : undefined);
+    if (recovery) return "";
+    if (target.enabled === false) return "此电脑已停用";
+    if (feature && target.disabledFeatures?.includes(feature)) return "此电脑已关闭该功能";
+    if (terminal) {
+      if (!target.terminalShells) return "终端能力待确认，请在电脑卡片中查询";
+      return target.terminalShells.length ? "" : "此电脑没有可用的 Shell";
+    }
+    if (desktop?.capability) return target.capabilities.includes(desktop.capability) ? "" : "设备不支持此指令";
+  }
   const prefix = item.action.split('.')[0];
   const required = item.kind === 'phone'
     ? item.transport === 'phone-files' ? 'phone-files-v1' : ({ screen: 'phone-screen-v1', input: 'phone-input-v1', apps: 'phone-apps-v1', location: 'phone-location-v1' } as Record<string, string>)[prefix]

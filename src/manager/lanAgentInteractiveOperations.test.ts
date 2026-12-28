@@ -193,6 +193,14 @@ test("discovered operations use the original authenticated node, ordered termina
       "manager.lan-agent.computer.desktop-video", "manager.lan-agent.computer.execute", "manager.lan-agent.terminals.events",
       "manager.lan-agent.terminals.execute", "manager.lan-agent.terminals.list", "manager.lan-agent.terminals.read"
     ]);
+  const terminalOperations = f.api.catalogSnapshot().operations.filter(item => item.contract.operationId.startsWith("manager.lan-agent.terminals."));
+  for (const item of terminalOperations) {
+    assert.equal(item.discovery?.category?.id, "devices.terminal");
+    assert.match(item.discovery?.title ?? "", /终端/);
+    assert.doesNotMatch(JSON.stringify([item.contract.recovery, item.contract.effects, item.contract.validators]), /uploadId|upload|offset|hash/i);
+    assert.match(item.contract.recovery.description, /terminalId/);
+  }
+  assert.match(terminalOperations.find(item => item.contract.operationId.endsWith(".execute"))!.discovery!.summary!, /detached.*PID/);
   assert.equal((await fetch(`${f.base}/api/lan-agent/instances/${f.instanceId}/terminals`)).status, 401);
   const opened = await f.execute({ action: "open", shell: "cmd" });
   assert.equal(opened.statusCode, 200, String(opened.body));

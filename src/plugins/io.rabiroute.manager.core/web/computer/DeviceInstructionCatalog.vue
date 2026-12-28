@@ -4,7 +4,7 @@ import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { userFacingError } from '../../../../../ribiwebgui/src/userFacingError';
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
 import { browserUuid } from '../../../../../ribiwebgui/src/browserUuid';
-import { automaticInstructionRequestId, deviceInstructions, instructionExample, instructionAvailability, instructionFields, type Instruction, type InstructionContract, type InstructionTarget } from './deviceInstructionCatalog';
+import { automaticInstructionRequestId, deviceInstructions, instructionSection, instructionExample, instructionAvailability, instructionFields, type Instruction, type InstructionContract, type InstructionTarget } from './deviceInstructionCatalog';
 import { instructionParameterDescription, instructionPurpose, instructionReturns } from './deviceInstructionReference';
 import DeviceInstructionField from './DeviceInstructionField.vue';
 
@@ -30,8 +30,29 @@ const error = ref('');
 const runError = ref('');
 const controller = new AbortController();
 const webSessionId = browserUuid();
-const visible = computed(() => instructions.value.filter(item => (!target.value || target.value.target.kind === item.kind)
-  && query.value.trim().toLowerCase().split(/\s+/).every(term => `${item.action} ${t(item.title)} ${t(item.category)} ${instructionPurpose[item.action] ?? ''}`.toLowerCase().includes(term))));
+const sections = [
+  { id: 'desktop', title: '桌面控制', icon: 'mdi-monitor' },
+  { id: 'terminal', title: '终端命令', icon: 'mdi-console' },
+  { id: 'files', title: '文件传输', icon: 'mdi-folder-outline' },
+  { id: 'mobile', title: '移动设备', icon: 'mdi-cellphone' },
+] as const;
+const section = ref<ReturnType<typeof instructionSection>>('desktop');
+const matched = computed(() => {
+  const terms = query.value.trim().toLowerCase().split(/\s+/);
+  return instructions.value.filter(item => {
+    if (target.value && item.kind !== target.value.target.kind) return false;
+    const label = sections.find(tab => tab.id === instructionSection(item))!.title;
+    const text = [item.action, t(label), t(item.title), t(item.category), t(instructionPurpose[item.action] ?? '')].join(' ').toLowerCase();
+    return terms.every(term => text.includes(term));
+  });
+});
+const availableSections = computed(() => sections.map(tab => ({
+  ...tab, count: new Set(matched.value.filter(item => instructionSection(item) === tab.id).map(item => item.action)).size
+})).filter(tab => tab.count > 0));
+watch(availableSections, tabs => {
+  if (tabs.length && !tabs.some(tab => tab.id === section.value)) section.value = tabs[0].id;
+});
+const visible = computed(() => matched.value.filter(item => instructionSection(item) === section.value));
 const categories = computed(() => {
   const groups = new Map<string, Map<string, Instruction[]>>();
   for (const item of visible.value) {
@@ -75,7 +96,8 @@ async function load() {
   instructions.value = contracts.flatMap(reply => reply.status === 'fulfilled' && 'operation' in reply.value ? deviceInstructions(reply.value.operation) : []);
   const missing = contracts.find(reply => reply.status === 'rejected');
   if (missing?.status === 'rejected') error.value ||= userFacingError(missing.reason);
-  if (targets.value.length === 1) targetKey.value = targets.value[0].key;
+  if (targetKey.value && !targets.value.some(device => device.key === targetKey.value)) targetKey.value = undefined;
+  if (!targetKey.value && targets.value.length === 1) targetKey.value = targets.value[0].key;
   loading.value = false;
 }
 
@@ -135,6 +157,11 @@ onScopeDispose(() => controller.abort());
       <v-btn variant="text" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ t('刷新') }}</v-btn>
     </div>
     <v-alert v-if="error" type="warning" variant="tonal">{{ error }}</v-alert>
+    <div v-if="availableSections.length" role="group" :aria-label="t('操作类型')" class="instruction-sections">
+      <v-btn v-for="tab in availableSections" :key="tab.id" :prepend-icon="tab.icon" :aria-pressed="section === tab.id"
+        :variant="section === tab.id ? 'tonal' : 'text'" :color="section === tab.id ? 'primary' : undefined"
+        @click="section = tab.id">{{ t(tab.title) }} <span class="instruction-count">{{ tab.count }}</span></v-btn>
+    </div>
     <div class="instruction-columns">
       <nav :aria-label="t('操控指令列表')">
         <p v-if="!loading && !visible.length" class="text-medium-emphasis">{{ t('没有匹配的操控指令') }}</p>
@@ -201,6 +228,9 @@ onScopeDispose(() => controller.abort());
 <style scoped>
 .instruction-catalog { display: grid; gap: 16px; }
 .instruction-filters { display: grid; grid-template-columns: minmax(12rem, 20rem) minmax(12rem, 1fr) auto; align-items: center; gap: 12px; }
+.instruction-sections { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.instruction-sections .v-btn { border-radius: var(--rr-radius-m); text-transform: none; letter-spacing: normal; }
+.instruction-count { margin-inline-start: 8px; font-size: var(--rr-text-xs); font-variant-numeric: tabular-nums; }
 .instruction-columns { display: grid; grid-template-columns: minmax(12rem, 22%) minmax(0, 1fr); align-items: start; gap: 16px; }
 nav { max-height: 70dvh; overflow: auto; background: var(--rr-surface); border: 1px solid var(--rr-border-soft); border-radius: 8px; }
 h2 { font-size: 1rem; margin-block: 6px; }

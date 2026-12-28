@@ -283,16 +283,53 @@ export function apiOperationPage(snapshot: ApiCatalogSnapshot, filters: ApiOpera
       operationCount: selected.length, needsAttention } } : {}) };
 }
 
-export function apiOperationDescription(snapshot: ApiCatalogSnapshot, operationId: string, view: "input" | "result" | "full" = "full") {
+type InputSelection = { action?: string; targetKind?: string };
+type Choice = { const?: unknown; enum?: unknown[] };
+type TargetChoice = { properties?: { kind?: Choice }; anyOf?: TargetChoice[]; oneOf?: TargetChoice[] };
+type ActionBranch = { properties?: { action?: Choice; target?: TargetChoice } };
+
+function accepts(choice: Choice | undefined, value: string): boolean {
+  return choice?.const === value || choice?.enum?.includes(value) === true;
+}
+
+// Project only the requested input branches. Calls, digests and full descriptions always use the original contract.
+function selectedInput(contract: ApiPublishedOperation["contract"], selection: InputSelection) {
+  const { request, effects } = contract;
+  const { action, targetKind } = selection;
+  const body = request.body;
+  const schema = body.kind === "json" && typeof body.schema === "object" ? body.schema : undefined;
+  const invalid = (field: string) => new ApiContractError(400, "API_INPUT_SELECTION_INVALID", "query." + field, "manager.api.operations.describe");
+  if (body.kind !== "json" || !schema || !Array.isArray(schema.anyOf)) throw invalid(action !== undefined ? "action" : "targetKind");
+  let branches = schema.anyOf as ActionBranch[];
+  if (action !== undefined) {
+    branches = branches.filter(branch => accepts(branch?.properties?.action, action));
+    if (!branches.length) throw invalid("action");
+  }
+  if (targetKind !== undefined) {
+    branches = branches.filter(branch => {
+      const target = branch?.properties?.target;
+      return (target?.anyOf ?? target?.oneOf ?? [target]).some(option => accepts(option?.properties?.kind, targetKind));
+    });
+    if (!branches.length) throw invalid("targetKind");
+  }
+  const modes = effects.request?.modes;
+  const selectedEffects = effects.request && modes && action !== undefined && Object.hasOwn(modes, action)
+    ? { ...effects, request: { ...effects.request, modes: { [action]: modes[action]! } } } : effects;
+  return { inputSelection: selection, request: { ...request, body: { ...body, schema: { ...schema, anyOf: branches } } }, effects: selectedEffects };
+}
+
+export function apiOperationDescription(snapshot: ApiCatalogSnapshot, operationId: string, view: "input" | "result" | "full" = "full", selection: InputSelection = {}) {
   const item = apiDiscoveryIndex(snapshot).byId.get(operationId);
   if (!item) throw new ApiContractError(404, "API_OPERATION_NOT_FOUND", "path.operationId", "manager.api.operations.describe");
   const { operation } = item;
+  const filtered = selection.action !== undefined || selection.targetKind !== undefined;
+  if (filtered && view !== "input") throw new ApiContractError(400, "API_INPUT_SELECTION_INVALID", "query.view", "manager.api.operations.describe");
   const { automationTemplates: _templates, ...navigation } = item.discovery;
   const discovery: ApiOperationDiscovery & { issues?: readonly string[] } = view === "full" ? item.discovery : navigation;
   return { id: operation.contract.operationId, contractDigest: operation.contractDigest, owner: operation.owner,
     discovery, discoveryQuality: apiDiscoveryQuality(item.discovery.issues), transport: operation.contract.transport,
     ...(operation.binding ? { binding: operation.binding } : {}), ...(operation.access ? { access: operation.access } : {}),
     ...(view === "full" ? { contract: operation.contract } : view === "input"
-      ? { request: operation.contract.request, effects: operation.contract.effects, recovery: operation.contract.recovery }
+      ? { ...(filtered ? selectedInput(operation.contract, selection) : { request: operation.contract.request, effects: operation.contract.effects }), recovery: operation.contract.recovery }
       : { responses: operation.contract.responses, recovery: operation.contract.recovery }) };
 }

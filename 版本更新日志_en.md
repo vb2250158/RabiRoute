@@ -12,6 +12,13 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - When you view sessions from another computer, `io.rabiroute.manager.agent-thread-control` 0.1.29 combines refresh requests during slow scans and pauses before the next scan. Cached sessions stay visible and activity updates still arrive in real time.
 - CodeBuddy `io.rabiroute.agent.codebuddy` 0.1.5 and Copilot CLI `io.rabiroute.agent.copilot-cli` 0.1.11 read local sessions asynchronously. Cline `io.rabiroute.agent.cline` 0.1.3 reads history on a separate thread. These changes reduce connection timeouts on other computers when disk access is slow.
 
+- `io.rabiroute.manager.core` 0.1.233 shows the selected Codex account and its local note above the sign-in instructions. Switching to a device code keeps the same account. Adding a different account clears the previous details.
+- `io.rabiroute.manager.core` 0.1.233, `io.rabiroute.manager.route-control` 0.1.36 and `io.rabiroute.manager.agent-communication` 0.1.20 show screen viewing, control, terminal and file transfer activity on the computer list. Users can reopen output and progress, select a terminal mode and filter API parameters by action and target type.
+- `io.rabiroute.agent.codex` 0.1.81 gives desktop quota reads a separate 60-second default timeout to avoid reporting an unavailable account during a slow startup.
+- `io.rabiroute.manager.video` 0.2.236 logs the HTTP method, error type and known error code for unexpected video request failures. It omits raw messages and stack traces.
+
+- `io.rabiroute.manager.core` 0.1.232 and `io.rabiroute.manager.voice-assistant` 1.1.129 keep Codex account notes visible. Pelican tests continue when you close the page. Reopen to see progress or completed results. After viewing the finished batch, reopen to select accounts and see the latest result for each one.
+
 - Core `io.rabiroute.manager.core` 0.1.231 updates only the affected rows when a message arrives. The conversation keeps your reading position and expanded messages and progress. Dates refresh at local midnight, with English and Japanese labels in the corresponding languages.
 
 - `io.rabiroute.manager.core` 0.1.230 and `io.rabiroute.manager.voice-assistant` 1.1.128 add a remaining quota threshold from 0% to 99% to automatic account switching. After two readings at or below that threshold, the first selected account above it takes over. Existing rules keep their 0% threshold.
@@ -20,7 +27,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Select and reorder fallback accounts in the Codex quota dialog. After two live checks confirm an exhausted main quota, Codex switches once. Optional recovery checks interrupted tasks in their original conversations. A repair action appears when Desktop is disconnected. Updated `io.rabiroute.manager.core` 0.1.229, `io.rabiroute.manager.voice-assistant` 1.1.127 and `io.rabiroute.agent.codex` 0.1.80.
 
-- Codex switching in `io.rabiroute.manager.core` 0.1.228, `io.rabiroute.manager.voice-assistant` 1.1.126 and `io.rabiroute.agent.codex` 0.1.79 preserves the previous native login. Confirmation checks login changes and main quota risks and survives routine refreshes. After restart the page distinguishes local login, connection, model response and previous session activity. Account notes start hidden.
+- Codex switching in `io.rabiroute.manager.core` 0.1.228, `io.rabiroute.manager.voice-assistant` 1.1.126 and `io.rabiroute.agent.codex` 0.1.79 preserves the previous native login. Confirmation checks login changes and main quota risks and survives routine refreshes. After restart the page distinguishes local login, connection, model response and previous session activity.
 
 - Model services `io.rabiroute.manager.core` 0.1.227 adds **Remove account** to Codex API account quotas, including accounts that need to sign in again. After confirmation, RabiRoute updates the local account list and counts while keeping notes and the desktop sign-in.
 - Model services `io.rabiroute.manager.voice-assistant` 1.1.125 renews saved Codex sign-ins every 24 hours and catches up after startup or wake. Quota and model requests can retry once after a 401. Network errors, rate limits and access restrictions now appear separately from sign-in failures.

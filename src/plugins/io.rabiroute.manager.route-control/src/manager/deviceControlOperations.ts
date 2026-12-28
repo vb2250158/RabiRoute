@@ -130,6 +130,8 @@ const directoryResponse = {
         type: "object", required: ["name", "online", "capabilities", "target"], properties: {
           name: { type: "string" }, platform: { type: "string" }, online: { type: "boolean" }, capabilities: { type: "array", items: { type: "string" } },
           phoneDeviceId: identity,
+          enabled: { type: "boolean" }, terminalShells: { type: "array", items: { type: "string" } },
+          disabledFeatures: { type: "array", items: { type: "string" } },
           target: { anyOf: [computerTarget, phoneTarget, displayTarget(false), displayTarget(true)] }
         }
       } },
@@ -188,7 +190,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
     }).map(branch => (branch.properties.action as { const?: string }).const === "input.gamepad"
       ? { ...branch, properties: { ...branch.properties, controlSessionId: identity } } : branch) : [];
   const requests = {
-    description: "Select a target from manager.device-control.targets.list. Agent computer calls require body.intent. Use control.begin for a first frame, or input.perform to join directly. Each computer batch returns capture by default. Reuse its source. User exit blocks auto-entry for 30 seconds, not manual control.begin. Retain the original request ID for input status.",
+    description: "Select a target from manager.device-control.targets.list. Agent computer calls require body.intent. Observe with screen.capture without entering control. Use input.perform for keyboard or pointer input, or control.begin to enter manually with a first frame. Transfer computer files with file.stat/file.read or upload.*. Each computer batch returns capture by default. Reuse its source. User exit blocks auto-entry for 30 seconds, not manual control.begin. Retain the original request ID for input status.",
     anyOf: [...targetBranches(computer.operation, computerTarget), ...targetBranches(phoneLocation, phoneTarget, "targetGuid"), ...phoneScreenBranches,
       ...(computer.androidDisplays ? [...androidDisplayBranches, ...displayGamepadBranches] : [])]
   };
@@ -265,7 +267,14 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
         for (const row of computers.value.computers) {
           if (typeof row.instanceId !== "string" || !row.instanceId) continue;
           if (row.local === true) localComputerId ??= row.instanceId;
-          targets.push({ name: row.name || row.hostname || row.instanceId, ...(typeof row.platform === "string" ? { platform: row.platform } : {}),
+          // Publish availability only. Private settings and machine paths stay with the original owner.
+          const settings = row.computerSettings as { enabled?: boolean; features?: Record<string, unknown> } | undefined;
+          const enabled = settings?.enabled ?? row.enabled;
+          const disabledFeatures = Object.entries(settings?.features ?? {}).filter(([, value]) => value === false).map(([key]) => key);
+          targets.push({ name: row.name || row.hostname || row.instanceId,
+            ...(typeof enabled === "boolean" ? { enabled } : {}),
+            ...(disabledFeatures.length ? { disabledFeatures } : {}),
+            ...(Array.isArray(row.terminalShells) ? { terminalShells: row.terminalShells.filter(shell => typeof shell === "string") } : {}), ...(typeof row.platform === "string" ? { platform: row.platform } : {}),
             online: row.status === "online", capabilities: row.capabilities ?? [],
             target: { kind: "computer", instanceId: row.instanceId, ...(row.ownerDeviceId ? { ownerDeviceId: row.ownerDeviceId } : {}) } });
         }
@@ -312,7 +321,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
   }, {
     contract: {
       ...desktop, operationId: executeId, pathTemplate: "/api/device-control/execute",
-      description: "Use the selected device's original executor for screen capture, input, and phone location.",
+      description: "Use the selected device for desktop observation, input, file transfer, recording, annotations or mobile actions.",
       request: { ...desktop.request, path: empty, body: { ...desktop.request.body as Extract<typeof desktop.request.body, { kind: "json" }>, schema: requests } },
       responses: { "200": { ...response, schema: result }, default: json },
       effects: { ...desktop.effects, request: { bodyPath: ["action"], modes: {
@@ -322,8 +331,8 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
           ...Object.fromEntries(Object.entries(adbActions).map(([name, value]) => [name, value.mode])) } : {})
       } } },
     },
-    discovery: { title: "设备控制", summary: "从设备目录选择 target。电脑用 input.perform 自动进入共享操控，连续动作合批，默认读取返回的 capture，无需另调截图。control.begin 手动进入并取得首帧。手机可查看屏幕、执行输入、打开应用或读取定位。screen.wait 与 input.perform 的 captureAfter 可传 condition=matches-reference，只有 matched 表示画面命中已捕获的预期状态。Android 独立屏通过 display.open 返回原目标，用该目标操作并以 display.close 关闭。Android 独立屏公布 control.begin 时，连续操作沿同一目标和调用身份使用 controlSessionId，完成后 control.end。无独占会话时短操作可单次提交。目标公布 input.gamepad 时可传同一手柄帧合同。保留 appId 和原 requestId，可用 input.status 查询触屏、启动或独立屏手柄回执。已启用 ADB 调试的 Android 桥接目标可查询应用、启动应用、读应用日志，并按原 requestId 上传、安装 APK 和查回执。",
-      category, keywords: ["设备控制", "操作设备", "手机控制", "电脑控制", "触屏", "点按", "滑动", "应用目录", "打开手机应用", "跨机", "手柄", "虚拟屏", "gamepad", "phone location", "device control", "ADB", "APK", "安装应用", "调试日志"],
+    discovery: { title: "设备控制", summary: "从设备目录选 target。电脑只看屏幕用 screen.capture，等待变化用 screen.wait。操作键鼠用 input.perform 自动进入共享操控并返回 capture，手动进入用 control.begin，退出用 control.end。传文件用 file.stat、file.read 或 upload.begin/write/commit，结果不明查 upload.status。手机与 Android 独立屏按目标能力使用触屏、应用、定位、手柄与 ADB。可用 view=input 配合 targetKind 和 action 只查对应参数。",
+      category, tags: ["桌面控制", "文件传输", "移动设备"], keywords: ["桌面控制", "电脑桌面", "查看屏幕", "截图", "移动鼠标", "文件传输", "上传文件", "下载文件", "读取文件", "文件管理", "file.stat", "file.read", "upload.begin", "upload.write", "upload.commit", "upload.status", "upload.abort", "设备控制", "操作设备", "手机控制", "电脑控制", "触屏", "点按", "滑动", "应用目录", "打开手机应用", "跨机", "手柄", "虚拟屏", "gamepad", "phone location", "device control", "ADB", "APK", "安装应用", "调试日志"],
       inputSources: [{ field: "body.target", operationId: targetDirectoryId, resultPath: "/data/targets", valuePath: "/target" }],
       relatedOperations: [targetDirectoryId, desktop.operationId, phoneLocation.contract.operationId] },
     async handler(input) {
