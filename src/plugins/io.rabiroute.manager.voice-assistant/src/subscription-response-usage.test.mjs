@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { EventEmitter } from "node:events";
-import childProcess from "node:child_process";
 import https from "node:https";
 import { createServer } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
@@ -108,67 +107,102 @@ test("canceling one quota waiter leaves the other waiter and fallback cache inta
   assert.equal(registryReads, 2);
 });
 
-test("the default lookup uses bounded asynchronous Windows registry IO", async t => {
+test("an explicit user HTTPS proxy takes precedence over manual Windows settings", async () => {
   const calls = [];
-  const query = t.mock.method(childProcess, "execFile", (command, args, options, callback) => {
-    calls.push({ command, args, options });
-    setImmediate(() => callback(null, "    HTTPS_PROXY    REG_SZ    " + fixtureProxy));
+  const lookup = createMachineQuotaProxy({
+    async readRegistryValue(...args) { calls.push(args); return fixtureProxy; },
   });
-  syncBuiltinESMExports();
-  t.after(() => { query.mock.restore(); syncBuiltinESMExports(); });
-  const lookup = createMachineQuotaProxy();
-  const result = await lookup(quotaUrl, { env: {} });
-  if (process.platform !== "win32") {
-    assert.equal(result, undefined);
-    assert.deepEqual(calls, []);
-    return;
-  }
-  assert.equal(result, fixtureProxy);
-  assert.deepEqual(calls, [{
-    command: "reg", args: ["query", "HKCU\\Environment", "/v", "HTTPS_PROXY"],
-    options: { encoding: "utf8", timeout: 3000, windowsHide: true, maxBuffer: 16 * 1024 }
-  }]);
+  const result = lookup(quotaUrl, { env: {} });
+  assert.deepEqual(calls, []);
+  assert.equal(await result, fixtureProxy);
+  assert.deepEqual(calls, [["Environment", "HTTPS_PROXY"]]);
 });
 
-test("Windows manual proxy is read once for concurrent imported accounts and respects bypass per destination", {
-  skip: process.platform !== "win32",
-}, async t => {
+test("Windows manual proxy is read once for concurrent imported accounts and respects bypass per destination", async () => {
   const calls = [];
   let enabled = 1;
   let server = '127.0.0.1:3128';
   let now = 0;
-  const query = t.mock.method(childProcess, "execFile", (_, args, options, callback) => {
-    calls.push(args);
-    assert.equal(options.windowsHide, true);
-    assert.ok(options.timeout > 0);
-    if (args.includes("HTTPS_PROXY")) return setImmediate(() => callback(Error("not set")));
-    setImmediate(() => callback(null, [
-      "    ProxyEnable    REG_DWORD    0x" + enabled,
-      "    ProxyServer    REG_SZ    " + server,
-      "    ProxyOverride    REG_SZ    <local>;*.example.test;chatgpt.com:80",
-    ].join("\r\n")));
+  const lookup = createMachineQuotaProxy({
+    now: () => now,
+    async readRegistryValue(...args) {
+      calls.push(args);
+      return { ProxyEnable: enabled, ProxyServer: server, ProxyOverride: "<local>;*.example.test;chatgpt.com:80" }[args[1]];
+    },
   });
-  syncBuiltinESMExports();
-  t.after(() => { query.mock.restore(); syncBuiltinESMExports(); });
-  const lookup = createMachineQuotaProxy({ now: () => now });
   const read = (url = quotaUrl) => lookup(url, { env: {} });
   const results = await Promise.all(Array.from({ length: 11 }, () => read()));
   assert.deepEqual(results, Array(11).fill("http://127.0.0.1:3128"));
   assert.equal(await read("https://quota.example.test/"), undefined);
   assert.equal(await read("https://intranet/"), undefined);
   assert.equal(await lookup(quotaUrl, { env: { NO_PROXY: "chatgpt.com" } }), undefined);
-  assert.equal(calls.length, 2);
-  assert.match(calls[1][1], /Internet Settings$/);
+  const key = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+  assert.deepEqual(calls, [
+    ["Environment", "HTTPS_PROXY"], [key, "ProxyEnable", true], [key, "ProxyServer"], [key, "ProxyOverride"],
+  ]);
   now += 30_001;
   server = 'http=127.0.0.1:8123;https=127.0.0.1:8443';
   assert.equal(await read(), "http://127.0.0.1:8443");
   now += 30_001;
   enabled = 0;
   assert.equal(await read(), undefined);
+  assert.deepEqual(calls.slice(-2), [["Environment", "HTTPS_PROXY"], [key, "ProxyEnable", true]]);
   now += 5_001;
   enabled = 1;
   server = 'http=127.0.0.1:8123';
   assert.equal(await read(), undefined);
+});
+
+test("concurrent registry readers share one deadline and a late result cannot replace the next lookup", async t => {
+  const expired = new AbortController();
+  const budgets = [];
+  t.mock.method(AbortSignal, "timeout", ms => {
+    budgets.push(ms);
+    return budgets.length === 1 ? expired.signal : new AbortController().signal;
+  });
+  let now = 0, reads = 0;
+  const late = Promise.withResolvers();
+  const lookup = createMachineQuotaProxy({
+    now: () => now,
+    readRegistryValue: () => ++reads === 1 ? late.promise : fixtureProxy,
+  });
+  const read = () => lookup(quotaUrl, { env: {}, strict: true });
+  const pending = Promise.all([read(), read()]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 1);
+  assert.deepEqual(budgets, [3000]);
+  expired.abort();
+  assert.deepEqual(await pending, [undefined, undefined]);
+  assert.equal(await read(), undefined);
+  assert.equal(reads, 1);
+  now += 5_001;
+  assert.equal(await read(), fixtureProxy);
+  late.resolve("http://late.invalid:3128");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await read(), fixtureProxy);
+  assert.deepEqual(budgets, [3000, 3000]);
+  assert.equal(reads, 2);
+});
+
+test("an unreadable Windows proxy or bypass list blocks Codex instead of allowing direct traffic", async t => {
+  const previous = process.env.NO_PROXY;
+  process.env.NO_PROXY = "localhost";
+  t.after(() => {
+    if (previous === undefined) delete process.env.NO_PROXY; else process.env.NO_PROXY = previous;
+  });
+  for (const failAt of ["HTTPS_PROXY", "ProxyEnable", "ProxyServer", "ProxyOverride"]) {
+    const calls = [];
+    const lookup = createMachineQuotaProxy({
+      async readRegistryValue(_, name) {
+        calls.push(name);
+        if (name === failAt) throw Error("registry unavailable");
+        return { ProxyEnable: 1, ProxyServer: "fixture.invalid:3128" }[name];
+      },
+    });
+    await assert.rejects(requireCodexProxy(quotaUrl, undefined, undefined, (url, options) =>
+      lookup(url, { ...options, env: {} })), { message: "MODEL_SERVICE_CODEX_PROXY_REQUIRED" });
+    assert.ok(calls.includes(failAt));
+  }
 });
 
 test("Codex renewal follows the same TLS and network settings as model and quota reads", async t => {

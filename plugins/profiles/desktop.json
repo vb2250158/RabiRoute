@@ -449,7 +449,7 @@
     {
       "id": "manager:voice-assistant",
       "package": "io.rabiroute.manager.voice-assistant",
-      "version": "1.1.136",
+      "version": "1.1.137",
       "enabled": true,
       "config": {},
       "grants": []

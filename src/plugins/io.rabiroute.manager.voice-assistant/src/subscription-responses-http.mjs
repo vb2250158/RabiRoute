@@ -1,6 +1,5 @@
 import { request } from 'node:https';
 import { isIP } from 'node:net';
-import { execFile } from 'node:child_process';
 import proxyAgent from 'https-proxy-agent';
 const { HttpsProxyAgent } = proxyAgent;
 import { createInterface } from 'node:readline';
@@ -28,28 +27,45 @@ function bypassedHost(url, env) {
   });
 }
 
-function readRegistry(...args) {
-  return new Promise(resolve => {
-    execFile('reg', ['query', ...args],
-      { encoding: 'utf8', timeout: 3000, windowsHide: true, maxBuffer: 16 * 1024 },
-      (error, stdout) => resolve(error ? '' : stdout));
+// Voice already ships Koffi. Read specific values asynchronously so a slow
+// reg.exe launch cannot consume the quota deadline or block the Manager.
+let regGetValue;
+async function readRegistry(key, name, dword = false) {
+  if (process.platform !== 'win32') return;
+  if (!regGetValue) {
+    const { default: koffi } = await import('koffi');
+    regGetValue ??= koffi.load('advapi32.dll').func('__stdcall', 'RegGetValueW', 'int32',
+      ['intptr_t', 'str16', 'str16', 'uint32', 'void *', 'void *', 'void *']);
+  }
+  const currentUser = -2147483647; // HKEY_CURRENT_USER, sign extended on Win64.
+  const data = Buffer.alloc(dword ? 4 : 16 * 1024);
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(data.length);
+  const status = await new Promise((resolve, reject) => {
+    // REG_DWORD or REG_SZ only. Do not expand environment references.
+    regGetValue.async(currentUser, key, name, dword ? 0x10 : 0x10000002, null, data, size,
+      (error, result) => error ? reject(error) : resolve(result));
   });
+  if (status === 2 || status === 3) return; // Missing value or key.
+  const bytes = size.readUInt32LE();
+  if (status || bytes > data.length || (dword ? bytes !== 4 : bytes < 2 || bytes % 2 || data.readUInt16LE(bytes - 2)))
+    throw codexFailure('proxy_required');
+  if (dword) return data.readUInt32LE();
+  const value = data.toString('utf16le', 0, bytes - 2);
+  if (value.includes('\0')) throw codexFailure('proxy_required');
+  return value.trim();
 }
 
-/** Manager may inherit neither the shell's proxy nor the user's manual HTTPS settings. */
-async function registryProxy() {
-  if (process.platform !== 'win32') return;
-  const environment = await readRegistry('HKCU\\Environment', '/v', 'HTTPS_PROXY');
-  const explicit = normalizeProxy(/HTTPS_PROXY\s+REG_SZ\s+(\S+)/i.exec(environment)?.[1]);
-  if (explicit) return explicit;
-  const settings = await readRegistry('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings', '/f', 'Proxy*');
-  if (!/^\s*ProxyEnable\s+REG_DWORD\s+(?:0x)?0*1\s*$/im.test(settings)) return;
-  const server = /^\s*ProxyServer\s+REG_SZ\s+(.+)$/im.exec(settings)?.[1].trim();
+async function registryProxy(read) {
+  const explicit = await read('Environment', 'HTTPS_PROXY');
+  if (explicit !== undefined) return normalizeProxy(explicit);
+  const key = 'Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
+  if (await read(key, 'ProxyEnable', true) !== 1) return;
+  const [server, bypass] = await Promise.all([read(key, 'ProxyServer'), read(key, 'ProxyOverride')]);
   const address = server?.includes('=') ? /(?:^|;)\s*https\s*=\s*([^;]+)/i.exec(server)?.[1].trim() : server;
   if (!address) return;
   const proxy = normalizeProxy(address.includes('://') ? address : 'http://' + address);
-  const noProxy = /^\s*ProxyOverride\s+REG_SZ\s+(.+)$/im.exec(settings)?.[1].replaceAll(';', ',');
-  return { proxy, noProxy };
+  return { proxy, noProxy: bypass?.replaceAll(';', ',') };
 }
 
 function awaitProxy(pending, signal) {
@@ -64,9 +80,20 @@ function awaitProxy(pending, signal) {
 }
 
 /** Share a short-lived user registry result among quota requests. Process environment is read each time. */
-export function createMachineQuotaProxy({ readUserProxy = registryProxy, now = Date.now } = {}) {
+export function createMachineQuotaProxy({
+  readRegistryValue = readRegistry, readUserProxy = () => registryProxy(readRegistryValue), now = Date.now,
+} = {}) {
   let current;
   let pending;
+  async function refresh() {
+    // One discovery budget shared by all consumers. Caller cancellation only
+    // detaches that waiter. A late native read may never republish its result.
+    const deadline = AbortSignal.timeout(3000);
+    const settings = await awaitProxy(Promise.resolve().then(readUserProxy), deadline).catch(() => undefined);
+    const proxy = normalizeProxy(settings?.proxy ?? settings);
+    current = { proxy, NO_PROXY: settings?.noProxy, expiresAt: now() + (proxy ? 30_000 : 5_000) };
+    return current;
+  }
   return async (url, { env = process.env, signal, strict = false } = {}) => {
     signal?.throwIfAborted();
     if (bypassedHost(url, env)) return undefined;
@@ -75,11 +102,7 @@ export function createMachineQuotaProxy({ readUserProxy = registryProxy, now = D
       if (proxy || (strict && value?.trim())) return proxy;
     }
     if (!current || now() >= current.expiresAt) {
-      pending ??= Promise.resolve().then(readUserProxy).catch(() => undefined).then(settings => {
-        const proxy = normalizeProxy(settings?.proxy ?? settings);
-        current = { proxy, NO_PROXY: settings?.noProxy, expiresAt: now() + (proxy ? 30_000 : 5_000) };
-        return current;
-      }).finally(() => { pending = undefined; });
+      pending ??= refresh().finally(() => { pending = undefined; });
       await awaitProxy(pending, signal);
     }
     return current.NO_PROXY && bypassedHost(url, current) ? undefined : current.proxy;
