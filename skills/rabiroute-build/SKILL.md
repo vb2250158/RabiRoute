@@ -1,21 +1,21 @@
 ---
 name: rabiroute-build
-description: 用于 RabiRoute 功能、修复和界面改动的实装与验收，默认覆盖本机、RabiLink 中转服务器和远端节点。按活动基线选择发布入口。
+description: 构建、实装和验收 RabiRoute。用于更新到最新、补装已验收改动、核对全部插件和多机同步，按实际安装选择宿主、插件、Web、中转或节点的交付入口。
 ---
 
 # RabiRoute 打包与部署
 
 ## 交付与实装
 
-用户要求安装或更新已有 Rabi 环境时，先核对已安装版本和目标渠道，使用该渠道已发布的产物。全新安装、原配置升级与失败恢复按[发布验收规范](../../docs/windows-launcher-and-packaging.md#安装包发布与使用端验收)执行。下文完整打包步骤供发布端制作候选时使用。
+用户要求安装或更新时，先读[安装更新规范](../../INSTALL.md)，核对实际机器、渠道和目标。稳定版采用该渠道已发布的产物，明确要求最新源码时沿[拉取流程](../rabi-github-pull/SKILL.md)核对远端并合并。首次安装、原配置升级与失败恢复见[发布验收规范](../../docs/windows-launcher-and-packaging.md#安装包发布与使用端验收)。
 
-实现功能、修 Bug、调界面时，默认把本机在用版本、RabiLink 中转服务器和远端节点纳入实装和验收。远端完整主机仅在用户明确要求时实装。用户限定范围或暂停时按其指示执行。生产环境和真实数据按目标授权处理。
+实现功能、修 Bug 或调界面时，按影响核对本机、中转和节点，只替换有差量的部分。远端完整主机按用户明确要求处理。遵守用户限定的范围、暂停和生产授权。
 
-1. 开工发现本机 Host、Manager、中转服务和已配置远端节点，记录各目标入口和活动版本或 hash。通过 Rabi 设备目录核对节点与实例归属，按下表确定采用路径。涉及多个组件时确认各自的兼容边界，明确谁负责最后采用和回读。测试与验收使用同一冻结候选。
-2. 测试通过后直接采用。自动更新返回 `requires_review` 时，核对原请求、阻塞文件和当前活动基线。能够独立更新时，从活动包对应的源码冻结本次差量，走组件入口。需要并入同组件的在用改动时，复用其确切源码与构建记录，沿当前开发线合并。切换前回读基线，变更后重验受影响范围。
-3. 遇到 `requires_switch` 或活动版确实缺少目标模块的热补丁入口，先实装可独立验收的部分。需要统一切换时准备候选和回退，通过正式 Host 入口按同一发布 owner 合并采用。并行变更有实际交集时，沿原任务核对缺失来源、协调合入和验收。已受理或结果未明时先查原操作回执。失败时先恢复可用版本，再按[生命周期故障恢复](../source-hot-patch-development/SKILL.md#生命周期故障恢复)沿原任务修复和复验。回读服务恢复后继续推进故障修复。
-4. 逐个目标部署本次受影响的组件，回读活动版本或 hash、运行健康和本次目标行为。插件换版同时核对实际实例、只读业务接口和已加载资源。检查 `initialization.state` 和旧 activation 的退出状态；活动宿主缺少阶段字段时，以目标只读接口和连续状态回读确认业务就绪。无需替换产物的目标，核对当前版本及相关链路。节点离线或某目标未通过时，保留该项待验收并记录具体阻塞。用户界面验收打开本机安装版入口，检查实际资源和改动场景。交接采用时由原任务跟到运行回执，一并核对所用版本确实包含本次差量。只能停在候选时，将实装保留为原任务待办，写清阻塞证据、负责人和具体恢复动作。仍有可执行路径时继续执行。
-5. 实装范围验收后按[提交规范](../rabi-github-submit/SKILL.md#workflow)提交本次差量，推送到已配置的 Git 上游并回读。纯文档和仅测试改动走对应验证和提交。技能有本机安装副本时，先按[技能分发流程](../../docs/project-skill-distribution.md#用户级技能与宿主分工)同步，并从宿主实际读取路径回读。
+1. **列全目标。** 通过设备目录核对每台电脑、执行实例和安装根，区分完整主机和轻量节点。更新到最新、全部插件、多机或恢复中断时，按[逐机更新与插件核对](references/update-audit.md)保存升级前清单。每台核对原选装组件、固定和停用项。Git 已同步、安装器返回保留、宿主已启动时，也检查插件和实际资源。
+2. **并行准备，按归属切换。** 独立核对 Git、活动版本、依赖和候选。每项记录冻结输入、包摘要、验证和回退入口。共享索引与同一目标的正式切换各由一人执行。通过原任务核对在途操作、未确认回执与交接后的新改动。输入一致时复用有效证据，变更后只重验受影响项。
+3. **按下表选择最小发布单元。** 候选在独立端口、进程、数据和测试配置中实际启动，核对接口、依赖、资源与正常退出。`requires_review` 先查原请求和阻塞文件，能独立发布就以活动包的对应源码合入已验收差量。`requires_switch` 或确需换代时，先交付可独立验收项，再合并必须切换的改动。切前确认现场未变化、任务已安全交接、回退可用。
+4. **采用后逐项回读。** 同时核对选版、实际运行包哈希、初始化、旧激活退出、Web 和原使用场景。启用项和停用项分别验收，未通过或离线项单列，不阻塞无关更新。授权允许时在安装版入口验收界面。工具或硬件受限时分别记录 HTTP、视觉及真机覆盖。切换超时先核对原操作，失败先恢复可用版本，再沿[生命周期故障恢复](../source-hot-patch-development/SKILL.md#生命周期故障恢复)隔离修复和复验。
+5. **分别核实实装与送达。** 回读后按[提交规范](../rabi-github-submit/SKILL.md#workflow)精确提交、普通推送并核对远端 SHA。区分已合并、已构建、已安装、已运行与已验收。纯文档和测试按实际影响验证。已安装技能先按[技能分发流程](../../docs/project-skill-distribution.md#用户级技能与宿主分工)同步并回读实际加载路径。
 
 ## 按变更选择发布入口
 
@@ -35,10 +35,6 @@ description: 用于 RabiRoute 功能、修复和界面改动的实装与验收�
 编译失败先修候选，受环境注入影响时定位变量并用支持的构建环境重试。需要切换 Host 时记录受影响文件、兼容诊断、进程和回退版本。
 
 `Publish-RabiRouteDeveloperCandidate.ps1` 会更新安装指针并重启整代，即使复用 Host Core 和托盘构建。只在明确要求整代更新或已证实必须切代时使用；多个必须切代的改动用同一候选合并验收。完整安装包和首次安装按对应交付合同执行。
-
-协作按实际交集处理：默认沿当前统一开发线，不为避开已有改动另建分支、worktree 或重复记录。文件、接口和语义互不影响时各自推进，无需找人或通知；确有交集、冲突或集成依赖才查 Agent 归属和完成状态，直接向原会话协调改法并请其完成验证收尾，未完成项向用户说明。在已有授权内及时整合验证与同步，不积压差异；提交、推送、运行切换各守原授权。
-
-项目根目录：`<repo>`
 
 ## 构建组成
 
@@ -112,7 +108,7 @@ Host 是唯一应用生命周期拥有者：每一代先以挂起状态创建 Ma
 
 Host/启动器、Node/Qt 或 native 二进制、当前进程无法安全更换的依赖 ABI，以及无法安全迁移的活动状态，须先给出具体文件、校验结果和不能热替换的原因。不能仅凭“后端改动”“共享合同变化”、构建产物摘要不同或尚未实现的热补丁覆盖，就断言必须重启。
 
-确认确需切换后，先准备并验证候选、保留回退产物和活动任务，再在现有授权范围内通过 Host 正式入口切换。重启当前版本不能代替候选激活；下面命令仅用于明确要求重启当前已安装版本的场景。
+确认确需切换后，先准备并验证候选、保留回退产物和活动任务，再在现有授权范围内通过 Host 正式入口切换。重启当前版本不能代替候选激活；下面命令仅用于明确要求重启当前已安装版本的场景。示例使用默认安装根，自定义安装先换成已核实的原 Host 路径。
 
 ```powershell
 $hostExe = Join-Path $env:LOCALAPPDATA "Programs\RabiRoute\RabiRouteHost.exe"
@@ -121,10 +117,17 @@ if (-not $before.applicationGenerationId) { throw "Host 未返回当前应用代
 & $hostExe --command restart --application-generation-id $before.applicationGenerationId --json | Out-String
 ```
 
-验证当前代：
+通过原安装根验证当前代。
 ```powershell
-$status = & "$env:LOCALAPPDATA\Programs\RabiRoute\RabiRouteHost.exe" --command status --json | Out-String | ConvertFrom-Json
-Invoke-RestMethod ($status.managerBaseUrl + "/meta") -TimeoutSec 3
+$status = & $hostExe --command status --json | Out-String | ConvertFrom-Json
+$identity = node scripts/resolve-manager.mjs | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$identity.managerBaseUrl) { throw "未发现 Manager" }
+$meta = Invoke-RestMethod ($identity.managerBaseUrl + "/meta") -TimeoutSec 15
+foreach ($key in "applicationGenerationId","managerInstanceId") {
+    if (!$identity.$key -or $meta.$key -cne $identity.$key -or $status.$key -cne $identity.$key) { throw "代际已变，重新发现" }
+}
+if (!$meta.health.live -or $meta.health.state -notin @("healthy","degraded")) { throw "检查本代服务" }
+$meta.health | Select-Object -Property state, live, requiredReady
 ```
 
 ## 端口说明

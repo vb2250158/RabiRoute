@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The update audit compares plugin versions, running files and pinning policies across computers. It reports different files under the same version and preserves disabled plugins and optional component choices.
+- The Windows submission check reads Git paths and files as UTF-8, preventing false reports for Chinese manifests and checking new and staged files with Chinese names.
 - Voice Assistant 1.1.137 shares one asynchronous Windows proxy lookup across concurrent requests, with a three-second timeout. Cancelling a request leaves other accounts unaffected.
 - Core 0.1.239 and Voice Assistant 1.1.136 add **Include desktop sign-ins**. Select it on both computers to fill missing or invalid sign-ins while keeping independent sessions and current accounts.
 - Core 0.1.238 groups pelican results into 100-second bands and shows accounts with more quota first within each band. Choose **Authorize and switch** to sign in locally and confirm the desktop restart.

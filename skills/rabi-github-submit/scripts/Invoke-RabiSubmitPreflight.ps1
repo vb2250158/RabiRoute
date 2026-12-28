@@ -13,14 +13,48 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+$gitExecutable = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+
+# Git sends UTF-8 paths and blobs even when the caller's console uses a legacy
+# code page. Decode each pipe explicitly. Never change the caller's console.
+function Invoke-PreflightProcess {
+    param([Diagnostics.ProcessStartInfo]$StartInfo)
+
+    $StartInfo.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+    $StartInfo.UseShellExecute = $false
+    $StartInfo.CreateNoWindow = $true
+    $StartInfo.RedirectStandardOutput = $true
+    $StartInfo.RedirectStandardError = $true
+    $StartInfo.StandardOutputEncoding = $StartInfo.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
+    $process = [Diagnostics.Process]::Start($StartInfo)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        return [pscustomobject]@{
+            exitCode = $process.ExitCode
+            output = $stdout.GetAwaiter().GetResult()
+            errors = $stderr.GetAwaiter().GetResult()
+        }
+    } finally { $process.Dispose() }
+}
+
+function Invoke-PreflightGit {
+    param([string[]]$Arguments)
+
+    $start = [Diagnostics.ProcessStartInfo]::new($gitExecutable)
+    foreach ($arg in @("-c", "core.quotepath=false") + $Arguments) { $start.ArgumentList.Add($arg) }
+    return Invoke-PreflightProcess $start
+}
+
 function Invoke-GitText {
     param([string[]]$Arguments)
 
-    $output = & git @Arguments 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "git $($Arguments -join ' ') failed: $($output -join [Environment]::NewLine)"
+    $result = Invoke-PreflightGit $Arguments
+    if ($result.exitCode -ne 0) {
+        throw "git $($Arguments -join ' ') failed: $($result.errors)"
     }
-    return @($output | ForEach-Object { [string]$_ })
+    if ($result.output.Length) { ($result.output -replace '\r?\n\z', '') -split '\r?\n' }
 }
 
 function Add-UniqueLines {
@@ -47,11 +81,11 @@ function Protect-RemoteUrl {
 function Get-GitObjectText {
     param([string]$ObjectPath)
 
-    $output = @(& git show $ObjectPath 2>$null | ForEach-Object { [string]$_ })
-    if ($LASTEXITCODE -ne 0) {
+    $result = Invoke-PreflightGit @("show", $ObjectPath)
+    if ($result.exitCode -ne 0) {
         return $null
     }
-    return $output -join "`n"
+    return $result.output.Replace("`r`n", "`n") -replace '\n\z', ''
 }
 
 function Get-ScopedFileText {
@@ -133,11 +167,9 @@ function Get-ChangedTextLines {
     param([string]$RelativePath)
 
     if ($Scope -eq "Staged") {
-        $content = @(& git show ":$RelativePath" 2>$null | ForEach-Object { [string]$_ })
-        if ($LASTEXITCODE -ne 0) {
-            return @()
-        }
-        return $content
+        $content = Get-GitObjectText ":$RelativePath"
+        if ($null -eq $content) { return @() }
+        return $content -split "`n"
     }
 
     $absolutePath = Join-Path $repoRoot $RelativePath
@@ -220,8 +252,25 @@ if (-not $securityScript) {
     throw "Required ai-code-security-review scanner is missing. Checked: $($securityCandidates -join ', ')"
 }
 
-$securityOutput = @(& $securityScript -Scope $Scope -FailOn $FailOn -Json -NoFail)
-$securityText = $securityOutput -join [Environment]::NewLine
+# The external scanner runs its own native Git commands. Give only its detached
+# process UTF-8 and literal non-ASCII paths, preserving existing Git overrides.
+$scanner = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME $(if ($IsWindows) { "pwsh.exe" } else { "pwsh" })))
+$scanner.Environment["RABI_PREFLIGHT_SCANNER"] = $securityScript
+$scanner.Environment["RABI_PREFLIGHT_SCOPE"] = $Scope
+$scanner.Environment["RABI_PREFLIGHT_FAIL_ON"] = $FailOn
+$configCount = [int]$scanner.Environment["GIT_CONFIG_COUNT"]
+$scanner.Environment["GIT_CONFIG_KEY_$configCount"] = "core.quotepath"
+$scanner.Environment["GIT_CONFIG_VALUE_$configCount"] = "false"
+$scanner.Environment["GIT_CONFIG_COUNT"] = [string]($configCount + 1)
+$scannerBody = @'
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+& $env:RABI_PREFLIGHT_SCANNER -Scope $env:RABI_PREFLIGHT_SCOPE -FailOn $env:RABI_PREFLIGHT_FAIL_ON -Json -NoFail
+'@
+foreach ($arg in @("-NoProfile", "-NonInteractive", "-Command", $scannerBody)) { $scanner.ArgumentList.Add($arg) }
+$scan = Invoke-PreflightProcess $scanner
+if ($scan.exitCode -ne 0) { throw "The AI code security scanner failed ($($scan.exitCode)): $($scan.errors)" }
+$securityText = $scan.output
 try {
     $securityReport = $securityText | ConvertFrom-Json
 } catch {
@@ -241,8 +290,9 @@ $diffCheckArguments = if ($Scope -eq "Staged") {
 } else {
     @("diff", "HEAD", "--check")
 }
-$diffCheckOutput = @(& git @diffCheckArguments 2>&1 | ForEach-Object { [string]$_ })
-$diffCheckExitCode = $LASTEXITCODE
+$diffCheck = Invoke-PreflightGit $diffCheckArguments
+$diffCheckOutput = @($diffCheck.output, $diffCheck.errors) -split '\r?\n'
+$diffCheckExitCode = $diffCheck.exitCode
 $diffCheckDiagnostics = @(
     $diffCheckOutput |
         Where-Object { $_ -match '^[^+].*:\d+:' } |
@@ -646,7 +696,7 @@ $report = [pscustomobject]@{
 if ($null -ne $securityReview) { $report | Add-Member -NotePropertyName securityReview -NotePropertyValue $securityReview }
 
 if ($Json) {
-    $report | ConvertTo-Json -Depth 8
+    $report | ConvertTo-Json -Depth 8 -EscapeHandling EscapeNonAscii
 } else {
     Write-Output "RabiRoute submit preflight"
     Write-Output "Repository: $repoRoot"

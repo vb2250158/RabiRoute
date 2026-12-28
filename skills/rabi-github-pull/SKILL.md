@@ -1,96 +1,34 @@
 ---
 name: rabi-github-pull
-description: 安全拉取 RabiRoute 更新，并根据项目更新日志和公开示例迁移本地运行配置。用于用户要求 pull、update、sync、upgrade、refresh RabiRoute 仓库，尤其是本地 data、gateway config、route config、persona 文件或 adapter 配置可能需要随上游更新迁移时。
+description: 拉取和合并 RabiRoute 源码，处理本地差量、冲突与配置兼容。用户还要求更新运行环境时，接续宿主、插件和节点的实装验收。
 ---
 
 # Rabi GitHub 拉取
 
-协作按实际交集处理：默认沿当前统一开发线，不为避开已有改动另建分支、worktree 或重复记录。文件、接口和语义互不影响时各自推进，无需找人或通知；确有交集、冲突或集成依赖才查 Agent 归属和完成状态，直接向原会话协调改法并请其完成验证收尾，未完成项向用户说明。在已有授权内及时整合验证与同步，不积压差异；提交、推送、运行切换各守原授权。
+先区分用户要同步源码、更新已安装程序，还是两项都要。只要求源码时完成 Git 和配置兼容检查。要求实装时，接续[安装更新规范](../../INSTALL.md)与[交付与实装](../rabiroute-build/SKILL.md#交付与实装)。已授权的动作连续执行，保留用户暂停或限定的范围。
 
-## 概览
+## 对齐开发线
 
-在拉取 RabiRoute 更新前后使用这个 skill。RabiRoute 的配置变更常常先落在 `版本更新日志.md`、`examples/data/` 和 adapter 文档里，而本机运行期 `data/` 目录不会自动升级；因此一次安全的拉取既包括 Git 同步，也包括本地配置迁移检查。
+1. **查工作归属。** 在仓库根运行 `git status -sb -uall`、`git branch -vv`、`git diff --stat`、`git diff --cached --stat`、`git ls-files -u`。核对当前分支、上游与拉取和推送目标，远端地址只记录脱敏仓库名。逐项识别在途改动、未跟踪文件和未推送提交。复用原发布负责人的构建、事务和回执。多人协作时，独立核对可以并行，共享索引和同一组件的正式切换各由一人操作。
+2. **取回远端事实。** 确认上游是 `origin/main` 时运行以下命令。其他已核实的上游换用对应远端与分支。没有跟踪关系时先核对分支归属。比较文件交集、目录改名、合同、权限、版本、依赖和配置迁移。线上回执和 Git SHA 分开记录。
 
-## 重要路径
-
-- `版本更新日志.md`：迁移说明和行为变化的主要来源。
-- `examples/data/`：公开的当前配置模板。
-- `data/`：本地运行期配置和角色数据，默认是私有数据。
-- `.env`：本机密钥和机器相关设置，绝不能用示例文件覆盖。
-- `src/adapters/`、`src/plugins/io.rabiroute.endpoint.rabilink/src/forwarding.ts`、`src/manager.ts`：路由、adapter 和配置模型变更的常见位置。
-- `docs/`：更新日志链接到的更详细迁移说明。
-
-## 拉取流程
-
-1. 在触碰 Git 历史前检查本地状态。
-   - 运行 `git status -sb`。
-   - 如果 tracked 文件有本地改动，阅读足够 diff，判断它们是用户工作还是生成文件抖动。
-   - 不要覆盖本地 `data/`、`.env`、日志、构建产物或用户改动。
-
-2. 拉取前先 fetch 并审阅上游。
-   - 运行 `git fetch origin`。
-   - 如果存在 upstream，用 `git log --oneline --decorate --left-right HEAD...@{u}` 查看即将进入的提交。
-   - 在迁移本地配置前先看即将进入的 `版本更新日志.md` diff：
-
-```bash
-git diff HEAD..@{u} -- "\347\211\210\346\234\254\346\233\264\346\226\260\346\227\245\345\277\227.md" examples/data docs README.md
+```powershell
+git fetch --no-tags origin
+git rev-list --left-right --count 'HEAD...@{u}'
+git log --left-right --oneline 'HEAD...@{u}'
+git diff --name-status --find-renames 'HEAD...@{u}'
+git diff 'HEAD...@{u}' -- 版本更新日志.md 版本更新日志_en.md examples/data docs README.md
 ```
 
-3. 如果存在 `data/`，先备份本地运行配置。
-   - 在 tracked 文件外创建带时间戳的备份，例如 `.codex-logs/config-backups/<timestamp>/`。
-   - 优先备份 `data/gateways.json`、`data/route/`、`data/roles/` 和各 adapter 的专用配置目录。
-   - 最终回复里不要打印密钥、token、Cookie、真实 QQ 号、私聊内容或完整私有运行数据。
+3. **保护当前工作。** 变更基线前，给未推送提交建本地备份引用，保存暂存与未暂存的可恢复差量及未跟踪源码。已有合并或冲突先查原操作与归属。已验收的本任务改动按[提交规范](../rabi-github-submit/SKILL.md#workflow)精确提交。保留他人修改和索引，不使用整树暂存、stash、reset、restore、checkout 覆盖或 clean。保持同一开发线，不以新分支、worktree 或标签替代合并。
+4. **按提交关系处理。** 仅落后时用 `git merge --ff-only '@{u}'` 采用已审阅对象。仅领先时核实缺失的推送。双向分叉时从共同祖先逐笔比对，按原授权合并，保留两边已生效的行为。日志合并中英文条目，版本冲突核对已发包后递增，同步清单、锁文件、profile 与迁移；新旧接口用同组测试核对。每项解决后单独核对差异并暂存对应范围，检查 `git ls-files -u`、`git diff --check` 和 `git diff --cached --check`。同名未跟踪文件先保全再合并。归属未明只暂停对应写入。
+5. **复核送达。** 提交前运行项目 Staged 门禁。普通推送前后核对上游，回读 `git ls-remote origin refs/heads/main`。上游再变化时仅重验相交输入及其依赖。超时先查原 SHA，未推送的保留原提交和 `pending_push` 再有界重试。禁止强推或重写已共享历史。
 
-4. 保守拉取。
-   - 优先使用 `git pull --ff-only`。
-   - 先提交不可再生的本地改动，再对齐远端。本地已完成的差量没有备份就执行 `reset --hard`、`restore`、`checkout -- <path>` 或 `clean`，等同删除这些工作。
-   - 拉取前先给未推送的本地提交建备份引用（`git branch backup/<date>-<topic> <sha>` 或同名 tag），换基线后仍能取回原提交。
-   - 如果不能 fast-forward，停下来检查；不要为了继续而直接创建 merge commit。
-   - 如果本地 tracked 改动与上游有交集，先核对归属并协调；无交集保留原地改动，有交集按已有授权保护、整合和验证。必要时保存可恢复补丁，不另建分支或 worktree；提交沿用对应授权。
+## 配置与验证
 
-5. 根据更新日志和示例升级本地配置。
-   - 将 `examples/data/` 下相关文件与本地 `data/` 结构对比。
-   - 当更新日志或代码明确要求某个字段时，把公开安全的默认值补进本地配置。
-   - 保留本地 ID、密钥、endpoint、enable 状态、人设内容、消息历史和私有路径。
-   - 对改名字段，保留旧值线索，并且只在目标 schema 清楚时迁移。
-   - 如果不确定某个本地值是否是用户有意设置，把它列为后续确认项，不要猜。
+按上游变更阅读 `版本更新日志.md`、`examples/data/`、相关插件文档和真实加载入口。配置可能位于安装根或用户指定位置。先定位实际根目录；候选使用隔离的端口、进程、测试配置和数据。用配置所属组件只读核对现有格式，记录结构、版本和必要摘要，保护 `.env`、凭据、签名、授权、来源选择、用户路径和业务数据。变更前准备与范围匹配的回退，不向仓库、日志或测试目录复制私有值。
 
-6. 迁移后验证。
-   - 配置或示例变化时运行 `npm run check:config`。
-   - route、adapter、forwarding、manager 或 WebGUI 行为变化时运行针对性测试或 `npm test`。
-   - TypeScript/API 变化时，在可行情况下运行 `npm run build:backend`。
-   - 如果迁移期间编辑了 tracked 文件，运行 `git diff --check`。
-
-7. 汇报结果。
-   - 总结拉取到的提交，或说明当前已经是最新。
-   - 列出升级、跳过或需要用户确认的本地配置文件。
-   - 说明运行过的验证命令和失败项。
-   - 私有运行细节只做摘要并脱敏。
-
-## 迁移检查清单
-
-更新日志提到配置、route kind、adapter、角色式、RibiWebGUI 或 manager 变化时，检查这些区域：
-
-- Gateway 条目：adapter 类型、显示名、启用状态、进程命令、环境变量。
-- Route 配置：route kind、匹配规则、模板变量、目标处理端、输出策略。
-- Adapter 配置：NapCat、WeCom、webhook、voice 或 plugin-adapter 字段。
-- Persona 配置：`personaConfig.json`、消息模板规则、growth、skills、plans、memory。
-- WebGUI/manager 配置：新 API 字段、默认端口、进程监管、日志路径。
-- 示例数据策略：新增公开示例不能被原样复制到私有运行文件。
-
-## 判断规则
-
-- 如果没有 `data/` 目录，只拉取并验证 examples；说明本机无需运行期迁移。
-- 如果上游只是文档变化且不影响配置行为，不要搅动本地运行文件。
-- 如果 examples 新增可选字段，除非更新日志说明字段必需，否则优先不改本地配置。
-- 如果代码现在要求某个字段且 examples 给出安全默认值，在保留私有值的前提下把默认值补到本地。
-- 如果迁移可能发送消息、启动进程或暴露私有数据，先停下来询问。
-- 不要把本地运行期 `data/`、`.env`、日志、`dist` 或 `node_modules` 作为拉取清理的一部分提交。
-
-## 本地改动与共享盘
-
-拉取前比较本地改动与目标远端提交的文件交集，并逐项检查语义和未跟踪文件。没有交集时保留原地改动；有交集时按用户授权保存相关补丁，不因工作区不干净整体回退或暂存。字段与目录改名后检查本地脚本及忽略规则，保留原有签名、凭据与配置。
-
-共享盘不支持依赖链接时，先按项目构建要求使用本机磁盘。确需在共享盘安装且包管理器支持时，可评估 `--install-links`；它会改变依赖与锁文件语义，先保存锁文件并核对差异，只恢复本次安装造成的部分，不能覆盖用户已有改动。
-
-源码提交、构建产物与已安装版本分别核验。通过当前 Host 获取运行身份和安装信息，不根据源码版本断言运行实例已经升级。
+- 按目标 schema 迁移必需字段，沿用原值或明确安全的默认值。仅新增可选示例、纯文档或未使用的能力时，保持本地配置不变。
+- 核对 Gateway、路由、消息端、Agent、插件启停、角色与任务绑定、存储、Web 和启动入口。真实消息、生产数据或额外进程仅按相应授权操作。存在必须由用户决定的配置含义时，列清影响并继续其他项。
+- 配置或示例变更运行 `npm run check:config`。按受影响组件运行针对性回归、类型检查及必要构建。依赖、工具链和输入相同的通过证据可复用。共享盘不支持依赖链接时优先使用本机磁盘；需要 `--install-links` 时先评估对依赖和锁文件的影响，保留此前改动。
+- 即使没有新提交，用户要求实装时仍核对实际运行。按[逐机更新与插件核对](../rabiroute-build/references/update-audit.md)找出落后的组件，保留停用、选装和固定策略。分别报告合并、推送、候选、安装与运行结果，列出具体未验项和下一步。

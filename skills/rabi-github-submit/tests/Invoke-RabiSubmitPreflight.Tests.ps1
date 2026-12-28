@@ -167,6 +167,51 @@ function Invoke-Preflight {
     }
 }
 
+function Invoke-EncodingFixture {
+    param([string]$Repository, [string]$Scope, [int]$CodePage)
+
+    # Only a detached fixture process gets a synthetic console code page.
+    $start = [Diagnostics.ProcessStartInfo]::new($hostExecutable)
+    $start.WorkingDirectory = $Repository
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.Environment["RABI_TEST_PREFLIGHT"] = $preflight
+    $start.Environment["RABI_TEST_SCOPE"] = $Scope
+    $start.Environment["RABI_TEST_CODE_PAGE"] = [string]$CodePage
+    $body = @'
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [Text.Encoding]::GetEncoding([int]$env:RABI_TEST_CODE_PAGE)
+$initial = [Console]::OutputEncoding.CodePage
+$count = $env:GIT_CONFIG_COUNT
+$global:LASTEXITCODE = 0
+try {
+    $report = & $env:RABI_TEST_PREFLIGHT -Scope $env:RABI_TEST_SCOPE -Json
+    $code = $LASTEXITCODE
+} catch { $failure = $_.Exception.Message }
+[pscustomobject]@{
+    initial = $initial
+    final = [Console]::OutputEncoding.CodePage
+    configUnchanged = $count -eq $env:GIT_CONFIG_COUNT
+    exitCode = $code
+    failure = $failure
+    text = $report
+} | ConvertTo-Json -Compress -EscapeHandling EscapeNonAscii
+'@
+    foreach ($arg in @("-NoProfile", "-NonInteractive", "-Command", $body)) { $start.ArgumentList.Add($arg) }
+    $child = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $child.StandardOutput.ReadToEndAsync()
+        $stderr = $child.StandardError.ReadToEndAsync()
+        $child.WaitForExit()
+        if ($child.ExitCode -ne 0) { throw $stderr.GetAwaiter().GetResult() }
+        $result = $stdout.GetAwaiter().GetResult() | ConvertFrom-Json
+    } finally { $child.Dispose() }
+    Assert-True ($result.initial -eq $CodePage -and $result.final -eq $CodePage -and $result.configUnchanged) "The caller's encoding or Git configuration changed."
+    return $result
+}
+
 function Invoke-Test {
     param(
         [string]$Name,
@@ -231,6 +276,38 @@ try {
     [System.IO.Directory]::CreateDirectory($testRoot) | Out-Null
 
     if (-not $ReceiptOnly) {
+    Invoke-Test "UTF-8 Git paths, historical metadata and scanner findings survive CP936 and UTF-8" {
+        $repo = New-FixtureRepository "中文 预检"
+        Invoke-Git $repo @("config", "core.quotepath", "true") | Out-Null
+        $manifest = Join-Path $repo "src/plugins/io.rabiroute.endpoint.fixture/rabi.plugin.json"
+        Write-Utf8File $manifest '{"id":"io.rabiroute.endpoint.fixture","version":"0.1.1","displayName":"中文插件名"}'
+        Invoke-Git $repo @("add", ".") | Out-Null
+        Invoke-Git $repo @("commit", "-m", "Seed historical metadata") | Out-Null
+        Set-PluginSubmission $repo "0.1.2"
+        foreach ($scope in @("WorkingTree", "Staged")) {
+            if ($scope -eq "Staged") { Invoke-Git $repo @("add", ".") | Out-Null }
+            foreach ($page in @(936, 65001)) {
+                $result = Invoke-EncodingFixture $repo $scope $page
+                Assert-True ($result.exitCode -eq 0 -and -not $result.failure) "Preflight failed in $scope at $page. $($result.failure) $($result.text)"
+                $report = $result.text | ConvertFrom-Json
+                Assert-True ($report.markers.changelogChanged -and $report.versionGate.passed -and $report.versionGate.plugins[0].headVersion -eq "0.1.1") "Chinese changelogs and historical versions must survive both pipes."
+            }
+        }
+        $path = "src/中文审查.test.js"
+        Write-Utf8File (Join-Path $repo $path) ("const child = spawn(command, [], { shell" + ": true });`n")
+        foreach ($scope in @("WorkingTree", "Staged")) {
+            if ($scope -eq "Staged") { Invoke-Git $repo @("add", "--", $path) | Out-Null }
+            $result = Invoke-EncodingFixture $repo $scope 936
+            $report = $result.text | ConvertFrom-Json
+            Assert-True ($result.exitCode -eq 2 -and $report.versionGate.passed -and $report.security.counts.High -eq 1 -and $report.security.findings[0].file -ceq $path) "The scanner must block a High at the original Chinese path."
+            $context = Get-RabiSecurityReviewContext $repo $scope "High" $report.security $report.changedFiles
+            Assert-True ($context.reported[0].file -ceq $path) "Receipt identity must match the original Git bytes."
+        }
+        Write-Utf8File (Join-Path $repo "package.json") '{"name":"unrelated"}'
+        $failure = Invoke-EncodingFixture $repo WorkingTree 936
+        Assert-True ($failure.failure -match "Expected package name" -and -not $failure.text) "Exceptions must reach the caller unchanged."
+    }
+
     Invoke-Test "clean working tree passes and remote credentials are redacted" {
         $repo = New-FixtureRepository "clean"
         $remotePassword = "fixture-" + "remote-password"

@@ -21,6 +21,8 @@ For a first-time request, read the [first-install prompt](docs/agent-install-pro
 
 ## Field checks for existing installations
 
+Use the [host and plugin checklist](skills/rabiroute-build/references/update-audit.md) before and after the update. Check every installed instance on each computer. Preserve disabled plugins, version pins and optional components. Verify the running packages and the Web resources actually served even when the version numbers match.
+
 - Record the requested target up front. For a main-branch update record the commit and version. Match a cached installer to the target and a trusted build record. A public-channel `keep` result only compares versions. Verify provenance against a trusted digest for that artifact. Read the remote guide or individual script directly when sufficient, preserving the user’s working tree.
 - Launch Setup through a job that can outlive the tool wait. Keep the job ID, process and log. After a wait timeout, check the original job and installation transaction before retrying. If the launching environment conflicts, use the normal signed-in user environment and preserve system and user settings.
 - Recheck the entry points actually used before the upgrade. For a host previously accessed through RabiLink, read its Manager from a peer. Report local readiness and any pending connection check separately. When an older candidate installs successfully, record the reached version, gap to target and next step in the original release task.
