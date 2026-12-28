@@ -12,7 +12,7 @@ test("a saved Codex note appears inline without a reveal action and an empty not
   const template = parse(await readFile(file, "utf8")).descriptor.template!.content;
   const row = {
     template,
-    props: ["note"],
+    props: ["note", "readonly"],
     setup: () => ({
       name: "demo", account: {}, busy: false, editing: false, failed: false,
       edit() {}, label: (zh: string) => zh,
@@ -27,6 +27,9 @@ test("a saved Codex note appears inline without a reveal action and an empty not
   const saved = await renderToString(h(row, { note: "Project A" }));
   assert.match(saved, /Project A/);
   assert.doesNotMatch(saved, /查看备注|收起备注/);
+  const renewal = await renderToString(h(row, { note: "Project A", readonly: true }));
+  assert.match(renewal, /demo[\s\S]*Project A/);
+  assert.doesNotMatch(renewal, /编辑|button/);
   assert.doesNotMatch(await renderToString(h(row, { note: "" })), /quota-note/);
 });
 

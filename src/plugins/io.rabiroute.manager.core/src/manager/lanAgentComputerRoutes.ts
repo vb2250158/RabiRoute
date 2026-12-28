@@ -59,6 +59,10 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
         captureTransport = transport;
       }
       : undefined;
+    const label = execution.sourceLabel || execution.agentType || "Rabi";
+    const finishObservation = !streamAction && !execution.sourceId.startsWith("webgui:device-card:")
+      && ["screen.capture", "screen.capture.background", "screen.wait"].includes(String(command.action))
+      ? context.work?.observe(instanceId, label) : undefined;
     try { data = await context.registry.manageAgent(instanceId, "computer",
       webGui && command.action === "input.execute" && webLiveInput === true ? { ...command, webLiveInput: true } : command,
       streamAction === "read" ? 4000 : streamAction === "close" ? 2000 : 45000, guard, execution, onCaptureTransport); }
@@ -67,7 +71,8 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
       if (body.action !== "upload.status" || !(error instanceof Error)
         || error.message !== "Upload not found; do not create a new ID after an uncertain write.") throw error;
       data = { uploadId: body.uploadId, state: "absent" };
-    }
+    } finally { finishObservation?.(); }
+    if (definition?.feature === "files") context.work?.transfer(instanceId, String(command.action), data, label);
     guard();
     if (definition?.readOnly && !definition.recovery) computerDefinition.assertAction(context.registry.getComputerSettingsRaw(instanceId), String(body.action), instanceId);
     const group = !webGui && execution.taskId && (data as { controlSessionId?: string })?.controlSessionId;

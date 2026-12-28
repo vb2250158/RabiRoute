@@ -216,6 +216,15 @@ const lastSeen = computed(() => {
   color: var(--rr-on-accent-strong); background: var(--rr-accent-strong);
   box-shadow: none;
 }
+.device-control-card[data-kind="computer"] .device-control-card__actions {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-items: stretch;
+}
+.device-control-card[data-kind="computer"] .device-control-card__actions > .v-btn {
+  padding-inline: 4px; overflow-wrap: anywhere;
+}
+.device-control-card[data-kind="computer"] .device-control-card__actions .v-btn__prepend {
+  margin-inline: 0 4px; font-size: 14px;
+}
 .device-control-card__actions > .v-btn:disabled {
   background: var(--rr-subtle); color: var(--rr-muted); box-shadow: none; opacity: .8;
 }

@@ -3,6 +3,7 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import type { ComputerControlEvents } from "./computerControlEvents";
 import type { ComputerControlClient } from "./computerControlClient";
+import { useComputerWork } from "./useComputerWork";
 import { createComputerControlState } from "./computerControlState";
 import { type ComputerTarget, type ComputerFieldSchema, computerTargetKey, computerRecordingQuality, writeField } from "./computerControlPresentation";
 import { deviceSystemIcon, deviceSystemName } from "./deviceSystem";
@@ -18,7 +19,7 @@ import ComputerControlInput from "./ComputerControlInput.vue";
 import { launchRemote, readRemoteSettings } from "./remoteDesktopSettings";
 import ComputerRemoteDesktop from "./ComputerRemoteDesktop.vue";
 import ComputerControlCanvas from "./ComputerControlCanvas.vue";
-import ComputerControlFiles from "./ComputerControlFiles.vue";
+import DeviceComputerDesktop from "./DeviceComputerDesktop.vue";
 import ComputerControlActionForm from "./ComputerControlActionForm.vue";
 import RemoteTerminalDialog from "../../../../../ribiwebgui/src/components/RemoteTerminalDialog.vue";
 import DeviceSettingsDialog from "./DeviceSettingsDialog.vue";
@@ -59,13 +60,16 @@ const activitySummary = computed(() => {
     operating: "正在操作", returning: "正在归还鼠标和前台", returned: "本批次操作已结束",
     tracking: "正在跟踪目标", stopped: "本次操作已停止", failed: "本次操作需要处理", ready: "控制已就绪"
   };
+  const phase = String(activity.value?.phase || "");
+  if (!phase) return "";
   if (activity.value?.observerLabel) {
-    return `${activity.value.observerLabel} ${t(activity.value.phase === "failed" ? "截图未完成" : "正在看你的屏幕")}`;
+    const text = phase === "failed" ? "截图未完成" : phase === "capturing" ? "正在查看屏幕" : labels[phase];
+    return `${activity.value.observerLabel} ${t(text || "状态待确认")}`;
   }
-  return activity.value?.phase ? t(labels[String(activity.value.phase)] || "状态待确认") : "";
+  return t(labels[phase] || "状态待确认");
 });
 function activityText(row: ComputerActivityRow): string {
-  if (row.mode === "observation") return t(row.phase === "failed" ? "截图未完成" : "正在看你的屏幕");
+  if (row.mode === "observation") return t(row.phase === "failed" ? "截图未完成" : row.phase === "capturing" ? "正在查看屏幕" : "截图已生成");
   if (row.mode === "gamepad") return t("正在操作手柄");
   return t(row.phase === "completed" ? "已向后台窗口发送输入" : "正在操作后台窗口");
 }
@@ -145,6 +149,21 @@ const previewKey = computed(() => {
 const settingSchema = computed(() => draft.value?.saved.schema as ComputerFieldSchema | undefined);
 const desktopQuality = computed(() => computerRecordingQuality(draft.value?.saved.settings.recording ?? props.target.computerSettings?.recording));
 const rendererIssue = ref("");
+const filesPanel = ref<InstanceType<typeof DeviceComputerFiles>>();
+const transfer = ref<{ percent?: number }>();
+const selectActive = ref(false);
+const { terminals, transfers, observers, stale, controlStale } = useComputerWork(props, control, workReadAt);
+const terminalCount = computed(() => terminals.value.length);
+const terminalLabel = computed(() => {
+  if (!terminals.value.length) return "";
+  const first = terminals.value[0]!;
+  if (terminals.value.length > 1) return `${t("终端")} · ${terminals.value.length} ${t("个运行中")}`;
+  return `${first.label} ${t(first.kind === "command" ? "正在执行终端命令" : "正在使用终端")}`;
+});
+const canQuery = computed(() => props.pageActive !== false && connected.value && located.value);
+const canUse = (feature: string) => canQuery.value && enabled.value && features.value[feature] !== false && available(feature);
+const canView = computed(() => props.active && canUse("observation") && props.target.capabilities?.includes("screenshots") !== false);
+const canOpenTerminal = computed(() => canQuery.value && available("terminal"));
 const remoteTarget = computed(() => props.active && connected.value && enabled.value &&
   features.value.input !== false && features.value.observation !== false &&
   available("input") && available("observation") ? computerTargetKey(props.target) : "");
@@ -203,11 +222,9 @@ const groups = [
     { id:"backgroundInput", title:"后台窗口输入", icon:"mdi-keyboard-outline" }
   ] },
   { title: "独立输入设备", features: [{ id:"gamepad", title:"独立玩家手柄", icon:"mdi-gamepad-variant-outline" }] },
-  { title: "其他电脑能力", features: [
-    { id:"terminal", title:"终端命令", icon:"mdi-console" },
-    { id:"files", title:"文件操作", icon:"mdi-folder-outline" },
-    { id:"agentTasks", title:"智能体任务", icon:"mdi-robot-outline" }
-  ] }
+  { title: "终端命令", features: [{ id:"terminal", title:"命令与终端会话", icon:"mdi-console" }] },
+  { title: "文件传输", features: [{ id:"files", title:"上传与下载", icon:"mdi-folder-outline" }] },
+  { title: "智能体任务", features: [{ id:"agentTasks", title:"任务与执行程序", icon:"mdi-robot-outline" }] }
 ];
 
 const featureUnavailable = (id: string) => id !== "agentTasks" && !available(id);
@@ -308,7 +325,11 @@ function invalidateWork() {
  workLoaded=false;++workSequence;workController?.abort();
  if(workScheduled)return;workScheduled=true;queueMicrotask(()=>{workScheduled=false;if(!disposed&&props.active&&props.settingsOpen)void loadWork();});
 }
-function openTerminal() { terminal.value=true; }
+function openTerminal(select = false) {
+  if (!canOpenTerminal.value) return;
+  selectActive.value = select;
+  terminal.value = true;
+}
 function endControl() { void run({ action:"control.end", controlSessionId:sessionId.value }); }
 async function loadWork() {
  if (workLoaded || !connected.value || !located.value) return; workLoaded = true; const revision = actionRevision;const sequence=++workSequence;workController?.abort();const controller=new AbortController();workController=controller;workIssue.value="";
@@ -334,7 +355,16 @@ watch([()=>props.settingsOpen,()=>props.active,()=>props.target.id,()=>props.tar
  }
  else invalidateObservation();
 },{immediate:true});
-watch(() => props.target.id, () => { ++actionRevision;++observationRevision;for(const [lane,version]of laneVersions)laneVersions.set(lane,version+1);pending.clear();busy.value="";image.value = undefined; control.value = undefined; receipt.value = undefined; readController?.abort(); });
+watch(() => computerTargetKey(props.target), () => {
+  terminal.value = false;
+  selectActive.value = false;
+  transfer.value = undefined;
+  remoteDesktopOpen.value = false;
+  knownLayers.value = []; knownTracking.value = []; layer.value = tracking.value = undefined;
+  workReadAt.value = undefined;
+  windows.value = []; displays.value = [];
+  lastRequest.value = undefined;
+  ++actionRevision;++observationRevision;for(const [lane,version]of laneVersions)laneVersions.set(lane,version+1);pending.clear();busy.value="";image.value = undefined; control.value = undefined; receipt.value = undefined; readController?.abort(); });
 onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readController?.abort(); ++workSequence;workController?.abort();workUnsubscribe?.();editor.dispose(); });
 </script>
 <template>
@@ -360,14 +390,12 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       </v-chip>
     </template>
     <template #actions>
-      <DeviceComputerFiles :target="target" :client="client"
-        :disabled="pageActive === false || !connected || !enabled || features.files === false || !available('files')" />
-      <v-btn v-if="connected && located && available('input') && available('observation')" data-remote-control
-        class="device-card-primary" prepend-icon="mdi-remote" variant="flat"
-        :loading="remoteDesktopClosing" :disabled="!remoteTarget" @click="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
-      <v-btn v-else variant="outlined" prepend-icon="mdi-connection" @click="emit('update:settingsOpen', true)">
-        {{ t(connected ? '查看设置' : '查看连接') }}
-      </v-btn>
+      <DeviceComputerDesktop :target="target" :client="client" :can-view="canView" :can-control="!!remoteTarget"
+        :closing="remoteDesktopClosing" @control="openRemoteDesktop" />
+      <v-btn data-computer-terminal variant="outlined" prepend-icon="mdi-console" :disabled="!canOpenTerminal"
+        :aria-label="t('终端命令') + ' · ' + target.name" @click="openTerminal()">{{ t('终端') }}</v-btn>
+      <DeviceComputerFiles ref="filesPanel" :target="target" :client="client"
+        :disabled="!canUse('files')" @transfer="transfer = $event" />
     </template>
     <template #settings>
       <DeviceSettingsDialog :open="settingsOpen && active" :eager="detailsVisited" :name="target.name"
@@ -398,7 +426,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
           <span v-if="control?.source && (control.source as Record<string,unknown>).taskId">{{ t(' · 关联任务（详情）') }}</span>
           <p v-if="trackingRows.length" class="computer-note">{{ trackingSummary }}</p>
           <p v-if="control?.remainingMs !== undefined" class="computer-note">{{ t('空闲退出剩余 ') }}{{ control.remainingMs === null ? t('已关闭') : Math.ceil(Number(control.remainingMs) / 1000) }}{{ t(' 秒 · ') }}{{ control.exitShortcut || t('快捷键状态未提供') }}</p>
-          <p v-if="control?.presentation" class="computer-note">{{ t('Agent 指针：') }}{{ (control.presentation as any)?.pointer ? t('已显示') : t('未显示') }}{{ t(' · 退出快捷键：') }}{{ (control.presentation as any)?.hotkey?.registered ? t('已注册') : (control.presentation as any)?.hotkey?.error || t('注册失败或冲突') }}</p>
+          <p v-if="control?.presentation" class="computer-note">{{ t('Agent 指针：') }}{{ (control.presentation as any)?.pointer ? t('已开启') : t('已关闭') }}{{ t(' · 退出快捷键：') }}{{ (control.presentation as any)?.hotkey?.registered ? t('已注册') : (control.presentation as any)?.hotkey?.error || t('注册失败或冲突') }}</p>
           <p v-if="workReadAt" class="computer-note">{{ t('最近状态读取：') }} {{ new Date(workReadAt).toLocaleTimeString() }}</p>
         </div>
         <div class="work-buttons">
@@ -437,8 +465,12 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
               <v-chip v-else-if="features[feature.id] === false" size="x-small" variant="tonal">{{ t('已关闭') }}</v-chip>
             </summary>
             <p v-if="featureUnavailable(feature.id)" class="computer-note">{{ t('此执行端尚未声明支持此功能，保存的开关选择仍保留。更新对应客户端后可刷新能力。') }}</p>
-            <template v-if="feature.id === 'terminal'"><p class="computer-note">{{ t('Shell、工作目录、尺寸和会话输出使用原终端面板。') }}</p><v-btn variant="tonal" :disabled="!connected || !enabled || features.terminal === false || !available('terminal')" @click="openTerminal">{{ t('打开终端') }}</v-btn></template>
-            <template v-else-if="feature.id === 'files'"><ComputerControlFiles :call="(body: Record<string, unknown>, signal?: AbortSignal) => client.action(target, body, signal)" :disabled="!connected || !enabled || features.files === false || !available('files')" /></template>
+            <template v-if="feature.id === 'terminal'">
+              <v-btn variant="tonal" :disabled="!canOpenTerminal" @click="openTerminal()">{{ t('打开终端') }}</v-btn>
+            </template>
+            <template v-else-if="feature.id === 'files'">
+              <v-btn variant="tonal" :disabled="!canQuery" @click="filesPanel?.showFiles()">{{ t('文件传输') }}</v-btn>
+            </template>
             <template v-else-if="feature.id === 'agentTasks'"><p class="computer-note">{{ t('任务绑定和执行程序继续使用原智能体配置。') }}</p><v-btn variant="tonal" :disabled="!located" :to="{path:'/rabilink',query:{tab:'agents',deviceId:target.ownerDeviceId || undefined,instanceId:target.instanceId}}">{{ t('前往此电脑的智能体任务配置') }}</v-btn></template>
             <template v-else-if="feature.id === 'observation'"><ComputerControlObservation :windows="windows" :displays="displays" :foreground-display-id="foregroundDisplayId" :layout-revision="displayLayoutRevision" :capabilities="target.capabilities" :disabled="!connected || !enabled || features.observation === false" :busy="!!busy" @source-change="invalidateObservation" @submit="run" />
               <ComputerRecordingPanel v-if="observationVisited && target.capabilities?.includes('screenRecording')" :client="client" :target="target"
@@ -483,15 +515,35 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
     </div>
       </DeviceSettingsDialog>
     </template>
-    <template v-if="hasControlSession || trackingRows.length || remoteDesktopIssue" #feedback>
-      <span v-if="hasControlSession" class="current-work">{{ t('最近状态：') }}{{ controlSummary }}</span>
+    <template #feedback>
+      <div v-for="(row, index) in observers" :key="'observer-' + index" class="computer-activity-row" role="status">
+        <span><v-icon icon="mdi-eye-outline" size="16" /> {{ row.label }} {{ t(stale ? '状态待确认' : '正在查看屏幕') }}</span>
+      </div>
+      <div v-if="hasControlSession" class="computer-activity-row" role="status">
+        <span><v-icon icon="mdi-mouse" size="16" /> {{ (control?.source as any)?.label }} {{ connected && !controlStale && !workIssue ? (controlling ? t('正在控制电脑') : controlSummary) : t('控制状态待确认') }}</span>
+        <v-btn size="small" variant="text" color="warning" :disabled="!canQuery" :loading="busy === 'control.end'" @click="endControl">{{ t('退出控制') }}</v-btn>
+      </div>
+      <div v-if="terminalCount" class="computer-activity-row" role="status">
+        <span><v-icon icon="mdi-console" size="16" /> {{ stale ? t('终端状态待确认') : terminalLabel }}</span>
+        <v-btn size="small" variant="text" :disabled="!canOpenTerminal" @click="openTerminal(true)">{{ t('查看输出') }}</v-btn>
+      </div>
+      <div v-for="(row, index) in transfers" :key="'transfer-' + index" class="computer-activity-row" role="status">
+        <span><v-icon icon="mdi-folder-outline" size="16" /> {{ row.label }} {{ t(stale ? '状态待确认' : '正在传输文件') }} · {{ row.percent }}%</span>
+        <v-btn v-if="row.uploadId" size="small" variant="text" @click="filesPanel?.showFiles(row.uploadId)">{{ t('查看进度') }}</v-btn>
+      </div>
+      <div v-if="transfer && !transfers.some(row => row.uploadId)" class="computer-activity-row" role="status">
+        <span v-if="!transfers.length"><v-icon icon="mdi-folder-outline" size="16" /> {{ t('正在传输文件') }}<template v-if="transfer.percent !== undefined"> · {{ transfer.percent }}%</template></span>
+        <v-btn size="small" variant="text" @click="filesPanel?.showFiles()">{{ t('查看进度') }}</v-btn>
+      </div>
       <span v-if="trackingRows.length" class="current-work">{{ t('最近状态：') }}{{ trackingSummary }}</span>
       <span v-if="remoteDesktopIssue" class="computer-note" role="status">{{ remoteDesktopIssue }}</span>
     </template>
     <v-snackbar :model-value="!!rendererIssue" :timeout="6500" @update:model-value="rendererIssue = ''">{{ rendererIssue }}</v-snackbar>
     <ComputerRemoteDesktop v-if="remoteDesktopOpen && active" :key="remoteDesktopRevision" :target="target" :client="client" :events="events"
       :quality="desktopQuality" :preview-key="previewKey" @close="closeRemoteDesktop" @reconnect="remoteDesktopRevision++" />
-    <RemoteTerminalDialog v-if="terminal" :instance-id="target.instanceId" :owner-device-id="target.ownerDeviceId" :name="target.name" :token="managerAccessToken()" @close="terminal=false" />
+    <RemoteTerminalDialog v-if="terminal" :key="computerTargetKey(target)" :instance-id="target.instanceId"
+      :owner-device-id="target.ownerDeviceId" :name="target.name" :token="managerAccessToken() ?? ''"
+      :version="target.version" :disabled="!canUse('terminal')" :select-active="selectActive" @close="terminal=false" />
   </DeviceControlCard>
 </template>
 <style scoped>

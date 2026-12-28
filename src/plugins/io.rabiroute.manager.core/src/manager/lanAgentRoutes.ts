@@ -12,7 +12,10 @@ import { hasAuthenticatedConnectionRequest } from "@rabiroute/host-api/manager/c
 import { LanAgentReleaseSelectionConflictError } from "@rabiroute/host-api/manager/lanAgentReleaseStore";
 import { LAN_AGENT_MANAGEMENT_ROUTES, lanAgentManagementContract, lanAgentManagementTransportFailure, type ManagementRoute } from "@rabiroute/host-api/manager/lanAgentManagementContract";
 
+import type { ComputerWork } from "./computerWork.js";
+
 export type LanAgentRoutesContext = {
+  work?: ComputerWork;
   readJsonBody: <T>(request: http.IncomingMessage) => Promise<T>;
   jsonResponse: (response: http.ServerResponse, statusCode: number, body: unknown) => void;
   isReleaseRequestAuthorized: (request: http.IncomingMessage) => boolean;
@@ -187,7 +190,12 @@ async function run(context: LanAgentRoutesContext, route: ManagementRoute | Comp
       }
       case "computers.list": {
         const data = await context.registry.listComputers(input.query.scope === "local" ? "local" : "all");
-        guard(); return output(200, {code:0,data});
+        guard();
+        if (!context.work) return output(200, {code:0,data});
+        const recovery = context.registry.computerExecutionSource(input.request).sourceId.startsWith("webgui:");
+        const computers = data.computers.map(row => row.ownerDeviceId || typeof row.instanceId !== "string"
+          ? row : { ...row, work: context.work!.snapshot(row.instanceId, recovery) });
+        return output(200, { code: 0, data: { ...data, computers } });
       }
       case "computer-handoff.read": {
         const instanceId = input.path.instanceId!;

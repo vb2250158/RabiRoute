@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- `io.rabiroute.manager.core` 0.1.233 shows the selected Codex account and its local note above the sign-in instructions. Switching to a device code keeps the same account. Adding a different account clears the previous details.
+- `io.rabiroute.manager.core` 0.1.233, `io.rabiroute.manager.route-control` 0.1.36 and `io.rabiroute.manager.agent-communication` 0.1.20 show screen viewing, control, terminal and file transfer activity on the computer list. Users can reopen output and progress, select a terminal mode and filter API parameters by action and target type.
 - `io.rabiroute.agent.codex` 0.1.81 gives desktop quota reads a separate 60-second default timeout to avoid reporting an unavailable account during a slow startup.
 - `io.rabiroute.manager.video` 0.2.236 logs the HTTP method, error type and known error code for unexpected video request failures. It omits raw messages and stack traces.
 

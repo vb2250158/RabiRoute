@@ -8,6 +8,7 @@ import { createLanAgentReadOperations } from "./src/manager/lanAgentReadOperatio
 import { AgentResourceCatalog } from "./src/manager/agentResourceCatalog.js";
 import { createResourceCacheOperations } from "./src/manager/resourceCacheOperations.js";
 import { createPeerRoleOverviewOperation, PeerRoleOverviewCache } from "./src/manager/peerRoleOverviews.js";
+import { ComputerWork } from "./src/manager/computerWork.js";
 export function createOwnedRuntime(ports) {
     const definition = createDefinition(ports.createComputerSettingsDefinition);
     return Object.freeze({
@@ -17,6 +18,7 @@ export function createOwnedRuntime(ports) {
         createLanAgentConnectionOperation: () => createLanAgentConnectionOperation(ports.lanAgentRegistry, {
             getToken: () => ports.rabiGlobalConfig.read().webguiLan.accessToken, enabled: () => ports.rabiGlobalConfig.read().webguiLan.enabled
         }),
+        createComputerWork: (notify, signal) => new ComputerWork(ports.lanAgentRegistry.terminals, notify, signal),
         createLanAgentTerminalOperations: (context) => createLanAgentTerminalOperations(context),
         createLanAgentComputerOperations: (context) => createLanAgentComputerOperations({...context,computerSettingsDefinition:definition}),
         createLanAgentReadOperations: (context) => createLanAgentReadOperations(context),

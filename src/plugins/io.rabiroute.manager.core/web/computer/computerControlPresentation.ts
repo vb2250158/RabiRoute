@@ -4,7 +4,12 @@ import { DEFAULT_COMPUTER_SETTINGS } from "@shared/agentInteractiveProtocol";
 
 export function cloneComputerValue<T>(value:T):T { return value === undefined ? value : JSON.parse(JSON.stringify(value)) as T; }
 /** View-only helpers: identities, settings, capabilities and work remain Manager-owned. */
+export type ComputerWorkEntry = {
+  kind: "observation" | "terminal" | "command" | "upload" | "download";
+  label: string; percent?: number; uploadId?: string;
+};
 export type ComputerTarget = {
+  work?: ComputerWorkEntry[];
   id: string; instanceId: string; ownerDeviceId?: string; name: string; address?: string;
   kind: "host" | "node"; local: boolean; status: "online" | "offline" | "unknown";
   lastSeenAt?: string; version?: string;

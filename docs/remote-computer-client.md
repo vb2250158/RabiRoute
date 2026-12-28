@@ -45,7 +45,7 @@ Agent 调用电脑接口时，每次在请求正文的 `intent` 写一句话说�
 
 Mac 使用当前用户 LaunchAgent，支持文件互传与连接器 0.2.4 的 Zsh/Bash/sh 终端。终端依赖 node-pty；Mac 原生编译可能需要 Xcode Command Line Tools。窗口查询和截图仍仅支持 Windows。Mac 原生终端与 Desktop IPC 仍待在线真机验收。
 
-当前源码的主机 WebGUI 在 **互联设置 → 设备控制 → 展开电脑行** 提供终端、文件、窗口与画面入口；终端沿用原面板查询和操作目标实际支持的 Shell。“节点管理”保留接入电脑、连接器维护和原智能体任务配置，不保留第二套电脑控制。鼠标键盘、静态标注和动态跟踪需目标执行端实际声明支持；旧节点继续使用原有真实能力，在线不代表已经升级。沿用已鉴权连接和用户可见设置，不增加功能白名单或管理密码；执行使用目标系统用户权限。上述新页面与功能的正式安装、真实桌面和双机行为仍需匹配运行版本验收。
+当前源码的主机 WebGUI 在 **互联设置 → 设备控制 → 展开电脑行** 提供三个并列入口。桌面入口先区分“查看屏幕”和“远程控制”，查看只请求一张截图，远程控制才进入共享键鼠会话；终端入口独立管理 Shell、后台命令、常驻服务和会话输出；文件入口独立管理上传、下载、进度、校验和取消。三个入口分别显示状态和停止动作，不把终端正文、命令或文件路径放进电脑卡片。终端沿用原面板查询和操作目标实际支持的 Shell。“节点管理”保留接入电脑、连接器维护和原智能体任务配置，不保留第二套电脑控制。鼠标键盘、静态标注和动态跟踪需目标执行端实际声明支持；旧节点继续使用原有真实能力，在线不代表已经升级。沿用已鉴权连接和用户可见设置，不增加功能白名单或管理密码；执行使用目标系统用户权限。上述新页面与功能的正式安装、真实桌面和双机行为仍需匹配运行版本验收。
 
 首次连接或 Manager 变化时，从当前 Host 状态取得完整 `managerBaseUrl` 并核对 `/meta`。通过 `GET /api/computers` 读取平级电脑列表，通过目标 Manager 的 `/api/lan-agent/instances` 取得执行实例与能力；已有稳定目标和原连接时直接复用。CLI、MCP 与其他客户端查询同一运行目录：搜索“电脑控制”或读取 `manager.lan-agent.computer.execute` 的当前合同，新增动作通过其 `body.action` 调用，不把动作名当作 operation ID。见[统一接口](unified-agent-api.md)与[电脑控制](user-guide/computer-control.md)。
 
@@ -64,7 +64,7 @@ Rabi CLI 可以通过活动目录调用这些入口，即使 Codex CLI 连不上
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /api/computers` | 本机、完整主机与轻量节点的平级目录；单来源失败局部标记未知 |
+| `GET /api/computers` | 本机、完整主机与轻量节点的平级目录；单来源失败局部标记未知；在已登记的本机执行实例上附带脱敏的终端、观察和文件工作状态 |
 | `GET /api/lan-agent/instances/:instanceId/computer-settings` | 读取原 owner 设置、默认值、schema、能力与强 ETag |
 | `PATCH /api/lan-agent/instances/:instanceId/computer-settings` | 携带原 `If-Match` 局部修改；保存与执行应用分别回报 |
 | `GET /api/lan-agent/instances/:instanceId/terminals` | 查询真实终端列表 |

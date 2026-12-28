@@ -18,6 +18,8 @@ The destination stores its own encrypted copy of the API key or selected Codex o
 
 ## Manage Codex accounts from account quotas
 
+Choose **Sign in again** on a row to see the account and its local note above the approval steps. If you cancel and choose **Use a device code**, the same account stays selected. **Add a different account** clears the account and note from the sign-in panel.
+
 In the local account quota list, choose **Remove account** under the account name, check the account and confirm. You can remove an account even if it needs to sign in again. RabiRoute stops using its models and keeps its local notes. This leaves Codex Desktop signed in and the OpenAI account intact. To clear notes too, choose **Edit**, clear the text and save before removing the account.
 
 In **Model services → Services → Codex API**, open account quotas. **Signed in** identifies the local Codex account. Saved notes stay visible under each account name in the quota list and when you select accounts for a batch pelican test. Notes are stored as plain text on this PC. Keep passwords and two-factor secrets out of them.

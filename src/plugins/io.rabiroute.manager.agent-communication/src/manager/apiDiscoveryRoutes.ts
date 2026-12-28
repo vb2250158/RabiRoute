@@ -150,7 +150,9 @@ const operationListQuerySchema = { type: "object", additionalProperties: false, 
   cursor: querySchema.properties.cursor, limit: querySchema.properties.limit
 } } as const;
 const describeQuerySchema = { type: "object", additionalProperties: false, properties: {
-  view: { enum: ["input", "result", "full"] }
+  view: { enum: ["input", "result", "full"] },
+  action: { type: "string", minLength: 1, maxLength: 160, description: "Exact action for view=input, for example screen.capture or open." },
+  targetKind: { type: "string", minLength: 1, maxLength: 80, description: "Target kind for view=input, for example computer." }
 } } as const;
 
 export function createApiDiscoveryOperations(registry: ManagerPluginRouteRegistry): readonly ApiOperationDefinition[] {
@@ -195,7 +197,9 @@ export function createApiDiscoveryOperations(registry: ManagerPluginRouteRegistr
       if (conditional.status === 304) return conditional;
       await prepareApiDiscoveryIndex(snapshot, input.signal);
       const operation = runPluginSynchronousWork(() => apiOperationDescription(snapshot, input.path.operationId!,
-        (queryValue(input, "view") ?? "full") as "input" | "result" | "full"), "read one API operation description");
+        (queryValue(input, "view") ?? "full") as "input" | "result" | "full", {
+          action: queryValue(input, "action"), targetKind: queryValue(input, "targetKind")
+        }), "read one API operation description");
       const body = await prepareApiJsonBody({ code: 0, data: { ...identity(snapshot), resultScope: "api-operation-description", usageHint: catalogUsageHint(snapshot), operation } }, operation, input.signal);
       return { ...conditional, body };
     }, { type: "object", required: ["operationId"], properties: { operationId: { type: "string", minLength: 1 } }, additionalProperties: false }),

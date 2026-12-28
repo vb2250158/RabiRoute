@@ -4,6 +4,7 @@ import { useI18n } from "../i18n/index";
 import { requestApiModel, type DesktopProfile, type LoginProvider } from "./apiModelCatalog";
 import { filterPlatforms, loginPlatforms, platformList } from "./subscriptionPlatforms";
 import { subscriptionWriteOptions, type Account, type Roster } from "./subscriptionRoster";
+import QuotaAccountNote from "./QuotaAccountNote.vue";
 
 type Challenge = { loginId: string; userCode?: string; verificationUrl: string; expiresAt: number };
 type Result = { state: "waiting" | "connected" | "cancelled"; username?: string };
@@ -32,6 +33,7 @@ const loginPath = "/api/model-services/subscription-login";
 const path = () => "/api/model-services/" + platform.value.accounts;
 const accountName = (account: Account) => account.username || label("账号 ", "Account ") + account.id.slice(0, 6);
 const selectedAccount = computed(() => roster.value?.accounts.find(account => account.id === target.value));
+const renewalAccount = computed(() => provider.value === "codex" && roster.value?.writable ? selectedAccount.value : undefined);
 const dialogTitle = computed(() => {
   const account = selectedAccount.value;
   const renew = label("重新登录", "Sign in again");
@@ -206,6 +208,11 @@ async function start(accountId?: string, mode: "browser" | "device" = "browser")
   error.value = status.value = "";
   removing.value = undefined;
   target.value = accountId;
+  if (codex && accountId && !renewalAccount.value) {
+    tab?.close();
+    error.value = message(new Error("MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND"));
+    return;
+  }
   pending.value = mode === "device" ? "device" : "start";
   try {
     const next = await write<Challenge>(loginPath, { action: "start", provider: provider.value, accountId, ...(codex && { mode }) });
@@ -277,6 +284,12 @@ onBeforeUnmount(() => {
         </v-alert>
         <v-alert v-if="status" type="success" density="compact" variant="tonal" role="status">{{ status }}</v-alert>
         <template v-if="roster">
+          <section v-if="renewalAccount" class="renewal-account">
+            <div class="note">{{ challenge || pending === 'start' || pending === 'device'
+              ? label('正在重新登录', 'Signing in again as') : label('重新登录账号', 'Account to renew') }}</div>
+            <QuotaAccountNote :key="renewalAccount.id" :account-id="renewalAccount.id"
+              :name="accountName(renewalAccount)" readonly />
+          </section>
           <section v-if="platform.desktop && desktopOnly.length && !challenge" class="desktop-status">
             <div class="desktop-title"><v-icon size="17">mdi-monitor</v-icon> {{ label('本机发现的账号', 'Detected on this computer') }}</div>
             <div v-for="profile in desktopOnly" :key="profile.id || profile.region" class="row">
@@ -411,6 +424,8 @@ onBeforeUnmount(() => {
 .desktop-title { display: flex; gap: 6px; align-items: center; }
 .desktop-status .row + .row { padding-block-start: 10px; border-top: 1px solid var(--rr-border); }
 .signin.add-other { background: none; padding: 0; }
+.renewal-account { min-width: 0; padding-inline-start: 12px; border-inline-start: 3px solid var(--rr-accent); }
+.renewal-account > .note { margin-bottom: 4px; }
 .signin { padding: 16px; background: var(--rr-subtle); border-radius: var(--rr-radius-m); justify-items: start; }
 .device-code { user-select: all; letter-spacing: .1em; color: var(--rr-accent-text); font-size: 1.5rem; font-weight: 700; }
 .row, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

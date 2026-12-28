@@ -3,6 +3,7 @@ import { definePlugin } from "@rabiroute/plugin-sdk";
 export const activate = definePlugin({
     async activate(context) {
         const shared = context.services.require("host.manager.core@2");
+        const http = context.services.require("host.manager.http@1");
         const peerPorts = context.services.require("host.manager.rabilink-relay@2");
         await shared.prepareModules(hostModules);
         const runtime = createImplementation(shared).createOwnedRuntime(shared);
@@ -239,6 +240,7 @@ export const activate = definePlugin({
             });
             try {
         const lanAgentContext = {
+                        work: runtime.createComputerWork(instanceId => http.publishManagerEvent("computer_work_changed", { instanceId }), context.lifecycle.signal),
                         readJsonBody: runtime.readJsonBody,
                         jsonResponse: runtime.jsonResponse,
                         registry: runtime.lanAgentRegistry,

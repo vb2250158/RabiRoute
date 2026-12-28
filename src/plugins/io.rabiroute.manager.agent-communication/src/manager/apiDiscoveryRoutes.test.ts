@@ -158,3 +158,37 @@ test("missing discovery metadata remains visible as a quality issue while the ha
   assert.deepEqual(help.data.operations[0].discoveryQuality, quality);
   assert.deepEqual(await (await fetch(root + contract.pathTemplate)).json(), { ok: true, value: 1 });
 });
+
+test("input help selects a target and action without changing the executable operation or cache", async t => {
+  const registry = new ManagerPluginRouteRegistry();
+  const discovery = registry.registerOperations("discovery", createApiDiscoveryOperations(registry));
+  const actionBranch = (kind: string, action: string, field: string) => ({
+    type: "object", properties: { action: { const: action }, target: { type: "object", properties: { kind: { const: kind } } }, [field]: { type: "string" } }
+  });
+  const contract = fixtureApiContract();
+  const operation = registry.registerOperations("example", [{ contract: { ...contract,
+    request: { ...contract.request, body: { kind: "json", maxBytes: 2048, schema: { anyOf: [
+      actionBranch("computer", "screen.capture", "displayId"), actionBranch("phone", "screen.capture", "guid"),
+      actionBranch("computer", "upload.write", "uploadId")
+    ] } } }
+  }, handler: () => { throw Error("help must never execute the operation"); } }]);
+  const server = http.createServer((request, response) => registry.handle(request, new URL(request.url!, "http://localhost"), response));
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const address = server.address(); assert.ok(address && typeof address !== "string");
+  const url = `http://127.0.0.1:${address.port}/api/agent/operations/${contract.operationId}?`;
+  t.after(async () => { await operation.dispose(); await discovery.dispose(); server.closeAllConnections(); server.close(); });
+  const get = async (query: string) => {
+    const response = await fetch(url + query);
+    assert.equal(response.status, 200);
+    return (await response.json() as { data: { operation: { contractDigest: string; request: { body: { schema: {anyOf: unknown[]} } } } } }).data.operation;
+  };
+  const focused = await get("view=input&targetKind=computer&action=screen.capture");
+  assert.deepEqual(focused.request.body.schema.anyOf, [actionBranch("computer", "screen.capture", "displayId")]);
+  assert.equal((await get("view=input&action=screen.capture")).request.body.schema.anyOf.length, 2);
+  const fullInput = await get("view=input");
+  assert.equal(focused.contractDigest, fullInput.contractDigest);
+  assert.equal(fullInput.request.body.schema.anyOf.length, 3);
+  for (const bad of ["view=input&action=bad", "view=input&action=upload.write&targetKind=phone", "view=full&action=screen.capture"]) {
+    assert.equal((await fetch(url + bad)).status, 400);
+  }
+});

@@ -5,7 +5,7 @@ import CodexPlan from "./CodexPlan.vue";
 import type { QuotaAccount } from "./modelQuotaPresentation";
 import ChatContent from "./ChatContent.vue";
 
-const props = defineProps<{ accountId: string; name: string; account?: QuotaAccount }>();
+const props = defineProps<{ accountId: string; name: string; account?: QuotaAccount; readonly?: boolean }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 // The parent keys the row by stable account ID, independent of filter and sort order.
@@ -89,9 +89,10 @@ async function save() {
 <template>
   <div class="quota-identity">
     <div class="quota-heading">
-      <button type="button" class="model-quota-account-name" :title="label('编辑 Markdown 备注','Edit Markdown note')" @click="edit"><strong>{{ name }}</strong></button>
-      <CodexPlan :account="account" />
-      <div class="note-actions">
+      <strong v-if="readonly" class="quota-owner">{{ name }}</strong>
+      <button v-else type="button" class="model-quota-account-name" :title="label('编辑 Markdown 备注','Edit Markdown note')" @click="edit"><strong>{{ name }}</strong></button>
+      <CodexPlan v-if="!readonly" :account="account" />
+      <div v-if="!readonly" class="note-actions">
         <v-btn variant="text" color="primary" size="x-small" prepend-icon="mdi-pencil-outline"
           :aria-label="label('编辑备注', 'Edit note') + ' · ' + name" @click="edit">{{ label("编辑", "Edit") }}</v-btn>
         <slot name="actions" :busy="busy || editing" />
@@ -99,7 +100,7 @@ async function save() {
     </div>
     <ChatContent v-if="note" class="quota-note" :text="note" />
     <span v-if="failed && !editing" class="text-error">{{ label("无法读取备注", "Could not read note") }}</span>
-    <v-dialog :persistent="busy" v-model="editing" max-width="560" scrollable :aria-label="label('编辑备注', 'Edit note')">
+    <v-dialog v-if="!readonly" :persistent="busy" v-model="editing" max-width="560" scrollable :aria-label="label('编辑备注', 'Edit note')">
       <v-card :title="label('编辑备注', 'Edit note')">
         <v-card-text>
           <div class="quota-owner mb-4">{{ name }}</div>
