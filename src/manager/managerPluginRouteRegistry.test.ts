@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { once } from "node:events";
 import { Script } from "node:vm";
+import { PluginSynchronousExecutionTimeoutError } from "../plugin-kernel/synchronousExecution.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import test from "node:test";
 import { runPluginActivation } from "../plugin-kernel/pluginActivationContext.js";
@@ -106,6 +107,61 @@ function asynchronousOperation(index: number): ApiOperationDefinition {
   return { contract: { ...base, operationId: `fixture.async.${index}`, pathTemplate: `/api/async/${index}` },
     handler: () => ({ status: 200, body: { ok: true, value: index } }) };
 }
+
+test("a VM timeout before API compilation starts resumes the pending slice once", async t => {
+  const registry = new ManagerPluginRouteRegistry();
+  const controller = new AbortController();
+  t.mock.method(performance, "now", () => 0);
+  const original = Script.prototype.runInContext;
+  let attempts = 0;
+  const batch = Array.from({ length: 9 }, (_, index) => asynchronousOperation(index));
+  Script.prototype.runInContext = function (this: Script, ...args: Parameters<Script["runInContext"]>) {
+    if (++attempts === 2) {
+      assert.equal(registry.catalogSnapshot().operations.length, 0);
+      throw Object.assign(new Error("VM was not scheduled"), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+    }
+    return Reflect.apply(original, this, args);
+  };
+  try {
+    const registration = await registry.registerOperationsAsync("owner", batch, controller.signal);
+    try {
+      assert.equal(attempts, 3);
+      assert.equal(registry.catalogSnapshot().operations.length, batch.length);
+    } finally { await registration.dispose(); }
+  } finally { Script.prototype.runInContext = original; }
+});
+
+test("a repeated startup timeout or cancellation leaves API registration unpublished", async () => {
+  const original = Script.prototype.runInContext;
+  try {
+    for (const cancel of [false, true]) {
+      const registry = new ManagerPluginRouteRegistry();
+      const controller = new AbortController();
+      let attempts = 0;
+      Script.prototype.runInContext = () => {
+        attempts++;
+        if (cancel) controller.abort();
+        throw Object.assign(new Error("VM was not scheduled"), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+      };
+      const registration = registry.registerOperationsAsync("owner", [asynchronousOperation(0)], controller.signal);
+      if (cancel) await assert.rejects(registration, { name: "AbortError" });
+      else await assert.rejects(registration, { code: "PLUGIN_SYNCHRONOUS_EXECUTION_TIMEOUT" });
+      assert.equal(attempts, cancel ? 1 : 2);
+      assert.equal(registry.catalogSnapshot().operations.length, 0);
+    }
+  } finally { Script.prototype.runInContext = original; }
+});
+
+test("a timeout after API compilation starts never runs that work twice", async t => {
+  const registry = new ManagerPluginRouteRegistry();
+  const controller = new AbortController();
+  const error = new PluginSynchronousExecutionTimeoutError("API operation contract compilation", 1000, undefined);
+  let attempts = 0;
+  t.mock.method(performance, "now", () => { attempts++; throw error; });
+  await assert.rejects(registry.registerOperationsAsync("owner", [asynchronousOperation(0)], controller.signal), e => e === error);
+  assert.equal(attempts, 1);
+  assert.equal(registry.catalogSnapshot().operations.length, 0);
+});
 
 test("async API preparation yields between bounded VM slices and publishes one complete batch", async t => {
   const registry = new ManagerPluginRouteRegistry(), controller = new AbortController();

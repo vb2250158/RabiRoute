@@ -118,6 +118,8 @@ Node version 0.4.8 supports multiple instances on one computer. Copy a separate 
 
 Node package 0.4.9 contains updated native Agent adapters and Hooks. Manager updates preserve enrolled nodes and their signed selections; each node adopts the new package through its own update flow.
 
+Starting with 0.4.71, Windows node packages include the matching Hook launchers for Codex, Antigravity and WorkBuddy. The packager includes `rabi-hook.exe` only in the corresponding plugin’s scripts directory alongside `windows-hook-worker.mjs`. Portable packages can omit the native launchers. After a node update, check the installed Hook in each Agent. Existing settings and approvals stay in place.
+
 Windows shows a separate tray icon for each instance. Hover to check its host. Pause, reconnect, exit, and login startup apply to that instance. macOS and Linux register separate background startup entries. Pass the instance’s absolute configuration path to `--config` when starting, managing, or calling it manually.
 
 ## Windows tray (0.2.1, experimental)

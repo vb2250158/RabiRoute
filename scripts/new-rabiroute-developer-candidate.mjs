@@ -215,17 +215,24 @@ function createDeveloperCandidate(options) {
   fs.mkdirSync(versionsRoot, { recursive: true });
   const stagingRoot = path.join(versionsRoot, `.developer-staging-${randomUUID()}`);
   try {
-    const basePlugins = path.join(baseRoot, "src", "plugins");
+    // Prune only the exact roots rebuilt below. Other siblings still belong to the base.
+    const runtimeTrees = ["dist", "ribiwebgui/dist", "assets", "packages/rabi-companion"];
+    const contextTrees = ["docs", "plugins", "skills", "source-patches"];
+    const replaced = new Set([...runtimeTrees, ...contextTrees, "desktop-runtime"].map(name => path.join(baseRoot, name)));
+    if (pluginSources) replaced.add(path.join(baseRoot, "src", "plugins"));
+    const agentSource = path.join(buildRoot, "apps", "rabi-agent");
+    const agent = fs.lstatSync(agentSource, { throwIfNoEntry: false });
+    if (agent?.isSymbolicLink()) throw new Error("Linked Agent source root.");
+    if (agent?.isDirectory()) replaced.add(path.join(baseRoot, "apps", "rabi-agent"));
     fs.cpSync(baseRoot, stagingRoot, { recursive: true, dereference: false, errorOnExist: true,
-      filter: input => !pluginSources || input !== basePlugins });
+      filter: input => !replaced.has(input) });
     fs.rmSync(path.join(stagingRoot, "release-manifest.json"), { force: true });
     for (const name of ["package.json", "package-lock.json"]) {
       fs.copyFileSync(path.join(buildRoot, name), path.join(stagingRoot, name));
     }
-    replaceDirectory(path.join(buildRoot, "dist"), path.join(stagingRoot, "dist"));
-    replaceDirectory(path.join(buildRoot, "ribiwebgui", "dist"), path.join(stagingRoot, "ribiwebgui", "dist"));
-    replaceDirectory(path.join(buildRoot, "assets"), path.join(stagingRoot, "assets"));
-    replaceDirectory(path.join(buildRoot, "packages/rabi-companion"), path.join(stagingRoot, "packages/rabi-companion"));
+    for (const name of runtimeTrees) {
+      replaceDirectory(path.join(buildRoot, name), path.join(stagingRoot, name));
+    }
     // Keep the embedded MCP server, card, package metadata and shared contracts on one build.
     for (const relative of sharedRuntimeFiles) {
       const destination = path.join(stagingRoot, ...relative.split("/"));
@@ -253,20 +260,27 @@ function createDeveloperCandidate(options) {
       requireFile(stagingRoot, speechRelative + "/requirements.txt");
       requireFile(stagingRoot, speechRelative + "/rabispeech/all_day_capture.py");
     }
-    if (fs.statSync(path.join(buildRoot, "apps", "rabi-agent"), { throwIfNoEntry: false })?.isDirectory()) {
-      const agentSource = path.join(buildRoot, "apps", "rabi-agent");
+    if (agent?.isDirectory()) {
       const agentTarget = path.join(stagingRoot, "apps", "rabi-agent");
       fs.rmSync(agentTarget, { recursive: true, force: true });
       fs.mkdirSync(agentTarget, { recursive: true });
       for (const filename of ["package.json", "rabi-agent.mjs", "README.md", "README_en.md"]) {
         fs.copyFileSync(requireFile(agentSource, filename), path.join(agentTarget, filename));
       }
+      // Older build snapshots predate these signed Agent files. Use only the current build's copies.
+      for (const filename of ["package-lock.json", "rabi-cli.mjs", "recover-release.mjs"]) {
+        const source = path.join(agentSource, filename);
+        const file = fs.lstatSync(source, { throwIfNoEntry: false });
+        if (!file) continue;
+        if (!file.isFile()) throw new Error(`Invalid Agent release input: ${filename}`);
+        fs.copyFileSync(source, path.join(agentTarget, filename));
+      }
       for (const directory of ["lib", "runtime", "dist", "terminal", "desktop"]) {
         replaceDirectory(path.join(agentSource, directory), path.join(agentTarget, directory));
       }
     }
     // Runtime context links and plugin entrypoints must match the new Manager build.
-    for (const name of ["docs", "plugins", "skills", "source-patches"]) {
+    for (const name of contextTrees) {
       replaceDirectory(path.join(buildRoot, name), path.join(stagingRoot, name));
     }
     for (const name of ["README.md", "README_zh.md", "版本更新日志.md", "版本更新日志_en.md"]) {

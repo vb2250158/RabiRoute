@@ -150,6 +150,6 @@ export class ProgressiveRouteCatalogStartup {
         }, failed);
       return snapshot(failures > 0);
     })();
-    return { result, cancel: () => scope.cancel() };
+    return { result, cancel: () => scope.cancel(), waitForExit: () => scope.waitForExit() };
   }
 }

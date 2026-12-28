@@ -1,8 +1,6 @@
 import { getTimeoutMs } from "../shared/timeoutSettings.js";
-import fs from "node:fs";
-import path from "node:path";
-import { createHash } from "node:crypto";
-import { pluginWatchRule, type PluginWatchSelection } from "./pluginWatchPolicy.js";
+import { pluginTreeSnapshot } from "./pluginWatchSnapshot.js";
+import type { PluginWatchSelection } from "./pluginWatchPolicy.js";
 import { collectWatchedConfigFiles, configFilesSnapshot } from "./configWatchSnapshot.js";
 import { adapterConfigPath, personaConfigPath, roleConnectionConfigPath } from "../shared/routePaths.js";
 import { sanitizeRoleId } from "../shared/routeIdentity.js";
@@ -35,119 +33,6 @@ export type ManagerWatchSnapshotResult = {
 export type ManagerWatchWorkerResponse =
   | { ok: true; result: ManagerWatchSnapshotResult }
   | { ok: false; message: string; stack?: string };
-
-function errorSummary(target: string, error: unknown): string {
-  const code = typeof error === "object" && error && "code" in error
-    ? String((error as { code?: unknown }).code || "")
-    : "";
-  const message = error instanceof Error ? error.message : String(error);
-  return `${target}: ${code ? `${code} ` : ""}${message}`.trim();
-}
-
-async function bounded<T>(operation: Promise<T>, timeoutMs: number, target: string): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<T>((_resolve, reject) => {
-        timer = setTimeout(() => reject(Object.assign(
-          new Error(`timed out after ${timeoutMs}ms`),
-          { code: "ETIMEDOUT", watchTarget: target }
-        )), timeoutMs);
-        timer.unref?.();
-      })
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-function ignoredPluginEntry(relativePath: string): boolean {
-  const normalized = relativePath.replace(/\\/g, "/");
-  return normalized.includes(".runtime") || normalized.endsWith(".tmp");
-}
-
-const PLUGIN_SNAPSHOT_BATCH_SIZE = 32;
-
-async function pluginTreeSnapshot(
-  request: PluginTreeWatchSnapshotRequest
-): Promise<ManagerWatchSnapshotResult> {
-  const timeoutMs = Math.max(1, request.operationTimeoutMs ?? getTimeoutMs("backend.manager.managerWatchBrokerWorker.pluginTreeSnapshot.Math.max.operationTimeoutMs", 1_500));
-  const errors: string[] = [];
-  const rows: string[] = [];
-  const files: string[] = [];
-  const groups = new Map<string, string[]>();
-  const incomplete = new Set<string>();
-  const pending = [...new Set(request.roots.map(value => path.resolve(value)))].map(root => ({
-    root, target: root, directory: true, group: "",
-    rule: request.selection && pluginWatchRule(request.selection, root)
-  }));
-
-  const visit = async ({ root, target, directory, group, rule }: (typeof pending)[number]): Promise<void> => {
-    if (!directory) {
-      if (!rule) files.push(target);
-      try {
-        const stat = await bounded(fs.promises.stat(target), timeoutMs, target);
-        const row = `${target}|${stat.mtimeMs}|${stat.size}`;
-        if (rule) {
-          let values = groups.get(group);
-          if (!values) groups.set(group, values = []);
-          values.push(row);
-        } else rows.push(row);
-      } catch (error) {
-        errors.push(errorSummary(target, error));
-        if (rule) incomplete.add(group);
-        rows.push(`${target}|unavailable`);
-      }
-      return;
-    }
-    let entries: fs.Dirent[];
-    try {
-      entries = await bounded(
-        fs.promises.readdir(target, { withFileTypes: true }),
-        timeoutMs,
-        target
-      );
-    } catch (error) {
-      errors.push(errorSummary(target, error));
-      if (rule && target !== root) incomplete.add(group);
-      return;
-    }
-    for (const entry of entries) {
-      const child = path.join(target, entry.name);
-      const relative = path.relative(root, child);
-      if (ignoredPluginEntry(relative)) continue;
-      const childGroup = rule ? rule.group(relative) : "";
-      if (childGroup === undefined) continue;
-      if (entry.isDirectory() || entry.isFile()) {
-        pending.push({ root, target: child, directory: entry.isDirectory(), rule,
-          group: rule ? rule.snapshotKey(childGroup) : childGroup });
-      }
-    }
-  };
-
-  // Bound filesystem work across all roots while keeping the published snapshot deterministic.
-  while (pending.length > 0) {
-    const batch = pending.splice(-PLUGIN_SNAPSHOT_BATCH_SIZE);
-    await Promise.all(batch.map(visit));
-  }
-  files.sort((left, right) => left.localeCompare(right));
-  rows.sort((left, right) => left.localeCompare(right));
-  errors.sort((left, right) => left.localeCompare(right));
-  if (request.selection) {
-    // The broker watches the roots, not individual files. Keep large path lists in the worker.
-    const pluginGroups = Object.fromEntries([...groups.keys()].sort()
-      .filter(key => !incomplete.has(key))
-      .map(key => [key, createHash("sha256").update(JSON.stringify(groups.get(key)!.sort())).digest("hex")]));
-    return { files: [], snapshot: JSON.stringify(pluginGroups), pluginGroups, partial: errors.length > 0, errors };
-  }
-  return {
-    files,
-    snapshot: rows.join("\n"),
-    partial: errors.length > 0,
-    errors
-  };
-}
 
 async function configSnapshot(request: ConfigWatchSnapshotRequest): Promise<ManagerWatchSnapshotResult> {
   const timeoutMs = Math.max(1, request.operationTimeoutMs ?? getTimeoutMs("backend.manager.managerWatchBrokerWorker.configSnapshot.Math.max.operationTimeoutMs", 1_500));

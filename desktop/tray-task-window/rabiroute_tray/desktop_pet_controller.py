@@ -6,7 +6,9 @@ import random
 import logging
 from collections import deque
 from collections.abc import Callable, Iterable
+from concurrent.futures import CancelledError
 from dataclasses import replace
+from threading import Event, Lock
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
@@ -162,6 +164,7 @@ class DesktopPetController(QObject):
         self._idle_scheduler.turn_requested.connect(self.window.turn_around)
         self._idle_behavior_snapshot: DesktopPetIdleBehavior | None = None
         self._last_click_state = ""
+        self._read_stops: dict[QtAsyncTask, Event] = {}
         self._catalog_task: QtAsyncTask | None = None
         self._catalog_retry_delay = _CATALOG_RETRY_INITIAL_MS
         self._catalog_retry_timer = QTimer(self)
@@ -198,9 +201,12 @@ class DesktopPetController(QObject):
         self._click_through = False
         self._preferred_pack_id = ""
         self._binding_task: QtAsyncTask | None = None
-        self._settings_task: QtAsyncTask | None = None
+        self._binding_reload_pending = False
+        self._settings_lock = Lock()
+        self._settings_saving = False
         self._pending_settings_patch: dict[str, object] = {}
-        self._hide_on_fullscreen = True
+        self._style_revision = 0
+        self._style_binding: DesktopPetBinding | None = None
         self._scale = 0.5
         self._display_height_px: float | None = None
         self._opacity = 1.0
@@ -229,6 +235,11 @@ class DesktopPetController(QObject):
         self._companion.reconnect()
 
     @property
+    def _hide_on_fullscreen(self) -> bool:
+        binding = self._binding_snapshot
+        return not self._companion_session and (binding is None or binding.hide_on_fullscreen)
+
+    @property
     def visible(self) -> bool:
         return self.window.isVisible()
 
@@ -239,23 +250,30 @@ class DesktopPetController(QObject):
             self.show()
 
     def show(self) -> None:
-        if not self._preferred_pack_id:
+        if self._closed or not self._preferred_pack_id:
             return
+        self._cancel_binding_read()
         self._hidden_for_fullscreen = False
         self.window.show_on_desktop()
         self._configure_idle_scheduler()
         self._idle_scheduler.note_activity()
         self.visibility_changed.emit(True)
+        self._resume_pack()
+        self._persist({"enabled": True})
+        self._arm_wander()
+
+    def _resume_pack(self) -> None:
         if self._pack is None:
             self._load_catalog()
         else:
             self._resume_context(self._requested_state)
             self._enqueue_animation_preloads()
-        self._persist({"enabled": True})
-        self._arm_wander()
 
     def hide(self) -> None:
-        self._reset_catalog_retry()
+        if self._closed:
+            return
+        self._cancel_binding_read()
+        self._cancel_pack_reads()
         self._reaction_timer.stop()
         self._transient_state = ""
         self._pending_click_animation = None
@@ -279,7 +297,8 @@ class DesktopPetController(QObject):
         if self._closed:
             return
         self._closed = True
-        self._reset_catalog_retry()
+        self._cancel_binding_read()
+        self._cancel_pack_reads()
         self._events.voice_assistant_presentation.disconnect(self._assistant_changed)
         self._events.role_panel_message.disconnect(self._role_panel_message)
         self._events.work_changed.disconnect(self._work_changed)
@@ -288,7 +307,6 @@ class DesktopPetController(QObject):
         self._idle_line_timer.stop()
         self._panel_message_timer.stop()
         self._pending_panel_messages.clear()
-        self._animation_retry_timer.stop()
         self._reaction_timer.stop()
         self._companion.changed.disconnect(self._companion_changed)
         self._companion.failed.disconnect(self._companion_failed)
@@ -310,7 +328,6 @@ class DesktopPetController(QObject):
             self._events.stop()
         else:
             self._events.work_ended.disconnect(self._work_ended)
-        self._preload_queue.clear()
         self._animation_cache.clear()
         self.window.close()
 
@@ -319,6 +336,9 @@ class DesktopPetController(QObject):
         self.window.recover_to_visible_screen()
 
     def update_persona(self, persona_name: str, binding: DesktopPetBinding) -> None:
+        if self._closed:
+            return
+        self._cancel_binding_read()
         self.persona_name = str(persona_name or self.persona_id)
         self.window.set_persona_name(self.persona_name)
         self._apply_binding(binding)
@@ -417,11 +437,11 @@ class DesktopPetController(QObject):
 
             QTimer.singleShot(0, self, deliver)
 
-        task = start_qt_task(
-            lambda: self._load_frames(requested_pack, requested, target,
-                                      append_frames=append_frames if stream else None),
+        task = self._start_read(
+            lambda cancel: self._load_frames(
+                requested_pack, requested, target, cancel=cancel, append_frames=append_frames if stream else None,
+            ),
             completed,
-            on_error=lambda error: error,
         )
         self._animation_task = task
 
@@ -451,6 +471,49 @@ class DesktopPetController(QObject):
         else:
             self.window.cancel_buffered_animation()
             self._animation_unavailable()
+
+    def _start_read(self, read: Callable[[Event], object],
+                    completed: Callable[[QtAsyncTask, object], None]) -> QtAsyncTask:
+        # Each load owns its stop signal. Only the Qt thread manages the task map.
+        stop = Event()
+
+        def run() -> object:
+            if stop.is_set():
+                raise CancelledError()
+            return read(stop)
+
+        def finish(task: QtAsyncTask, result: object) -> None:
+            if self._read_stops.pop(task, None) is stop:
+                completed(task, result)
+
+        task = start_qt_task(run, finish, on_error=lambda error: error)
+        self._read_stops[task] = stop
+        return task
+
+    def _cancel_read(self, task: QtAsyncTask | None) -> None:
+        if task is not None:
+            stop = self._read_stops.pop(task, None)
+            if stop is not None:
+                stop.set()
+
+    def _cancel_binding_read(self) -> None:
+        self._cancel_read(self._binding_task)
+        self._binding_task = None
+        self._binding_reload_pending = False
+
+    def _cancel_pack_reads(self) -> None:
+        self._reset_catalog_retry()
+        self._animation_retry_timer.stop()
+        self._cancel_read(self._catalog_task)
+        self._cancel_read(self._animation_task)
+        self._cancel_read(self._preload_task)
+        self._catalog_task = None
+        self._animation_task = None
+        self._preload_task = None
+        self._preload_queue.clear()
+        self._preload_scope = None
+        self._preloading_state = ""
+        self._preloading_source = None
 
     def _reset_catalog_retry(self) -> None:
         self._catalog_retry_timer.stop()
@@ -498,7 +561,7 @@ class DesktopPetController(QObject):
             self._resume_context(self._requested_state)
             self._agent_motion.drain()
 
-        self._catalog_task = start_qt_task(self._client.packs, completed, on_error=lambda error: error)
+        self._catalog_task = self._start_read(lambda cancel: self._client.packs(cancel=cancel), completed)
 
     def _animation_unavailable(self) -> None:
         self._reaction_timer.stop()
@@ -930,21 +993,30 @@ class DesktopPetController(QObject):
         self.window.show_bubble(self._last_idle_line)
 
     def _load_binding(self) -> None:
+        if self._closed:
+            return
         if self._binding_task is not None:
+            self._binding_reload_pending = True
             return
 
         def completed(task: QtAsyncTask, result: object) -> None:
             if self._binding_task is not task:
                 return
             self._binding_task = None
+            if self._binding_reload_pending:
+                self._binding_reload_pending = False
+                self._load_binding()
+                return
             if not isinstance(result, DesktopPetBinding):
                 return
             self._apply_binding(result)
 
-        self._binding_task = start_qt_task(self._client.binding, completed, on_error=lambda error: error)
+        self._binding_task = self._start_read(lambda cancel: self._client.binding(cancel=cancel), completed)
 
     def _apply_binding(self, binding: DesktopPetBinding, *, force: bool = False) -> None:
         """Refresh the Manager-owned binding without changing pointer interaction."""
+        if self._closed:
+            return
         previous = self._binding_snapshot
         if not force and previous == binding and (binding.enabled and binding.pack_id or not self.visible):
             return
@@ -959,23 +1031,14 @@ class DesktopPetController(QObject):
             self._panel_message_timer.stop()
             self.window.set_transcript_preview(None)
             self.window.finish_speech_bubble()
+        if pack_changed or not binding.enabled or not binding.pack_id:
+            self._cancel_pack_reads()
         if pack_changed:
-            self._reset_catalog_retry()
             self.window.cancel_travel()
-            # In-flight reads retain their original pack; their late callbacks
-            # must not publish into the replacement pack's caches or window.
-            self._catalog_task = None
-            self._animation_task = None
-            self._preload_task = None
-            self._preloading_source = None
-            self._preloading_state = ""
             self._pack = None
             self._animation_cache.clear()
-            self._preload_queue.clear()
-            self._preload_scope = None
             self.window.clear_prepared_animations()
         self._preferred_pack_id = binding.pack_id
-        self._hide_on_fullscreen = binding.hide_on_fullscreen and not self._companion_session
         self._click_through = binding.click_through
         self._scale = binding.scale
         self._display_height_px = binding.display_height_px
@@ -1010,7 +1073,6 @@ class DesktopPetController(QObject):
         self.click_through_changed.emit(binding.click_through)
 
         if not binding.enabled or not binding.pack_id:
-            self._reset_catalog_retry()
             self._hidden_for_fullscreen = False
             self._pending_click_animation = None
             if self.visible:
@@ -1057,29 +1119,56 @@ class DesktopPetController(QObject):
         self._persist({"placement": placement})
 
     def _persist(self, patch: dict[str, object]) -> None:
-        self._pending_settings_patch.update(patch)
-        if self._settings_task is not None:
+        if self._closed or not patch:
             return
-        outgoing = self._pending_settings_patch
-        self._pending_settings_patch = {}
+        with self._settings_lock:
+            if "bubbleStyle" in patch:
+                self._style_revision += 1
+                self._style_binding = self._binding_snapshot
+            if self._settings_saving:
+                self._pending_settings_patch.update(patch)
+                return
+            self._settings_saving = True
+            revision = self._style_revision
+        outgoing = dict(patch)
+        start_qt_task(lambda: self._flush_settings(outgoing, revision), self._settings_finished)
 
-        def completed(task: QtAsyncTask, result: object) -> None:
-            if self._settings_task is task:
-                self._settings_task = None
-                if not self._closed and "bubbleStyle" in outgoing:
-                    if isinstance(result, DesktopPetBinding):
-                        self._apply_binding(result)
-                        self._show_system_bubble("bubbleStyleSaved")
-                    else:
-                        self._show_system_bubble("bubbleStyleFailed")
-                if self._pending_settings_patch:
-                    self._persist({})
+    def _flush_settings(self, outgoing: dict[str, object], revision: int) -> tuple[int, object] | None:
+        # Drain accepted edits on one worker even if Qt has stopped delivering callbacks.
+        style_receipt = None
+        while True:
+            try:
+                result = self._client.update_binding(outgoing)
+            except Exception as error:
+                # A failed reply does not tell us whether the server already applied the patch.
+                result = error
+            if "bubbleStyle" in outgoing:
+                style_receipt = (revision, result)
+            with self._settings_lock:
+                if not self._pending_settings_patch:
+                    self._settings_saving = False
+                    return style_receipt
+                outgoing = self._pending_settings_patch
+                self._pending_settings_patch = {}
+                revision = self._style_revision
 
-        self._settings_task = start_qt_task(
-            lambda: self._client.update_binding(outgoing),
-            completed,
-            on_error=lambda error: error,
-        )
+    def _settings_finished(self, _task: QtAsyncTask, receipt: object) -> None:
+        if self._closed or not isinstance(receipt, tuple):
+            return
+        revision, result = receipt
+        if revision != self._style_revision:
+            return
+        original = self._style_binding
+        self._style_binding = None
+        if original is None or self._binding_snapshot is not original:
+            return
+        if isinstance(result, DesktopPetBinding):
+            self._binding_snapshot = replace(original, bubble_style=result.bubble_style)
+            self.window.set_bubble_style(result.bubble_style)
+            if self.visible:
+                self._show_system_bubble("bubbleStyleSaved")
+        elif self.visible:
+            self._show_system_bubble("bubbleStyleFailed")
 
     def _role_panel_message(self, payload: object) -> None:
         if self._closed or not isinstance(payload, dict) or payload.get("roleId") != self.persona_id:
@@ -1143,8 +1232,6 @@ class DesktopPetController(QObject):
         self._present_work_bubble()
         if self._owns_companion:
             self._companion.accept(session)
-        if self._binding_snapshot is not None:
-            self._apply_binding(self._binding_snapshot, force=True)
         if previous and not self._companion_session:
             self._idle_scheduler.note_activity()
         self._configure_idle_scheduler()
@@ -1153,7 +1240,7 @@ class DesktopPetController(QObject):
         context_changed = any(previous.get(key) != session.get(key) for key in ("id", "status", "presetId", "activityKind"))
         if context_changed and not self.window.travelling and not self.window.pointer_engaged and not self._context_menu:
             self._resume_context()
-        if not self._companion_session:
+        if not self._companion_session and self.visible:
             self._arm_wander()
         kind = session.get("activityKind")
         notice = self._companion_failure_notice.update(
@@ -1194,10 +1281,14 @@ class DesktopPetController(QObject):
             self.window.show_bubble(self._dialogue.line("fallbacks", notice))
 
     def _event_connection_changed(self, connected: bool) -> None:
+        if self._closed:
+            return
         if connected:
             if self._owns_companion:
                 self._companion.reconnect()
-            self._load_binding()
+            # The manager already refreshes every binding on a shared stream.
+            if self._owns_events:
+                self._load_binding()
             self._load_dialogue()
             if self.visible and self._requested_state == "concerned":
                 self.set_state("idle")
@@ -1209,8 +1300,8 @@ class DesktopPetController(QObject):
         self._companion_session = {}
         if self._owns_companion:
             self._companion.disconnect()
-        if self._binding_snapshot is not None:
-            self._apply_binding(self._binding_snapshot, force=True)
+        if self.visible:
+            self._arm_wander()
         self._configure_idle_scheduler()
         if self.visible and time.monotonic() >= self._muted_until:
             if not self._passive_action_blocked():
@@ -1234,7 +1325,7 @@ class DesktopPetController(QObject):
             return
         fullscreen = self._hide_on_fullscreen and is_foreground_fullscreen(int(self.window.winId()))
         if fullscreen and self.visible:
-            self._reset_catalog_retry()
+            self._cancel_pack_reads()
             self._hidden_for_fullscreen = True
             self._pending_click_animation = None
             self._idle_scheduler.set_active(False)
@@ -1250,10 +1341,7 @@ class DesktopPetController(QObject):
                 return
             self.window.show_on_desktop()
             self._configure_idle_scheduler()
-            if self._pack is None:
-                self._load_catalog()
-            else:
-                self._resume_context(self._requested_state)
+            self._resume_pack()
 
     def _arm_wander(self) -> None:
         binding = self._binding_snapshot
@@ -1574,10 +1662,13 @@ class DesktopPetController(QObject):
 
     def _load_frames(self, pack: DesktopPetPack, state_name: str, target: QSize,
                      cached: LoadedDesktopPetAnimation | None = None, *,
+                     cancel: Event | None = None,
                      append_frames: Callable[[int, DesktopPetFrames], None] | None = None
                      ) -> tuple[LoadedDesktopPetAnimation, DesktopPetFrames]:
         if append_frames is None:
-            animation = cached or self._client.load_animation(pack, state_name, max_concurrency=4)
+            animation = cached or self._client.load_animation(pack, state_name, max_concurrency=4, cancel=cancel)
+            if cancel is not None and cancel.is_set():
+                raise CancelledError()
             return animation, prepare_desktop_pet_frames(pack, animation, target)
 
         state = pack.states[state_name]
@@ -1593,12 +1684,14 @@ class DesktopPetController(QObject):
             decoded = decode_desktop_pet_frames(LoadedDesktopPetAnimation(state, tuple(batch)), target)
             if not decoded.images:
                 raise ValueError(f"Could not decode desktop pet action {state.name}.")
+            if cancel is not None and cancel.is_set():
+                raise CancelledError()
             append_frames(len(images), decoded)
             images.extend(decoded.images)
             bounds = bounds.united(decoded.bounds)
             batch.clear()
 
-        animation = self._client.load_animation(pack, state_name, max_concurrency=4, asset_ready=receive_frame)
+        animation = self._client.load_animation(pack, state_name, max_concurrency=4, asset_ready=receive_frame, cancel=cancel)
         return animation, DesktopPetFrames(target, tuple(images), (), bounds)
 
     def _cache_animation(self, animation: LoadedDesktopPetAnimation, frames: DesktopPetFrames | None = None) -> bool:
@@ -1685,10 +1778,9 @@ class DesktopPetController(QObject):
 
             self._preloading_state = state_name
             self._preloading_source = (pack, frame_source(pack.states[state_name]))
-            self._preload_task = start_qt_task(
-                lambda: self._load_frames(pack, state_name, target, cached_animation),
+            self._preload_task = self._start_read(
+                lambda cancel: self._load_frames(pack, state_name, target, cached_animation, cancel=cancel),
                 completed,
-                on_error=lambda error: error,
             )
             return
 

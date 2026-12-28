@@ -6,9 +6,11 @@ import json
 import hashlib
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
-from math import isfinite
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from functools import partial
 from dataclasses import dataclass, field
+from math import isfinite
+from threading import Event
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin
@@ -366,6 +368,18 @@ class DesktopPetWorkBindingMissing(LookupError):
     """The Manager has no current local binding matching the work bubble."""
 
 
+def _check_cancelled(cancel: Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise CancelledError()
+
+
+def _wait_for_read(delay: float, cancel: Event | None) -> None:
+    if cancel is None:
+        time.sleep(delay)
+    elif cancel.wait(delay):
+        raise CancelledError()
+
+
 class DesktopPetClient:
     """Thin HTTP adapter. Manager remains the only owner of persona pack files."""
 
@@ -401,20 +415,17 @@ class DesktopPetClient:
         if payload.get("code") != 0 or payload.get("data", {}).get("personaId") != self.persona_id:
             raise ValueError("Manager did not confirm the desktop pet transcript.")
 
-    def packs(self) -> tuple[DesktopPetPack, ...]:
+    def packs(self, *, cancel: Event | None = None) -> tuple[DesktopPetPack, ...]:
         role_id = quote(self.persona_id, safe="")
         payload = json.loads(
-            self._get(f"/api/desktop-pet/roles/{role_id}/packs?scope=runtime").decode("utf-8")
+            self._get(f"/api/desktop-pet/roles/{role_id}/packs?scope=runtime", cancel=cancel).decode("utf-8")
         )
         return parse_desktop_pet_catalog(payload, self.persona_id)
 
-    def binding(self) -> DesktopPetBinding:
+    def binding(self, *, cancel: Event | None = None) -> DesktopPetBinding:
         role_id = quote(self.persona_id, safe="")
-        payload = json.loads(self._get(f"/api/desktop-pet/roles/{role_id}").decode("utf-8"))
-        data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else {}
-        if data.get("personaId") != self.persona_id:
-            raise ValueError("Manager desktop pet binding returned a different persona.")
-        return parse_desktop_pet_binding(data.get("binding"))
+        payload = json.loads(self._get(f"/api/desktop-pet/roles/{role_id}", cancel=cancel).decode("utf-8"))
+        return self._confirmed_binding(payload)
 
     def update_binding(self, patch: dict[str, object]) -> DesktopPetBinding:
         role_id = quote(self.persona_id, safe="")
@@ -423,8 +434,17 @@ class DesktopPetClient:
         request = Request(url, data=body, method="PATCH", headers={"content-type": "application/json; charset=utf-8"})
         with urlopen(request, timeout=get_timeout_seconds("desktop.pet.request", self.timeout_seconds)) as response:
             payload = json.loads(response.read().decode("utf-8"))
-        data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else {}
-        return parse_desktop_pet_binding(data.get("binding"))
+        return self._confirmed_binding(payload)
+
+    def _confirmed_binding(self, payload: object) -> DesktopPetBinding:
+        if not isinstance(payload, dict) or payload.get("code", 0) != 0:
+            raise ValueError("Manager did not confirm the desktop pet binding.")
+        data = payload.get("data")
+        if not isinstance(data, dict) or data.get("personaId") != self.persona_id:
+            raise ValueError("Manager desktop pet binding returned a different persona.")
+        if not isinstance(data.get("binding"), dict):
+            raise ValueError("Manager did not return the desktop pet binding.")
+        return parse_desktop_pet_binding(data["binding"])
 
     def utterance_speech_default(self, tts: bool | None = None) -> bool:
         role_id = quote(self.persona_id, safe="")
@@ -472,43 +492,76 @@ class DesktopPetClient:
         *,
         max_concurrency: int = 1,
         asset_ready: Callable[[bytes], None] | None = None,
+        cancel: Event | None = None,
     ) -> LoadedDesktopPetAnimation:
+        """Use one cancellation event per action so a failed frame can stop its siblings."""
+        _check_cancelled(cancel)
         if pack.persona_id != self.persona_id:
             raise ValueError("Desktop pet pack belongs to a different persona.")
         state = pack.states.get(state_name) or pack.states.get("idle")
         if state is None:
             raise ValueError("Desktop pet pack has no idle state.")
         workers = max(1, min(4, int(max_concurrency), len(state.asset_urls)))
+
         def report(payload: bytes) -> bytes:
+            _check_cancelled(cancel)
             if asset_ready:
                 asset_ready(payload)
             return payload
 
+        loaded_assets: list[bytes] = []
         if workers > 1:
+            # Keep one running and one queued batch ahead of the next frame.
+            # A slow early frame must not start downloads for the entire action.
+            urls = state.asset_urls
+            cancel = cancel if cancel is not None else Event()
+            download = partial(self._get, cancel=cancel)
+            cursor = 0
+            pending: dict[str, Future[bytes]] = {}
+            resolved: dict[str, bytes] = {}
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="desktop-pet-assets") as executor:
-                assets = tuple(report(payload) for payload in executor.map(self._get, state.asset_urls))
+                try:
+                    for index, url in enumerate(urls):
+                        while cursor < min(index + 2 * workers, len(urls)):
+                            candidate = urls[cursor]
+                            cursor += 1
+                            if candidate not in pending and candidate not in resolved:
+                                _check_cancelled(cancel)
+                                pending[candidate] = executor.submit(download, candidate)
+                        if url not in resolved:
+                            resolved[url] = pending.pop(url).result()
+                        loaded_assets.append(report(resolved[url]))
+                finally:
+                    # Wake running retries before the executor joins them.
+                    if pending:
+                        cancel.set()
+                    for task in pending.values():
+                        task.cancel()
         else:
-            loaded_assets: list[bytes] = []
             for index, url in enumerate(state.asset_urls):
-                loaded_assets.append(report(self._get(url)))
+                loaded_assets.append(report(self._get(url, cancel=cancel)))
                 if index + 1 < len(state.asset_urls) and self.asset_interval_seconds:
-                    time.sleep(self.asset_interval_seconds)
-            assets = tuple(loaded_assets)
-        return LoadedDesktopPetAnimation(state=state, assets=assets)
+                    _wait_for_read(self.asset_interval_seconds, cancel)
+        return LoadedDesktopPetAnimation(state=state, assets=tuple(loaded_assets))
 
-    def _get(self, path_or_url: str) -> bytes:
+    def _get(self, path_or_url: str, *, cancel: Event | None = None) -> bytes:
         url = urljoin(f"{self.manager_url}/", path_or_url.lstrip("/"))
         request = Request(url, method="GET", headers={"accept": "application/json, image/gif, image/png, image/webp"})
         for attempt in range(6):
+            _check_cancelled(cancel)
             try:
                 with urlopen(request, timeout=get_timeout_seconds("desktop.pet.request", self.timeout_seconds)) as response:
-                    return response.read()
+                    _check_cancelled(cancel)
+                    payload = response.read()
+                _check_cancelled(cancel)
+                return payload
             except HTTPError as error:
                 if error.code not in {429, 503} or attempt >= 5:
                     raise
+                error.close()
             except (URLError, OSError):
                 if attempt >= 5:
                     raise
-            time.sleep(min(0.25 * (2**attempt), 4.0))
+            _wait_for_read(min(0.25 * (2**attempt), 4.0), cancel)
 
         raise RuntimeError("desktop pet request retry loop exited unexpectedly")

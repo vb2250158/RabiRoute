@@ -21,6 +21,8 @@ The UI distinguishes desired configuration from runtime facts:
 
 Confirmed retirement clears the current stopping state. Historical diagnostics do not permanently classify a stopped plugin as unconfirmed.
 
+The Manager skips requests whose connection closed before dispatch. After the drain deadline it closes outstanding connections and continues to track accepted operations and their child tasks. The replacement waits until cleanup completes. A cleanup failure keeps retirement unconfirmed.
+
 When configuration or dependencies change during initialization, the Kernel cancels the superseded initialization. The replacement waits while the original activation still owns resources, then initialization continues with the currently requested version after retirement is confirmed. A late retirement cannot restart a disabled or removed instance. Cleanup failure still prevents the replacement from taking ownership.
 
 ## Install, disable and uninstall
@@ -50,6 +52,10 @@ Do not register services after cancellation. Late resources still belong to the 
 Kernel `.switch()` retains its default completion semantics. Manager uses `initialization: "background"` for optional initialization. `settle(instanceId?)` joins existing work and `pendingRetirements()` reports actual resource owners. Initialization and cleanup run outside the global mutation queue; publication and rollback retain the original transaction.
 
 Plugin package loading, Kernel activation and initialization steps default to 60 seconds. To register an API batch, Manager captures the definitions, compiles each operation while yielding to the event loop, then validates the new routes and publishes the batch atomically. Cancellation or failed validation preserves the existing API catalog.
+
+A busy system can time out before an API compilation callback begins. Only in this case can the Manager schedule one more attempt per batch with the original snapshot and deadline duration. It never reruns a callback that started.
+
+On a cache hit, Manager still verifies the source package and runtime files. It skips creating and removing a staging directory. A digest mismatch still prevents the package from loading.
 
 ## Independent Web module initialization and retirement
 

@@ -714,6 +714,79 @@ class ManagerClient:
         except (OSError, URLError, TimeoutError) as error:
             return SpeechActionResult(ok=False, message=str(error))
 
+    def read_plan_feedback_receipt(self, role_id: str, plan_id: str, feedback_id: str) -> dict[str, Any] | None:
+        """Read the original tray record without submitting or scheduling any feedback."""
+        from http.client import HTTPException
+
+        generation, instance = self.application_generation_id, self.manager_instance_id
+        if any(not isinstance(value, str) or not value.strip() or value != value.strip()
+               for value in (generation, instance, role_id, plan_id, feedback_id)):
+            return None
+        if role_id in (".", "..") or plan_id in (".", ".."):
+            return None
+
+        def current_manager() -> bool:
+            meta = self._get_json("/meta")
+            if not isinstance(meta, dict):
+                return False
+            health = meta.get("health")
+            return (
+                meta.get("applicationGenerationId") == generation
+                and meta.get("managerInstanceId") == instance
+                and isinstance(health, dict) and health.get("live") is True
+                and health.get("state") in ("healthy", "degraded")
+            )
+
+        try:
+            if not current_manager():
+                return None
+            path = f"/api/roles/{quote(role_id, safe='')}/plans/{quote(plan_id, safe='')}/feedback"
+            payload, revision = self._get_json_resource(path)
+            if not current_manager():
+                return None
+        except (OSError, ValueError, HTTPException, RecursionError):
+            return None
+
+        if not isinstance(revision, str) or not re.fullmatch(r'"[\x21\x23-\x7e\x80-\xff]+"', revision):
+            return None
+        if (not isinstance(payload, dict) or type(payload.get("code")) is not int
+                or payload["code"] != 0 or payload.get("partial")):
+            return None
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            return None
+        records = data.get("records")
+        if not isinstance(records, list) or type(data.get("count")) is not int or data["count"] != len(records):
+            return None
+        found = None
+        for item in records:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                return None
+            if item["id"] == feedback_id:
+                if found is not None:
+                    return None
+                found = item
+        if (found is None or found.get("roleId") != role_id or found.get("planId") != plan_id
+                or found.get("source") != "tray" or found.get("author") != "user"
+                or found.get("kind") != "approval_suggestion"
+                or found.get("deliveryStatus") not in ("pending", "delivered", "failed")):
+            return None
+        text = found.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > 2000:
+            return None
+        # Older records may omit these optional fields. Do not supply current UI values.
+        for field in ("stepId", "gatewayId"):
+            if field in found:
+                value = found[field]
+                if not isinstance(value, str) or not value or value != value.strip():
+                    return None
+        try:
+            for field in ("text", "stepId", "gatewayId"):
+                found.get(field, "").encode("utf-8")
+        except UnicodeEncodeError:
+            return None
+        return found
+
     def submit_plan_feedback(
         self,
         role_id: str,

@@ -1,3 +1,6 @@
+import { EventEmitter } from "node:events";
+import { configureTimeouts, readTimeoutOverrides } from "./runtimeTimeouts.js";
+import type { ApiOperationRegistration } from "../manager/apiOperationContract.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import http from "node:http";
@@ -481,5 +484,89 @@ for (const transport of ["json", "sse"] as const) {
       release.resolve(); await runtime.dispose(); server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
+  });
+}
+
+for (const transport of ["operation", "proxy"] as const) {
+  test("late Manager " + transport + " drain unblocks its original generation only after actual cleanup", { timeout: 5000 }, async t => {
+    const saved = readTimeoutOverrides();
+    const previousEnvironment = process.env.RABIROUTE_TIMEOUT_OVERRIDES;
+    configureTimeouts({ ...saved, "plugin.disposal": 10, "plugin.drain": 60 });
+    t.after(() => {
+      configureTimeouts(saved);
+      if (previousEnvironment === undefined) delete process.env.RABIROUTE_TIMEOUT_OVERRIDES;
+      else process.env.RABIROUTE_TIMEOUT_OVERRIDES = previousEnvironment;
+    });
+
+    const { runtime, revision } = fixture();
+    const registry = new ManagerPluginRouteRegistry();
+    const entered = gate(), release = gate(), finished = gate();
+    let starts = 0, stops = 0;
+    let registration!: ApiOperationRegistration;
+    let retirement!: Promise<void>;
+    const url = new URL("http://localhost/api/fixture/retirement");
+    const contract = fixtureApiContract({
+      operationId: "test.registration.drain", method: "GET", pathTemplate: url.pathname,
+      request: { path: true, query: true, headers: true, body: { kind: "none" } }
+    });
+    const waitForOwner = async () => {
+      entered.resolve();
+      await release.promise;
+      finished.resolve();
+    };
+    const old = revision("old", context => {
+      context.effects.add(() => {
+        registration = transport === "operation"
+          ? registry.registerOperations("worker", [{ contract, async handler() {
+            await waitForOwner();
+            return { status: 200, body: { ok: true, value: 1 } };
+          } }])
+          : registry.registerHttpProxies("worker", [{
+            contract: { ...contract, request: { ...contract.request, body: { kind: "passthrough" } },
+              httpProxy: { wire: { dataFrameBytes: 16, streamWindowBytes: 64, maxConcurrentStreams: 1 },
+                completion: "Join the owner.", cancellation: "Stop the original response." },
+              responses: { default: { mediaType: "*/*", passthrough: true } } },
+            handler: waitForOwner
+          }]);
+        return () => { stops++; retirement = registration.dispose(); return retirement; };
+      }, "original Manager registration");
+    });
+    const next = revision("replacement", context => {
+      context.publication.add({ publish() {}, rollback() {}, async afterPublish({ previousRetirement }) {
+        await previousRetirement;
+        starts++;
+      } });
+    });
+    const request = Object.assign(new EventEmitter(), { method: "GET", url: url.pathname, headers: {}, complete: true }) as http.IncomingMessage;
+    const response = Object.assign(new EventEmitter(), {
+      setHeader() {}, destroyed: false, destroy() { response.destroyed = true; response.emit("close"); }
+    }) as unknown as http.ServerResponse;
+    t.after(() => runtime.dispose());
+    try {
+      const first = (await runtime.switch([old])).generation;
+      const original = first.records[0]!.identity.activationId;
+      assert.equal(registry.handle(request, url, response), true);
+      await entered.promise;
+      const replacing = await runtime.switch([next]);
+      assert.match(replacing.generation.cleanupDiagnostics[0]!.message, /disposal timed out: original Manager registration/);
+      await new Promise<void>(resolve => setTimeout(resolve, 90));
+      assert.equal(response.destroyed, true);
+      assert.equal(registration.activeOperationCount(), 1);
+      assert.equal(runtime.pendingRetirements()[0]?.identity.activationId, original);
+      await runtime.switch([next]);
+      assert.equal(starts, 0);
+      release.resolve();
+      await finished.promise;
+      await retirement;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(registration.activeOperationCount(), 0);
+      assert.deepEqual(runtime.pendingRetirements(), []);
+      const recovered = await runtime.switch([next]);
+      assert.equal(recovered.generation.applicationGenerationId, first.applicationGenerationId);
+      assert.equal(recovered.generation.managerInstanceId, first.managerInstanceId);
+      assert.equal(starts, 1);
+      assert.equal(stops, 1);
+      assert.equal(recovered.generation.records[0]!.status, "active");
+    } finally { release.resolve(); }
   });
 }

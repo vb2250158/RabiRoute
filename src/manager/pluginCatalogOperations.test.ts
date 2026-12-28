@@ -294,7 +294,9 @@ test("original source root and owner references remain pinned across awaited nat
 
 test("real child stdout producer is killed and joined before disconnected/deadline operation leases drain", async t => {
   for (const trigger of ["disconnect", "deadline", "early-close"] as const) {
-    const entered = deferred(), cleanup = deferred(), allowClose = deferred(); let childPid: number | undefined;
+    const entered = deferred(), cleanup = deferred(), allowClose = deferred();
+    let childPid: number | undefined;
+    let producerSignal!: AbortSignal;
     const app = await pluginCatalogFixture(t, { deadlineMs: trigger === "deadline" ? 500 : undefined, configure(context) {
       const original = context.webModules!.read;
       context.webModules!.read = async (id, rev, file, invocation) => {
@@ -305,17 +307,23 @@ test("real child stdout producer is killed and joined before disconnected/deadli
         const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
         const failed = new Promise<never>((_resolve, reject) => child.once("error", reject));
         const abort = () => { child.kill(); cleanup.resolve(); };
-        invocation!.signal!.addEventListener("abort", abort, { once: true });
+        producerSignal = invocation!.signal!;
+        producerSignal.addEventListener("abort", abort, { once: true });
         try {
-          if (invocation!.signal!.aborted) abort();
+          if (producerSignal.aborted) abort();
           await Promise.race([once(child.stdout!, "data"), failed,
             closed.then(() => { throw new Error("Controlled child closed before its first stdout frame."); })]);
           entered.resolve();
           await closed; await allowClose.promise; return value;
-        } finally { invocation!.signal!.removeEventListener("abort", abort); child.kill(); await closed; }
+        } finally { producerSignal.removeEventListener("abort", abort); child.kill(); await closed; }
       };
     } });
     const module = app.modules.list()[0]!;
+    // Drive the deadline only after the real child can produce stdout.
+    // Otherwise slow process startup can turn this into an early-close test.
+    let now = performance.now();
+    const clock = trigger === "deadline" ? t.mock.method(performance, "now", () => now) : undefined;
+    if (clock) t.mock.timers.enable({ apis: ["setTimeout"] });
     const request = http.get(`${app.baseUrl}/api/plugins/modules/${module.id}/${module.rev}/${module.entryPath}`, { headers: app.headers });
     const result = new Promise<{ status: number; body: any } | undefined>((resolve, reject) => {
       request.on("response", response => { const chunks: Buffer[] = []; response.on("data", chunk => chunks.push(Buffer.from(chunk))); response.on("end", () => resolve({ status: response.statusCode!, body: JSON.parse(Buffer.concat(chunks).toString()) })); response.on("error", reject); });
@@ -327,7 +335,16 @@ test("real child stdout producer is killed and joined before disconnected/deadli
         await assert.rejects(started, /HTTP result arrived before producer startup/);
         assert.equal((await result)?.status, 500);
       } else {
-        await started; if (trigger === "disconnect") request.destroy();
+        await started;
+        if (trigger === "disconnect") request.destroy();
+        else {
+          now += 499;
+          t.mock.timers.tick(499);
+          assert.equal(producerSignal.aborted, false);
+          now += 1;
+          t.mock.timers.tick(1);
+          assert.equal(producerSignal.aborted, true);
+        }
         await cleanup.promise; assert.equal(app.registration.activeOperationCount(), 1);
         assert.ok(childPid); allowClose.resolve();
         const response = await result;
@@ -336,6 +353,7 @@ test("real child stdout producer is killed and joined before disconnected/deadli
       await app.registration.dispose(); assert.equal(app.registration.activeOperationCount(), 0);
       assert.ok(childPid); assert.throws(() => process.kill(childPid!, 0), "native child must actually be closed");
     } finally {
+      if (clock) { clock.mock.restore(); t.mock.timers.reset(); }
       allowClose.resolve(); request.destroy(); await result.catch(() => undefined);
       await app.registration.dispose();
     }

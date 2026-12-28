@@ -279,6 +279,23 @@ test("backpressure cancellation and retirement join the real file descriptor clo
   assert.equal(f.registration.activeOperationCount(), 0);
 });
 
+test("revocation after the first script frame also fences a buffered second frame", async t => {
+  const f = await fixture(t, false, false, "x".repeat(128 * 1024));
+  const write = http.ServerResponse.prototype.write;
+  let frames = 0;
+  t.mock.method(http.ServerResponse.prototype, "write", function(this: http.ServerResponse, ...args: Parameters<typeof write>) {
+    const accepted = write.apply(this, args);
+    if (++frames === 1) f.revoke();
+    return accepted;
+  });
+  await assert.rejects(f.request("/assets/main-abcdefgh.js", "GET", { "x-fixture-connection": "yes" }),
+    /aborted|socket hang up|ECONNRESET/i);
+  assert.equal(frames, 1);
+  await f.registration.dispose();
+  assert.equal(f.owner.activeFileCount(), 0);
+  assert.equal(f.registration.activeOperationCount(), 0);
+});
+
 test("connection revocation fences streaming bytes and releases files", async t => {
   const f = await fixture(t); await fs.writeFile(path.join(f.dist, "large.bin"), Buffer.alloc(16 * 1024 * 1024, 0x61));
   await new Promise<void>((resolve, reject) => {

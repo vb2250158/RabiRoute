@@ -88,6 +88,30 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona (io.rabiroute.manager.persona 0.1.207) moves the Agent Services tabs into the page header and shows the destination and status alongside the conversation title. Tighter spacing fits more messages, conversations and subagents on screen. You can also preview, zoom and download images in Codex conversations and progress updates.
 
+## 0.15.267 - 2026-12-28
+
+- Closed connections no longer hold up a plugin switch. After a request times out, the Manager tracks its original work until cleanup completes before allowing a replacement. On busy computers, API registration yields and tries once more if the timeout occurs before compilation starts.
+- Cursor CLI 0.1.4 restores skill checks and syncing on computers where only the label was visible. Cursor CLI, AstrBot 0.1.12, Grok Bot 0.1.9 and Trae 0.1.4 now declare status reporting in their packages. Device Agent 0.1.11 declares that the device manages its own runtime. Persona 0.1.215 shows capabilities for the installed versions and restores skill checks for Copilot CLI and Roo Code. Message Adapter Control 0.1.56 uses the updated RabiLink icon in the route selector.
+- Active requests can finish when a device latency probe times out. Repeated probes cannot extend the wait indefinitely or replay a request.
+- Windows connector 0.4.71 includes the matching Hook launchers for Codex, Antigravity and WorkBuddy. Existing settings and approvals are preserved.
+- The tray saves feedback receipts in the background. If cleanup fails after confirmation, retrying only clears the local receipt. Older submissions without a saved route are checked against the original plan before the tray clears them.
+- An upgrade rechecks source patch receipts in order before changing the baseline. When you quit without pending work, the Manager completes its current batch of reads and stops scanning.
+- Developer builds skip copying directories that the new build replaces in full. They include the Agent lockfile, CLI and recovery entry point when present.
+- The role panel loads plans, memory and the avatar together. A delayed result stays with the original route and role. When a plan or approval step changes, refresh before submitting. Reopening the panel in the same tray session restores an unconfirmed suggestion on its original route.
+- Plugin cache hits skip temporary directory writes. Startup reads source patch receipts in small batches and applies them in order. WebGUI and speech queues recover independently. A new notification can shorten the wait after a network failure. Rate limits and unconfirmed receipts retain the full retry delay.
+- Hidden desktop pets stay hidden through connection and companion updates. Obsolete actions stop retrying. A delayed bubble style save no longer switches back to a previous pack. The tray worker continues sending pending edits in order during shutdown. Animation changes, resizing and flight after release no longer query the pointer position.
+- The tray sends exit requests to the Host on a separate worker even if other tasks are still loading. It keeps the original shutdown timeout.
+- If the tray is busy when the previous frame should disappear, the desktop pet clears it as soon as the window responds again. The desktop pet loads upcoming frames in small batches. Repeated images in the same action use one download. Closing a window while a task finishes no longer leaves a callback waiting on a deleted receiver.
+- If a route read times out, the Manager waits for the original process to exit before reading again. Saves run one at a time. A failed apply checks the original receipt, and a retry cannot move a save to another directory.
+- When you open the package list or refresh it after an import, the Manager reads up to four directories or manifests at a time. Cancelling the request stops new reads. Plugin scans continue when one file is slow. Directory listings and file reads share a limit of 32 requests, including those still running after a timeout. If all slots stall, the Manager keeps the last published package list.
+- Plugin startup phases keep their configured time while waiting for a turn on the event loop. Cancellation still prevents queued work from starting.
+- An unrelated request update can no longer postpone a scheduled retry. The Manager checks the latest retry time before attempting delivery.
+- The native plugin version tool updates existing publisher declarations and checks for conflicting edits before writing.
+- The Manager skips absent default settings files when a local directory snapshot is stable. Loading the Web entry avoids opening the same file twice.
+- After a write timeout, the Manager checks the original acknowledgement before accepting more changes. A confirmed binding failure releases its reservation. A slow read that delays cancellation no longer causes a phone request cancelled before dispatch to run on restart.
+- The plugin list picks up manifests published during startup. When the request is cancelled or access changes, the Manager stops scheduling reads and waits for outstanding reads to finish.
+- JavaScript and CSS files can supply two 64 KiB frames in one disk read. When a client falls behind, the Manager returns to single-frame reads and still checks access and file identity before each frame.
+
 ## 0.15.266 - 2026-12-26
 
 - The desktop reloads the shared directory on account changes. Members with access to the same conversation see only their own drafts and pending messages.

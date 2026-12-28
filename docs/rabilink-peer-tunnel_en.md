@@ -117,6 +117,8 @@ Proxy digest and target-version conditions are separate. The target-header JSON 
 
 ## Security, Relay and lifecycle
 
+A latency probe waits three seconds by default. A missed probe clears the latency reading. If the connection carries active requests, it waits up to six more seconds by default for an incoming frame. A valid frame cancels this pending close. Local sends and repeated probes cannot extend the deadline on a silent connection. Idle connections still close on the first timeout. Revocation and disconnection take effect immediately. The probe never resends an accepted request.
+
 Pinned Ed25519 identities authenticate ephemeral X25519 sessions with direction-specific AES-GCM keys and ordered replay protection. All transports use identical authentication and grants. Relay rooms are application-isolated opaque byte channels.
 
 A room has at most two endpoints, sixteen KiB of pre-pair buffering, two MiB of queued sends, and an eight-MiB-per-second limit. Pairing and idle lifetimes are bounded. Limits close connections with an explicit interruption rather than unlimited buffering. Connections do not survive Manager generations. Plugin disposal closes channels, streams and event subscriptions.

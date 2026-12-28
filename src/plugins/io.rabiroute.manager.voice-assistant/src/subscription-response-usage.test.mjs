@@ -332,7 +332,7 @@ test('a real routing path with a simulated provider remembers only the exact tri
   t.after(()=>{req.mock.restore();syncBuiltinESMExports();});
   const service=codexSubscriptionServices({
     confirmed:{list:id=>receipts.filter(r=>r.id===id).map(r=>r.model),record:(id,model)=>receipts.push({id,model})},
-    importedAccounts:async()=>ids.map((id,i)=>({id,accountId:i?'second':'first',accessToken:'fixture',models:[]})),
+    importedAccounts:async()=>ids.map((id,i)=>({id,accountId:i?'second':'first',accessToken:'fixture',proxyUrl:fixtureProxy,models:[]})),
     discoverModels:async a=>a.id===ids[0]?[{id:'trial',name:'Trial'}]:[]
   });
   const id='codex-sub-'+createHash('sha256').update(ids[1]+'\0trial').digest('hex').slice(0,40);

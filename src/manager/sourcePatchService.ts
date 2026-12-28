@@ -79,6 +79,36 @@ export function createSourcePatchHostService(resolve: () => ManagerSourcePatchSe
   }) });
 }
 
+async function scanSourcePatchReceipts(
+  stateRoot: string,
+  mode: "restore" | "upgrade",
+  visit: (operation: SourcePatchOperation) => void,
+  beforeBatch?: () => void,
+): Promise<void> {
+  const directory = path.join(stateRoot, "operations");
+  const names = await fs.readdir(directory).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  });
+  // Reserve filesystem capacity for other startup work. Join the current batch
+  // before applying receipts in directory order, even if one read failed.
+  const width = Number(process.env.UV_THREADPOOL_SIZE ?? 4) >= 3 ? 2 : 1;
+  const files = names.filter(file => file.endsWith(".json"));
+  for (let offset = 0; offset < files.length; offset += width) {
+    beforeBatch?.();
+    const reads = await Promise.allSettled(files.slice(offset, offset + width)
+      .map(file => fs.readFile(path.join(directory, file), "utf8")));
+    for (const read of reads) {
+      if (read.status === "rejected") {
+        // An upgrade requires positive evidence for every enumerated receipt.
+        if (mode === "restore" && (read.reason as NodeJS.ErrnoException)?.code === "ENOENT") continue;
+        throw read.reason;
+      }
+      visit(JSON.parse(read.value) as SourcePatchOperation);
+    }
+  }
+}
+
 export class ManagerSourcePatchService {
   private readonly modules = new Map<string, ModuleState>();
   private readonly moduleReady = new Map<string, Promise<ModuleState>>();
@@ -474,7 +504,9 @@ export class ManagerSourcePatchService {
       if (ids.has(entry.id)) throw new Error("Duplicate source patch module.");
       ids.add(entry.id);
     }
+    this.assertStartupNeeded();
     await this.restoreBundleFences();
+    this.assertStartupNeeded();
     for (const entry of catalog.modules) {
       const ready = this.loadModule(entry, entry.id === this.options.recoverableRead?.moduleId).catch(async error => {
         this.moduleErrors.add(entry.id);
@@ -515,24 +547,22 @@ export class ManagerSourcePatchService {
     }
   }
 
+  private assertStartupNeeded(): void {
+    // A reconciliation admitted before stop can still settle a receipt after ready.
+    if (this.closed && this.queued === 0) throw new SourcePatchError("Source patch service is closed.", 503);
+  }
+
   private async restoreBundleFences(): Promise<void> {
-    const directory = path.join(this.options.stateRoot, "operations");
-    let files: string[];
-    try { files = await fs.readdir(directory); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
-    for (const file of files) {
-      if (!file.endsWith(".json")) continue;
-      try {
-        const operation = JSON.parse(await fs.readFile(path.join(directory, file), "utf8")) as SourcePatchOperation;
-        if ((operation.state === "pending" || operation.state === "indeterminate") && operation.proof?.bundleModuleIds) {
-          for (const moduleId of operation.proof.bundleModuleIds) {
-            this.moduleId(moduleId);
-            const existing = this.bundleFences.get(moduleId);
-            if (existing && existing !== operation.operationId) throw new Error("Overlapping unresolved source patch bundles require recovery.");
-            this.bundleFences.set(moduleId, operation.operationId);
-          }
+    await scanSourcePatchReceipts(this.options.stateRoot, "restore", operation => {
+      if ((operation.state === "pending" || operation.state === "indeterminate") && operation.proof?.bundleModuleIds) {
+        for (const moduleId of operation.proof.bundleModuleIds) {
+          this.moduleId(moduleId);
+          const existing = this.bundleFences.get(moduleId);
+          if (existing && existing !== operation.operationId) throw new Error("Overlapping unresolved source patch bundles require recovery.");
+          this.bundleFences.set(moduleId, operation.operationId);
         }
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    }
+      }
+    }, () => this.assertStartupNeeded());
   }
 
   private async loadModule(entry: { id: string; sha256: string; contract: Readonly<Record<string, unknown>>; dependencies?: Readonly<Record<string, unknown>> }, recoverable = false): Promise<ModuleState> {
@@ -545,12 +575,17 @@ export class ManagerSourcePatchService {
       if (saved !== undefined) {
         pointer = JSON.parse(saved) as Pointer;
         if (pointer.baselineSha256 !== entry.sha256) {
-          await ManagerSourcePatchService.validateBaselineUpgrade(this.options.stateRoot, entry.id, pointer, entry.contract, this.bundleFences.has(entry.id));
+          await ManagerSourcePatchService.validateBaselineUpgrade(
+            this.options.stateRoot, entry.id, pointer, entry.contract, this.bundleFences.has(entry.id),
+            () => this.assertStartupNeeded(),
+          );
           retiredPointer = pointer;
           pointer = { baselineSha256: entry.sha256, active: { sha256: entry.sha256, contract: entry.contract } };
         }
       }
+      this.assertStartupNeeded();
       const compiled = await this.readCandidate(pointer.active.sha256, entry.sha256);
+      this.assertStartupNeeded();
       const dependencyHash = sourcePatchDependencyHash(entry.dependencies);
       const worker = this.startWorker(entry.id, compiled, pointer, entry.dependencies, recoverable);
       const state: ModuleState = { worker, pointer, dependencyHash, ...(recoverable ? { recoverable: true } : {}), uncertainOperation: this.bundleFences.get(entry.id) };
@@ -639,7 +674,10 @@ export class ManagerSourcePatchService {
     throw new Error("Source patch worker recovery budget exhausted.");
   }
 
-  static async validateBaselineUpgrade(stateRoot: string, moduleId: string, pointer: Pointer, contract: Readonly<Record<string, unknown>>, unresolvedBundle = false): Promise<void> {
+  static async validateBaselineUpgrade(
+    stateRoot: string, moduleId: string, pointer: Pointer, contract: Readonly<Record<string, unknown>>,
+    unresolvedBundle = false, beforeBatch?: () => void,
+  ): Promise<void> {
     if (!pointer || !/^[a-f0-9]{64}$/.test(pointer.baselineSha256)
       || pointer.active?.sha256 !== pointer.baselineSha256
       || JSON.stringify(pointer.active.contract) !== JSON.stringify(contract)
@@ -652,18 +690,13 @@ export class ManagerSourcePatchService {
       throw error;
     });
     if (pending !== undefined) throw new Error("Source patch baseline changed with a pending operation; reconcile it before upgrading.");
-    const directory = path.join(stateRoot, "operations");
-    const files = await fs.readdir(directory).catch(error => {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    });
-    for (const filename of files.filter(name => name.endsWith(".json"))) {
-      const operation = JSON.parse(await fs.readFile(path.join(directory, filename), "utf8")) as SourcePatchOperation;
+    // Re-read here. A receipt may have changed after initial bundle recovery.
+    await scanSourcePatchReceipts(stateRoot, "upgrade", operation => {
       if ((operation.moduleId === moduleId || operation.proof?.bundleModuleIds?.includes(moduleId)) && !((operation.state === "committed" && operation.commitState === "committed")
         || (operation.state === "failed" && operation.commitState === "not_started"))) {
         throw new Error("Source patch baseline changed with an unresolved receipt; reconcile it before upgrading.");
       }
-    }
+    }, beforeBatch);
   }
 
   private async registerDynamicModule(moduleId: string, candidateSha256: string, contract: Readonly<Record<string, unknown>>, dependencies: Readonly<Record<string, unknown>>): Promise<ModuleState> {

@@ -82,16 +82,23 @@ class NativeDrag:
 
     @classmethod
     def for_window(cls, handle: int) -> NativeDrag | None:
-        if os.name != "nt":
+        # The first read validates the handle. Sizing does not require a pointer.
+        return cls(handle) if os.name == "nt" and handle else None
+
+    def bounds(self) -> tuple[int, int, int, int] | None:
+        rect = wintypes.RECT()
+        if not self.api.GetWindowRect(self.handle, ctypes.byref(rect)):
             return None
-        drag = cls(handle)
-        return drag if drag.sample() is not None else None
+        return rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
 
     def sample(self) -> tuple[tuple[float, float], tuple[float, float, float, float]] | None:
-        cursor, rect = wintypes.POINT(), wintypes.RECT()
-        if not self.api.GetCursorPos(ctypes.byref(cursor)) or not self.api.GetWindowRect(self.handle, ctypes.byref(rect)):
+        bounds = self.bounds()
+        if bounds is None:
             return None
-        return (cursor.x, cursor.y), (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+        cursor = wintypes.POINT()
+        if not self.api.GetCursorPos(ctypes.byref(cursor)):
+            return None
+        return (cursor.x, cursor.y), bounds
 
     def button_down(self) -> bool:
         return bool(self.api.GetAsyncKeyState(1) & 0x8000)

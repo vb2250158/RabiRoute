@@ -129,6 +129,11 @@ class DesktopPetWindow(QWidget):
         self._transition.setStartValue(.45)
         self._transition.setEndValue(0.0)
         self._transition.finished.connect(self._finish_transition)
+        # Qt can start its animation clock a turn late when the event queue is busy.
+        self._transition_deadline = QTimer(self)
+        self._transition_deadline.setTimerType(Qt.TimerType.PreciseTimer)
+        self._transition_deadline.setSingleShot(True)
+        self._transition_deadline.timeout.connect(self._complete_transition)
         self._click_fade_out_easing = QEasingCurve(QEasingCurve.Type.BezierSpline)
         self._click_fade_out_easing.addCubicBezierSegment(QPointF(.25, .1), QPointF(.25, 1), QPointF(1, 1))
         self._travel_halo = _TravelHalo(self)
@@ -490,6 +495,7 @@ class DesktopPetWindow(QWidget):
             self._previous_frame.raise_()
             self._transition.setDuration(_CLICK_FADE_OUT_DURATION_MS if click_feedback else 120)
             self._transition.setEasingCurve(self._click_fade_out_easing if click_feedback else QEasingCurve.Type.Linear)
+            self._transition_deadline.start(self._transition.duration())
             self._transition.start()
         if click_feedback:
             self.play_click_feedback()
@@ -509,7 +515,11 @@ class DesktopPetWindow(QWidget):
         self._label.setText("")
         self._label.setStyleSheet("background: transparent;")
 
+    def _complete_transition(self) -> None:
+        self._transition.setCurrentTime(self._transition.duration())
+
     def _finish_transition(self) -> None:
+        self._transition_deadline.stop()
         self._transition.stop()
         self._previous_frame.hide()
         self._previous_frame.clear()
@@ -1198,6 +1208,10 @@ class DesktopPetWindow(QWidget):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._drag_offset is not None and event.buttons() & Qt.MouseButton.LeftButton:
             if self._drag_native:
+                if self._dragging:
+                    # Only the frame clock needs fresh pointer samples once the drag has begun.
+                    event.accept()
+                    return
                 sample = self._drag_native.sample()
                 cursor = sample[0] if sample else None
                 threshold = QApplication.startDragDistance() * self.devicePixelRatioF()
@@ -1282,15 +1296,18 @@ class DesktopPetWindow(QWidget):
         if not self.pointer_engaged or self._drag_follow is None:
             return
         if self._drag_native:
-            if self._drag_release_cursor is None and not self._drag_native.button_down():
-                self._finish_drag()
-                return
-            sample = self._drag_native.sample()
+            if self._drag_release_cursor is None:
+                if not self._drag_native.button_down():
+                    self._finish_drag()
+                    return
+                sample = self._drag_native.sample()
+            else:
+                rect = self._drag_native.bounds()
+                sample = (self._drag_release_cursor, rect) if rect is not None else None
             if sample is None:
                 self._finish_drag(cancelled=True)
                 return
             cursor, bounds = sample
-            cursor = self._drag_release_cursor or cursor
             threshold = QApplication.startDragDistance() * self.devicePixelRatioF()
         else:
             if self._drag_release_cursor is None and not QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
@@ -1400,11 +1417,11 @@ class DesktopPetWindow(QWidget):
             self._finish_drag(cancelled=True)
             return
         if self._drag_native:
-            sample = self._drag_native.sample()
-            if sample is None:
+            bounds = self._drag_native.bounds()
+            if bounds is None:
                 self._finish_drag(cancelled=True)
                 return
-            size = sample[1][2:]
+            size = bounds[2:]
             displays = self._drag_native.display_areas()
         else:
             size = (self.width(), self.height())
@@ -1439,15 +1456,16 @@ class DesktopPetWindow(QWidget):
         """Keep decoded image pixels invariant while Qt UI stays DPI aware."""
         ratio = max(.1, self.devicePixelRatioF())
         native = self._drag_native or NativeDrag.for_window(int(self.winId()))
-        sample = native.sample() if native else None
-        self.resize(QSize(max(1, round(physical_size.width() / ratio)),
-                          max(1, round(physical_size.height() / ratio))))
-        if native:
-            # Integer logical dimensions cannot represent e.g. 256/1.5 exactly.
-            # Finish with an exact native size, retaining the physical origin.
+        bounds = native.bounds() if native else None
+        logical = QSize(max(1, round(physical_size.width() / ratio)),
+                        max(1, round(physical_size.height() / ratio)))
+        if bounds is not None and bounds[2:] == physical_size.toTuple() and self.size() == logical:
+            return
+        self.resize(logical)
+        if native and bounds is not None:
+            # Fractional DPI can round the logical size. Keep the original physical origin.
             native.resize(physical_size.width(), physical_size.height())
-            if sample:
-                native.move(round(sample[1][0]), round(sample[1][1]))
+            native.move(bounds[0], bounds[1])
 
     def _sync_pixel_size(self) -> None:
         if self._active_pack is None or not self.isVisible() or getattr(self, "_pixel_sync_active", False):

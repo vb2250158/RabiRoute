@@ -118,6 +118,8 @@ Mac 原生终端与 Desktop IPC 仍需在线真机验收。`401 LAN_AGENT_CREDEN
 
 节点包 0.4.9 包含更新后的原生 Agent 适配器与 Hook。Manager 更新保留已接入节点的原版本和签名选择，节点通过各自的正式更新入口采用新包。
 
+Windows 节点包从 0.4.71 起会为 Codex、Antigravity 和 WorkBuddy 保留配套的 Hook 启动器。打包时只收录各自插件脚本目录中与 `windows-hook-worker.mjs` 同目录的 `rabi-hook.exe`。便携包可省略原生启动器。更新节点后，仍需在对应的 Agent 中核对已安装的 Hook。原有配置和用户审批保持不变。
+
 Windows 为每个实例显示一个托盘图标。悬停可核对主机，暂停、重连、退出及登录自启按实例生效。macOS 和 Linux 分别注册实例的后台启动项。手工运行、管理或调用接口时，把该实例的绝对路径传给 `--config`。
 
 ## Windows 托盘（0.2.1，实验实现）

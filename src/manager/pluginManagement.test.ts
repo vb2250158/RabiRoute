@@ -4,8 +4,10 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
 import { PluginProfileSettings } from "../plugin-runtime-host/profileSettings.js";
-import { PluginPackageCatalog, loadPluginProfile } from "../plugin-kernel/profile.js";
-import { pluginCatalogFixture } from "./pluginCatalogOperations.fixture.js";
+import { GenerationRuntime } from "../plugin-kernel/generationRuntime.js";
+import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
+import { PluginPackageCatalog, loadPluginProfile, parsePluginProfile } from "../plugin-kernel/profile.js";
+import { deferred, pluginCatalogFixture } from "./pluginCatalogOperations.fixture.js";
 import { createPluginManagement, readPluginManagementManifest } from "./pluginManagement.js";
 import { createPluginManagementOperations } from "./pluginManagementOperations.js";
 import { PluginPackageStore } from "./pluginPackageStore.js";
@@ -271,6 +273,149 @@ test("read-only acceptance permits plugin listing while refusing all enable writ
     body: JSON.stringify({ expectedRevision: snapshot.revision, enabled: false }) });
   assert.equal(response.status, 403);
   assert.equal((await f.settings.snapshot()).revision, snapshot.revision);
+});
+
+function listingFixture(size: number) {
+  const runtime = new GenerationRuntime({ host: "manager", activationTimeoutMs: 1_000 });
+  const generation = runtime.current();
+  const settings = new PluginProfileSettings({ profilePath: "unused", settingsRoot: "unused" });
+  const profile = parsePluginProfile({ schemaVersion: 2, readyRequires: [], instances: Array.from({ length: size }, (_, i) =>
+    ({ id: "manager:test-" + i, package: "io.test.plugin-" + i, version: "1.0.0", enabled: true, config: {}, grants: [] })) });
+  settings.snapshot = async () => ({ revision: "a".repeat(64), profile, removedInstances: [], diagnostics: [] });
+  const { applicationGenerationId, managerInstanceId, host } = generation;
+  const records = profile.instances.map((row): (typeof generation.records)[number] => ({
+    identity: { applicationGenerationId, managerInstanceId, host, instanceId: row.id, pluginId: row.package, version: row.version, revision: "a".repeat(64), activationId: row.id },
+    manifest: { schemaVersion: 2, id: row.package, version: row.version, displayName: "published", entries: {},
+      provides: [], requires: [], optional: [], permissions: [] },
+    status: "active", missingCapabilities: []
+  }));
+  const management = (manifest: Parameters<typeof createPluginManagement>[0]["manifest"]) =>
+    createPluginManagement({ runtime, settings, manifest, reconcile: async () => { throw new Error("Unexpected activation"); } });
+  return { runtime, generation, records, settings, profile, management };
+}
+
+for (const reason of ["cancelled", "revoked"] as const) {
+  test("instance listing stops admitting reads but waits for both owners when " + reason, async () => {
+    const f = listingFixture(8), gates = [deferred(), deferred()], controller = new AbortController();
+    const request = new IncomingMessage(new Socket());
+    let reads = 0, revoked = false, settled = false;
+    markAuthenticatedConnectionRequest(request, () => { if (revoked) throw new Error("Original connection is gone"); });
+    const management = f.management(async () => {
+      const index = reads++;
+      await gates[index]?.promise;
+      return f.records[index]!.manifest;
+    });
+    const owner = createPluginCatalogOwner({ runtime: f.runtime, management,
+      renderCatalog: async () => ({ revision: 0, contract: {}, value: {} }) }, true);
+    const operation = owner.prepare(request, "instances.read", controller.signal).execute({});
+    const result = assert.rejects(operation, reason === "revoked"
+      ? { status: 403, code: "API_REQUEST_AUTHORITY_REVOKED" } : { status: 408, code: "API_REQUEST_CANCELLED" });
+    void operation.then(() => { settled = true; }, () => { settled = true; });
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(reads, 2);
+      if (reason === "revoked") revoked = true;
+      else controller.abort();
+      gates[0]!.resolve();
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(settled, false, "the second read still owns the operation");
+      assert.equal(reads, 2, "no extra lookup after cancellation or revocation");
+    } finally {
+      for (const gate of gates) gate.resolve();
+      await result;
+      request.destroy();
+    }
+    assert.equal(reads, 2);
+  });
+}
+
+test("instance listing adopts matching records published mid-read without changing the generation", async () => {
+  const f = listingFixture(100), gate = deferred();
+  let reads = 0, checks = 0;
+  const management = f.management(async () => {
+    const index = reads++;
+    await gate.promise;
+    if (index === 0) throw new Error("Obsolete disk failure");
+    return { ...f.records[index]!.manifest, displayName: "stale" };
+  });
+  const invocation = { assertCurrent() { checks++; } };
+  const pending = management.list(invocation);
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(reads, 2);
+    f.runtime.current = () => ({ ...f.generation, records: f.records });
+  } finally { gate.resolve(); }
+  const result = await pending as { instances: { instanceId: string; status: string; manifest?: { displayName?: string }; error?: string }[] };
+  assert.equal(result.instances.length, 100);
+  for (const [index, row] of result.instances.entries()) {
+    assert.equal(row.instanceId, f.records[index]!.identity.instanceId);
+    assert.equal(row.status, "active");
+    assert.equal(row.error, undefined);
+    assert.equal(row.manifest?.displayName, "published");
+  }
+  assert.equal(reads, 2);
+  assert.ok(checks <= 5, "published rows do not require per-row authority reads");
+  checks = 0;
+  await management.list(invocation);
+  assert.equal(reads, 2);
+  assert.ok(checks <= 3, "a warm listing checks only the request and snapshot boundaries");
+});
+
+test("instance listing keeps configured identity, real manifest errors and unconfirmed retirements", async () => {
+  const f = listingFixture(5), [old, other, twin, failed, retired] = f.records;
+  const stale = { ...old, identity: { ...old.identity, version: "0.9.0" }, manifest: { ...old.manifest, version: "0.9.0" } };
+  const foreign = { ...other, identity: { ...other.identity, pluginId: "io.test.other" }, manifest: { ...other.manifest, id: "io.test.other" } };
+  const sibling = { ...twin, identity: { ...twin.identity, instanceId: "manager:sibling" } };
+  f.runtime.current = () => ({ ...f.generation, records: [stale, foreign, sibling, { ...failed, status: "failed",
+    error: { code: "activation_failed", message: "Activation failed" } }],
+    cleanupDiagnostics: [{ instanceId: retired.identity.instanceId, activationId: retired.identity.activationId,
+      phase: "superseded", message: "Retirement pending" }] });
+  f.runtime.pendingRetirements = () => [{ identity: retired.identity, status: "retirement_unconfirmed" }];
+  f.settings.snapshot = async () => ({ revision: "a".repeat(64), profile: { ...f.profile, instances: f.profile.instances.slice(0, 4) },
+    removedInstances: f.profile.instances.slice(4), diagnostics: [] });
+  const reads: string[] = [];
+  const result = await f.management(async (id, version) => {
+    reads.push(id);
+    if (id === twin.manifest.id) throw new Error("Manifest unreadable");
+    return { ...old.manifest, id, version, displayName: "configured" };
+  }).list({ assertCurrent() {} }) as { instances: { runningVersion?: string; manifest?: { id: string; version: string }; error?: string; status: string; installed: boolean }[] };
+  const rows = result.instances;
+  assert.equal(rows[0]?.runningVersion, "0.9.0");
+  assert.equal(rows[0]?.manifest?.version, "1.0.0");
+  assert.equal(rows[1]?.manifest?.id, other.manifest.id);
+  assert.equal(rows[2]?.manifest, undefined);
+  assert.equal(rows[2]?.error, "Manifest unreadable");
+  assert.equal(rows[3]?.error, "Activation failed");
+  assert.equal(rows[4]?.installed, false);
+  assert.equal(rows[4]?.status, "retirement_unconfirmed");
+  assert.equal(rows[4]?.error, "Retirement pending");
+  assert.equal(reads.length, 4);
+});
+
+test("each catalog checkpoint validates the connection once and observes revocation immediately", async () => {
+  const f = listingFixture(1);
+  const request = new IncomingMessage(new Socket());
+  let checks = 0, revoked = false;
+  markAuthenticatedConnectionRequest(request, () => {
+    checks += 1;
+    if (revoked) throw new Error("Connection revoked");
+  });
+  const owner = createPluginCatalogOwner({ runtime: f.runtime,
+    renderCatalog: async () => ({ revision: 0, contract: {}, value: {} }) }, true);
+  try {
+    const { invocation } = owner.prepare(request, "instances.read");
+    checks = 0;
+    invocation.assertCurrent();
+    assert.equal(checks, 1);
+    await Promise.resolve();
+    invocation.assertCurrent();
+    assert.equal(checks, 2);
+    revoked = true;
+    assert.throws(() => invocation.assertCurrent(), { status: 403, code: "API_REQUEST_AUTHORITY_REVOKED" });
+    assert.equal(checks, 3);
+  } finally {
+    request.destroy();
+  }
 });
 
 test("listing reuses active manifests and distinguishes saved settings from actual execution", async t => {

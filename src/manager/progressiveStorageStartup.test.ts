@@ -180,6 +180,46 @@ test("plan lifecycle retains an unconfirmed child for explicit stop and never re
   assert.equal(lifecycle.snapshot().state, "stopped");
 });
 
+test("late storage exit resumes route capture only after the original child closes", async () => {
+  let release!: (value: boolean) => void;
+  const pending = new Promise<boolean>(resolve => { release = resolve; });
+  let closed = false;
+  let attempts = 0;
+  const loader = new ProgressiveRouteCatalogStartup({ limits, processFactory: factory(async task => {
+    if (task.kind === "catalog_recovery") return ++attempts === 1 ? pending : true;
+    if (task.kind === "directories") return task.catalog === "routes" ? ["recovered"] : [];
+    if (task.kind === "route") return { id: task.configName, configName: task.configName };
+    throw new Error("unexpected task");
+  }, () => { if (!closed) throw new StorageTerminationError(); }) });
+  const lifecycle = new RouteCatalogStartupLifecycle({
+    retryBaseMs: 5, retryMaxMs: 5, maxAttempts: 1,
+    attemptFactory(operation, identity, onProgress) {
+      return loader.attempt({
+        ...identity, operation, rootDir: path.resolve(".cache/startup"),
+        routeRoot: path.resolve(".cache/startup/route"), rolesRoot: path.resolve(".cache/startup/roles"),
+        managerPort: 19000, readOnly: true
+      }, onProgress ?? (() => {}));
+    },
+    apply() {}
+  });
+  lifecycle.start();
+  try {
+    await until(() => lifecycle.snapshot().lastErrorCode === "ROUTE_CATALOG_TERMINATION_UNCONFIRMED");
+    await delay(25);
+    assert.equal(attempts, 1);
+    assert.equal(lifecycle.snapshot().nextRetryAt, undefined);
+    closed = true;
+    release(true);
+    await until(() => lifecycle.snapshot().state === "ready");
+    assert.equal(attempts, 2);
+    assert.deepEqual(lifecycle.catalog()?.gateways.map(item => item.id), ["recovered"]);
+  } finally {
+    closed = true;
+    release(true);
+    await lifecycle.stop();
+  }
+});
+
 test("route startup installs partial snapshots serially, gates writes, and keeps retrying beyond mutation maxAttempts", async () => {
   let recover = false;
   const input: RouteCatalogTransactionInput = {

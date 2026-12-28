@@ -251,12 +251,17 @@ test("a reconnect during an active stale receipt read coalesces into one fresh o
   } });
   t.after(() => recovery.stop()); await recovery.start();
   const active = recovery.recover(original.deliveryId); await reading;
-  assert.equal(recovery.recover(original.deliveryId), active, "ordinary concurrent reads still share the active flight");
+  let joinedSettled = false;
+  const joined = recovery.recover(original.deliveryId).then(value => { joinedSettled = true; return value; });
   f.receipts.set(original.deliveryId, accepted);
   const events = Array.from({ length: 20 }, () => recovery.onEvent(original.target));
-  await new Promise<void>(resolve => setImmediate(resolve));
-  release();
-  assert.equal(await active, true); await Promise.all(events);
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(joinedSettled, false);
+    assert.equal(reconciles, 1, "concurrent callers wait on the same receipt read");
+  } finally { release(); }
+  assert.deepEqual(await Promise.all([active, joined]), [true, true]);
+  await Promise.all(events);
   assert.equal(reconciles, 2); assert.equal(f.dispatched(), 1);
   assert.equal(f.store.getEndpointDelivery(original.deliveryId)?.state, "committed");
 });
@@ -323,12 +328,19 @@ test("stop joins an active receipt read and discards its coalesced event without
   const recovery = new EndpointDeliveryRecovery({ ...f.options, reconcile: async () => { reconciles++; entered(); await gate; return undefined; } });
   await recovery.start();
   const active = recovery.recover(original.deliveryId); await reading;
-  assert.equal(recovery.recover(original.deliveryId), active);
+  let joinedSettled = false;
+  const joined = recovery.recover(original.deliveryId).then(value => { joinedSettled = true; return value; });
   const event = recovery.onEvent(original.target);
   await new Promise<void>(resolve => setImmediate(resolve));
   const stop = recovery.stop().then(() => { stopped = true; });
-  assert.equal(stopped, false); release();
-  await Promise.all([active, event, stop]);
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(stopped, false);
+    assert.equal(joinedSettled, false);
+    assert.equal(reconciles, 1);
+  } finally { release(); }
+  assert.deepEqual(await Promise.all([active, joined]), [false, false]);
+  await Promise.all([event, stop]);
   assert.equal(stopped, true); assert.equal(reconciles, 1); assert.equal(f.dispatched(), 0);
   await recovery.onEvent(original.target);
   assert.equal(await recovery.recover(original.deliveryId), false); assert.equal(reconciles, 1);
@@ -366,6 +378,91 @@ test("prepared local reservations resume on their persisted deadline without Des
   await recovery.stop();
   await executeEndpointAgentDelivery({ ...f.request, deliveryId: "after-stop", responsePolicy: "none" }, { ...offline, store });
   await new Promise(resolve => setTimeout(resolve, 60)); assert.equal(dispatches, 5);
+});
+
+test("unrelated ledger activity cannot postpone an already scheduled retry", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: new Date("2026-01-01T00:00:00Z") });
+  const f = fixture();
+  await executeEndpointAgentDelivery({ ...f.request, deliveryId: "due-first", responsePolicy: "none" }, {
+    ...f.options, refreshEndpoints: async (_identities, phase) => { if (phase !== "prepare") throw new Error("offline"); }
+  });
+  const [original] = f.store.listEndpointDeliveryMetadata();
+  const due = Date.parse(original!.nextAttemptAt!);
+  assert.ok(due > Date.now() + 100);
+  const recovery = new EndpointDeliveryRecovery(f.options, { minimumDelayMs: 100 });
+  t.after(() => recovery.stop());
+  await recovery.start();
+  t.mock.timers.tick(due - Date.now() - 50);
+  const other = await f.store.prepare({
+    source: party("a"), target: party("other"), responsePolicy: "required", responseInstruction: "Unrelated request."
+  });
+  t.mock.timers.tick(25);
+  await f.store.abort(other);
+  assert.equal(f.dispatched(), 0);
+  t.mock.timers.tick(25);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.dispatched(), 1);
+  assert.equal(f.store.getEndpointDelivery(original!.deliveryId)?.state, "committed");
+  t.mock.timers.tick(1_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.dispatched(), 1);
+});
+
+test("a scheduled wake checks the current delivery backoff before dispatch", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: new Date("2026-01-01T00:00:00Z") });
+  const f = fixture();
+  await executeEndpointAgentDelivery({ ...f.request, deliveryId: "due-later", responsePolicy: "none" }, {
+    ...f.options, refreshEndpoints: async (_identities, phase) => { if (phase !== "prepare") throw new Error("offline"); }
+  });
+  const [original] = f.store.listEndpointDeliveryMetadata();
+  const recovery = new EndpointDeliveryRecovery(f.options, { minimumDelayMs: 100 });
+  t.after(() => recovery.stop());
+  await recovery.start();
+  await f.store.noteEndpointDeliveryFailure(original!.deliveryId, new Error("still offline"));
+  const current = f.store.getEndpointDelivery(original!.deliveryId)!;
+  assert.ok(Date.parse(current.nextAttemptAt!) > Date.parse(original!.nextAttemptAt!));
+  t.mock.timers.tick(Date.parse(original!.nextAttemptAt!) - Date.now());
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.dispatched(), 0);
+  t.mock.timers.tick(Date.parse(current.nextAttemptAt!) - Date.now() + 100);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.dispatched(), 1);
+});
+
+test("freezing the earliest retry preserves the deadline of the next prepared delivery", async t => {
+  const start = Date.parse("2026-01-01T00:00:00Z");
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start });
+  const f = fixture();
+  for (const deliveryId of ["freeze-first", "due-second"]) {
+    const result = await executeEndpointAgentDelivery({ ...f.request, deliveryId }, {
+      ...f.options, refreshEndpoints: async (_identities, phase) => { if (phase === "dispatch") throw new Error("offline"); }
+    });
+    assert.equal(result.statusCode, 503);
+  }
+  const data = f.persistence.value as { deliveries: Record<string, PreparedEndpointDelivery> };
+  for (const delivery of Object.values(data.deliveries)) {
+    delivery.nextAttemptAt = new Date(start + (delivery.callerDeliveryId === "freeze-first" ? 5_000 : 5_200)).toISOString();
+  }
+  const store = new AgentRequestStore(f.persistence);
+  const recovery = new EndpointDeliveryRecovery({ ...f.options, store }, { minimumDelayMs: 1_000 });
+  t.after(() => recovery.stop());
+  await recovery.start();
+  const first = store.listEndpointDeliveryMetadata().find(d => d.callerDeliveryId === "freeze-first")!;
+  const second = store.listEndpointDeliveryMetadata().find(d => d.callerDeliveryId === "due-second")!;
+  t.mock.timers.tick(1_000);
+  const request = store.list().find(r => r.deliveryId === first.deliveryId)!;
+  assert.ok(await store.freezeUnsentEndpointDelivery({
+    callerDeliveryId: first.callerDeliveryId!, deliveryId: first.deliveryId, requestId: request.id,
+    sourceThreadId: request.source.threadId, targetThreadId: first.target.sessionId, targetProvider: first.target.provider,
+  }));
+  t.mock.timers.tick(4_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.dispatched(), 0);
+  t.mock.timers.tick(200);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(f.dispatched(), 1);
+  assert.equal(store.getEndpointDelivery(first.deliveryId)?.state, "frozen");
+  assert.equal(store.getEndpointDelivery(second.deliveryId)?.state, "committed");
 });
 
 test("failed persistence never notifies recovery, observer errors are isolated and failure backoff survives restart", async () => {

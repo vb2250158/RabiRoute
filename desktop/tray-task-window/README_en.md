@@ -42,6 +42,10 @@ The Qt layer is kept portable where practical. See the [Windows launcher and pac
 
 Choose a desktop theme in Settings. An open role panel keeps your approval draft, cursor and scroll position. Filter loaded routes in the sidebar by role, route name or ID. Menu status icons, selection highlights and dividers update with the theme.
 
+When you switch routes, the panel shows only the selected route and role. It loads plans, memory and the avatar in parallel. If one request fails, the other results can still update. If the panel cannot verify the plan or its approval step has changed, use the refresh button in the lower right before submitting.
+
+If a submission is unconfirmed, reopen the original route and approval step before the tray exits to recover your text and retry with the same submission ID. The local receipt file stores only IDs, hashes and timestamps. The tray writes receipts in the background. If a disk error leaves a local receipt after confirmation, choose **Retry receipt cleanup** to clear it without sending the suggestion again. For older receipts without a route, the tray checks the original plan and keeps the receipt if it cannot verify the submission.
+
 - Switching themes preserves the capture selection, unfinished annotation, sampled color and pinned image zoom. The toolbar and frame change color. Captured pixels and annotation colors stay intact.
 - Open **Bubble style** from the pet menu. Choose **Paw · Follow theme** to match dialogue and task bubbles to the desktop. If you chose a text color, use **Restore theme text** to follow the theme again. Choose **Solid · Custom** for a separate background and outline. The pet adjusts low contrast at display time while keeping your saved colors.
 - [Desktop widgets](WIDGETS_en.md) can use their own colors. Turn off animations in Windows for instant list expansion and dismissal, completion notices and pet bubbles. If a preference looks unchanged, check for overrides in the widget.
@@ -88,6 +92,10 @@ Click a desktop pet to see it squash toward the bottom of its frame and spring b
 The new action plays immediately while the previous action's last frame fades out as a translucent overlay.
 
 ## Pet wandering
+
+While an action loads in parallel, the desktop pet requests up to four images at once and queues at most two batches. Repeated frames use one download per image within that load. If an image fails, the next attempt fetches the images again in playback order. Hiding the pet, switching packs or quitting cancels queued downloads and retries for the previous action. A request already reading an image may still run until it returns or times out. The pet stays hidden if the connection drops or a companion session changes. When the pet returns after a full-screen app closes, it resumes preloading click animations. Animation and size changes use the window bounds. During a drag the pet follows the pointer on each frame. After release it continues toward the landing point.
+
+The tray saves pet settings in order. While it waits for a reply, it keeps the most recent edit to each option. When you quit, the worker continues sending queued changes within the existing shutdown window. A bubble style shows as saved only after the Manager confirms settings for the current persona.
 
 Actions that reference the same artwork share downloads and decoded frames. Each action keeps its own frame rate, looping, and next action. Qt mirrors ordinary left- and right-facing frames during painting.
 
@@ -157,7 +165,7 @@ Read the running generation with `RabiRouteHost.exe --command status --json`. Us
 - `ManagerClient`: the shared Manager HTTP backend client for Routes, plans, memory, avatars, and business actions, including screenshot and selected-text delivery.
 - `DesktopRefreshService`: Qt-free API snapshot orchestration with no local role-file access.
 - `desktop_models` / `desktop_read_model`: Manager DTO conversion and rebuildable presentation caches.
-- `qt_async`: generic Qt thread-pool bridge with no Manager or role business logic.
+- `qt_async`: generic Qt thread-pool bridge with no Manager or role business logic. It releases callbacks when the receiving object closes and drops late results. The tray uses a separate worker to request exit from the Host. The exit worker and background tasks share the existing shutdown timeout.
 - `desktop_pet_idle`: binding-configured random-idle timing (projected from the library rules), long-inactivity timing, and non-repeating selection only; it neither loads assets nor owns the final animation state.
 - `system_selection`: Windows global mouse-drag and keyboard-selection detection, UI Automation text extraction, the Unity-only clipboard fallback, selection-avoiding no-activate floating bar, active-persona hover menu, and Manager-only speech/role-panel actions. The Read aloud button is hidden when `readAloudEnabled` is false.
 - `system_screenshot`: Windows global region capture, selected-area or clipboard pinning, screen and selected-area history, restart-restored pinned-image windows, and role-panel image-attachment delivery; persistent settings are owned by Manager at `/api/desktop/settings`.

@@ -45,6 +45,20 @@ class DragGeometryTest(unittest.TestCase):
         self.assertGreater(follow.x, 0)
         self.assertLess(follow.x, 2000)
 
+    @unittest.skipUnless(os.name == "nt", "Windows drag adapter")
+    def test_pointer_press_can_validate_the_window_with_one_sample(self):
+        with patch("rabiroute_tray.desktop_pet_drag._drag_user32") as factory:
+            api = factory.return_value
+            api.GetWindowRect.return_value = True
+            api.GetCursorPos.return_value = True
+            native = NativeDrag.for_window(0x100000001)
+            self.assertIsNotNone(native.sample())
+            api.GetCursorPos.assert_called_once()
+            api.GetWindowRect.assert_called_once()
+            api.GetWindowRect.return_value = False
+            self.assertIsNone(native.sample())
+            api.GetCursorPos.assert_called_once()
+
     def test_native_adapter_preserves_64_bit_handle_and_window_flags(self):
         with patch('rabiroute_tray.desktop_pet_drag._drag_user32') as create:
             api = create.return_value
@@ -77,6 +91,7 @@ class DragWindowTest(unittest.TestCase):
         self.native = MagicMock()
         self.cursor, self.bounds = (50, 50), (0, 0, 256, 256)
         self.native.sample.side_effect = lambda: (self.cursor, self.bounds)
+        self.native.bounds.side_effect = lambda: self.bounds
         self.native.button_down.return_value = True
         self.native.move.return_value = True
         self.native_patch = patch('rabiroute_tray.desktop_pet_window.NativeDrag.for_window', return_value=self.native)
@@ -101,6 +116,26 @@ class DragWindowTest(unittest.TestCase):
     def tick(self):
         with patch('rabiroute_tray.desktop_pet_window.time.monotonic', return_value=self.window._drag_last_tick + .016):
             self.window._advance_drag()
+
+    def test_drag_frame_clock_reads_the_cursor_once_despite_bursts_of_native_events(self):
+        self.press()
+        self.cursor = (-800, 300)
+        self.tick()
+        self.assertTrue(self.window.pointer_engaged)
+        self.native.sample.reset_mock()
+        event = QMouseEvent(QEvent.Type.MouseMove, QPointF(80, 80), QPointF(-800, 300),
+                            Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        for _ in range(64):
+            self.window.mouseMoveEvent(event)
+        self.native.sample.assert_not_called()
+        self.tick()
+        self.native.sample.assert_called_once()
+        self.window._finish_drag()
+        self.native.sample.reset_mock()
+        for _ in range(20):
+            self.tick()
+        self.native.sample.assert_not_called()
+        self.assertFalse(self.window.pointer_engaged)
 
     def test_native_cursor_drives_drag_without_any_mouse_move_events(self):
         started = QSignalSpy(self.window.drag_started)

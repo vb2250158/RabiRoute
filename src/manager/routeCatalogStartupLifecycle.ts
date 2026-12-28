@@ -12,7 +12,7 @@ import {
 } from "./routeCatalogTransaction.js";
 import { routeCatalogSnapshotIdentities } from "./routeCatalogIdentity.js";
 import { ProgressiveRouteCatalogStartup } from "./progressiveRouteCatalogStartup.js";
-import { StorageTerminationError, type StorageStartupLimits } from "./boundedStorageStartup.js";
+import { StorageTerminationError, type StorageAttempt, type StorageStartupLimits } from "./boundedStorageStartup.js";
 
 export const ROUTE_CATALOG_STARTUP_ERROR_CODE = "ROUTE_CATALOG_STARTUP_FAILED";
 export const ROUTE_CATALOG_STARTUP_TIMEOUT_CODE = "ROUTE_CATALOG_STARTUP_TIMEOUT";
@@ -54,11 +54,7 @@ export type RouteCatalogAttemptIdentity = Readonly<{
   operationId: string;
 }>;
 
-export type RouteCatalogStartupAttempt = Readonly<{
-  pid?: number;
-  result: Promise<RouteCatalogSnapshot>;
-  cancel(): Promise<void>;
-}>;
+export type RouteCatalogStartupAttempt = StorageAttempt<RouteCatalogSnapshot> & Readonly<{ pid?: number }>;
 
 type RouteCatalogInput = Omit<
   RouteCatalogTransactionInput,
@@ -105,6 +101,8 @@ type QueueEntry = {
   operationId: string;
   operation: RouteCatalogTransactionOperation;
   attempts: number;
+  writeRoots?: Pick<RouteCatalogInput, "routeRoot" | "rolesRoot">;
+  committedRouteConfigHash?: string;
   resolve(snapshot: RouteCatalogSnapshot): void;
   reject(error: Error): void;
 };
@@ -359,6 +357,7 @@ export function createRouteCatalogStartupAttempt(
     pid: child.pid,
     result,
     cancel(): Promise<void> {
+      if (closed) return Promise.resolve();
       if (cancelFlight) return cancelFlight;
       cancelFlight = (async () => {
         const timeoutMs = positiveInteger(input.terminateTimeoutMs, getTimeoutMs("startup.routeTerminate", 5000));
@@ -384,6 +383,7 @@ export class RouteCatalogStartupLifecycle {
   private readonly maxPending: number;
   private readonly terminateTimeoutMs: number;
   private readonly attemptFactory: (
+    input: RouteCatalogInput | undefined,
     operation: RouteCatalogTransactionOperation,
     identity: RouteCatalogAttemptIdentity,
     onProgress?: (snapshot: RouteCatalogSnapshot) => Promise<void>
@@ -398,6 +398,7 @@ export class RouteCatalogStartupLifecycle {
   private stopped = false;
   private started = false;
   private hardBlocked = false;
+  private pendingCaptureAttempts = 0;
   private revision = 0;
   private latestCatalog: RouteCatalogSnapshot | undefined;
   private runtimeSnapshot: RouteCatalogStartupLifecycleSnapshot;
@@ -410,18 +411,19 @@ export class RouteCatalogStartupLifecycle {
     this.maxPending = positiveInteger(options.maxPending, 32);
     this.terminateTimeoutMs = positiveInteger(options.terminateTimeoutMs, getTimeoutMs("startup.routeTerminate", 5_000));
     const loader = new ProgressiveRouteCatalogStartup({ limits: options.limits, terminateTimeoutMs: this.terminateTimeoutMs });
-    this.attemptFactory = options.attemptFactory ?? ((operation, identity, onProgress) => {
-      if (!options.input) throw new Error("Route catalog lifecycle input is missing.");
+    this.attemptFactory = (input, operation, identity, onProgress) => {
+      if (options.attemptFactory) return options.attemptFactory(operation, identity, onProgress);
+      if (!input) throw new Error("Route catalog lifecycle input is missing.");
       if (operation.kind === "capture" && !operation.resolveOperationId) {
-        return loader.attempt({ ...options.input(), ...identity, operation }, onProgress ?? (async () => {}), this.latestCatalog);
+        return loader.attempt({ ...input, ...identity, operation }, onProgress ?? (async () => {}), this.latestCatalog);
       }
       return createRouteCatalogStartupAttempt({
-        ...options.input(),
+        ...input,
         ...identity,
         operation,
         terminateTimeoutMs: this.terminateTimeoutMs
       });
-    });
+    };
     this.runtimeSnapshot = Object.freeze({
       state: "idle",
       attempt: 0,
@@ -530,6 +532,7 @@ export class RouteCatalogStartupLifecycle {
             this.currentAttempt = undefined;
             this.hardBlocked = false;
             this.transition({ childPid: undefined, lastErrorCode: undefined });
+            queueMicrotask(() => this.pump());
           }
           return this.enqueue(operation, operationIdValue);
         });
@@ -585,11 +588,16 @@ export class RouteCatalogStartupLifecycle {
         requestId: randomUUID(),
         operationId,
         operation,
-        attempts: 0,
+        attempts: operation.kind === "capture" && !operation.resolveOperationId ? this.pendingCaptureAttempts : 0,
         resolve,
         reject
       });
     });
+    // A foreground operation can run first. Only a complete snapshot fulfills the pending capture.
+    if (this.retryTimer && !this.activeEntry) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+    }
     this.pump();
     if (!isMutation) return promise;
     return promise.then(snapshot => {
@@ -631,9 +639,20 @@ export class RouteCatalogStartupLifecycle {
 
   private pump(): void {
     if (this.stopped || this.hardBlocked || this.currentAttempt || this.cleanupFlight || this.retryTimer) return;
-    if (!this.activeEntry) this.activeEntry = this.queue.shift();
-    if (!this.activeEntry) return;
-    this.startAttempt(this.activeEntry);
+    if (this.activeEntry || this.applicationFlight) return;
+    this.activeEntry = this.queue.shift();
+    if (this.activeEntry) {
+      this.startAttempt(this.activeEntry);
+      return;
+    }
+    if (!this.pendingCaptureAttempts) return;
+    const retryMs = this.retryDelay(this.pendingCaptureAttempts);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      void this.enqueue({ kind: "capture" }).catch(() => {});
+    }, retryMs);
+    this.retryTimer.unref();
+    this.transition({ nextRetryAt: new Date(Date.now() + retryMs).toISOString() });
   }
 
   private startAttempt(entry: QueueEntry): void {
@@ -647,7 +666,22 @@ export class RouteCatalogStartupLifecycle {
     });
     let attempt: RouteCatalogStartupAttempt;
     try {
-      attempt = this.attemptFactory(entry.operation, identity, async snapshot => {
+      const input = this.options.input?.();
+      if (input && entry.operation.kind !== "capture") {
+        // A new storage root has a different receipt journal, even for the same operationId.
+        if (entry.writeRoots && (entry.writeRoots.routeRoot !== input.routeRoot || entry.writeRoots.rolesRoot !== input.rolesRoot)) {
+          this.failEntry(entry, new Error("Route catalog storage changed before the write could be reconciled."),
+            ROUTE_CATALOG_STARTUP_ERROR_CODE, false);
+          return;
+        }
+        entry.writeRoots ??= { routeRoot: input.routeRoot, rolesRoot: input.rolesRoot };
+      }
+      // A successful write has already committed. Retry reconciliation against its receipt only.
+      const operation = entry.committedRouteConfigHash
+        ? { kind: "capture" as const, resolveOperationId: entry.operationId }
+        : entry.operation;
+      attempt = this.attemptFactory(input, operation, identity, async snapshot => {
+        if (entry.committedRouteConfigHash) return;
         if (this.stopped || this.currentAttempt?.identity !== identity || this.currentAttempt.settled) return;
         const token = this.currentAttempt;
         const validated = validateSnapshot(snapshot, identity);
@@ -659,6 +693,7 @@ export class RouteCatalogStartupLifecycle {
         this.applicationFlight = application;
         try { await application; } finally {
           if (this.applicationFlight === application) this.applicationFlight = undefined;
+          if (token.settled) this.pump();
         }
         if (this.stopped || token.settled || this.currentAttempt !== token) return;
         this.latestCatalog = cloneSnapshot(validated);
@@ -711,7 +746,20 @@ export class RouteCatalogStartupLifecycle {
       if (token.timeout) clearTimeout(token.timeout);
       this.currentAttempt = undefined;
       try {
-        const validated = validateSnapshot(snapshot, token.identity);
+        let validated = validateSnapshot(snapshot, token.identity);
+        if (entry.committedRouteConfigHash) {
+          const { resolvedMutation, ...current } = validated;
+          // The hash binds both storage roots and the saved route definitions.
+          if (resolvedMutation?.operationId !== entry.operationId || resolvedMutation.state !== "committed"
+            || current.routeConfigHash !== entry.committedRouteConfigHash || current.startupIncomplete) {
+            this.failEntry(entry, new Error("The committed route catalog revision could not be confirmed."),
+              ROUTE_CATALOG_STARTUP_ERROR_CODE, false);
+            return;
+          }
+          validated = Object.freeze(current);
+        } else if (entry.operation.kind !== "capture") {
+          entry.committedRouteConfigHash = validated.routeConfigHash;
+        }
         const application = Promise.resolve(this.options.apply(validated, Object.freeze({
           operationId: entry.operationId,
           kind: entry.operation.kind,
@@ -755,6 +803,7 @@ export class RouteCatalogStartupLifecycle {
     if (token.timeout) clearTimeout(token.timeout);
     const cleanup = Promise.resolve()
       .then(() => token.attempt.cancel())
+      .then(() => this.applicationFlight?.catch(() => {}))
       .then(() => {
         if (this.currentAttempt === token) this.currentAttempt = undefined;
         if (!this.stopped) {
@@ -781,6 +830,7 @@ export class RouteCatalogStartupLifecycle {
   private completeEntry(entry: QueueEntry, snapshot: RouteCatalogSnapshot): void {
     if (this.activeEntry !== entry) return;
     this.activeEntry = undefined;
+    this.pendingCaptureAttempts = 0;
     this.revision += 1;
     this.transition({
       state: "ready",
@@ -809,16 +859,18 @@ export class RouteCatalogStartupLifecycle {
   private failEntry(
     entry: QueueEntry,
     error: Error,
-    errorCode: RouteCatalogStartupErrorCode
+    errorCode: RouteCatalogStartupErrorCode,
+    allowRetry = true
   ): void {
     if (this.stopped || this.activeEntry !== entry) return;
+    if (this.started && (entry.committedRouteConfigHash || !allowRetry)) this.pendingCaptureAttempts ||= 1;
     if (
       error instanceof RouteCatalogOperationError
       && error.code === "ROUTE_CATALOG_REVISION_CONFLICT"
     ) {
       this.activeEntry = undefined;
       this.transition({
-        state: this.latestCatalog ? "ready" : "degraded",
+        state: this.latestCatalog && !this.latestCatalog.startupIncomplete && !this.pendingCaptureAttempts ? "ready" : "degraded",
         incidents: 0,
         completedAt: new Date().toISOString(),
         deadlineAt: undefined,
@@ -834,10 +886,9 @@ export class RouteCatalogStartupLifecycle {
       queueMicrotask(() => this.pump());
       return;
     }
-    const canRetry = (entry.operation.kind === "capture" && !entry.operation.resolveOperationId)
-      || entry.attempts < this.maxAttempts;
-    const exponent = Math.max(0, Math.min(20, entry.attempts - 1));
-    const retryMs = Math.min(this.retryMaxMs, this.retryBaseMs * (2 ** exponent));
+    const canRetry = allowRetry && ((entry.operation.kind === "capture" && !entry.operation.resolveOperationId)
+      || entry.attempts < this.maxAttempts);
+    const retryMs = this.retryDelay(entry.attempts);
     this.transition({
       state: "degraded",
       incidents: entry.attempts,
@@ -868,6 +919,9 @@ export class RouteCatalogStartupLifecycle {
   private blockAfterUnconfirmedTermination(token: AttemptToken, entry: QueueEntry, error: Error): void {
     this.hardBlocked = true;
     this.activeEntry = undefined;
+    if (this.started && entry.operation.kind === "capture" && !entry.operation.resolveOperationId) {
+      this.pendingCaptureAttempts = entry.attempts;
+    }
     this.transition({
       state: "degraded",
       incidents: Math.max(1, entry.attempts),
@@ -887,18 +941,28 @@ export class RouteCatalogStartupLifecycle {
     this.observeLateAttemptExit(token);
   }
 
+  private retryDelay(attempts: number): number {
+    const exponent = Math.max(0, Math.min(20, attempts - 1));
+    return Math.min(this.retryMaxMs, this.retryBaseMs * (2 ** exponent));
+  }
+
   private observeLateAttemptExit(token: AttemptToken): void {
     if (token.exitObserverAttached) return;
     token.exitObserverAttached = true;
     void token.attempt.result.catch(() => {}).then(async () => {
-      try { await token.attempt.cancel(); } catch { return; }
-      token.exitConfirmed = true;
+      try {
+        await token.attempt.waitForExit?.();
+        if (this.currentAttempt !== token) return;
+        await token.attempt.cancel();
+      } catch { return; }
       if (this.currentAttempt !== token) return;
+      token.exitConfirmed = true;
       this.currentAttempt = undefined;
       if (!this.stopped) this.hardBlocked = false;
       if (this.runtimeSnapshot.state !== "stopped") {
         this.transition({ childPid: undefined, ...(!this.stopped ? { lastErrorCode: undefined } : {}) });
       }
+      this.pump();
     });
   }
 

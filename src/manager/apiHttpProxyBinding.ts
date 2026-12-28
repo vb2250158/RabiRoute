@@ -7,7 +7,8 @@ import type { ManagerPluginRouteDeclaration } from "./managerPluginRouteRegistry
 
 /** Native HTTP exchanges keep their own streaming owner; registration owns admission and the lease. */
 export function registerApiHttpProxies(definitions: readonly ApiHttpProxyDefinition[],
-  register: (routes: ManagerPluginRouteDeclaration[]) => () => void): ApiOperationRegistration {
+  register: (routes: ManagerPluginRouteDeclaration[]) => () => void,
+  options: { joinAfterTimeout?: boolean } = {}): ApiOperationRegistration {
   const entries = definitions.map(definition => ({ definition, operation: compileApiContract(definition) }));
   if (entries.some(({ operation }) => !operation.contract.httpProxy)) throw new Error("HTTP proxy registration requires a passthrough contract.");
   const tracker = new ManagerPluginRequestTracker();
@@ -59,13 +60,13 @@ export function registerApiHttpProxies(definitions: readonly ApiHttpProxyDefinit
         response.writeHead(failure.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
         response.end(JSON.stringify(failure.body));
       }).finally(() => { pending.delete(controller); request.off("aborted", disconnected); response.off("close", disconnected); });
-      tracker.trackOperation(work); return true;
+      tracker.observeOperation(work); return true;
     })
   }));
   const unregister = register(declarations);
   return { activeOperationCount: () => tracker.activeOperationCount(), async dispose() {
     unregister();
     for (const [controller, response] of pending) { controller.abort(new Error("HTTP proxy registration retired.")); response.destroy(); }
-    await tracker.stop();
+    await tracker.stop(options);
   } };
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,6 +28,13 @@ class DesktopRefreshService:
     ) -> None:
         self.manager = manager
         self.project_root = project_root
+        # Workers start on the first visible refresh. Reuse them for this tray only.
+        self._readers: ThreadPoolExecutor | None = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tray-role")
+
+    def close(self) -> None:
+        readers, self._readers = self._readers, None
+        if readers is not None:
+            readers.shutdown(wait=False, cancel_futures=True)
 
     def load(
         self,
@@ -34,6 +42,9 @@ class DesktopRefreshService:
         selected_gateway_id: str,
         include_role_details: bool,
     ) -> DesktopRefreshResult:
+        readers = self._readers
+        if readers is None:
+            return DesktopRefreshResult(previous_manager, None, None, None)
         try:
             incoming = self.manager.snapshot()
             manager_snapshot = retain_last_gateway_snapshot(previous_manager, incoming)
@@ -44,33 +55,36 @@ class DesktopRefreshService:
             if selected_gateway is None:
                 return DesktopRefreshResult(manager_snapshot, None, None, None)
 
-            if not include_role_details:
+            if not include_role_details or self._readers is None:
                 return DesktopRefreshResult(manager_snapshot, selected_gateway, None, None)
 
-            role_id = role_id_from_gateway(selected_gateway)
+            role_id = role_id_from_gateway(selected_gateway, "")
+            if not role_id:
+                return DesktopRefreshResult(
+                    _with_refresh_error(manager_snapshot, "当前航线未绑定角色。"), selected_gateway, None, None,
+                )
+            # The tray admits one refresh at a time. Read the three independent resources
+            # together, keeping successful updates when a sibling request fails.
+            plans = readers.submit(self.manager.role_plans, role_id)
+            memory = readers.submit(self.manager.role_memory, role_id)
             try:
-                raw_plans = self.manager.role_plans(role_id)
-                raw_memory = self.manager.role_memory(role_id)
                 avatar_data = self.manager.role_avatar(role_id)
             except Exception as error:
-                return DesktopRefreshResult(
-                    manager=_with_refresh_error(manager_snapshot, f"Manager desktop data unavailable: {error}"),
-                    selected_gateway=selected_gateway,
-                    plan_snapshot=None,
-                    context_snapshot=None,
+                avatar_data = None
+                manager_snapshot = _with_refresh_error(manager_snapshot, f"Avatar unavailable: {error}")
+            try:
+                plan_snapshot = plan_snapshot_from_manager(self.project_root, selected_gateway, role_id, plans.result())
+            except Exception as error:
+                plan_snapshot = None
+                manager_snapshot = _with_refresh_error(manager_snapshot, f"Plans unavailable: {error}")
+            try:
+                context_snapshot = context_snapshot_from_manager(
+                    self.project_root, selected_gateway, role_id, memory.result(), avatar_data,
                 )
-            return DesktopRefreshResult(
-                manager=manager_snapshot,
-                selected_gateway=selected_gateway,
-                plan_snapshot=plan_snapshot_from_manager(self.project_root, selected_gateway, role_id, raw_plans),
-                context_snapshot=context_snapshot_from_manager(
-                    self.project_root,
-                    selected_gateway,
-                    role_id,
-                    raw_memory,
-                    avatar_data,
-                ),
-            )
+            except Exception as error:
+                context_snapshot = None
+                manager_snapshot = _with_refresh_error(manager_snapshot, f"Memory unavailable: {error}")
+            return DesktopRefreshResult(manager_snapshot, selected_gateway, plan_snapshot, context_snapshot)
         except Exception as error:
             return self.unexpected_failure(error)
 

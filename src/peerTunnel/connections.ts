@@ -175,6 +175,13 @@ export class PeerConnections extends EventEmitter {
       if (entry.session !== session || session.closed) return;
       entry.status.latencyMs = Math.round(latency * 10) / 10;
       entry.status.measuredAt = Date.now(); this.publish(entry.status);
+    }, error => {
+      // A busy session can survive a missed sample. Do not publish its previous RTT as current.
+      if (entry.session === session && !session.closed) {
+        entry.status.latencyMs = null; entry.status.measuredAt = null;
+        this.publish(entry.status);
+      }
+      throw error;
     });
     entry.measurement = { session, task };
     try { await task; }

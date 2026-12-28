@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { validateExternalListenerDefinition, type ApiExternalListenerBinding, type ApiExternalListenerDefinition, type ApiExternalListenerRegistration, type ApiExternalListenerSource } from "./apiExternalListenerBinding.js";
 import { currentPluginActivation } from "../plugin-kernel/pluginActivationContext.js";
-import { DEFAULT_PLUGIN_SYNCHRONOUS_TIMEOUT_MS, runPluginSynchronousWork } from "../plugin-kernel/synchronousExecution.js";
+import { DEFAULT_PLUGIN_SYNCHRONOUS_TIMEOUT_MS, PluginSynchronousExecutionTimeoutError, runPluginSynchronousWork } from "../plugin-kernel/synchronousExecution.js";
 import { preparedApiJson } from "./apiPreparedJson.js";
 import { ManagerPluginRequestTracker } from "./managerPluginRequestTracker.js";
 import { validateLanAgentRequestBody } from "./lanAgentBodyAuthority.js";
@@ -407,29 +407,39 @@ export class ManagerPluginRouteRegistry {
     // Start no further work after 8ms or 1% of the configured guard. Very
     // short custom timeouts therefore keep the single-operation behaviour.
     const sliceMs = Math.min(8, Math.floor(compileTimeoutMs / 100));
+    let rescheduled = false;
     while (compiled.length < preparation.length) {
       await yieldImmediate(undefined, { signal });
       signal.throwIfAborted();
       if (failure) throw failure.error;
-      runPluginSynchronousWork(() => {
-        const until = performance.now() + sliceMs;
-        const end = Math.min(compiled.length + 8, preparation.length);
-        const first = preparation[compiled.length]!;
-        compiled.push(first());
-        if (!first.selfContained()) return;
-        while (compiled.length < end && performance.now() < until) {
-          const next = preparation[compiled.length]!;
-          try {
-            if (!next.selfContained() || performance.now() >= until) break;
-            signal.throwIfAborted();
-            compiled.push(next());
-          } catch (error) {
-            // Check cancellation on the next turn before reporting this error.
-            failure = { error };
-            break;
+      let entered = false;
+      try {
+        runPluginSynchronousWork(() => {
+          entered = true;
+          const until = performance.now() + sliceMs;
+          const end = Math.min(compiled.length + 8, preparation.length);
+          const first = preparation[compiled.length]!;
+          compiled.push(first());
+          if (!first.selfContained()) return;
+          while (compiled.length < end && performance.now() < until) {
+            const next = preparation[compiled.length]!;
+            try {
+              if (!next.selfContained() || performance.now() >= until) break;
+              signal.throwIfAborted();
+              compiled.push(next());
+            } catch (error) {
+              // Check cancellation on the next turn before reporting this error.
+              failure = { error };
+              break;
+            }
           }
-        }
-      }, "API operation contract compilation", compileTimeoutMs);
+        }, "API operation contract compilation", compileTimeoutMs);
+      } catch (error) {
+        // On a busy host the VM watchdog can fire before its callback starts.
+        // Keep the original snapshot and yield again. Never replay a started slice.
+        if (entered || rescheduled || !(error instanceof PluginSynchronousExecutionTimeoutError)) throw error;
+        rescheduled = true;
+      }
     }
     // Leave a turn for cancellation and outstanding requests before validating
     // the batch against the latest routes and publishing it atomically.
@@ -814,7 +824,7 @@ export class ManagerPluginRouteRegistry {
           try { releaseTransport(); }
           finally { releaseAdmission(); }
         });
-        tracker.trackOperation(work);
+        tracker.observeOperation(work);
         return true;
       })
     }));
@@ -826,11 +836,12 @@ export class ManagerPluginRouteRegistry {
         controller.abort(new Error("API stream registration retired."));
         if (!response.destroyed && !response.writableEnded) response.destroy();
       }
-      await tracker.stop(); }, activeOperationCount: () => tracker.activeOperationCount() };
+      await tracker.stop({ joinAfterTimeout: activationId !== undefined }); }, activeOperationCount: () => tracker.activeOperationCount() };
   }
 
   registerHttpProxies(instanceId: string, definitions: readonly ApiHttpProxyDefinition[]): ApiOperationRegistration {
-    return registerApiHttpProxies(definitions, declarations => this.register(instanceId, declarations));
+    return registerApiHttpProxies(definitions, declarations => this.register(instanceId, declarations),
+      { joinAfterTimeout: currentPluginActivation() !== undefined });
   }
 
   registerUpgrades(instanceId: string, definitions: readonly ApiUpgradeDefinition[]): ApiUpgradeRegistration {

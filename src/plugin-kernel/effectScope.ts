@@ -46,23 +46,26 @@ export class EffectScope {
   async run<T>(label: string, operation: () => T | Promise<T>): Promise<T> {
     if (this.#disposed) throw new Error("Plugin effect scope is disposed.");
     this.#controller.signal.throwIfAborted();
+    const timeoutMs = Math.max(1, Math.floor(this.options.operationTimeoutMs ?? getTimeoutMs("plugin.operation", 60_000)));
     // A chain of already-resolved lifecycle promises must not monopolize the
     // microtask queue while unrelated HTTP, cancellation and health work waits.
-    const completion = yieldToEventLoop(undefined, { signal: this.#controller.signal }).then(() => {
+    // Capture the configured limit on admission, but charge it only after this yield.
+    try { await yieldToEventLoop(undefined, { signal: this.#controller.signal }); }
+    catch (error) { this.#controller.signal.throwIfAborted(); throw error; }
+    const completion = Promise.resolve().then(() => {
       this.#controller.signal.throwIfAborted();
       // Queued phases own no resources and cannot enter after cancellation.
       // Track only work that actually entered its owner's callback.
       this.#unsettledOperations.add(completion);
       // Trusted native owners must complete their own synchronous transaction/finally.
       return operation();
-    }, error => { this.#controller.signal.throwIfAborted(); throw error; });
+    });
     void completion.then(
       () => { this.#unsettledOperations.delete(completion); this.#retirementChanged(); },
       () => { this.#unsettledOperations.delete(completion); this.#retirementChanged(); }
     );
     let timer: NodeJS.Timeout | undefined;
     let cancelled: (() => void) | undefined;
-    const timeoutMs = Math.max(1, Math.floor(this.options.operationTimeoutMs ?? getTimeoutMs("plugin.operation", 60_000)));
     try {
       const result = await Promise.race([
         completion,

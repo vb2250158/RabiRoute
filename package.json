@@ -1,6 +1,6 @@
 {
   "name": "rabiroute",
-  "version": "0.15.266",
+  "version": "0.15.267",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "speech:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File src/plugins/rabi-speech/scripts/start.ps1 -Reload",
     "dev:hot": "node scripts/start-hot-reload.mjs",
     "dev:hot:speech": "node scripts/start-hot-reload.mjs --speech",
-    "test:hot-patches": "node --import tsx --test scripts/hot-patch-compiler.test.mjs scripts/hot-patch-http.test.mjs scripts/hot-patch-process.test.mjs scripts/hot-patch-candidate-store.test.mjs scripts/hot-patch-manager-api.test.mjs src/plugin-kernel/hotPatchRuntime.test.ts scripts/hot-patch-bundle.test.mjs scripts/hot-patch-process-bundle.test.mjs scripts/hot-patch-bundle-api.test.mjs scripts/source-patch-watcher.test.mjs scripts/hot-patch-resource-store.test.mjs scripts/hot-patch-resource-revision.test.mjs",
+    "test:hot-patches": "node --import tsx --test scripts/hot-patch-compiler.test.mjs scripts/hot-patch-http.test.mjs scripts/hot-patch-process.test.mjs scripts/hot-patch-candidate-store.test.mjs scripts/hot-patch-manager-api.test.mjs src/plugin-kernel/hotPatchRuntime.test.ts scripts/hot-patch-bundle.test.mjs scripts/hot-patch-process-bundle.test.mjs scripts/hot-patch-bundle-api.test.mjs scripts/source-patch-watcher.test.mjs scripts/source-patch-fences.test.mjs scripts/hot-patch-resource-store.test.mjs scripts/hot-patch-resource-revision.test.mjs",
     "test:hot-patches:manager": "node --test scripts/hot-patch-built-manager.test.mjs",
     "hot-patch:compile": "node scripts/compile-hot-patch.mjs",
     "start": "node dist/index.js",

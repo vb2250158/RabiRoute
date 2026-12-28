@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from dataclasses import replace
@@ -40,7 +42,7 @@ from rabiroute_tray.plugin_catalog import (
     DesktopPluginStatusCard,
     empty_desktop_plugin_catalog,
 )
-from rabiroute_tray.plan_feedback_ledger import PlanFeedbackLedger
+from rabiroute_tray.plan_feedback_ledger import PlanFeedbackLedger, PlanFeedbackLedgerError
 from rabiroute_tray.qt_async import wait_for_qt_tasks
 from rabiroute_tray.task_window import (
     ExpandableCard,
@@ -216,6 +218,298 @@ class TaskWindowLayoutTest(unittest.TestCase):
             if name.startswith("custom:"):
                 self.assertIn("border-radius: 0px", card.status_label.styleSheet())
 
+    def _begin_approval(self, editor):
+        return self.window.begin_plan_feedback(
+            self.window.selected_gateway["id"], self.window.plans.role_id, editor.plan.plan_id,
+            editor.plan.approval_step_id, editor.feedback_id,
+        )
+
+    def test_old_reply_retires_only_the_original_operation_with_same_plan_id(self) -> None:
+        _, previous = self._open_approval()
+        previous.input.setPlainText("第一份建议")
+        previous.submit_button.click()
+        done = self._begin_approval(previous)
+        first_id, first_scope, signature = previous.feedback_id, previous.feedback_scope, previous.feedback_signature
+        gateway = dict(self.manager.gateways[0], id="other", agentRoleId="other")
+        self.manager = replace(self.manager, gateways=[gateway])
+        self.plans = replace(self.plans, role_id="other")
+        _, current = self._open_approval()
+        current.input.setPlainText("第二份建议")
+        current.submit_button.click()
+        finish = self._begin_approval(current)
+        second_id = current.feedback_id
+        self.assertNotEqual(second_id, first_id)
+        self.assertFalse(done(True, "已完成", "success"))
+        self.assertEqual(current.feedback_id, second_id)
+        self.assertEqual(current.input.toPlainText(), "第二份建议")
+        self.assertFalse(current.input.isEnabled())
+        ledger = self.window._plan_feedback_ledger
+        self.assertNotEqual(ledger.reserve(first_scope, signature), first_id)
+        self.assertEqual(ledger.reserve(current.feedback_scope, current.feedback_signature), second_id)
+        self.assertTrue(finish(True, "已完成", "success"))
+        self.assertEqual(current.input.toPlainText(), "")
+
+    def test_hidden_approval_keeps_uncertain_id_and_retires_a_confirmed_conflict(self) -> None:
+        _, editor = self._open_approval()
+        editor.input.setPlainText("相同的建议")
+        editor.submit_button.click()
+        scope, signature, operation = editor.feedback_scope, editor.feedback_signature, editor.feedback_id
+        done = self._begin_approval(editor)
+        self.window.set_view("recent_memory")
+        self.assertFalse(done(False, "等待回执", "warning"))
+        self.assertEqual(self.window._plan_feedback_ledger.reserve(scope, signature), operation)
+        self.window.set_view("current")
+        current = self.window._plan_approval_panels["theme"]
+        current.input.setPlainText("相同的建议")
+        current.submit_button.click()
+        self.assertEqual(current.feedback_id, operation)
+        retry = self._begin_approval(current)
+        self.window.set_view("recent_memory")
+        self.assertFalse(retry(False, "版本变化", "warning", retire=True))
+        self.assertNotEqual(self.window._plan_feedback_ledger.reserve(scope, signature), operation)
+
+    def _finish_ledger_job(self) -> None:
+        self.assertTrue(wait_for_qt_tasks(10_000))
+        self.app.processEvents()
+
+    def test_disk_ledger_work_leaves_qt_free_and_retries_only_cleanup_after_confirmation(self) -> None:
+        class RecordingLedger(PlanFeedbackLedger):
+            persistent = True
+
+            def __init__(self):
+                super().__init__()
+                self.writers = []
+
+            def _write_entries(self, entries):
+                self.writers.append(threading.get_ident())
+                if len(self.writers) == 2:
+                    raise PlanFeedbackLedgerError("disk busy")
+
+        ledger = RecordingLedger()
+        self.window._plan_feedback_ledger = ledger
+        _, editor = self._open_approval()
+        requests, refreshed = [], []
+        self.window.plan_feedback_requested.connect(lambda *args: requests.append(args))
+        editor.input.setPlainText("请再次核对")
+        editor.submit_button.click()
+        self.assertFalse(editor.input.isEnabled())
+        self.assertFalse(requests)
+        self._finish_ledger_job()
+        self.assertEqual(len(requests), 1)
+        operation = editor.feedback_id
+        finish = self._begin_approval(editor)
+        finish(True, "已提交", "success", on_current=lambda: refreshed.append(True))
+        self._finish_ledger_job()
+        self.assertEqual(editor.feedback_id, operation)
+        self.assertEqual(editor.submit_button.text(), "重试清理回执")
+        self.assertFalse(refreshed)
+        self.window.set_view("recent_memory")
+        self.window.set_view("current")
+        restored = self.window._plan_approval_panels["theme"]
+        self.assertEqual(restored.input.toPlainText(), "请再次核对")
+        self.assertFalse(restored.input.isEnabled())
+        restored.submit_button.click()
+        self._finish_ledger_job()
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(refreshed, [True])
+        self.assertFalse(restored.feedback_id)
+        self.assertFalse(restored.input.toPlainText())
+        self.assertEqual(len(ledger.writers), 3)
+        self.assertNotIn(threading.get_ident(), ledger.writers)
+
+    def test_late_reservation_never_sends_and_releases_only_a_new_id(self) -> None:
+        class AsyncLedger(PlanFeedbackLedger):
+            persistent = True
+
+        ledger = AsyncLedger()
+        self.window._plan_feedback_ledger = ledger
+        _, editor = self._open_approval()
+        requests = []
+        self.window.plan_feedback_requested.connect(lambda *args: requests.append(args))
+        for retry in (False, True):
+            self.window._current_plans = lambda: self.window.plans
+            editor.input.setPlainText("等待写入")
+            if retry:
+                signature = hashlib.sha256("theme\0verify\0等待写入".encode()).hexdigest()
+                saved = ledger.reserve(editor.feedback_scope, signature, gateway_id=editor.gateway_id)
+            editor.submit_button.click()
+            # Change state while the queued result still belongs to the previous snapshot.
+            self.window._current_plans = lambda: None
+            self._finish_ledger_job()
+            self._finish_ledger_job()
+            self.assertFalse(requests)
+            self.assertTrue(editor.input.isEnabled())
+            self.assertEqual(editor.input.toPlainText(), "等待写入")
+            if retry:
+                self.assertEqual(editor.feedback_id, saved)
+                self.assertEqual(ledger.reserve(editor.feedback_scope, signature, gateway_id=editor.gateway_id), saved)
+            else:
+                self.assertFalse(ledger._memory_entries)
+
+    def test_changed_contract_while_reserving_skips_original_send_and_keeps_new_editor_clean(self) -> None:
+        class AsyncLedger(PlanFeedbackLedger):
+            persistent = True
+
+        ledger = AsyncLedger()
+        self.window._plan_feedback_ledger = ledger
+        _, editor = self._open_approval()
+        requests = []
+        self.window.plan_feedback_requested.connect(lambda *args: requests.append(args))
+        editor.input.setPlainText("只同意原来的操作")
+        editor.submit_button.click()
+        changed = replace(editor.plan, approval_contract=PlanApprovalContract(request="改为另一项操作"))
+        self.window.render(self.manager, self.manager.gateways[0], replace(
+            self.plans, current=[changed], active=[changed],
+        ), self.context)
+        self._finish_ledger_job()
+        self._finish_ledger_job()
+        current = self.window._plan_approval_panels["theme"]
+        self.assertFalse(requests)
+        self.assertFalse(current.input.toPlainText())
+        self.assertTrue(current.input.isEnabled())
+        self.assertFalse(ledger._memory_entries)
+
+    def test_previous_step_cleanup_keeps_the_new_suggestion_and_never_resends(self) -> None:
+        class Once(PlanFeedbackLedger):
+            calls = 0
+
+            def retire(self, *args):
+                self.calls += 1
+                if self.calls == 1:
+                    raise PlanFeedbackLedgerError("write failed")
+                return super().retire(*args)
+
+        self.window._plan_feedback_ledger = Once()
+        _, editor = self._open_approval()
+        requests = []
+        self.window.plan_feedback_requested.connect(lambda *args: requests.append(args))
+        editor.input.setPlainText("第一步意见")
+        editor.submit_button.click()
+        finish = self._begin_approval(editor)
+        finish(True, "已记录", "success")
+        updated = replace(editor.plan, approval_step_id="changed")
+        self.window.render(self.manager, self.manager.gateways[0], replace(
+            self.plans, current=[updated], active=[updated],
+        ), self.context)
+        current = self.window._plan_approval_panels["theme"]
+        self.assertEqual(current.submit_button.text(), "重试清理回执")
+        self.assertFalse(current.input.toPlainText())
+        current.submit_button.click()
+        self.assertEqual(len(requests), 1)
+        self.assertTrue(current.input.isEnabled())
+        self.assertEqual(current.submit_button.text(), "提交给 Agent")
+        current.input.setPlainText("新的步骤")
+        current.submit_button.click()
+        self.assertEqual(len(requests), 2)
+        self.assertNotEqual(requests[0][2], requests[1][2])
+
+    def test_legacy_receipt_recovery_checks_original_signature_and_never_posts_the_new_draft(self) -> None:
+        ledger = self.window._plan_feedback_ledger
+        _, editor = self._open_approval()
+        original = hashlib.sha256("theme\0verify\0原建议".encode()).hexdigest()
+        previous = ledger.reserve(editor.feedback_scope, original)
+        requests, reads = [], []
+        self.window.plan_feedback_requested.connect(lambda *args: requests.append(args))
+        responses = iter([None, {"stepId": "changed", "text": "原建议", "deliveryStatus": "delivered"},
+                          {"stepId": "verify", "text": "原建议", "deliveryStatus": "pending"}])
+
+        def check(role, plan, feedback):
+            reads.append((role, plan, feedback))
+            return next(responses)
+
+        self.window._read_feedback_receipt = check
+        editor.input.setPlainText("另一份意见")
+        for _ in range(2):
+            editor.submit_button.click()
+            self.assertEqual(ledger.reserve(editor.feedback_scope, original), previous)
+            self.assertTrue(editor.input.isEnabled())
+        editor.submit_button.click()
+        self.assertEqual(reads, [("Rabi", "theme", previous)] * 3)
+        self.assertFalse(requests)
+        self.assertFalse(ledger._memory_entries)
+        self.assertEqual(editor.input.toPlainText(), "另一份意见")
+        self.assertIn("原建议已记录", editor.notice.text())
+        self.assertIn("本次未发送", editor.notice.text())
+
+    def test_old_receipt_cannot_be_adopted_by_an_unverified_route(self) -> None:
+        ledger = PlanFeedbackLedger()
+        old = ledger.reserve("role\0plan", "same suggestion")
+        next(iter(ledger._memory_entries.values())).pop("gatewayHash", None)
+        with self.assertRaisesRegex(PlanFeedbackLedgerError, "航线"):
+            ledger.reserve("role\0plan", "same suggestion", gateway_id="other")
+        self.assertEqual(ledger.reserve("role\0plan", "same suggestion"), old)
+
+    def test_rebound_or_unavailable_step_cannot_reserve_from_an_old_card(self) -> None:
+        _, editor = self._open_approval()
+        requests = []
+        self.window.plan_feedback_requested.connect(lambda *args: requests.append(args))
+        editor.input.setPlainText("核对当前步骤")
+        for updated in (None, replace(editor.plan, approval_step_id="new"), replace(editor.plan, approval_enabled=False)):
+            with self.subTest(updated=updated):
+                self.window._current_plans = lambda: replace(self.plans, active=[updated], current=[]) if updated else None
+                editor.submit_button.click()
+                self.assertFalse(editor.feedback_id)
+                self.assertFalse(requests)
+                self.assertIn("刷新", editor.notice.text())
+
+    def test_reopening_feedback_restores_only_its_own_route_and_step(self) -> None:
+        _, old = self._open_approval()
+        old.input.setPlainText("等待回执的意见")
+        old.submit_button.click()
+        original_id = old.feedback_id
+        done = self._begin_approval(old)
+        original = self.manager
+        self.manager = replace(original, gateways=[dict(original.gateways[0], id="sibling")])
+        _, other = self._open_approval()
+        self.assertFalse(other.input.toPlainText())
+        other.input.setPlainText("等待回执的意见")
+        other.submit_button.click()
+        self.assertFalse(other.feedback_id)
+        self.assertIn("原航线", other.notice.text())
+        self.assertFalse(done(False, "尚未确认", "warning"))
+        self.assertTrue(other.input.isEnabled())
+        self.manager = original
+        _, again = self._open_approval()
+        self.assertEqual(again.feedback_id, original_id)
+        self.assertEqual(again.input.toPlainText(), "等待回执的意见")
+        self.assertTrue(again.input.isEnabled())
+        again.submit_button.click()
+        retry = self._begin_approval(again)
+        self.window.set_view("recent_memory")
+        self.window.set_view("current")
+        current = self.window._plan_approval_panels["theme"]
+        self.assertFalse(current.input.isEnabled())
+        self.assertEqual(current.feedback_id, original_id)
+        self.assertTrue(retry(True, "提交成功", "success"))
+        self.assertEqual(current.input.toPlainText(), "")
+        self.assertFalse(done(True, "重复回执", "success"))
+        self.assertFalse(self.window._submissions)
+
+    def test_open_menu_keeps_the_selected_action_until_dismissed(self) -> None:
+        menu = self.window.more_menu
+        self.window.set_actions([("原操作", lambda: None, True)])
+        menu.show()
+        active = menu.actions()[0]
+        menu.setActiveAction(active)
+        self.window.set_actions([("中间操作", lambda: None, True)])
+        self.window.set_actions([("最新操作", lambda: None, True)])
+        self.assertIs(menu.activeAction(), active)
+        menu.hide()
+        self.app.processEvents()
+        self.assertEqual(menu.actions()[0].text(), "最新操作")
+
+    def test_changed_route_blocks_the_old_card_before_reserving_feedback(self) -> None:
+        self.window._feedback_target = lambda: ("default-main", "other")
+        _, editor = self._open_approval()
+        requests = []
+        self.window.plan_feedback_requested.connect(lambda *args: requests.append(args))
+        editor.input.setPlainText("先核对角色")
+        editor.submit_button.click()
+        self.assertFalse(editor.feedback_id)
+        self.assertFalse(requests)
+        self.assertIn("刷新", editor.notice.text())
+        self.assertEqual(editor.input.toPlainText(), "先核对角色")
+
     def test_theme_refresh_keeps_pending_feedback_receipt_and_uncertain_retry(self) -> None:
         window = self.window
         _, approval = self._open_approval()
@@ -223,7 +517,7 @@ class TaskWindowLayoutTest(unittest.TestCase):
         window.plan_feedback_requested.connect(lambda *args: requests.append(args))
         approval.input.setPlainText("补充回归。")
         approval.submit_button.click()
-        window.set_plan_feedback_pending("theme", True)
+        finish = self._begin_approval(approval)
         for name in ("light", "light", "dark"):
             window.apply_theme(name)
             self.app.processEvents()
@@ -232,14 +526,14 @@ class TaskWindowLayoutTest(unittest.TestCase):
             self.assertFalse(active.submit_button.isEnabled())
             self.assertEqual(active.notice.property("noticeTone"), "pending")
             self.assertEqual(active.feedback_id, requests[0][2])
-        window.complete_plan_feedback("theme", False, "等待回执", "warning")
+        finish(False, "等待回执", "warning")
         window.apply_theme("light")
         self.assertEqual(approval.input.toPlainText(), "补充回归。")
         approval.submit_button.click()
         self.assertEqual(requests[1], requests[0])
-        window.set_plan_feedback_pending("theme", True)
+        finish = self._begin_approval(approval)
         window.apply_theme("dark")
-        window.complete_plan_feedback("theme", True, "已完成")
+        finish(True, "已完成", "success")
         self.assertEqual(approval.input.toPlainText(), "")
         approval.input.setPlainText("新的建议。")
         approval.submit_button.click()

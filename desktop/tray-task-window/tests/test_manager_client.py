@@ -102,6 +102,116 @@ class _RecordingManagerClient(ManagerClient):
         self.binary_posts.append((path, payload, timeout_seconds))
 
 
+class PlanFeedbackReadbackTest(unittest.TestCase):
+    role = "角色 / A"
+    plan = "plan / A"
+    feedback = "feedback-original"
+    path = "/api/roles/%E8%A7%92%E8%89%B2%20%2F%20A/plans/plan%20%2F%20A/feedback"
+
+    def setUp(self) -> None:
+        from unittest.mock import Mock
+
+        self.client = _RecordingManagerClient()
+        self.meta = {
+            "applicationGenerationId": "app-generation",
+            "managerInstanceId": "manager-instance",
+            "health": {"live": True, "state": "healthy"},
+        }
+        self.record = {
+            "id": self.feedback, "roleId": self.role, "planId": self.plan,
+            "source": "tray", "author": "user", "kind": "approval_suggestion",
+            "stepId": "original-step", "gatewayId": "original-route",
+            "text": "First line\nSecond line", "deliveryStatus": "pending",
+        }
+        self.payload = {"code": 0, "data": {"count": 1, "records": [self.record]}}
+        self.calls = []
+
+        def read_meta(path):
+            self.calls.append(path)
+            return self.meta
+
+        def read_resource(path):
+            self.calls.append(path)
+            return self.payload, '"revision"'
+
+        self.meta_read = Mock(side_effect=read_meta)
+        self.resource_read = Mock(side_effect=read_resource)
+        self.client._get_json = self.meta_read
+        self.client._get_json_resource = self.resource_read
+
+    def tearDown(self) -> None:
+        self.assertEqual(self.client.posts, [])
+        self.assertEqual(self.client.binary_posts, [])
+
+    def read(self):
+        return self.client.read_plan_feedback_receipt(self.role, self.plan, self.feedback)
+
+    def test_reads_original_not_latest_with_encoded_path_and_identity_fences(self) -> None:
+        recent = {**self.record, "id": "other", "gatewayId": "new-route"}
+        self.payload["data"] = {"count": 2, "latest": recent, "records": [recent, self.record]}
+        for status in ("pending", "delivered", "failed"):
+            with self.subTest(status=status):
+                self.calls.clear()
+                self.record["deliveryStatus"] = status
+                self.assertEqual(self.read(), self.record)
+                self.assertEqual(self.calls, ["/meta", self.path, "/meta"])
+
+    def test_optional_fields_stay_absent_and_degraded_live_manager_can_read(self) -> None:
+        self.meta["health"] = {"live": True, "state": "degraded", "requiredReady": False}
+        del self.record["stepId"], self.record["gatewayId"]
+        self.assertEqual(self.read(), self.record)
+
+    def test_read_fails_closed_on_identity_change_or_unavailable_manager(self) -> None:
+        for invalid in (None, {}, {**self.meta, "applicationGenerationId": "different"},
+                        {**self.meta, "managerInstanceId": "different"},
+                        {**self.meta, "health": {"live": False, "state": "healthy"}},
+                        {**self.meta, "health": {"live": True, "state": "stopped"}}, TimeoutError()):
+            self.meta_read.side_effect = [invalid]
+            self.resource_read.reset_mock()
+            self.assertIsNone(self.read())
+            self.resource_read.assert_not_called()
+            self.meta_read.side_effect = [self.meta, invalid]
+            self.assertIsNone(self.read())
+            self.resource_read.assert_called_once_with(self.path)
+
+    def test_rejects_weak_missing_or_ambiguous_revision_and_read_errors(self) -> None:
+        for tag in (None, "", '""', 'W/"revision"', "unquoted", '"a", "b"', '"a\nb"'):
+            self.resource_read.side_effect = [(self.payload, tag)]
+            self.assertIsNone(self.read())
+        for error in (TimeoutError(), ValueError(), HTTPError("mock", 404, "missing", None, None)):
+            self.resource_read.side_effect = [error]
+            self.assertIsNone(self.read())
+
+    def test_rejects_missing_ambiguous_or_partial_projection(self) -> None:
+        other = {**self.record, "id": "other"}
+        for payload in (None, [], {}, {**self.payload, "code": -1}, {**self.payload, "code": False},
+                        {**self.payload, "partial": True}, {"code": 0, "data": None},
+                        {"code": 0, "data": {"count": 2, "records": [self.record]}},
+                        {"code": 0, "data": {"count": 0, "records": [], "latest": self.record}},
+                        {"code": 0, "data": {"count": 1, "records": [other]}},
+                        {"code": 0, "data": {"count": 2, "records": [self.record, None]}},
+                        {"code": 0, "data": {"count": 2, "records": [self.record, self.record]}}):
+            self.resource_read.side_effect = [(payload, '"revision"')]
+            self.assertIsNone(self.read())
+
+    def test_rejects_wrong_origin_or_malformed_record(self) -> None:
+        for field, value in (("roleId", "other"), ("planId", "other"), ("source", "webgui"),
+                             ("author", "agent"), ("kind", "guidance"), ("text", " "),
+                             ("text", 123), ("text", "x" * 2001), ("text", "\udc00"),
+                             ("deliveryStatus", "record_only"), ("deliveryStatus", []),
+                             ("stepId", 2), ("stepId", " "), ("gatewayId", []), ("gatewayId", "")):
+            with self.subTest(field=field):
+                self.payload["data"]["records"] = [{**self.record, field: value}]
+                self.assertIsNone(self.read())
+
+    def test_blank_or_ambiguous_ids_do_not_start_lookup(self) -> None:
+        for bad in ("", " ", ".", "..", " padded"):
+            self.assertIsNone(self.client.read_plan_feedback_receipt(bad, self.plan, self.feedback))
+            self.assertIsNone(self.client.read_plan_feedback_receipt(self.role, bad, self.feedback))
+        self.assertIsNone(self.client.read_plan_feedback_receipt(self.role, self.plan, ""))
+        self.assertEqual(self.calls, [])
+
+
 class ManagerSnapshotTest(unittest.TestCase):
     def test_desktop_settings_reads_shared_theme(self) -> None:
         client = _RecordingManagerClient()

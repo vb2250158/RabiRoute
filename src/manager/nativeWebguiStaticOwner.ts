@@ -210,16 +210,28 @@ export class NativeWebguiStaticOwner {
       input.prepareResponse(200, headers); input.assertCurrent(); input.response.writeHead(200, headers);
       if (input.request.method === "HEAD") { input.response.end(); return; }
       const owner = this;
+      const frameBytes = 64 * 1024;
+      // A bounded disk read can cover two wire frames. Revalidate after each
+      // read and again before yielding a buffered frame across backpressure.
+      const readBytes = headers["content-type"] === webTypes[".js"] || headers["content-type"] === webTypes[".css"]
+        ? 2 * frameBytes : frameBytes;
       source = Readable.from((async function* () {
         let position = 0;
-        while (true) {
+        while (position < file.stat.size) {
           await owner.assertFile(file, input, trace);
-          const buffer = Buffer.alloc(64 * 1024);
+          // With a frame already queued, keep the read-ahead within 128 KiB.
+          const windowBytes = input.response.writableNeedDrain || pump?.readableLength ? frameBytes : readBytes;
+          const buffer = Buffer.alloc(Math.min(windowBytes, file.stat.size - position));
           const { bytesRead } = await traceFsAwait(trace, "file.stream.read", file.handle.read(buffer, 0, buffer.length, position)); input.assertCurrent();
-          if (!bytesRead) break;
-          await owner.assertFile(file, input, trace);
-          position += bytesRead; yield buffer.subarray(0, bytesRead);
+          if (!bytesRead) throw new Error("Static resource changed while reading.");
+          position += bytesRead;
+          for (let offset = 0; offset < bytesRead; offset += frameBytes) {
+            await owner.assertFile(file, input, trace);
+            yield buffer.subarray(offset, Math.min(offset + frameBytes, bytesRead));
+          }
         }
+        // Recheck identity when the final frame drains, including empty files.
+        await owner.assertFile(file, input, trace);
       })(), { highWaterMark: 1 });
       pump = revision ? documentRewrite(revision) : new PassThrough({ highWaterMark: 64 * 1024 });
       responseFinished = finished(input.response, { cleanup: true });
@@ -342,9 +354,10 @@ export class NativeWebguiStaticOwner {
     }
     const index = await this.open(root, "index.html", input, trace);
     if (index) {
-      await this.close(index, trace);
+      const serveIndex = relative === "index.html";
+      if (!serveIndex) await this.close(index, trace);
       const assetPath = relative.split(path.sep).join("/");
-      const file = await this.distributionFile(root, relative, gzipAsset(assetPath, input), input, trace)
+      const file = serveIndex ? index : await this.distributionFile(root, relative, gzipAsset(assetPath, input), input, trace)
         ?? (!path.extname(relative) ? await this.open(root, "index.html", input, trace) : undefined);
       if (file) {
         if (file.realRoot !== index.realRoot || !sameRoot(file.rootStat, index.rootStat)) {

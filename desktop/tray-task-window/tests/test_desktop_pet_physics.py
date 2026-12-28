@@ -143,6 +143,7 @@ class ThrowWindowTest(unittest.TestCase):
         self.cursor = (100, 100)
         self.bounds = (50, 50, 256, 256)
         self.native.sample.side_effect = lambda: (self.cursor, self.bounds)
+        self.native.bounds.side_effect = lambda: self.bounds
         self.native.button_down.return_value = True
         self.native.move.return_value = True
         self.native.display_areas.return_value = [FlightTest.area]
@@ -181,11 +182,13 @@ class ThrowWindowTest(unittest.TestCase):
         self.assertIsNotNone(self.window._flight)
         self.assertTrue(self.window.pointer_engaged)
         self.assertEqual(finished.count(), 0)
+        self.native.sample.reset_mock()
         for _ in range(1000):
             self.clock += .016
             self.window._advance_drag()
             if not self.window.pointer_engaged:
                 break
+        self.native.sample.assert_not_called()
         self.assertFalse(self.window.pointer_engaged)
         self.assertIsNone(self.window._flight)
         self.assertEqual(finished.count(), 1)

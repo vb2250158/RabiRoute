@@ -103,6 +103,7 @@ for (const layout of [undefined, "revision"] as const) {
     t.after(() => fs.rm(path.dirname(fixture.root), { recursive: true, force: true }));
     const first = await loadPluginPackage(fixture.root, fixture.runtime, "manager", { layout });
     const reads = t.mock.method(fs, "readFile"), copies = t.mock.method(fs, "copyFile"), renames = t.mock.method(fs, "rename");
+    const mkdir = t.mock.method(fs, "mkdir"), rmdir = t.mock.method(fs, "rmdir"), remove = t.mock.method(fs, "rm");
     const current = await loadPluginPackage(fixture.root, fixture.runtime, "manager", { layout });
     assert.deepEqual(current, first);
     const paths = reads.mock.calls.map(call => path.resolve(String(call.arguments[0])));
@@ -110,10 +111,23 @@ for (const layout of [undefined, "revision"] as const) {
     assert.equal(paths.filter(file => file === first.entryPath).length, 1);
     assert.equal(copies.mock.callCount(), 0);
     assert.equal(renames.mock.callCount(), 0);
+    assert.equal(mkdir.mock.callCount(), 0);
+    assert.equal(rmdir.mock.callCount(), 0);
+    assert.equal(remove.mock.callCount(), 0);
     await assert.rejects(loadPluginPackage(fixture.root, fixture.runtime, "gateway", { layout }), /does not support host/);
     assert.deepEqual(await fs.readdir(path.join(fixture.runtime, ".staging")), []);
   });
 }
+
+test("a cached package validates the staging identity without taking a directory lease", async t => {
+  const fixture = await packageFixture();
+  t.after(() => fs.rm(path.dirname(fixture.root), { recursive: true, force: true }));
+  const first = await loadPluginPackage(fixture.root, fixture.runtime, "manager");
+  await fs.rmdir(path.join(fixture.runtime, ".staging"));
+  await assert.rejects(loadPluginPackage(fixture.root, fixture.runtime, "manager", { stagingId: "../other" }), /staging identity/);
+  assert.deepEqual(await loadPluginPackage(fixture.root, fixture.runtime, "manager"), first);
+  await assert.rejects(fs.stat(path.join(fixture.runtime, ".staging")), { code: "ENOENT" });
+});
 
 test("a missed cache cannot select the revision after source mutation, even when another publisher wins", async t => {
   const fixture = await packageFixture();

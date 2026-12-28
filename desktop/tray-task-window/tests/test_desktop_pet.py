@@ -5,7 +5,8 @@ import io
 import threading
 import time
 import unittest
-from unittest.mock import MagicMock, call, patch
+from concurrent.futures import CancelledError
+from unittest.mock import ANY, MagicMock, call, patch
 from urllib.error import HTTPError
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -104,7 +105,7 @@ class DesktopPetCatalogTest(unittest.TestCase):
 
     def test_binding_parser_keeps_persona_scoped_presentation_settings(self) -> None:
         client = DesktopPetClient("http://127.0.0.1:8790", "YeYu")
-        client._get = lambda _path: (  # type: ignore[method-assign]
+        client._get = lambda _path, *, cancel=None: (  # type: ignore[method-assign]
             b'{"data":{"personaId":"YeYu","binding":{"enabled":true,"packId":"night",'
             b'"scale":0.75,"opacity":0.8,"placement":{"screen":"DISPLAY-2","xRatio":0.2,"yRatio":0.9},'
             b'"alwaysOnTop":false,"clickThrough":true,"locked":true,"hideOnFullscreen":true,'
@@ -122,7 +123,7 @@ class DesktopPetCatalogTest(unittest.TestCase):
         client = DesktopPetClient("http://127.0.0.1:8790", "YeYu")
         requested_paths: list[str] = []
 
-        def fake_get(path: str) -> bytes:
+        def fake_get(path: str, *, cancel=None) -> bytes:
             requested_paths.append(path)
             return b'{"data":{"personaId":"YeYu","packs":[]}}'
 
@@ -290,6 +291,70 @@ class DesktopPetClientTest(unittest.TestCase):
         self.assertEqual(request.call_count, 2)
         sleep.assert_called_once()
 
+    def test_cancelling_one_retry_leaves_other_actions_usable(self) -> None:
+        client = DesktopPetClient("http://127.0.0.1", "sample")
+        delays = []
+
+        class StopDuringBackoff(threading.Event):
+            def wait(self, timeout=None):
+                delays.append(timeout)
+                self.set()
+                return super().wait(timeout)
+
+        busy = HTTPError("http://127.0.0.1/frame", 429, "busy", {}, None)
+        with patch("rabiroute_tray.desktop_pet_client.urlopen", side_effect=[busy, _BinaryResponse(b"next")]) as request:
+            with self.assertRaises(CancelledError):
+                client._get("/frame", cancel=StopDuringBackoff())
+            self.assertEqual(delays, [0.25])
+            self.assertEqual(request.call_count, 1)
+            self.assertEqual(client._get("/next", cancel=threading.Event()), b"next")
+
+    def test_cancelled_transfer_cannot_advance_playback(self) -> None:
+        client = DesktopPetClient("http://127.0.0.1", "sample")
+        state = DesktopPetState("idle", "png-sequence", ("/first", "/second"), 12, True)
+        pack = DesktopPetPack("test", "Test", "sample", 512, 512, 0.5, {"idle": state})
+        stop = threading.Event()
+        played = []
+
+        class LastReply(_BinaryResponse):
+            def read(self):
+                stop.set()
+                return super().read()
+
+        with patch("rabiroute_tray.desktop_pet_client.urlopen", return_value=LastReply(b"frame")) as request:
+            with self.assertRaises(CancelledError):
+                client.load_animation(pack, "idle", cancel=stop, asset_ready=played.append)
+            request.assert_called_once()
+        self.assertEqual(played, [])
+
+    def test_rejected_frame_cancels_the_sibling_retry(self) -> None:
+        client = DesktopPetClient("http://127.0.0.1", "sample")
+        state = DesktopPetState("idle", "png-sequence", ("/first", "/retry"), 12, True)
+        pack = DesktopPetPack("test", "Test", "sample", 512, 512, 0.5, {"idle": state})
+        busy, rejected = threading.Event(), threading.Event()
+        attempts = []
+
+        def respond(request, **_):
+            if request.full_url.endswith("/first"):
+                self.assertTrue(busy.wait(5))
+                return _BinaryResponse(b"one")
+            attempts.append(request.full_url)
+            busy.set()
+            if len(attempts) == 1:
+                self.assertTrue(rejected.wait(5))
+                raise HTTPError(request.full_url, 503, "busy", {}, None)
+            return _BinaryResponse(b"two")
+
+        def reject(_):
+            rejected.set()
+            raise ValueError("rejected first frame")
+
+        with patch("rabiroute_tray.desktop_pet_client.urlopen", side_effect=respond):
+            with self.assertRaisesRegex(ValueError, "rejected first frame"):
+                client.load_animation(pack, "idle", max_concurrency=2, asset_ready=reject)
+            self.assertEqual(len(attempts), 1)
+            self.assertEqual(client.load_animation(pack, "idle", max_concurrency=2).assets, (b"one", b"two"))
+
     def test_animation_asset_downloads_are_spaced_for_nas_storage(self) -> None:
         client = DesktopPetClient("http://127.0.0.1:8790", "YeYu", asset_interval_seconds=0.1)
         state = DesktopPetState("idle", "png-sequence", ("/1.png", "/2.png", "/3.png"), 12, True)
@@ -303,6 +368,96 @@ class DesktopPetClientTest(unittest.TestCase):
 
         self.assertEqual(loaded.assets, (b"1", b"2", b"3"))
         self.assertEqual(sleep.call_args_list, [call(0.1), call(0.1)])
+
+    def test_parallel_load_limits_lookahead_and_stops_on_a_rejected_frame(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        client = DesktopPetClient("http://127.0.0.1", "sample")
+        urls = tuple(f"/{i}.png" for i in range(96))
+        state = DesktopPetState("idle", "png-sequence", urls, 12, True)
+        pack = DesktopPetPack("test", "Test", "sample", 512, 512, 0.5, {"idle": state})
+        scheduled: list[str] = []
+        delivered: list[bytes] = []
+
+        class ObservedPool(ThreadPoolExecutor):
+            def submit(self, fn, url):
+                scheduled.append(url)
+                return super().submit(fn, url)
+
+        def reject(payload):
+            delivered.append(payload)
+            raise ValueError("invalid frame")
+
+        with (
+            patch("rabiroute_tray.desktop_pet_client.ThreadPoolExecutor", ObservedPool),
+            patch.object(client, "_get", side_effect=lambda url, *, cancel=None: url.encode()),
+            self.assertRaisesRegex(ValueError, "invalid frame"),
+        ):
+            client.load_animation(pack, "idle", max_concurrency=20, asset_ready=reject)
+
+        self.assertEqual(delivered, [b"/0.png"])
+        self.assertEqual(scheduled, list(urls[:len(scheduled)]))
+        self.assertGreaterEqual(len(scheduled), 4)
+        self.assertLessEqual(len(scheduled), 8)
+
+    def test_parallel_load_reuses_each_url_only_within_one_action_and_reports_every_frame(self) -> None:
+        client = DesktopPetClient("http://127.0.0.1", "sample")
+        urls = ("/first", "/other", "/first", "/other", "/last", "/first") * 5
+        state = DesktopPetState("idle", "png-sequence", urls, 12, True)
+        pack = DesktopPetPack("test", "Test", "sample", 512, 512, 0.5, {"idle": state})
+        played: list[bytes] = []
+        with patch.object(client, "_get", side_effect=lambda url, *, cancel=None: url.encode()) as download:
+            animation = client.load_animation(pack, "idle", max_concurrency=2, asset_ready=played.append)
+            self.assertEqual(animation.assets, tuple(url.encode() for url in urls))
+            self.assertEqual(played, list(animation.assets))
+            self.assertCountEqual(download.call_args_list, [call(url, cancel=ANY) for url in set(urls)])
+            download.reset_mock()
+            download.side_effect = lambda url, *, cancel=None: b"new" + url.encode()
+            updated = client.load_animation(pack, "idle", max_concurrency=4)
+            self.assertEqual(updated.assets, tuple(b"new" + url.encode() for url in urls))
+            self.assertEqual(download.call_count, 3)
+
+    def test_parallel_load_discards_an_incomplete_download_and_retries_from_the_source(self) -> None:
+        client = DesktopPetClient("http://127.0.0.1", "sample")
+        urls = tuple(f"/{i}.png" for i in range(32))
+        state = DesktopPetState("idle", "png-sequence", urls, 12, True)
+        pack = DesktopPetPack("test", "Test", "sample", 512, 512, 0.5, {"idle": state})
+        played: list[bytes] = []
+
+        def interrupted(url, *, cancel=None):
+            if url == urls[1]:
+                raise TimeoutError("interrupted")
+            return b"partial"
+
+        with patch.object(client, "_get", side_effect=interrupted) as download:
+            with self.assertRaisesRegex(TimeoutError, "interrupted"):
+                client.load_animation(pack, "idle", max_concurrency=4, asset_ready=played.append)
+            self.assertEqual(played, [b"partial"])
+            self.assertLessEqual(download.call_count, 9)
+            download.reset_mock()
+            download.side_effect = lambda url, *, cancel=None: url.encode()
+            retried = client.load_animation(pack, "idle", max_concurrency=4)
+            self.assertEqual(retried.assets, tuple(url.encode() for url in urls))
+            self.assertEqual(download.call_count, len(urls))
+
+    def test_reads_and_updates_require_a_confirmed_binding_for_this_persona(self) -> None:
+        client = DesktopPetClient("http://127.0.0.1", "sample")
+        invalid = (
+            b'{"code":-1,"data":{"personaId":"sample","binding":{"enabled":true}}}',
+            b'{"code":0,"data":{"personaId":"other","binding":{"enabled":true}}}',
+            b'{"code":0,"data":{"personaId":"sample"}}',
+            b'{"code":0,"data":{"personaId":"sample","binding":[]}}',
+        )
+        for body in invalid:
+            for operation in ("GET", "PATCH"):
+                with (self.subTest(body=body, operation=operation),
+                      patch("rabiroute_tray.desktop_pet_client.urlopen", return_value=_BinaryResponse(body)) as send):
+                    with self.assertRaises(ValueError):
+                        if operation == "GET":
+                            client.binding()
+                        else:
+                            client.update_binding({"enabled": False})
+                    send.assert_called_once()
 
     def test_binding_updates_use_the_desktop_pet_plugin_route(self) -> None:
         client = DesktopPetClient("http://127.0.0.1:8790", "YeYu")

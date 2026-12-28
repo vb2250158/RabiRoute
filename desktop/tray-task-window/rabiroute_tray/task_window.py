@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-import hashlib
+from collections.abc import Callable
+from dataclasses import dataclass
 from urllib.parse import quote
 
+from shiboken6 import isValid
 from PySide6.QtCore import QPoint, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QKeyEvent, QMouseEvent, QPixmap
 from PySide6.QtWidgets import (
@@ -36,7 +38,7 @@ from .plugin_catalog import (
     DesktopPluginSettingsSection,
     create_builtin_desktop_extension_registry,
 )
-from .plan_feedback_ledger import PlanFeedbackLedger, PlanFeedbackLedgerError
+from .plan_feedback_ledger import PlanFeedbackLedger, PlanFeedbackLedgerError, UnverifiedPlanFeedback, feedback_signature
 from .qt_async import QtAsyncTask, start_qt_task
 from .theme import apply_rabi_menu_theme, normalize_theme, rabi_scrollbar_stylesheet, theme_stylesheet
 from .theme_colors import readable
@@ -486,6 +488,27 @@ class PlanDetailPanel(QFrame):
         row.setAccessibleName(f"第 {index} 步，{step.title}，{state_text}")
         return row
 
+@dataclass
+class _PlanSubmission:
+    gateway_id: str
+    plan: PlanItem
+    signature: str
+    feedback_id: str
+    text: str
+    pending: bool = True
+    message: str = ""
+    tone: str = ""
+    cleanup: Callable[[], None] | None = None
+
+    def matches(self, editor: PlanApprovalPanel) -> bool:
+        return (
+            self.gateway_id == editor.gateway_id
+            and self.plan.plan_id == editor.plan.plan_id
+            and self.plan.approval_step_id == editor.plan.approval_step_id
+            and self.plan.approval_contract == editor.plan.approval_contract
+        )
+
+
 class PlanApprovalPanel(QFrame):
     submit_requested = Signal(str, str, str, str)
 
@@ -497,6 +520,10 @@ class PlanApprovalPanel(QFrame):
     ) -> None:
         super().__init__()
         self.plan = plan
+        self.gateway_id = ""
+        self.prepare_feedback: Callable[[PlanApprovalPanel, str, str], None] | None = None
+        self.retry_cleanup: Callable[[], None] | None = None
+        self.target_current: Callable[[], bool] | None = None
         self.feedback_scope = f"{role_id}\0{plan.plan_id}"
         self.feedback_ledger = feedback_ledger or PlanFeedbackLedger()
         self.feedback_id = ""
@@ -658,6 +685,12 @@ class PlanApprovalPanel(QFrame):
             layout.addWidget(row)
 
     def _submit(self) -> None:
+        if self.retry_cleanup is not None:
+            self.retry_cleanup()
+            return
+        if self.target_current is not None and not self.target_current():
+            self._set_notice("无法确认当前航线或审批步骤，请刷新面板后再提交。", "warning")
+            return
         if not self.plan.approval_enabled:
             self.complete(False, "审批资料不完整，补齐前禁止审批。", "error")
             return
@@ -668,11 +701,12 @@ class PlanApprovalPanel(QFrame):
         if len(text) > 2000:
             self.complete(False, "审批建议不能超过 2000 个字符。", "error")
             return
-        signature = hashlib.sha256(
-            f"{self.plan.plan_id}\0{self.plan.approval_step_id}\0{text}".encode("utf-8")
-        ).hexdigest()
+        signature = feedback_signature(self.plan.plan_id, self.plan.approval_step_id, text)
+        if self.prepare_feedback is not None:
+            self.prepare_feedback(self, signature, text)
+            return
         try:
-            self.feedback_id = self.feedback_ledger.reserve(self.feedback_scope, signature)
+            self.feedback_id = self.feedback_ledger.reserve(self.feedback_scope, signature, gateway_id=self.gateway_id)
         except PlanFeedbackLedgerError as error:
             self.complete(False, f"无法安全保存本次提交标识，尚未发送：{error}", "error")
             return
@@ -705,6 +739,13 @@ class PlanApprovalPanel(QFrame):
             self.feedback_id = ""
             self.feedback_signature = ""
         self._set_notice(message, tone or ("success" if succeeded else "error"))
+
+    def offer_cleanup(self, message: str, retry: Callable[[], None]) -> None:
+        self.retry_cleanup = retry
+        self.input.setEnabled(False)
+        self.submit_button.setEnabled(True)
+        self.submit_button.setText("重试清理回执")
+        self._set_notice(f"{message} 本地回执尚未清理。重试只会清理回执。", "warning")
 
     def _set_notice(self, message: str, tone: str) -> None:
         self.notice.setText(message)
@@ -1040,6 +1081,9 @@ class TaskWindow(QWidget):
         plugin_manager_factory=None,
         extension_registry: DesktopExtensionRegistry | None = None,
         feedback_ledger: PlanFeedbackLedger | None = None,
+        feedback_target: Callable[[], tuple[str, str]] | None = None,
+        current_plans: Callable[[], PlanSnapshot | None] | None = None,
+        read_feedback_receipt: Callable[[str, str, str], dict | None] | None = None,
     ) -> None:
         super().__init__()
         self.setWindowTitle("RabiRoute 角色面板")
@@ -1050,8 +1094,15 @@ class TaskWindow(QWidget):
         self._expanded_cards: set[str] = set()
         self._plan_approval_panels: dict[str, PlanApprovalPanel] = {}
         self._plan_feedback_ledger = feedback_ledger or PlanFeedbackLedger.durable_default()
+        self._feedback_target = feedback_target
+        self._current_plans = current_plans
+        self._read_feedback_receipt = read_feedback_receipt
+        # Keep only unresolved submissions in memory. The ledger persists no user text.
+        self._submissions: dict[str, _PlanSubmission] = {}
+        self._deferred_actions: list[tuple[str, object, bool]] | None = None
 
         self.active_view = "current"
+        self.details_notice = ""
         self.manager: ManagerSnapshot | None = None
         self.selected_gateway: dict | None = None
         self.plans: PlanSnapshot | None = None
@@ -1113,6 +1164,7 @@ class TaskWindow(QWidget):
         self.more_button.setAccessibleName("更多操作")
         self.more_menu = QMenu(self)
         self.more_menu.setObjectName("moreMenu")
+        self.more_menu.aboutToHide.connect(self._queue_deferred_actions)
         self.more_button.setMenu(self.more_menu)
         header_top.addWidget(self.collapse_button, 0, Qt.AlignVCenter)
         header_top.addWidget(self.more_button, 0, Qt.AlignVCenter)
@@ -1273,7 +1325,20 @@ class TaskWindow(QWidget):
         if view_key == "status":
             self._refresh_plugin_surfaces()
 
+    def _queue_deferred_actions(self) -> None:
+        if self._deferred_actions is not None:
+            # A triggered action still needs to run after aboutToHide.
+            QTimer.singleShot(0, self._apply_deferred_actions)
+
+    def _apply_deferred_actions(self) -> None:
+        if self._deferred_actions is not None:
+            self.set_actions(self._deferred_actions)
+
     def set_actions(self, actions: list[tuple[str, object, bool]]) -> None:
+        if self.more_menu.isVisible():
+            self._deferred_actions = actions
+            return
+        self._deferred_actions = None
         while self.action_buttons:
             button = self.action_buttons.pop()
             self.actions_layout.removeWidget(button)
@@ -1332,7 +1397,10 @@ class TaskWindow(QWidget):
         self.status_chip.setProperty("statusTone", self._status_tone(manager.connected, running))
         self.status_chip.style().unpolish(self.status_chip)
         self.status_chip.style().polish(self.status_chip)
-        self.status_detail.setText(f"当前航线：{self._gateway_label(gateway) if gateway else '未选择'}")
+        route_info = f"当前航线：{self._gateway_label(gateway) if gateway else '未选择'}"
+        self.status_detail.setText(self.details_notice if self.details_notice and (
+            plans.current or plans.active or plans.archived or context.recent_memory or context.consolidated_memory
+        ) else route_info)
         self._render_route_buttons()
         self._render_active_view()
         if self.active_view == "status":
@@ -1421,32 +1489,214 @@ class TaskWindow(QWidget):
         gateway_id = str((self.selected_gateway or {}).get("id") or "")
         if self.manager is None or not self.manager.connected or not gateway_id:
             return
+        if self._feedback_target is not None and self._feedback_target() != (gateway_id, self.plans.role_id):
+            return
         url = self.manager.manager_url.rstrip("/") + "/#/routes/" + quote(gateway_id, safe="") + "/persona"
         QDesktopServices.openUrl(QUrl(url))
 
-    def set_plan_feedback_pending(self, plan_id: str, pending: bool) -> None:
-        panel = self._plan_approval_panels.get(plan_id)
-        if panel is not None:
-            panel.set_pending(pending)
+    def _can_submit(self, gateway_id: str, role_id: str, plan: PlanItem) -> bool:
+        if self._feedback_target is not None and (
+            not gateway_id or not role_id or self._feedback_target() != (gateway_id, role_id)
+        ):
+            return False
+        if self._current_plans is None:
+            return True
+        latest = self._current_plans()
+        if latest is None or latest.role_id != role_id:
+            return False
+        return any(
+            item.plan_id == plan.plan_id and item.approval_enabled
+            and item.approval_step_id == plan.approval_step_id
+            and item.approval_contract == plan.approval_contract
+            for group in (latest.current, latest.active, latest.archived) for item in group
+        )
 
-    def complete_plan_feedback(
-        self,
-        plan_id: str,
-        succeeded: bool,
-        message: str,
-        tone: str = "",
-        *,
-        retire: bool = False,
-    ) -> None:
+    def _feedback_io(self, job, completed) -> None:
+        # Disk operations share the ledger lock. An in-memory ledger needs no I/O.
+        if self._plan_feedback_ledger.persistent:
+            start_qt_task(job, lambda _task, result: completed(result) if isValid(self) else None)
+            return
+        try:
+            result = job()
+        except Exception as error:
+            result = error
+        completed(result)
+
+    def _editor_for(
+        self, scope: str, operation: _PlanSubmission, *, cleanup_only: bool = False,
+    ) -> PlanApprovalPanel | None:
+        editor = self._plan_approval_panels.get(operation.plan.plan_id)
+        if editor is None or not isValid(editor) or editor.feedback_scope != scope:
+            return None
+        return editor if cleanup_only or operation.matches(editor) else None
+
+    def _reserve_feedback(self, editor: PlanApprovalPanel, signature: str, text: str) -> None:
+        scope = editor.feedback_scope
+        previous = self._submissions.get(scope)
+        if previous and (previous.pending or previous.cleanup):
+            editor._set_notice("这份计划还有未完成的操作，请回到原航线核对提交结果。", "warning")
+            return
+        operation = _PlanSubmission(editor.gateway_id, editor.plan, signature, "", text)
+        self._submissions[scope] = operation
+        editor.set_pending(True)
+        editor._set_notice("正在保存提交标识…", "pending")
+
+        ledger = self._plan_feedback_ledger
+        read_receipt = self._read_feedback_receipt
+        role_id, _, plan_id = scope.partition("\0")
+        changed = previous is not None and not previous.matches(editor)
+
+        def reserve():
+            try:
+                feedback_id, created = ledger.reserve_with_status(scope, signature, gateway_id=operation.gateway_id)
+                if not created and changed:
+                    raise UnverifiedPlanFeedback(feedback_id, "审批内容已变，请先核对原建议。")
+            except UnverifiedPlanFeedback as original:
+                if not read_receipt:
+                    raise
+                receipt = read_receipt(role_id, plan_id, original.feedback_id)
+                if receipt is None:
+                    raise
+                # Recompute the original signature. A different draft may have opened the recovery path.
+                prior = feedback_signature(plan_id, receipt.get("stepId") or "", receipt["text"])
+                if not ledger.retire(scope, prior, original.feedback_id):
+                    raise
+                return receipt["deliveryStatus"]
+            return feedback_id, created
+
+        def reserved(result) -> None:
+            if self._submissions.get(scope) is not operation:
+                return
+            current = self._editor_for(scope, operation)
+            if isinstance(result, Exception):
+                if previous is None:
+                    del self._submissions[scope]
+                else:
+                    self._submissions[scope] = previous
+                if current is not None:
+                    current.complete(False, f"无法保存提交标识，尚未发送。{result}", "error")
+                return
+            if isinstance(result, str):
+                del self._submissions[scope]
+                if current is not None:
+                    status = {"delivered": "已通知 Agent", "pending": "正在通知 Agent", "failed": "通知 Agent 失败"}[result]
+                    current.feedback_id = current.feedback_signature = ""
+                    current.complete(False, f"原建议已记录，{status}。本次未发送，请核对内容。", "warning")
+                return
+            operation.feedback_id, created = result
+            operation.pending = False
+            if current is not None:
+                current.feedback_id, current.feedback_signature = operation.feedback_id, signature
+            if current is None or (current.target_current is not None and not current.target_current()):
+                operation.message = "航线或审批步骤已变化，本次未发送。请刷新面板后核对。"
+                operation.tone = "warning"
+                if created:
+                    self._retire_feedback(scope, operation, False)
+                elif current is not None:
+                    current.complete(False, operation.message, operation.tone)
+                return
+            current.submit_requested.emit(current.plan.plan_id, operation.plan.approval_step_id, operation.feedback_id, text)
+
+        self._feedback_io(reserve, reserved)
+
+    def _retire_feedback(
+        self, scope: str, operation: _PlanSubmission, succeeded: bool, on_current: Callable[[], None] | None = None,
+    ) -> bool:
+        applied = False
+
+        def retry() -> None:
+            if self._submissions.get(scope) is not operation or operation.pending:
+                return
+            operation.pending = True
+            current = self._editor_for(scope, operation)
+            if current is not None:
+                current.retry_cleanup = None
+                current.set_pending(True)
+                current._set_notice(f"{operation.message} 正在清理本地回执…", "pending")
+            self._feedback_io(lambda: ledger.retire(scope, operation.signature, operation.feedback_id), retired)
+
+        def retired(result) -> None:
+            nonlocal applied
+            if self._submissions.get(scope) is not operation:
+                return
+            current = self._editor_for(scope, operation, cleanup_only=True)
+            if result is not True:
+                operation.pending = False
+                operation.cleanup = retry
+                if current is not None:
+                    current.offer_cleanup(operation.message if operation.matches(current) else "上一笔提交已结束。", retry)
+                return
+            del self._submissions[scope]
+            operation.cleanup = None
+            if current is None:
+                return
+            if (not operation.matches(current) or current.feedback_id != operation.feedback_id
+                    or current.feedback_signature != operation.signature):
+                if current.retry_cleanup is retry:
+                    current.retry_cleanup = None
+                    current.complete(False, "上一笔回执已清理，可以继续填写建议。", "success")
+                return
+            current.feedback_id = current.feedback_signature = ""
+            current.complete(succeeded, operation.message, operation.tone)
+            applied = current.target_current is None or current.target_current()
+            if applied and on_current is not None:
+                on_current()
+
+        ledger = self._plan_feedback_ledger
+        operation.cleanup = retry
+        retry()
+        return applied
+
+    def begin_plan_feedback(
+        self, gateway_id: str, role_id: str, plan_id: str, step_id: str, feedback_id: str,
+    ) -> Callable[..., bool] | None:
         panel = self._plan_approval_panels.get(plan_id)
-        if panel is not None:
-            panel.complete(succeeded, message, tone, retire=retire)
+        if not panel or not feedback_id or feedback_id != panel.feedback_id:
+            return None
+        gateway = self.selected_gateway or {}
+        if (not gateway_id or not role_id or not plan_id or gateway.get("id") != gateway_id
+                or gateway.get("agentRoleId") != role_id or panel.feedback_scope != f"{role_id}\0{plan_id}"
+                or step_id != panel.plan.approval_step_id or not panel.feedback_signature):
+            panel.complete(False, "当前计划的航线或角色已变化，请刷新面板后再提交。", "warning")
+            return None
+        scope, signature = panel.feedback_scope, panel.feedback_signature
+        previous = self._submissions.get(scope)
+        if previous and previous.pending:
+            return None
+        operation = _PlanSubmission(gateway_id, panel.plan, signature, feedback_id, panel.input.toPlainText())
+        self._submissions[scope] = operation
+        panel.set_pending(True)
+
+        def finish(
+            succeeded: bool, message: str, tone: str, *, retire: bool = False,
+            on_current: Callable[[], None] | None = None,
+        ) -> bool:
+            if self._submissions.get(scope) is not operation or not operation.pending or operation.cleanup:
+                return False
+            operation.pending = False
+            operation.message, operation.tone = message, tone
+            if succeeded or retire:
+                return self._retire_feedback(scope, operation, succeeded, on_current)
+            current = self._editor_for(scope, operation)
+            if current is None or current.feedback_id != feedback_id or current.feedback_signature != signature:
+                return False
+            current.complete(False, message, tone)
+            return current.target_current is None or current.target_current()
+
+        return finish
 
     def _render_active_view(self) -> None:
         self._clear_content()
         if not self.manager or not self.plans or not self.context:
             self._add_section_header("加载中", "正在读取计划、记忆和路由状态。")
             self._add_info_card("状态", "正在读取计划、记忆和路由状态。", [], "neutral")
+            self.content_layout.addStretch(1)
+            return
+
+        if (self.details_notice and self.active_view in ("current", "plans", "recent_memory", "archived")
+                and not (self.plans.current or self.plans.active or self.plans.archived
+                         or self.context.recent_memory or self.context.consolidated_memory)):
+            self._add_section_header("角色面板", self.details_notice, "neutral")
             self.content_layout.addStretch(1)
             return
 
@@ -1717,7 +1967,26 @@ class TaskWindow(QWidget):
         if plan is not None:
             card.approval_requested.connect(self.plan_feedback_requested.emit)
             if card.plan_detail_panel is not None and card.plan_detail_panel.approval_panel is not None:
-                self._plan_approval_panels[plan.plan_id] = card.plan_detail_panel.approval_panel
+                approval = card.plan_detail_panel.approval_panel
+                gateway_id = str((self.selected_gateway or {}).get("id") or "")
+                role_id = self.plans.role_id if self.plans else ""
+                approval.gateway_id = gateway_id
+                approval.prepare_feedback = self._reserve_feedback
+                approval.target_current = lambda: self._can_submit(gateway_id, role_id, plan)
+                operation = self._submissions.get(approval.feedback_scope)
+                if operation and operation.matches(approval):
+                    approval.input.setPlainText(operation.text)
+                    approval.feedback_id = operation.feedback_id
+                    approval.feedback_signature = operation.signature
+                    if operation.pending:
+                        approval.set_pending(True)
+                    elif operation.cleanup:
+                        approval.offer_cleanup(operation.message, operation.cleanup)
+                    else:
+                        approval.complete(False, operation.message, operation.tone)
+                elif operation and operation.cleanup and not operation.pending:
+                    approval.offer_cleanup("上一笔提交已结束。", operation.cleanup)
+                self._plan_approval_panels[plan.plan_id] = approval
         self.content_layout.addWidget(card)
 
     def _add_section_header(self, title: str, detail: str, tone: str = "neutral") -> None:
@@ -1741,6 +2010,10 @@ class TaskWindow(QWidget):
         self.content_layout.addWidget(InfoCard(label, title, fields, tone))
 
     def _clear_content(self) -> None:
+        for approval in self._plan_approval_panels.values():
+            approval.target_current = lambda: False
+            approval.prepare_feedback = None
+            approval.retry_cleanup = None
         self._plan_approval_panels.clear()
         while self.content_layout.count():
             item = self.content_layout.takeAt(0)

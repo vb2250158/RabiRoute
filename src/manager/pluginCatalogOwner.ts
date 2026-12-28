@@ -39,13 +39,10 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
       const { principal, source, authenticated } = admitted();
       const assertCurrent = () => {
         if (signal?.aborted) fail(408, "API_REQUEST_CANCELLED", "connection");
-        try {
-          if (assertTrustedLanAgentPrincipal(request) !== principal || getTrustedLanAgentSource(request) !== source
-            || authenticated && !hasAuthenticatedConnectionRequest(request)) {
-            fail(403, "API_REQUEST_AUTHORITY_REVOKED", "authorization");
-          }
-          hasAuthenticatedConnectionRequest(request);
-        } catch { fail(403, "API_REQUEST_AUTHORITY_REVOKED", "authorization"); }
+        const current = admitted();
+        if (current.principal !== principal || current.source !== source || authenticated && !current.authenticated) {
+          fail(403, "API_REQUEST_AUTHORITY_REVOKED", "authorization");
+        }
         const now = runtime.current();
         if (now.applicationGenerationId !== originalGeneration.applicationGenerationId || now.managerInstanceId !== originalGeneration.managerInstanceId) {
           fail(409, "API_REQUEST_IDENTITY_CHANGED", "identity");

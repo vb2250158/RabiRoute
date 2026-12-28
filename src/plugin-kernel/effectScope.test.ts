@@ -43,6 +43,44 @@ test("completed lifecycle phases yield to independent event-loop work", async ()
   await scope.dispose();
 });
 
+test("a queued phase keeps its startup budget and an admitted phase still times out", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fast = new EffectScope({ operationTimeoutMs: 50 });
+  const slow = new EffectScope({ operationTimeoutMs: 50 });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const started: string[] = [];
+  const result = Promise.allSettled([
+    fast.run("quick activation", () => { started.push("quick"); }),
+    slow.run("blocked activation", () => { started.push("blocked"); return held; })
+  ]);
+  try {
+    // Advance the clock while both callbacks are still waiting for setImmediate.
+    t.mock.timers.tick(500);
+    assert.equal(fast.signal().aborted, false);
+    assert.equal(slow.signal().aborted, false);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(started, ["quick", "blocked"]);
+    t.mock.timers.tick(49);
+    assert.equal(slow.signal().aborted, false);
+    t.mock.timers.tick(1);
+    assert.equal(fast.signal().aborted, false);
+    assert.match(slow.signal().reason.message, /blocked activation timed out after 50ms/);
+    const [quick, blocked] = await result;
+    assert.equal(quick.status, "fulfilled");
+    assert.equal(blocked.status, "rejected");
+    await assert.rejects(slow.dispose(), /lifecycle operations are still running/);
+    assert.equal(slow.retirementConfirmed(), false);
+  } finally {
+    release();
+    t.mock.timers.reset();
+    await result;
+    await fast.dispose();
+  }
+  await slow.waitForRetirement();
+  assert.equal(slow.retirementConfirmed(), true);
+});
+
 test("cancellation before a scheduled phase prevents its owner from starting", async () => {
   const scope = new EffectScope();
   let calls = 0;

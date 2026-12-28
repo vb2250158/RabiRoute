@@ -50,7 +50,7 @@ test("request tracker waits for actual operations after the HTTP response closes
   const tracker = new ManagerPluginRequestTracker();
   let release!: () => void;
   const operation = new Promise<void>(resolve => { release = resolve; });
-  tracker.trackOperation(operation);
+  tracker.observeOperation(operation);
   const res = response();
   assert.equal(tracker.wrap(() => true)(request, url, res), true);
   res.emit("close");
@@ -70,8 +70,8 @@ test("request tracker drains operations registered by an in-flight operation", a
   const tracker = new ManagerPluginRequestTracker();
   let releaseChild!: () => void;
   const child = new Promise<void>(resolve => { releaseChild = resolve; });
-  tracker.trackOperation(Promise.resolve().then(() => {
-    tracker.trackOperation(child);
+  tracker.observeOperation(Promise.resolve().then(() => {
+    tracker.observeOperation(child);
   }));
 
   let stopped = false;
@@ -87,7 +87,7 @@ test("request tracker drains operations registered by an in-flight operation", a
 test("an uncooperative operation bounds retirement without erasing its outstanding lease", { timeout: 3000 }, async () => {
   const tracker = new ManagerPluginRequestTracker(20);
   let release!: () => void;
-  tracker.trackOperation(new Promise<void>(resolve => { release = resolve; }));
+  tracker.observeOperation(new Promise<void>(resolve => { release = resolve; }));
   try {
     await assert.rejects(tracker.stop(), /drain timed out.*operations=1/);
     assert.equal(tracker.activeOperationCount(), 1);
@@ -102,13 +102,84 @@ test("a chain of completing children cannot reset or starve the total drain budg
   let continuing = true;
   const stopChainingAt = performance.now() + 500;
   const next = () => {
-    if (continuing && performance.now() < stopChainingAt) tracker.trackOperation(Promise.resolve().then(next));
+    if (continuing && performance.now() < stopChainingAt) tracker.observeOperation(Promise.resolve().then(next));
   };
-  tracker.trackOperation(Promise.resolve().then(next));
+  tracker.observeOperation(Promise.resolve().then(next));
   try {
     await assert.rejects(tracker.stop(), /drain timed out/);
     assert.ok(tracker.activeOperationCount() > 0);
   } finally { continuing = false; }
   await tracker.stop();
   assert.equal(tracker.activeOperationCount(), 0);
+});
+
+test("a response closed before dispatch cannot leak a response lease or enter the retired handler", async () => {
+  const tracker = new ManagerPluginRequestTracker(20);
+  for (const terminal of [{ closed: true }, { writableFinished: true }]) {
+    const res = response();
+    Object.assign(res, terminal);
+    let called = false;
+    tracker.wrap(() => { called = true; return true; })(request, url, res);
+    assert.equal(tracker.activeCount(), 0);
+    assert.equal(called, false);
+    assert.equal(res.listenerCount("close"), 0);
+    assert.equal(res.listenerCount("finish"), 0);
+  }
+  await tracker.stop();
+});
+
+test("operation callers keep the original result and rejection", async () => {
+  const tracker = new ManagerPluginRequestTracker();
+  const problem = new Error("caller receives this failure");
+  assert.equal(await tracker.trackOperation(Promise.resolve(42)), 42);
+  await assert.rejects(tracker.trackOperation(Promise.reject(problem)), error => error === problem);
+  await tracker.stop();
+  assert.equal(tracker.activeOperationCount(), 0);
+});
+
+test("retirement joins late failed work and its children after transport cancellation", async t => {
+  const tracker = new ManagerPluginRequestTracker(20);
+  const res = response();
+  let release!: () => void;
+  let releaseChild!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const child = new Promise<void>(resolve => { releaseChild = resolve; });
+  const destroy = t.mock.fn(() => { res.emit("close"); return res; });
+  res.destroy = destroy;
+  tracker.wrap(() => true)(request, url, res);
+  const observed = tracker.observeOperation(gate.then(() => {
+    tracker.observeOperation(child);
+    throw new Error("request failed after caller left");
+  }));
+  assert.equal(observed, undefined);
+  let joined = false;
+  const retirement = tracker.stop({ joinAfterTimeout: true }).then(() => { joined = true; });
+  void retirement.catch(() => {});
+  try {
+    await new Promise<void>(resolve => setTimeout(resolve, 50));
+    assert.equal(joined, false);
+    assert.equal(destroy.mock.callCount(), 1);
+    assert.equal(tracker.activeCount(), 0);
+    assert.equal(tracker.activeOperationCount(), 1);
+    assert.equal(tracker.wrap(() => true)(request, url, response()), false);
+    release();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(joined, false);
+    assert.equal(tracker.activeOperationCount(), 1);
+  } finally {
+    release();
+    releaseChild();
+  }
+  await retirement;
+  assert.equal(tracker.activeOperationCount(), 0);
+  assert.equal(joined, true);
+});
+
+test("retirement preserves an actual transport cancellation failure", async () => {
+  const tracker = new ManagerPluginRequestTracker(10);
+  const res = response();
+  res.destroy = () => { throw new Error("controlled transport cleanup failure"); };
+  tracker.wrap(() => true)(request, url, res);
+  try { await assert.rejects(tracker.stop({ joinAfterTimeout: true }), /controlled transport cleanup failure/); }
+  finally { res.emit("close"); }
 });

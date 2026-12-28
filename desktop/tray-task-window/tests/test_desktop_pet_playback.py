@@ -3,12 +3,13 @@ import os
 import threading
 import time
 import unittest
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import replace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PIL import Image
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtTest import QTest, QSignalSpy
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QSlider
@@ -28,14 +29,19 @@ class PetPlaybackTest(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        self.read_binding = DesktopPetController._load_binding
+        self.write_binding = DesktopPetController._persist
+        self.preload = DesktopPetController._enqueue_animation_preloads
+        # PySide inspects QObject methods while connecting signals. Preserve callable descriptors.
         self.patches = [patch("rabiroute_tray.desktop_pet_window.allows_motion", return_value=True),
-                        patch.object(DesktopPetEventStream, "start"),
-                        patch.object(DesktopPetEventStream, "stop"),
-                        patch.object(DesktopPetSpeech, "reconnect"),
-                        patch.object(DesktopPetCompanion, "reconnect"),
-                        patch.object(DesktopPetController, "_load_binding"),
-                        patch.object(DesktopPetController, "_persist"),
-                        patch.object(DesktopPetController, "_enqueue_animation_preloads")]
+                        patch.object(DesktopPetEventStream, "start", autospec=True, return_value=None),
+                        patch.object(DesktopPetEventStream, "stop", autospec=True, return_value=None),
+                        patch.object(DesktopPetSpeech, "reconnect", autospec=True, return_value=None),
+                        patch.object(DesktopPetCompanion, "reconnect", autospec=True, return_value=None),
+                        patch.object(DesktopPetController, "_load_dialogue", autospec=True, return_value=None),
+                        patch.object(DesktopPetController, "_load_binding", autospec=True, return_value=None),
+                        patch.object(DesktopPetController, "_persist", autospec=True, return_value=None),
+                        patch.object(DesktopPetController, "_enqueue_animation_preloads", autospec=True, return_value=None)]
         for item in self.patches:
             item.start()
         self.controller = DesktopPetController("http://127.0.0.1:1", "sample", lambda _: None)
@@ -57,12 +63,304 @@ class PetPlaybackTest(unittest.TestCase):
 
     def tearDown(self):
         self.controller.close()
+        # Dispose menus and timers while their Python wrappers and mocks still exist.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         for item in reversed(self.patches):
             item.stop()
 
     def finish_reaction(self):
         for _ in range(4):
             self.window._advance_png_frame()
+
+    def capture_loads(self):
+        calls = []
+
+        def schedule(operation, completed, **_):
+            task = object()
+            calls.append((task, operation, completed))
+            return task
+
+        handle = patch("rabiroute_tray.desktop_pet_controller.start_qt_task", side_effect=schedule)
+        handle.start()
+        self.addCleanup(handle.stop)
+        return calls
+
+    def test_hiding_during_companion_events_does_not_reopen_the_pet(self):
+        jobs = self.capture_loads()
+        self.controller.hide()
+        session = {"id": "session", "status": "active", "revision": 1}
+        with patch.object(self.controller, "_owns_companion", False):
+            self.controller._companion_changed({"roleId": "sample", "session": session})
+        self.assertFalse(self.controller.visible)
+        self.assertEqual(jobs, [])
+        self.assertFalse(self.controller._hide_on_fullscreen)
+
+    def test_disconnect_does_not_replay_an_old_enabled_binding(self):
+        jobs = self.capture_loads()
+        self.controller.hide()
+        self.controller._event_connection_changed(False)
+        self.assertFalse(self.controller.visible)
+        self.assertEqual(jobs, [])
+
+    def test_settings_already_accepted_drain_in_order_without_another_qt_callback(self):
+        jobs = self.capture_loads()
+        entered, resume = threading.Event(), threading.Event()
+        writes = []
+
+        def write(patch):
+            writes.append(dict(patch))
+            if len(writes) == 1:
+                entered.set()
+                if not resume.wait(12):
+                    raise TimeoutError("did not release the first write")
+                raise OSError("response unavailable")
+            return self.controller._binding_snapshot
+
+        with (patch.object(self.controller._client, "update_binding", side_effect=write),
+              patch.object(self.controller, "_persist", side_effect=lambda value: self.write_binding(self.controller, value)),
+              ThreadPoolExecutor(1) as pool):
+            self.controller._persist({"locked": True})
+            task, save, completed = jobs[0]
+            running = pool.submit(save)
+            try:
+                self.assertTrue(entered.wait(10))
+                self.controller._persist({"scale": 0.5})
+                self.controller._persist({"scale": 0.75})
+                self.controller.hide()
+                self.assertEqual(len(jobs), 1)
+                self.assertEqual(writes, [{"locked": True}])
+                self.controller.close()
+            finally:
+                resume.set()
+            result = running.exception(timeout=12) or running.result()
+            self.assertEqual(writes, [{"locked": True}, {"scale": 0.75, "enabled": False}])
+            completed(task, result)
+            self.assertEqual(len(jobs), 1)
+
+    def test_a_new_style_does_not_wait_for_a_previous_qt_receipt(self):
+        jobs = self.capture_loads()
+        old = self.controller._binding_snapshot
+        styles = [{"maxVisible": 1}, {"maxVisible": 2}]
+        with (patch.object(self.controller._client, "update_binding",
+                           side_effect=lambda patch: replace(old, bubble_style=patch["bubbleStyle"])) as save,
+              patch.object(self.window, "set_bubble_style") as apply,
+              patch.object(self.controller, "_show_system_bubble") as notice):
+            self.write_binding(self.controller, {"bubbleStyle": styles[0]})
+            previous, first, done = jobs[0]
+            reply = first()
+            self.write_binding(self.controller, {"bubbleStyle": styles[1]})
+            self.assertEqual(len(jobs), 2)
+            current, second, finish = jobs[1]
+            finish(current, second())
+            done(previous, reply)
+            self.assertEqual(save.call_count, 2)
+            apply.assert_called_once_with(styles[1])
+            notice.assert_called_once_with("bubbleStyleSaved")
+        self.assertEqual(self.controller._binding_snapshot.bubble_style, styles[1])
+
+    def test_rejected_style_reply_shows_failure_and_does_not_change_the_style(self):
+        jobs = self.capture_loads()
+        old = self.controller._binding_snapshot
+        body = b'{"code":-1,"data":{"personaId":"sample","binding":{}}}'
+        self.write_binding(self.controller, {"bubbleStyle": {"maxVisible": 3}})
+        task, operation, completed = jobs[0]
+        with (patch("rabiroute_tray.desktop_pet_client.urlopen", return_value=io.BytesIO(body)) as send,
+              patch.object(self.controller, "_show_system_bubble") as notice):
+            completed(task, operation())
+            send.assert_called_once()
+            notice.assert_called_once_with("bubbleStyleFailed")
+            self.assertIs(self.controller._binding_snapshot, old)
+
+    def test_confirmed_style_save_only_updates_style_and_keeps_the_current_window(self):
+        jobs = self.capture_loads()
+        old = self.controller._binding_snapshot
+        style = {"maxVisible": 3}
+        self.write_binding(self.controller, {"bubbleStyle": style})
+        task, operation, completed = jobs[0]
+        with (patch.object(self.window, "set_bubble_style") as apply,
+              patch.object(self.controller, "_show_system_bubble") as notice,
+              patch.object(self.controller._client, "update_binding",
+                           return_value=replace(old, bubble_style=style, enabled=False))):
+            completed(task, operation())
+            apply.assert_called_once_with(style)
+            notice.assert_called_once_with("bubbleStyleSaved")
+        self.assertEqual(self.controller._binding_snapshot, replace(old, bubble_style=style))
+        self.assertTrue(self.controller.visible)
+        self.assertEqual(len(jobs), 1)
+
+    def test_late_bubble_style_save_does_not_restore_the_previous_pack(self):
+        jobs = self.capture_loads()
+        old = self.controller._binding_snapshot
+        style = {"maxVisible": 2}
+        self.write_binding(self.controller, {"bubbleStyle": style})
+        task, operation, completed = jobs[0]
+        new = replace(old, pack_id="another", enabled=False, bubble_style={"maxVisible": 3})
+        self.controller.update_persona("Updated", new)
+        with patch.object(self.controller._client, "update_binding", return_value=replace(old, bubble_style=style)) as save:
+            completed(task, operation())
+            save.assert_called_once_with({"bubbleStyle": style})
+        self.assertIs(self.controller._binding_snapshot, new)
+        self.assertFalse(self.controller.visible)
+        self.assertEqual(self.controller._preferred_pack_id, "another")
+        self.assertEqual(len(jobs), 1)
+
+    def test_fullscreen_hide_stops_queued_action_before_opening_http(self):
+        jobs = self.capture_loads()
+        self.controller._animation_cache.pop("attention")
+        self.controller.set_state("attention")
+        task, operation, completed = jobs[0]
+        with patch("rabiroute_tray.desktop_pet_controller.is_foreground_fullscreen", return_value=True):
+            self.controller._reconcile_fullscreen_visibility()
+        self.assertFalse(self.controller.visible)
+        with patch.object(self.controller._client, "load_animation", return_value=self.animations["attention"]) as load:
+            with self.assertRaises(CancelledError) as stopped:
+                operation()
+            completed(task, stopped.exception)
+            load.assert_not_called()
+        self.assertIsNone(self.controller._animation_task)
+
+    def test_leaving_fullscreen_resumes_preload_once_even_with_cached_idle(self):
+        jobs = self.capture_loads()
+        self.controller._animation_cache.pop("attention")
+        with (patch.object(self.controller, "_enqueue_animation_preloads",
+                           side_effect=lambda: self.preload(self.controller)),
+              patch("rabiroute_tray.desktop_pet_controller.is_foreground_fullscreen",
+                    side_effect=[True, False, False])):
+            self.controller._enqueue_animation_preloads()
+            task, operation, completed = jobs[0]
+            self.assertEqual(self.controller._preloading_state, "attention")
+            self.controller._reconcile_fullscreen_visibility()
+            self.assertIsNone(self.controller._preload_task)
+            self.controller._reconcile_fullscreen_visibility()
+            self.controller._reconcile_fullscreen_visibility()
+            self.assertTrue(self.controller.visible)
+            self.assertEqual(self.window.active_state, "idle")
+            self.assertEqual(len(jobs), 2)
+            self.assertEqual(self.controller._preloading_state, "attention")
+            with self.assertRaises(CancelledError) as stopped:
+                operation()
+            completed(task, stopped.exception)
+            self.assertIs(self.controller._preload_task, jobs[1][0])
+
+    def test_standalone_binding_refresh_coalesces_changes_during_read(self):
+        jobs = self.capture_loads()
+        with patch.object(self.controller, "_load_binding", side_effect=lambda: self.read_binding(self.controller)):
+            self.controller._load_binding()
+            for _ in range(10):
+                self.controller._desktop_settings_changed({"personaId": "sample"})
+            self.assertEqual(len(jobs), 1)
+            previous = self.controller._binding_snapshot
+            task, _, completed = jobs[0]
+            completed(task, replace(previous, pack_id="obsolete"))
+            self.assertIs(self.controller._binding_snapshot, previous)
+            self.assertEqual(len(jobs), 2)
+            task, _, completed = jobs[1]
+            current = replace(previous, enabled=False)
+            completed(task, current)
+            self.assertIs(self.controller._binding_snapshot, current)
+            self.assertFalse(self.controller.visible)
+            self.assertEqual(len(jobs), 2)
+
+    def test_close_during_frame_read_stops_the_old_action(self):
+        jobs = self.capture_loads()
+        started, release = threading.Event(), threading.Event()
+        calls = []
+        action = self.controller._animation_cache.pop("attention")
+        state = replace(action.state, asset_urls=tuple(f"/{i}.png" for i in range(40)))
+        self.pack.states[state.name] = state
+
+        def download(request, **_):
+            calls.append(request.full_url)
+            if len(calls) == 4:
+                started.set()
+            if not release.wait(8):
+                raise TimeoutError("fixture did not release the four readers")
+            return io.BytesIO(action.assets[0])
+
+        # Keep the cancellation checks at the boundary between queued reads and HTTP.
+        with patch("rabiroute_tray.desktop_pet_client.urlopen", side_effect=download), ThreadPoolExecutor(1) as worker:
+            self.controller.set_state("attention")
+            self.assertEqual(len(jobs), 1)
+            task, operation, completed = jobs[0]
+            future = worker.submit(operation)
+            try:
+                self.assertTrue(started.wait(8))
+                self.controller.close()
+            finally:
+                release.set()
+            with self.assertRaises(CancelledError) as stopped:
+                future.result(timeout=8)
+            completed(task, stopped.exception)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(self.controller._animation_cache, {})
+
+    def test_pack_change_rejects_an_old_queued_preload(self):
+        jobs = self.capture_loads()
+        self.controller._animation_cache.clear()
+        self.window.clear_prepared_animations()
+        self.controller._queue_action_preloads(["attention"])
+        task, operation, completed = jobs[0]
+        self.controller._apply_binding(replace(self.controller._binding_snapshot, pack_id="next", enabled=False))
+        with patch.object(self.controller._client, "load_animation", return_value=self.animations["attention"]) as load:
+            with self.assertRaises(CancelledError) as stopped:
+                operation()
+            completed(task, stopped.exception)
+            load.assert_not_called()
+        self.assertIsNone(self.controller._preload_task)
+        self.assertEqual(self.controller._animation_cache, {})
+
+    def test_hide_then_show_does_not_publish_a_stale_catalog(self):
+        jobs = self.capture_loads()
+        self.controller._pack = None
+        self.controller._load_catalog()
+        first, operation, completed = jobs[0]
+        self.controller.hide()
+        self.controller.show()
+        self.assertEqual(len(jobs), 2)
+        current = self.controller._catalog_task
+        self.assertIsNot(first, current)
+        with patch.object(self.controller._client, "packs", return_value=(self.pack,)) as query:
+            with self.assertRaises(CancelledError):
+                operation()
+            query.assert_not_called()
+        completed(first, (self.pack,))
+        self.assertIsNone(self.controller._pack)
+        self.assertIs(self.controller._catalog_task, current)
+
+    def test_persona_update_invalidates_an_older_binding_read(self):
+        jobs = self.capture_loads()
+        self.read_binding(self.controller)
+        task, _, completed = jobs[0]
+        older = self.controller._binding_snapshot
+        newer = replace(older, enabled=False, pack_id="next")
+        self.controller.update_persona("Updated", newer)
+        completed(task, older)
+        self.assertIs(self.controller._binding_snapshot, newer)
+        self.assertEqual(self.controller._preferred_pack_id, "next")
+        self.assertFalse(self.controller.visible)
+
+    def test_reconnect_shares_roster_reads_and_keeps_standalone_binding_refresh(self):
+        with (patch.object(self.controller, "_load_binding") as binding,
+              patch.object(self.controller, "_load_dialogue") as dialogue):
+            with patch.object(self.controller, "_owns_events", False):
+                self.controller._event_connection_changed(True)
+            binding.assert_not_called()
+            dialogue.assert_called_once_with()
+            self.controller._event_connection_changed(True)
+            binding.assert_called_once_with()
+            self.assertEqual(dialogue.call_count, 2)
+
+    def test_late_binding_does_not_reopen_a_removed_pet(self):
+        jobs = self.capture_loads()
+        self.read_binding(self.controller)
+        task, _, completed = jobs[0]
+        binding = replace(self.controller._binding_snapshot, enabled=True, pack_id="late")
+        self.controller.close()
+        with patch.object(self.controller, "_apply_binding") as apply:
+            completed(task, binding)
+            apply.assert_not_called()
+        self.read_binding(self.controller)
+        self.assertEqual(len(jobs), 1)
 
     def test_startup_png_playback_buffers_and_resumes_without_replaying_the_prefix(self):
         action = self.animations["attention"]
@@ -75,7 +373,7 @@ class PetPlaybackTest(unittest.TestCase):
         release_tail = threading.Event()
         finished = QSignalSpy(self.window.animation_finished)
 
-        def get_frame(url):
+        def get_frame(url, *, cancel=None):
             index = int(url.rsplit("/", 1)[1])
             if index >= 6 and not release_tail.wait(8):
                 raise TimeoutError("The test did not release the remaining frames.")
@@ -496,6 +794,67 @@ class PetPlaybackTest(unittest.TestCase):
         self.assertEqual(self.window._travel_opacity.opacity(), 1)
         self.assertFalse(self.window._png_timer.isActive())
 
+    def test_overdue_transition_clears_on_the_first_event_turn(self):
+        self.controller.set_state("talking")
+        animation = self.window._transition
+        finished = QSignalSpy(animation.finished)
+        self.assertEqual(animation.duration(), 120)
+        # Keep the event loop idle until the original deadline has passed.
+        QTest.qSleep(animation.duration() + 15)
+        self.assertEqual(animation.currentTime(), 0)
+        self.app.processEvents()
+        self.assertEqual(finished.count(), 1)
+        self.assertEqual(animation.currentTime(), animation.duration())
+        self.assertFalse(self.window._previous_frame.isVisible())
+        self.assertTrue(self.window._previous_frame.pixmap().isNull())
+        self.assertEqual(self.window._previous_opacity.opacity(), 0)
+        self.assertTrue(self.window._png_timer.isActive())
+
+    def test_expiring_transition_can_restart_in_the_same_finished_signal(self):
+        window = self.window
+        self.controller.set_state("talking")
+        animation = window._transition
+        deadline = window._transition_deadline
+        self.assertTrue(deadline.isSingleShot())
+        self.assertEqual(deadline.timerType(), Qt.TimerType.PreciseTimer)
+        self.assertEqual(deadline.interval(), 120)
+
+        def restart():
+            window.play(self.pack, self.animations["attention"], click_feedback=True)
+
+        animation.finished.connect(restart)
+        try:
+            deadline.timeout.emit()
+        finally:
+            animation.finished.disconnect(restart)
+        self.assertEqual(window.active_state, "attention")
+        self.assertEqual(animation.state(), animation.State.Running)
+        self.assertEqual(animation.currentTime(), 0)
+        self.assertTrue(deadline.isActive())
+        self.assertEqual(deadline.interval(), 180)
+        self.assertTrue(window._previous_frame.isVisible())
+        animation.setCurrentTime(120)
+        self.assertGreater(window._previous_opacity.opacity(), 0)
+        animation.setCurrentTime(180)
+        self.assertFalse(deadline.isActive())
+        self.assertFalse(window._previous_frame.isVisible())
+
+    def test_transition_deadline_is_cancelled_on_walk_or_hide(self):
+        window = self.window
+        self.controller.set_state("talking")
+        deadline = window._transition_deadline
+        self.assertTrue(deadline.isActive())
+        window.travel_to(QPoint(160, 100), "move")
+        self.assertFalse(deadline.isActive())
+        self.assertFalse(window._previous_frame.isVisible())
+        window.cancel_travel()
+        window.play(self.pack, self.animations["idle"])
+        window.play(self.pack, self.animations["talking"])
+        self.assertTrue(deadline.isActive())
+        window.hide()
+        self.assertFalse(deadline.isActive())
+        self.assertFalse(window._previous_frame.isVisible())
+
     def test_incoming_action_plays_immediately_while_previous_frame_fades(self):
         self.window._advance_png_frame()
         previous_frame = self.window._label.pixmap().cacheKey()
@@ -648,7 +1007,7 @@ class PetPlaybackTest(unittest.TestCase):
             self.assertEqual(self.controller._display_height_px, 51.2)
             self.assertIsNone(self.window._scale_preview)
             decode.assert_called_once()
-            self.controller._persist.assert_called_once_with({"displayHeightPx": 51.2, "placement": self.window.placement()})
+            self.controller._persist.assert_called_once_with(self.controller, {"displayHeightPx": 51.2, "placement": self.window.placement()})
             self.controller._enqueue_animation_preloads.assert_called_once()
         menu.deleteLater()
 
@@ -682,7 +1041,7 @@ class PetPlaybackTest(unittest.TestCase):
         slider = self.controller._add_scale_control(menu).findChild(QSlider)
         slider.setValue(20)
         menu.aboutToHide.emit()
-        self.controller._closed = True
+        self.controller.close()
         with patch.object(self.controller, "_set_display_height") as apply:
             self.app.processEvents()
             apply.assert_not_called()

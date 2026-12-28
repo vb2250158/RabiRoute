@@ -40,28 +40,42 @@ export function createPluginManagement(options: {
     invocation.assertCurrent();
     const snapshot = await options.settings.snapshot();
     invocation.assertCurrent();
-    const initialRecords = new Map(options.runtime.current().records.map(record => [record.identity.instanceId, record]));
+    let published = options.runtime.current().records;
+    let records = new Map(published.map(record => [record.identity.instanceId, record]));
+    // Background initialization can replace the records without advancing the generation.
+    const refresh = (latest: typeof published) => {
+      if (latest === published) return;
+      published = latest;
+      records = new Map(latest.map(record => [record.identity.instanceId, record]));
+    };
     const initialRetirements = options.runtime.pendingRetirements();
     const initialRetiringIds = new Set(initialRetirements.map(row => row.identity.instanceId));
     const instances = [...snapshot.profile.instances, ...snapshot.removedInstances.filter(instance =>
-      initialRecords.has(instance.id) || initialRetiringIds.has(instance.id))];
+      records.has(instance.id) || initialRetiringIds.has(instance.id))];
     const installedIds = new Set(snapshot.profile.instances.map(instance => instance.id));
     const metadata: { manifest?: PluginManifest; error?: string }[] = new Array(instances.length);
+    const listedManifest = (instance: typeof instances[number]) => {
+      const manifest = records.get(instance.id)?.manifest;
+      return manifest?.id === instance.package && manifest.version === instance.version ? manifest : undefined;
+    };
     let next = 0;
-    await Promise.all(Array.from({ length: Math.min(2, instances.length) }, async () => {
+    // Stop handing out work on revocation, but retain the operation until both readers settle.
+    const readers = await Promise.allSettled(Array.from({ length: Math.min(2, instances.length) }, async () => {
       while (next < instances.length) {
         const index = next++, instance = instances[index]!;
-        const current = initialRecords.get(instance.id);
-        if (current?.manifest.id === instance.package && current.manifest.version === instance.version) {
-          metadata[index] = { manifest: current.manifest }; continue;
-        }
+        const manifest = listedManifest(instance);
+        if (manifest) { metadata[index] = { manifest }; continue; }
+        try { invocation.assertCurrent(); }
+        catch (error) { next = instances.length; throw error; }
         try { metadata[index] = { manifest: await options.manifest(instance.package, instance.version) }; }
         catch (error) { metadata[index] = { error: error instanceof Error ? error.message : String(error) }; }
+        refresh(options.runtime.current().records);
       }
     }));
+    for (const reader of readers) if (reader.status === "rejected") throw reader.reason;
     invocation.assertCurrent();
     const generation = options.runtime.current();
-    const records = new Map(generation.records.map(record => [record.identity.instanceId, record]));
+    refresh(generation.records);
     const retirements = options.runtime.pendingRetirements();
     const retiringById = new Map<string, (typeof retirements)[number][]>();
     for (const retirement of retirements) {
@@ -79,7 +93,8 @@ export function createPluginManagement(options: {
       profileDiagnostics: snapshot.profile.diagnostics ?? [],
       instances: instances.flatMap((instance, index) => {
         if (!installedIds.has(instance.id) && !records.has(instance.id) && !retiringById.has(instance.id)) return [];
-        const active = records.get(instance.id), loaded = metadata[index]!;
+        const active = records.get(instance.id), manifest = listedManifest(instance);
+        const loaded: typeof metadata[number] = manifest ? { manifest } : metadata[index]!;
         const retiring = retiringById.get(instance.id) ?? [];
         const retirementStatus = retiring.some(row => row.status === "retirement_unconfirmed") ? "retirement_unconfirmed" : retiring.length ? "stopping" : undefined;
         const failure = settingErrors.get(instance.id) ?? active?.error
@@ -106,7 +121,7 @@ export function createPluginManagement(options: {
     list,
     async packages(invocation) {
       invocation.assertCurrent();
-      const [available, snapshot] = await Promise.all([options.packages?.listResult() ?? { packages: [], diagnostics: [], partial: false }, options.settings.snapshot()]);
+      const [available, snapshot] = await Promise.all([options.packages?.listResult(invocation.signal) ?? { packages: [], diagnostics: [], partial: false }, options.settings.snapshot()]);
       invocation.assertCurrent();
       return { packages: available.packages.map(item => ({ ...item, instanceIds: snapshot.profile.instances.filter(instance => instance.package === item.pluginId && instance.version === item.version).map(instance => instance.id) })), partial: available.partial, diagnostics: available.diagnostics };
     },

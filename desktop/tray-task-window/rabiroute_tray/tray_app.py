@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QEventLoop, QIODevice, QTimer, Qt
+from PySide6.QtCore import QEventLoop, QIODevice, QThreadPool, QTimer, Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
@@ -172,6 +172,19 @@ def _start_manual_trigger(
     )
 
 
+def _quit_pool(*, create: bool = False) -> QThreadPool | None:
+    app = QApplication.instance()
+    if app is None:
+        return None
+    pool = app.findChild(QThreadPool, "rabirouteQuitPool")
+    if pool is None and create:
+        # The host exit request must not queue behind pending asset downloads.
+        pool = QThreadPool(app)
+        pool.setObjectName("rabirouteQuitPool")
+        pool.setMaxThreadCount(1)
+    return pool
+
+
 def _start_application_quit(
     lifecycle: LifecycleController,
     completed_callback,
@@ -180,6 +193,7 @@ def _start_application_quit(
     return start_qt_task(
         lifecycle.request_exit,
         completed_callback,
+        pool=_quit_pool(create=True),
         on_error=lambda _error: False,
         started_callback=started_callback,
     )
@@ -202,7 +216,7 @@ def _start_desktop_refresh(
 
 
 def _wait_for_background_tasks(timeout_ms: int = 5_000) -> bool:
-    return wait_for_qt_tasks(timeout_ms)
+    return wait_for_qt_tasks(timeout_ms, extra_pool=_quit_pool())
 
 
 def run(
@@ -281,6 +295,7 @@ def run(
     )
     panel: TaskWindow | None = None
     selected_gateway_id = str(initial_manager.selected_gateway.get("id") or "") if initial_manager.selected_gateway else ""
+    selection_revision = 0
     initial_role_id = role_id_from_gateway(initial_manager.selected_gateway)
     initial_plans, initial_context = empty_desktop_read_model(
         state_root,
@@ -291,7 +306,9 @@ def run(
         "manager": initial_manager,
         "plans": initial_plans,
         "context": initial_context,
-        "loaded_gateway_id": selected_gateway_id,
+        "loaded_scope": _panel_scope(initial_manager.selected_gateway),
+        "confirmed_plans": None,
+        "details_notice": "",
         "theme": "system",
         "resolved_theme": "light",
         "theme_definition": None,
@@ -354,6 +371,12 @@ def run(
 
         theme_refresh_task = start_qt_task(manager.desktop_settings, completed, on_error=failed)
 
+    def feedback_target() -> tuple[str, str]:
+        snapshot = state["manager"]
+        if not snapshot.connected:
+            return "", ""
+        return _panel_scope(_gateway_by_id(snapshot.gateways, selected_gateway_id))
+
     def ensure_panel() -> TaskWindow:
         nonlocal panel
         if panel is not None:
@@ -368,13 +391,15 @@ def run(
                 extension_registry=desktop_extensions,
             ),
             extension_registry=desktop_extensions,
+            feedback_target=feedback_target,
+            current_plans=lambda: state["confirmed_plans"],
+            read_feedback_receipt=manager.read_plan_feedback_receipt,
         )
         panel.refresh_button.clicked.connect(refresh)
         panel.route_selected.connect(lambda item_id: open_panel(_gateway_by_id(state["manager"].gateways, item_id)))
         panel.plan_feedback_requested.connect(lambda plan_id, step_id, feedback_id, text: _send_plan_feedback(
             manager,
-            selected_gateway_id,
-            role_id_from_gateway(_gateway_by_id(state["manager"].gateways, selected_gateway_id), "Rabi"),
+            *feedback_target(),
             str(plan_id),
             str(step_id),
             str(feedback_id),
@@ -387,64 +412,92 @@ def run(
         ))
         return panel
 
+    def select_details(gateway: dict | None, result: DesktopRefreshResult | None = None) -> None:
+        scope = _panel_scope(gateway)
+        if state["loaded_scope"] != scope:
+            state["plans"], state["context"] = empty_desktop_read_model(
+                state_root, gateway, scope[1] or ("未指定角色" if gateway else "未选择航线"),
+            )
+            state["loaded_scope"] = scope
+            state["confirmed_plans"] = None
+            state["details_notice"] = "正在读取计划和记忆…" if scope[1] else "当前航线未绑定角色。"
+        if not gateway:
+            state["details_notice"] = "暂无可用航线。添加航线后，点击刷新。"
+            return
+        if result is None or not scope[1]:
+            return
+        plans = result.plan_snapshot
+        state["confirmed_plans"] = plans if plans and plans.role_id == scope[1] else None
+        if state["confirmed_plans"] is not None:
+            state["plans"] = plans
+        if result.context_snapshot is not None:
+            state["context"] = result.context_snapshot
+        if state["confirmed_plans"] is None:
+            state["details_notice"] = "计划暂时无法更新，请刷新后再提交。"
+        elif result.context_snapshot is None:
+            state["details_notice"] = "记忆暂时无法更新，请稍后刷新。"
+        else:
+            state["details_notice"] = ""
+
+    def update_actions(view: TaskWindow) -> None:
+        gateway = _gateway_by_id(state["manager"].gateways, selected_gateway_id)
+        scope = _panel_scope(gateway)
+        if not gateway or not scope[1] or scope != _panel_scope(view.selected_gateway) or scope != feedback_target():
+            view.set_actions([])
+            return
+
+        def guarded(callback):
+            def invoke(checked=False):
+                if scope == feedback_target() and scope == _panel_scope(view.selected_gateway):
+                    callback(checked)
+                else:
+                    view.refresh_button.click()
+            return invoke
+
+        actions = _panel_actions(
+            gateway, state_root, desktop, manager, tray, tray_available, refresh, state["plugin_catalog"],
+            desktop_extensions, execute_plugin_handler,
+        )
+        view.set_actions([(name, guarded(action), enabled) for name, action, enabled in actions])
+
+    def update_panel(view: TaskWindow, gateway: dict | None) -> None:
+        if (view.details_notice != state["details_notice"]
+                or _panel_needs_render(view, state["manager"], gateway, state["plans"], state["context"])):
+            view.details_notice = state["details_notice"]
+            _render_panel(view, state["manager"], gateway, state["plans"], state["context"])
+        update_actions(view)
+
     def open_panel(gateway: dict | None = None, view_key: str | None = None) -> None:
-        nonlocal selected_gateway_id
+        nonlocal selected_gateway_id, selection_revision
         if gateway is None:
             gateway = _gateway_by_id(state["manager"].gateways, selected_gateway_id) or state["manager"].selected_gateway
         if gateway is None:
             return
-        selected_gateway_id = str(gateway.get("id") or selected_gateway_id)
-        active_gateway_id = selected_gateway_id
+        selected_gateway_id = str(gateway.get("id") or "")
+        selection_revision += 1
+        opened = selection_revision
         active_panel = ensure_panel()
         if view_key is not None:
             active_panel.set_view(view_key)
 
         def render_selected_gateway() -> None:
-            if selected_gateway_id != active_gateway_id:
+            if selection_revision != opened:
                 return
-            role_id = role_id_from_gateway(gateway, "未指定角色")
-            if state["loaded_gateway_id"] != active_gateway_id:
-                state["plans"], state["context"] = empty_desktop_read_model(state_root, gateway, role_id)
-                state["loaded_gateway_id"] = active_gateway_id
-            active_panel.set_actions(
-                _panel_actions(
-                    gateway,
-                    state_root,
-                    desktop,
-                    manager,
-                    tray,
-                    tray_available,
-                    refresh,
-                    state["plugin_catalog"],
-                    desktop_extensions,
-                    execute_plugin_handler,
-                )
-            )
-            _render_panel(
-                active_panel,
-                state["manager"],
-                gateway,
-                state["plans"],
-                state["context"],
-            )
+            select_details(gateway)
+            update_panel(active_panel, gateway)
 
         _present_panel_immediately(active_panel, render_selected_gateway)
-        manager_snapshot = state["manager"]
-        QTimer.singleShot(
-            0,
-            lambda: _run_when_menu_idle(
-                menu,
-                lambda: _rebuild_persona_menu(
-                    menu,
-                    persona_actions_end,
-                    more_personas_menu,
-                    manager_snapshot,
-                    active_gateway_id,
-                    open_persona,
-                ),
-            ),
-        )
-        QTimer.singleShot(0, lambda: refresh(auto=False))
+
+        def refresh_selection() -> None:
+            if opened != selection_revision:
+                return
+            _rebuild_persona_menu(
+                menu, persona_actions_end, more_personas_menu,
+                state["manager"], selected_gateway_id, open_persona,
+            )
+            refresh(auto=False)
+
+        QTimer.singleShot(0, lambda: _run_when_menu_idle(menu, refresh_selection))
 
     def open_persona(gateway: dict) -> None:
         gateway_id = str(gateway.get("id") or "")
@@ -479,46 +532,25 @@ def run(
         for dispose in activate_builtin_features(enabled_features, feature_context):
             app.aboutToQuit.connect(dispose)
 
-    def apply_refresh(result: DesktopRefreshResult, auto: bool) -> None:
+    def apply_refresh(result: DesktopRefreshResult, auto: bool, requested_details: bool) -> None:
+        nonlocal selected_gateway_id
         previous_manager = state["manager"]
-        previous_plans = state["plans"]
-        previous_context = state["context"]
         state["manager"] = result.manager
         lifecycle.observe(state["manager"])
         selected_gateway = result.selected_gateway
-        if result.plan_snapshot is not None:
-            state["plans"] = result.plan_snapshot
-        if result.context_snapshot is not None:
-            state["context"] = result.context_snapshot
-        if selected_gateway is not None and result.plan_snapshot is not None and result.context_snapshot is not None:
-            state["loaded_gateway_id"] = str(selected_gateway.get("id") or "")
-        panel_active = _panel_is_active(panel)
-        if panel_active and selected_gateway is not None and not (auto and panel.is_user_interacting()):
-            panel_changed = (
-                _panel_manager_signature(previous_manager) != _panel_manager_signature(state["manager"])
-                or previous_plans != state["plans"]
-                or previous_context != state["context"]
-            )
-            if panel_changed:
-                panel.set_actions(_panel_actions(
-                    selected_gateway,
-                    state_root,
-                    desktop,
-                    manager,
-                    tray,
-                    tray_available,
-                    refresh,
-                    state["plugin_catalog"],
-                    desktop_extensions,
-                    execute_plugin_handler,
-                ))
-                _render_panel(
-                    panel,
-                    state["manager"],
-                    selected_gateway,
-                    state["plans"],
-                    state["context"],
-                )
+        empty = selected_gateway is None and result.manager.connected and not result.manager.error
+        if selected_gateway is not None or empty:
+            selected_gateway_id = str((selected_gateway or {}).get("id") or "")
+            select_details(selected_gateway, result if requested_details else None)
+        else:
+            state["confirmed_plans"] = None
+            state["details_notice"] = "连接中断，请稍后刷新。"
+            selected_gateway = panel.selected_gateway if panel is not None else None
+        if _panel_is_active(panel):
+            if empty or not (auto and panel.is_user_interacting()):
+                update_panel(panel, selected_gateway)
+            elif _panel_scope(panel.selected_gateway) != feedback_target():
+                panel.set_actions([])
         tooltip = _tooltip(state["manager"], state["plans"].role_id)
         if tray.toolTip() != tooltip:
             tray.setToolTip(tooltip)
@@ -599,23 +631,8 @@ def run(
                         execute_plugin_handler,
                         desktop_extensions,
                     )
-                    selected_gateway = (
-                        _gateway_by_id(state["manager"].gateways, selected_gateway_id)
-                        or state["manager"].selected_gateway
-                    )
-                    if _panel_is_active(panel) and selected_gateway is not None:
-                        panel.set_actions(_panel_actions(
-                            selected_gateway,
-                            state_root,
-                            desktop,
-                            manager,
-                            tray,
-                            tray_available,
-                            refresh,
-                            catalog,
-                            desktop_extensions,
-                            execute_plugin_handler,
-                        ))
+                    if _panel_is_active(panel):
+                        update_actions(panel)
                     _warm_menu_layout(menu)
                 finally:
                     plugin_catalog_task = None
@@ -627,12 +644,15 @@ def run(
     def refresh(auto: bool = False) -> None:
         if not refresh_gate.request(auto):
             return
+        requested = selection_revision
+        requested_details = _panel_is_active(panel)
 
         def completed(completed_task: QtAsyncTask, result: DesktopRefreshResult) -> None:
             def apply_completed_result() -> None:
                 manual_refresh_queued = refresh_gate.completed(completed_task)
                 try:
-                    apply_refresh(result, auto)
+                    if requested == selection_revision:
+                        apply_refresh(result, auto, requested_details)
                 except Exception as error:
                     _show_message(
                         tray,
@@ -652,7 +672,7 @@ def run(
             refresh_service,
             state["manager"],
             selected_gateway_id,
-            _panel_is_active(panel),
+            requested_details,
             completed,
             refresh_gate.started,
         )
@@ -708,6 +728,7 @@ def run(
                              activate=activate_completion)
     app.aboutToQuit.connect(widgets.stop)
     app.aboutToQuit.connect(_wait_for_background_tasks)
+    app.aboutToQuit.connect(refresh_service.close)
     system_screenshot.start()
 
     timer = QTimer()
@@ -786,6 +807,21 @@ def _connect_host_lifecycle(
 
 def _show_tray_context_menu(menu: QMenu, reason) -> bool:
     return show_tray_menu_for_activation(menu, reason)
+
+
+def _panel_scope(gateway: dict | None) -> tuple[str, str]:
+    return str((gateway or {}).get("id") or ""), role_id_from_gateway(gateway, "")
+
+
+def _panel_needs_render(panel: TaskWindow, manager: ManagerSnapshot, gateway: dict | None, plans, context) -> bool:
+    # An automatic refresh may update the cache while the user is editing.
+    return (
+        panel.manager is None
+        or _panel_scope(panel.selected_gateway) != _panel_scope(gateway)
+        or _panel_manager_signature(panel.manager) != _panel_manager_signature(manager)
+        or panel.plans != plans
+        or panel.context != context
+    )
 
 
 def _panel_is_active(panel: TaskWindow | None) -> bool:
@@ -928,7 +964,7 @@ def _show_message(tray: QSystemTrayIcon, tray_available: bool, title: str, messa
 def _render_panel(
     panel: TaskWindow,
     manager_snapshot: ManagerSnapshot,
-    gateway: dict,
+    gateway: dict | None,
     plan_snapshot,
     context_snapshot,
 ) -> None:
@@ -949,24 +985,23 @@ def _send_plan_feedback(
     refresh_callback,
     pending_tasks: set[QtAsyncTask],
 ) -> None:
-    if not gateway_id or not role_id or not plan_id:
-        panel.complete_plan_feedback(plan_id, False, "当前计划缺少可用的 Route 或角色绑定。", "error")
+    finish = panel.begin_plan_feedback(gateway_id, role_id, plan_id, step_id, feedback_id)
+    if finish is None:
         return
-    panel.set_plan_feedback_pending(plan_id, True)
 
     def completed(completed_task: QtAsyncTask, result: PlanFeedbackSubmitResult) -> None:
         pending_tasks.discard(completed_task)
         if result.ok:
             pending = result.delivery_status == "pending"
             message = "审批建议已记录，正在后台通知 Agent。" if pending else "审批建议已记录并交给 Agent 处理。"
-            panel.complete_plan_feedback(plan_id, True, message, "success")
-            _show_message(tray, tray_available, "计划审批", message, QSystemTrayIcon.Information, 2200)
-            refresh_callback()
+            def confirmed() -> None:
+                _show_message(tray, tray_available, "计划审批", message, QSystemTrayIcon.Information, 2200)
+                refresh_callback()
+            finish(True, message, "success", on_current=confirmed)
             return
         if result.delivery_status == "failed":
             detail = f" {result.message}" if result.message else ""
-            panel.complete_plan_feedback(
-                plan_id,
+            finish(
                 False,
                 f"审批建议已记录，但通知 Agent 失败；请确认计划当前状态后再提交新建议。{detail}",
                 "warning",
@@ -975,24 +1010,16 @@ def _send_plan_feedback(
             return
         if result.uncertain:
             detail = f" {result.message}" if result.message else ""
-            panel.complete_plan_feedback(
-                plan_id,
+            finish(
                 False,
                 f"提交结果尚未确认；已保留同一提交标识，恢复连接后可安全重试。{detail}",
                 "warning",
             )
             return
         if result.revision_conflict:
-            panel.complete_plan_feedback(
-                plan_id,
-                False,
-                "计划已更新，正在重新读取当前版本；确认内容后将创建新的版本化提交。",
-                "warning",
-                retire=True,
-            )
-            refresh_callback()
+            finish(False, "计划已更新，请核对刷新后的内容再提交。", "warning", retire=True, on_current=refresh_callback)
             return
-        panel.complete_plan_feedback(plan_id, False, result.message or "审批建议提交失败。", "error")
+        finish(False, result.message or "审批建议提交失败。", "error")
 
     _start_plan_feedback_send(
         manager,

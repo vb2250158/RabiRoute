@@ -40,6 +40,8 @@ RabiRoute downloads and verifies the files, then waits for active tasks to finis
 
 Open the publisher view in plugin details. Set the Host range, add required or optional components and plugins, and describe the feature each integration adds. The preview evaluates these rules on this computer. Export `update.json` to `plugins/updates/<plugin-id>/update.json`. Exporting a file leaves the running plugin and GitHub unchanged.
 
+For a native plugin, run `node scripts/bump-plugin-version.mjs <plugin-id> <version>` from the source root. If an update declaration exists, the script checks its identity and version against the current manifest, updates its version and preserves the Host range and capability requirements. If the declaration is missing, export it from the publisher view before a standalone release.
+
 ```json
 {
   "schemaVersion": 1,

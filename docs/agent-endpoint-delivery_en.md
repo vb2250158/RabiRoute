@@ -28,6 +28,10 @@ A PC target that needs an execution directory requires an existing absolute dire
 
 ## Formal replies and uncertain outcomes
 
+A prepared delivery that is eligible for automatic retry keeps its scheduled wake when other requests change. When the earliest entry is frozen, the next entry keeps its own deadline. Before dispatch the Manager checks the original state, current retry time and available capacity again. A delivery already in progress or waiting for a receipt never enters this timer queue.
+
+When a local write times out, check the original request. The Manager waits one more operation interval in the same queue and verifies the late acknowledgement and revision. A missing reply, an unknown commit or a mismatched revision keeps later writes blocked. If binding was explicitly rejected and no delivery exists, only the reservation for that request or reply is released. If the pre-send check rejects a bound request and cancellation waits behind another operation, the Manager checks the delivery ID, generation and state again. Only that prepared delivery with no dispatch attempt or receipt can be removed. Sent requests, peer intake reservations and unresolved outcomes are retained.
+
 A formal reply includes the original `requestId` and must reverse the exact original source and target, including owner, session, Agent type, and authorization incarnation. Device reply parameters include `instanceBinding` and `agentAdapter: "deviceAgent"`; no device working directory is required.
 
 A send timeout or missing receipt returns `delivery_unconfirmed`. Callers query or reconcile the original `deliveryId`. `reconcile_delivery` reads existing evidence without creating another delivery. Recovery after restart retains the original record and cannot replace the session, credentials, or owner, or replay a message whose attempt already began.

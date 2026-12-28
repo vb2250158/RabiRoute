@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { withTestDeadline } from "../testFiniteDeadline.js";
 import { listenManagerEndpoint } from "../managerEndpointPolicy.js";
+import { pluginTreeSnapshot } from "./pluginWatchSnapshot.js";
 import { pluginSnapshotConsumer, pluginVersionKey, pluginWatchRule } from "./pluginWatchPolicy.js";
 import {
   ManagerWatchBroker,
@@ -525,6 +526,153 @@ test("the production snapshot attempt exits after reading a local fixture", asyn
   assert.equal(result.partial, false);
   assert.ok(result.files.includes(path.join(routeRoot, "route-a", "adapterConfig.json")));
   assert.ok(result.files.includes(path.join(rolesRoot, "YeYu", "personaConfig.json")));
+});
+
+function pluginWatchFiles(count: number) {
+  return Array.from({ length: count }, (_, index) => ({
+    name: index + ".js", isFile: () => true, isDirectory: () => false
+  }));
+}
+
+test("a slow plugin read leaves other slots free to finish the rest of the scan", async t => {
+  const files = pluginWatchFiles(100);
+  const delayed = deferred<void>();
+  let reads = 0;
+  t.mock.method(fs.promises, "readdir", async () => files);
+  t.mock.method(fs.promises, "stat", async () => {
+    if (++reads === 1) await delayed.promise;
+    return { mtimeMs: 1, size: 2 };
+  });
+  const scan = pluginTreeSnapshot({ kind: "plugin_tree", roots: ["catalog"], operationTimeoutMs: 30_000 });
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(reads, files.length);
+  } finally {
+    delayed.resolve();
+  }
+  const result = await scan;
+  assert.equal(result.partial, false);
+  assert.equal(result.files.length, files.length);
+  const repeated = await pluginTreeSnapshot({ kind: "plugin_tree", roots: ["catalog"] });
+  assert.deepEqual(result, repeated);
+});
+
+test("a timed-out filesystem read retains its slot and a saturated scan cannot replace a published group", async t => {
+  const files = pluginWatchFiles(100);
+  const root = path.resolve("profiles");
+  let reads = 0;
+  const stalled = deferred<void>();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(fs.promises, "readdir", async () => files);
+  t.mock.method(fs.promises, "stat", async () => {
+    if (++reads > 1) await stalled.promise;
+    return { mtimeMs: 1, size: 2 };
+  });
+  const scan = pluginTreeSnapshot({
+    kind: "plugin_tree", roots: [root], operationTimeoutMs: 100,
+    selection: { packageRoots: [], versions: [], profileFiles: files.map(file => path.join(root, file.name)) }
+  });
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(reads, 33);
+    t.mock.timers.tick(100);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(reads, 33);
+    const result = await scan;
+    assert.equal(result.partial, true);
+    assert.equal(result.errors.length, 32);
+    const reload = t.mock.fn(async () => {});
+    const consume = pluginSnapshotConsumer(reload);
+    const good = { files: [], snapshot: "", pluginGroups: { "": "base" }, partial: false, errors: [] };
+    await consume(good);
+    await consume(result);
+    await consume(good);
+    assert.equal(reload.mock.callCount(), 0);
+  } finally {
+    stalled.resolve();
+  }
+});
+
+for (const mixed of [false, true]) {
+  test("stalled directory reads share the scan limit" + (mixed ? " with file reads" : " across directories"), async t => {
+    const entries = Array.from({ length: 96 }, (_, index) => {
+      const directory = !mixed || index % 2 === 0;
+      return { name: String(index), isDirectory: () => directory, isFile: () => !directory };
+    });
+    const stalled = deferred<void>();
+    let directories = 0;
+    let files = 0;
+    let root = true;
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    t.mock.method(fs.promises, "readdir", async () => {
+      if (root) {
+        root = false;
+        return entries;
+      }
+      directories++;
+      await stalled.promise;
+      return [];
+    });
+    t.mock.method(fs.promises, "stat", async () => {
+      files++;
+      await stalled.promise;
+      return { mtimeMs: 1, size: 2 };
+    });
+    const scan = pluginTreeSnapshot({ kind: "plugin_tree", roots: ["catalog"], operationTimeoutMs: 100 });
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(directories, mixed ? 16 : 32);
+      assert.equal(files, mixed ? 16 : 0);
+      t.mock.timers.tick(100);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(directories + files, 32);
+      const result = await scan;
+      assert.equal(result.partial, true);
+      assert.equal(result.errors.length, 32);
+      assert.equal(result.snapshot, "");
+      assert.deepEqual(result.files, []);
+    } finally {
+      stalled.resolve();
+      await scan;
+    }
+  });
+}
+
+test("a missing profile directory cannot publish half a profile or block independent scans", async t => {
+  const roots = ["primary", "secondary", "packages"].map(name => path.resolve(name));
+  const selection = {
+    packageRoots: [roots[2]!], versions: [],
+    profileFiles: roots.slice(0, 2).map(root => path.join(root, "profile.json"))
+  };
+  let unavailable: string | undefined;
+  let revision = 1;
+  t.mock.method(fs.promises, "readdir", async (root: string) => {
+    if (root === unavailable) throw Object.assign(new Error("Unavailable"), { code: "EACCES" });
+    return root === roots[2] ? [] : [{ name: "profile.json", isFile: () => true, isDirectory: () => false }];
+  });
+  t.mock.method(fs.promises, "stat", async (file: string) => ({
+    size: 1, mtimeMs: file === selection.profileFiles[1] ? revision : 1
+  }));
+  const reload = t.mock.fn(async () => {});
+  const consume = pluginSnapshotConsumer(reload);
+  const scan = async () => {
+    const result = await pluginTreeSnapshot({ kind: "plugin_tree", roots, selection });
+    assert.equal(result.partial, unavailable !== undefined);
+    await consume(result);
+  };
+  await scan();
+  unavailable = roots[0];
+  await scan();
+  unavailable = undefined;
+  await scan();
+  assert.equal(reload.mock.callCount(), 0);
+  unavailable = roots[2];
+  revision++;
+  await scan();
+  assert.equal(reload.mock.callCount(), 1);
+  unavailable = undefined;
+  await scan();
+  assert.equal(reload.mock.callCount(), 1);
 });
 
 test("plugin snapshots keep stable ordering and retain healthy files when another root is absent", async (t) => {

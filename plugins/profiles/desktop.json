@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.214",
+      "version": "0.1.215",
       "enabled": true,
       "config": {},
       "grants": []
@@ -186,7 +186,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.55",
+      "version": "0.1.56",
       "enabled": true,
       "config": {},
       "grants": []
@@ -385,7 +385,7 @@
     {
       "id": "agent:astrbot",
       "package": "io.rabiroute.agent.astrbot",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "enabled": true,
       "config": {},
       "grants": []
@@ -433,7 +433,7 @@
     {
       "id": "agent:device-agent",
       "package": "io.rabiroute.agent.device-agent",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "enabled": true,
       "config": {},
       "grants": []
@@ -441,7 +441,7 @@
     {
       "id": "agent:grok-bot",
       "package": "io.rabiroute.agent.grok-bot",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "enabled": true,
       "config": {},
       "grants": []
@@ -497,7 +497,7 @@
     {
       "id": "agent:cursor-cli",
       "package": "io.rabiroute.agent.cursor-cli",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "enabled": true,
       "config": {},
       "grants": []
@@ -513,7 +513,7 @@
     {
       "id": "agent:trae",
       "package": "io.rabiroute.agent.trae",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "enabled": true,
       "config": {},
       "grants": []

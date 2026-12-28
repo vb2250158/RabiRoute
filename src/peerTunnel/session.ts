@@ -76,6 +76,7 @@ export class TunnelSession extends EventEmitter {
   closed = false;
   lastUsedAt = Date.now();
   private pingWaiters = new Map<string, { resolve(value: number): void; reject(error: Error): void; start: number; timer: ReturnType<typeof setTimeout> }>();
+  private stalledProbe?: ReturnType<typeof setTimeout>;
   private serial = Promise.resolve();
   private readonly producers = new Set<Promise<unknown>>();
   private closing?: Promise<void>;
@@ -118,6 +119,7 @@ export class TunnelSession extends EventEmitter {
       this.lastUsedAt = Date.now(); this.emit("activity");
       const frame = this.cipher.decode(bytes) as Frame;
       if (!frame || typeof frame.id !== "string" || frame.id.length > 80) throw new Error("Invalid tunnel frame.");
+      this.clearStalledProbe();
       if (frame.type === "ping") { void this.send({ type: "pong", id: frame.id }).catch(() => {}); return; }
       if (frame.type === "pong") {
         const pending = this.pingWaiters.get(frame.id);
@@ -150,12 +152,25 @@ export class TunnelSession extends EventEmitter {
     const stream = new TunnelStream(randomUUID(), this, authorize); this.streams.set(stream.id, stream);
     this.lastUsedAt = Date.now(); void this.send({ type: "open", id: stream.id, request }, authorize).catch(error => stream.destroy(error)); return stream;
   }
+  private clearStalledProbe() {
+    if (!this.stalledProbe) return;
+    clearTimeout(this.stalledProbe);
+    this.stalledProbe = undefined;
+  }
   ping(timeoutMs = getTimeoutMs("backend.peerTunnel.session.ping.timeoutMs", 3_000)): Promise<number> {
     if (this.closed) return Promise.reject(new Error("Tunnel disconnected."));
     if (this.pingWaiters.size >= 2) return Promise.reject(new Error("Tunnel probe already running."));
     const id = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pingWaiters.delete(id); reject(new Error("Tunnel probe timed out.")); this.close(); }, timeoutMs);
+      const timer = setTimeout(() => {
+        this.pingWaiters.delete(id);
+        reject(new Error("Tunnel probe timed out."));
+        if (!this.streams.size) { void this.close(); return; }
+        // A missed latency sample must not cancel a request already accepted by the peer.
+        // Give active streams two more probe intervals for inbound progress. Repeated
+        // checks and local sends cannot extend this deadline on a silent connection.
+        this.stalledProbe ??= setTimeout(() => { void this.close(); }, Math.min(2_147_483_647, timeoutMs * 2)).unref();
+      }, timeoutMs);
       this.pingWaiters.set(id, { resolve, reject, start: performance.now(), timer }); void this.send({ type: "ping", id }).catch(() => {});
     });
   }
@@ -167,6 +182,7 @@ export class TunnelSession extends EventEmitter {
     // Native close events also initiate retirement without an awaiting caller.
     // Keep the original rejected promise available to the eventual owner join.
     void this.closing.catch(() => undefined);
+    this.clearStalledProbe();
     this.closed = true; this.pendingRequests = []; this.channel.removeListener("data", this.receive);
     const channelClose = Promise.resolve().then(() => this.channel.close());
     for (const value of this.pingWaiters.values()) { clearTimeout(value.timer); value.reject(new Error("Tunnel disconnected.")); }

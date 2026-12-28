@@ -19,6 +19,10 @@ The application generation exists before any plugin generation. A plugin cannot 
 
 ## Startup-ready contract
 
+When a route reader takes longer than the shutdown deadline, the Manager keeps the last available catalog and waits for the original children to close. It confirms their exit before scheduling another read. During the retry delay, an explicit operation takes priority. If it fails, the read stays pending until a complete catalog has been applied. Saves run one at a time, including the time to apply the changes. If applying a successful save fails, the Manager checks the receipt and catalog revision under the original operation ID. It retries an unconfirmed save only on its original storage roots. A change of roots ends that retry and triggers a fresh read of the active catalog. Stopping the Manager cancels the retry.
+
+The package watcher shares 32 slots between directory listings and file metadata reads. It starts the next operation as soon as a slot opens. A timeout does not release a slot while the operating system still has the read in flight. If all slots stall, the scan reports a partial result and keeps the last published versions until it can read the directories again.
+
 Manager lets the operating system allocate its loopback port. After configuration, Routes, and the Profile are activated, Manager becomes ready only when all Profile `readyRequires` capabilities exist. Under Host, Manager writes one structured READY line to its stdout containing at least:
 
 ```text
@@ -41,7 +45,15 @@ The bundled desktop Profile requires `manager.diagnostics@1` and `manager.agent-
 
 Standalone source mode uses its fresh `managerInstanceId` as `applicationGenerationId` in `/health` and `/meta`; this provides a non-empty per-process identity without claiming a Host owner or enabling Host controls.
 
+When reading plugin settings, the Manager lists the local directory first to skip absent default files. After reading extra instance definitions, it rechecks the directory if defaults were missing. A visible writer lock, a failed recheck or a UNC path triggers individual reads. The Web entry reuses its open file handle only within the current request.
+
+The plugin list uses the manifest for the requested package and version as soon as the running instance publishes it. The Manager reads missing manifests two at a time, checking access before each read. On cancellation or a change of authority, it stops scheduling reads and waits for both readers to finish. A manifest that becomes available during the request takes precedence over an earlier read error.
+
+JavaScript and CSS responses use disk reads of up to 128 KiB. If data is still queued, the next read uses at most 64 KiB. The Manager checks the file and connection before each 64 KiB frame and verifies the file again after the last frame. A short read continues from the actual offset. An unexpected end of file interrupts the response.
+
 ## Recovery
+
+Preparation, activation and each startup effect have separate time limits. The Manager captures the configured limit before yielding to the event loop and starts the timer after the yield. An abort during the wait prevents entry. Once a phase starts, slow work still counts against that limit. A timeout alone cannot confirm that the previous instance has exited. Package loading and staging cleanup have separate deadlines.
 
 When Manager or tray exits unexpectedly, Host does not apply a local resurrection patch. It stops the generation Job, releases all children, and starts a new generation with bounded backoff. Reaching the failure limit opens the circuit and preserves logs until an explicit start or restart.
 

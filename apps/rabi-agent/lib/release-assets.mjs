@@ -123,7 +123,8 @@ function computerGamepadAssets(root) {
 export function collectReleaseAssetPaths(root, relative = "", options = {}) {
   const trackingAssets = options.trackingAssets ?? computerTrackingAssets(root);
   const gamepadAssets = options.gamepadAssets ?? computerGamepadAssets(root);
-  const assets = fs.readdirSync(path.join(root, relative), { withFileTypes: true }).flatMap(entry => {
+  const entries = fs.readdirSync(path.join(root, relative), { withFileTypes: true });
+  const assets = entries.flatMap(entry => {
     const child = relative ? `${relative}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
       if (child === "node_modules" || child === "test" || child === "windows-runtime") return [];
@@ -136,6 +137,9 @@ export function collectReleaseAssetPaths(root, relative = "", options = {}) {
       || ["desktop/tray.ps1", "desktop/start-windows.ps1", "desktop/rabi-agent.ico", "desktop/computer.ps1", "desktop/computer-native.cs", "desktop/computer-mac.swift", "terminal/host.ps1"].includes(child)
       || /^dist\/native\/(terminal|computer|tray)-[a-f0-9]{64}\.dll$/.test(child)
       || /^dist\/native\/RabiAgent\.(Terminal|Computer|Tray)\.exe$/.test(child)
+      // The Windows launchers are package-relative. Portable packages omit them.
+      || entry.name === "rabi-hook.exe" && /^dist\/agent-hooks\/plugins\/rabi-(codex|antigravity|workbuddy)-context\/scripts$/.test(relative)
+        && entries.some(worker => worker.name === "windows-hook-worker.mjs" && worker.isFile())
       || child.startsWith("dist/agent-hooks/") && /\.(json|md)$/.test(entry.name)) return [normalizeReleaseAssetPath(child)];
     return [];
   });

@@ -180,7 +180,7 @@ function writeKnowledgeRuntime(build) {
   }
 }
 
-test("developer candidate overlays only built runtime layers and leaves the immutable base unchanged", () => {
+test("developer candidate overlays only built runtime layers and leaves the immutable base unchanged", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-developer-candidate-"));
   const base = path.join(root, "base");
   const build = path.join(root, "build");
@@ -261,6 +261,9 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     for (const filename of ["package.json", "rabi-agent.mjs", "README.md", "README_en.md", "lib/client.mjs", "runtime/management.mjs", "dist/agent-hooks/hook.mjs", "terminal/posix-host.mjs", "terminal/host.ps1", "desktop/tray.ps1", "desktop/computer.ps1"]) {
       write(build, `apps/rabi-agent/${filename}`, "fixture connector asset\n");
     }
+    const agentRootFiles = ["apps/rabi-agent/package-lock.json", "apps/rabi-agent/rabi-cli.mjs", "apps/rabi-agent/recover-release.mjs"];
+    for (const relative of agentRootFiles) write(base, relative, "obsolete Agent input\n");
+    write(build, "apps/rabi-agent/local-only.mjs", "untracked fixture excluded\n");
     write(build, "apps/rabi-agent/data/route/private.json", "private fixture excluded\n");
 
     write(base, "src/plugins/rabi-speech/runtime/RabiSpeech.exe", "native host\n");
@@ -275,6 +278,18 @@ test("developer candidate overlays only built runtime layers and leaves the immu
       "src/plugins/rabi-speech/rabispeech/all_day_capture.py"
     ].map(relative => ({ path: relative, sha256: createHash("sha256").update(fs.readFileSync(path.join(build, relative))).digest("hex") }));
     fs.writeFileSync(trackedManifest, JSON.stringify({ version: 1, files }));
+    const replaced = ["dist", "ribiwebgui/dist", "assets", "packages/rabi-companion", "docs", "plugins", "skills",
+      "source-patches", "desktop-runtime", "src/plugins", "apps/rabi-agent"];
+    for (const tree of replaced) write(base, tree + "/obsolete.bin", "skip\n");
+    write(base, "apps/rabi-agent-tools/keep.txt", "keep\n");
+    const visited = new Set();
+    const copy = fs.cpSync;
+    const walk = t.mock.method(fs, "cpSync", (source, target, options) => source !== base
+      ? copy(source, target, options)
+      : copy(source, target, { ...options, filter: (file, destination) => {
+          visited.add(file);
+          return options.filter?.(file, destination) ?? true;
+        } }));
     const result = createDeveloperCandidate({
       trackedManifest,
       baseRoot: base,
@@ -284,6 +299,10 @@ test("developer candidate overlays only built runtime layers and leaves the immu
       versionsRoot: versions,
       packageVersion: "0.2.2-dev.20260901T120000Z"
     });
+    walk.mock.restore();
+    assert.ok(visited.has(path.join(base, "apps/rabi-agent-tools/keep.txt")));
+    assert.equal(fs.readFileSync(path.join(result.packageRoot, "apps/rabi-agent-tools/keep.txt"), "utf8"), "keep\n");
+    for (const tree of replaced) assert.ok(!visited.has(path.join(base, tree, "obsolete.bin")), tree);
 
     assert.equal(fs.readFileSync(path.join(result.packageRoot, "src/plugins/sample/main.ts"), "utf8"), "new module\n");
     assert.equal(fs.readFileSync(path.join(result.packageRoot, "src/plugins/rabi-speech/runtime/RabiSpeech.exe"), "utf8"), "native host\n");
@@ -301,6 +320,8 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     assert.ok(!result.manifest.files.some(entry => entry.path === `desktop-runtime/${trayCache}`));
     assert.ok(result.manifest.files.some(entry => entry.path === "desktop-runtime/rabiroute_tray/tray_app.py"));
     assert.equal(fs.existsSync(path.join(result.packageRoot, "apps/rabi-agent/data")), false);
+    assert.equal(fs.existsSync(path.join(result.packageRoot, "apps/rabi-agent/local-only.mjs")), false);
+    for (const relative of agentRootFiles) assert.equal(fs.existsSync(path.join(result.packageRoot, relative)), false);
     for (const relative of ["terminal/posix-host.mjs", "terminal/host.ps1", "desktop/tray.ps1", "desktop/computer.ps1"]) {
       assert.equal(fs.readFileSync(path.join(result.packageRoot, "apps/rabi-agent", relative), "utf8"), "fixture connector asset\n");
       assert.ok(result.manifest.files.some(entry => entry.path === `apps/rabi-agent/${relative}`));
@@ -342,7 +363,13 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     fs.cpSync(base, baseWithoutMcp, { recursive: true });
     fs.rmSync(path.join(baseWithoutMcp, "apps/rabi-mcp"), { recursive: true });
     fs.rmSync(path.join(baseWithoutMcp, "packages/rabi-knowledge-contract"), { recursive: true });
+    for (const relative of agentRootFiles) write(build, relative, "current " + relative + "\r\n");
     const addedRuntime = createDeveloperCandidate({ baseRoot: baseWithoutMcp, buildRoot: build, traySourceRoot: tray, hostCoreRoot: host, versionsRoot: versions, packageVersion: "0.2.2-dev.base-without-mcp" });
+    for (const relative of agentRootFiles) {
+      const bytes = fs.readFileSync(path.join(build, relative));
+      assert.deepEqual(fs.readFileSync(path.join(addedRuntime.packageRoot, relative)), bytes);
+      assert.equal(addedRuntime.manifest.files.find(entry => entry.path === relative)?.sha256, createHash("sha256").update(bytes).digest("hex"));
+    }
     for (const relative of knowledgeRuntimeFiles) assert.equal(fs.readFileSync(path.join(addedRuntime.packageRoot, relative), "utf8"), fs.readFileSync(path.join(build, relative), "utf8"));
     // Use the exact production declaration reader compiled as a fixture owner.
     const resourceSource = fs.readFileSync(new URL('../src/manager/webPluginModules.ts', import.meta.url), 'utf8');
@@ -359,7 +386,14 @@ test("developer candidate overlays only built runtime layers and leaves the immu
       files: [{ path: 'client.mjs', size: clientBytes.length, sha256: createHash('sha256').update(clientBytes).digest('hex'), contentType: 'text/javascript; charset=utf-8' }] };
     write(build, selfRoot + '/web/module.json', JSON.stringify(declaration));
     const selfOptions = { baseRoot: base, buildRoot: build, traySourceRoot: tray, hostCoreRoot: host, versionsRoot: versions, packageVersion: '0.2.2-dev.self-web' };
+    // A compiled overlay without new Agent or tracked plugin inputs keeps the base copies.
+    const agent = path.join(build, "apps/rabi-agent");
+    fs.renameSync(agent, path.join(root, "agent-backup"));
     const selfCandidate = createDeveloperCandidate(selfOptions);
+    fs.renameSync(path.join(root, "agent-backup"), agent);
+    for (const tree of ["apps/rabi-agent", "src/plugins"]) {
+      assert.equal(fs.readFileSync(path.join(selfCandidate.packageRoot, tree, "obsolete.bin"), "utf8"), "skip\n");
+    }
     assert.equal(selfCandidate instanceof Promise, false, 'the official public producer remains synchronous');
     assert.deepEqual(fs.readFileSync(path.join(selfCandidate.packageRoot, selfRoot, 'web/client.mjs')), clientBytes);
     assert.equal(fs.readFileSync(path.join(selfCandidate.packageRoot, 'scripts/new-rabiroute-developer-candidate.mjs'), 'utf8'), fs.readFileSync(new URL('./new-rabiroute-developer-candidate.mjs', import.meta.url), 'utf8'));

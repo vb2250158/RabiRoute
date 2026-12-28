@@ -26,6 +26,7 @@ from rabiroute_tray.tray_app import (
     _connect_host_lifecycle,
     _persona_menu_signature,
     _panel_is_active,
+    _panel_needs_render,
     _panel_manager_signature,
     _present_panel_immediately,
     _prewarm_panel,
@@ -45,6 +46,21 @@ from rabiroute_tray.tray_app import (
     _warm_menu_layout,
     _wait_for_background_tasks,
 )
+
+
+class _FeedbackPanel:
+    def __init__(self, current=True):
+        self.completions = []
+        self.current = current
+
+    def begin_plan_feedback(self, gateway_id, role_id, plan_id, step_id, feedback_id):
+        def complete(*args, **kwargs):
+            on_current = kwargs.pop("on_current", None)
+            self.completions.append(((plan_id, *args), kwargs))
+            if self.current and on_current is not None:
+                on_current()
+            return self.current
+        return complete
 
 
 class _SlowManager:
@@ -140,18 +156,36 @@ class TrayAppAsyncSendTest(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(results, [PlanFeedbackSubmitResult(ok=True, delivery_status="delivered")])
 
+    def test_previous_editor_success_or_conflict_does_not_refresh_the_new_editor(self) -> None:
+        for result in (PlanFeedbackSubmitResult(ok=True, delivery_status="delivered"),
+                       PlanFeedbackSubmitResult(ok=False, revision_conflict=True)):
+            panel = _FeedbackPanel(current=False)
+            refreshes = []
+
+            def complete(*args):
+                args[-2](object(), result)
+
+            with patch("rabiroute_tray.tray_app._start_plan_feedback_send", side_effect=complete):
+                _send_plan_feedback(
+                    object(), "route-1", "sample", "plan-1", "verify", "old", "建议", panel,
+                    object(), False, lambda: refreshes.append(True), set(),
+                )
+            self.assertEqual(len(panel.completions), 1)
+            self.assertEqual(refreshes, [])
+
+    def test_panel_refresh_compares_the_rendered_snapshot_and_binding(self) -> None:
+        from types import SimpleNamespace
+
+        gateway = {"id": "route-1", "agentRoleId": "sample"}
+        manager = ManagerSnapshot(True, "http://127.0.0.1:1", {}, [gateway])
+        panel = SimpleNamespace(manager=manager, selected_gateway=gateway, plans="previous", context="memory")
+        self.assertTrue(_panel_needs_render(panel, manager, gateway, "updated", "memory"))
+        panel.plans = "updated"
+        self.assertFalse(_panel_needs_render(panel, manager, gateway, "updated", "memory"))
+        self.assertTrue(_panel_needs_render(panel, manager, {**gateway, "agentRoleId": "other"}, "updated", "memory"))
+
     def test_revision_conflict_retires_the_stale_operation_before_reload(self) -> None:
-        class Panel:
-            def __init__(self) -> None:
-                self.completions: list[tuple[tuple, dict]] = []
-
-            def set_plan_feedback_pending(self, *_args) -> None:
-                pass
-
-            def complete_plan_feedback(self, *args, **kwargs) -> None:
-                self.completions.append((args, kwargs))
-
-        panel = Panel()
+        panel = _FeedbackPanel()
         refreshes: list[bool] = []
 
         def complete_immediately(*args) -> None:
@@ -178,17 +212,7 @@ class TrayAppAsyncSendTest(unittest.TestCase):
         self.assertEqual(refreshes, [True])
 
     def test_uncertain_commit_keeps_the_same_operation_for_retry(self) -> None:
-        class Panel:
-            def __init__(self) -> None:
-                self.completions: list[tuple[tuple, dict]] = []
-
-            def set_plan_feedback_pending(self, *_args) -> None:
-                pass
-
-            def complete_plan_feedback(self, *args, **kwargs) -> None:
-                self.completions.append((args, kwargs))
-
-        panel = Panel()
+        panel = _FeedbackPanel()
 
         def complete_immediately(*args) -> None:
             callback = args[-2]
@@ -214,17 +238,7 @@ class TrayAppAsyncSendTest(unittest.TestCase):
         self.assertIn("保留同一提交标识", panel.completions[-1][0][2])
 
     def test_committed_feedback_with_failed_delivery_retires_the_operation(self) -> None:
-        class Panel:
-            def __init__(self) -> None:
-                self.completions: list[tuple[tuple, dict]] = []
-
-            def set_plan_feedback_pending(self, *_args) -> None:
-                pass
-
-            def complete_plan_feedback(self, *args, **kwargs) -> None:
-                self.completions.append((args, kwargs))
-
-        panel = Panel()
+        panel = _FeedbackPanel()
 
         def complete_immediately(*args) -> None:
             callback = args[-2]
@@ -288,6 +302,54 @@ class TrayAppAsyncSendTest(unittest.TestCase):
             self.app.processEvents()
             time.sleep(0.01)
         self.assertEqual(results, [True])
+
+    def test_application_quit_is_not_queued_behind_slow_background_jobs(self) -> None:
+        from threading import Event
+        from PySide6.QtCore import QThreadPool
+
+        occupied, release, requested = Event(), Event(), Event()
+        busy = QThreadPool()
+        busy.setMaxThreadCount(1)
+        results = []
+
+        def slow_read():
+            occupied.set()
+            release.wait()
+
+        class Lifecycle:
+            def request_exit(self):
+                requested.set()
+                return True
+
+        busy.start(slow_read)
+        try:
+            self.assertTrue(occupied.wait(1))
+            with patch("rabiroute_tray.qt_async.QThreadPool") as shared:
+                shared.globalInstance.return_value = busy
+                _start_application_quit(Lifecycle(), lambda _task, result: results.append(result))
+                self.assertTrue(requested.wait(1), "exit queued behind a busy worker")
+        finally:
+            release.set()
+            self.assertTrue(busy.waitForDone(5000))
+            self.assertTrue(_wait_for_background_tasks())
+            self.app.processEvents()
+        self.assertEqual(results, [True])
+
+    def test_background_shutdown_shares_one_timeout_between_both_pools(self) -> None:
+        from unittest.mock import Mock
+        from rabiroute_tray.qt_async import wait_for_qt_tasks
+
+        extra = Mock()
+        extra.waitForDone.return_value = True
+        with (
+            patch("rabiroute_tray.qt_async.get_timeout_ms", return_value=5000),
+            patch("rabiroute_tray.qt_async.monotonic", side_effect=[3.0, 4.25]),
+            patch("rabiroute_tray.qt_async.QThreadPool") as shared,
+        ):
+            shared.globalInstance.return_value.waitForDone.return_value = True
+            self.assertTrue(wait_for_qt_tasks(extra_pool=extra))
+            extra.waitForDone.assert_called_once_with(5000)
+            shared.globalInstance.return_value.waitForDone.assert_called_once_with(3750)
 
     def test_complete_desktop_refresh_keeps_qt_thread_under_100ms(self) -> None:
         manager = _SlowManager()

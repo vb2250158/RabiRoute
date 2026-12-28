@@ -129,9 +129,10 @@
         "0.1.8",
         "1.0.0",
         "0.1.9",
-        "0.1.10"
+        "0.1.10",
+        "0.1.11"
       ],
-      "toVersion": "0.1.11"
+      "toVersion": "0.1.12"
     },
     {
       "packageId": "io.rabiroute.agent.codex",
@@ -247,9 +248,10 @@
         "0.1.7",
         "0.1.8",
         "1.0.0",
-        "0.1.9"
+        "0.1.9",
+        "0.1.10"
       ],
-      "toVersion": "0.1.10"
+      "toVersion": "0.1.11"
     },
     {
       "packageId": "io.rabiroute.agent.dsh",
@@ -309,9 +311,10 @@
         "0.1.5",
         "0.1.6",
         "1.0.0",
-        "0.1.7"
+        "0.1.7",
+        "0.1.8"
       ],
-      "toVersion": "0.1.8"
+      "toVersion": "0.1.9"
     },
     {
       "packageId": "io.rabiroute.agent.marvis",
@@ -1031,9 +1034,10 @@
         "0.1.51",
         "0.1.52",
         "0.1.53",
-        "0.1.54"
+        "0.1.54",
+        "0.1.55"
       ],
-      "toVersion": "0.1.55"
+      "toVersion": "0.1.56"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
@@ -1279,9 +1283,10 @@
         "0.1.210",
         "0.1.211",
         "0.1.212",
-        "0.1.213"
+        "0.1.213",
+        "0.1.214"
       ],
-      "toVersion": "0.1.214"
+      "toVersion": "0.1.215"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -1860,9 +1865,10 @@
       "packageId": "io.rabiroute.agent.cursor-cli",
       "fromVersions": [
         "0.1.2",
-        "0.1.1"
+        "0.1.1",
+        "0.1.3"
       ],
-      "toVersion": "0.1.3"
+      "toVersion": "0.1.4"
     },
     {
       "packageId": "io.rabiroute.agent.gemini-cli",
@@ -1967,9 +1973,10 @@
       "packageId": "io.rabiroute.agent.trae",
       "fromVersions": [
         "0.1.2",
-        "0.1.1"
+        "0.1.1",
+        "0.1.3"
       ],
-      "toVersion": "0.1.3"
+      "toVersion": "0.1.4"
     },
     {
       "packageId": "io.rabiroute.agent.warp",

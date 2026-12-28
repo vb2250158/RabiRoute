@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -298,15 +299,99 @@ class DesktopRefreshServiceTest(unittest.TestCase):
         self.assertEqual(discussion_plan and discussion_plan.display_status_level, 1)
         self.assertEqual(result.context_snapshot and result.context_snapshot.recent_memory[0].title, "API memory")
         self.assertEqual(result.context_snapshot and result.context_snapshot.avatar_data, b"avatar-bytes")
-        self.assertEqual(
-            manager.calls,
+        self.assertEqual(manager.calls[0], ("snapshot", ""))
+        self.assertCountEqual(
+            manager.calls[1:],
             [
-                ("snapshot", ""),
                 ("plans", "Rabi"),
                 ("memory", "Rabi"),
                 ("avatar", "Rabi"),
             ],
         )
+
+    def test_three_independent_reads_share_one_visible_refresh(self) -> None:
+        manager = _ApiManager()
+        started = threading.Barrier(3, timeout=5)
+
+        def together(method):
+            def read(role_id):
+                started.wait()
+                return method(role_id)
+            return read
+
+        manager.role_plans = together(manager.role_plans)
+        manager.role_memory = together(manager.role_memory)
+        manager.role_avatar = together(manager.role_avatar)
+        result = DesktopRefreshService(manager, Path("C:/repo")).load(
+            ManagerSnapshot(False, manager.manager_url, {}, []), "route-1", True,
+        )
+        self.assertIsNotNone(result.plan_snapshot)
+        self.assertIsNotNone(result.context_snapshot)
+        self.assertEqual(len(manager.calls), 4)
+
+    def test_repeat_refresh_reuses_workers_but_reads_current_data_and_closes(self) -> None:
+        manager = _ApiManager()
+        service = DesktopRefreshService(manager, TRAY_ROOT)
+        self.addCleanup(service.close)
+        snapshot = manager.snapshot()
+        workers = []
+        together = threading.Barrier(2, timeout=5)
+
+        def observe(method):
+            def wrapped(role_id):
+                workers.append(threading.current_thread())
+                together.wait()
+                return method(role_id)
+            return wrapped
+
+        manager.role_plans = observe(manager.role_plans)
+        manager.role_memory = observe(manager.role_memory)
+        first = service.load(snapshot, "route-1", True)
+        self.assertIsNotNone(first.plan_snapshot)
+        self.assertIsNotNone(first.context_snapshot)
+        manager.fail_plans = True
+        second = service.load(snapshot, "route-1", True)
+        self.assertIsNone(second.plan_snapshot)
+        self.assertIsNotNone(second.context_snapshot)
+        self.assertEqual(len(workers), 4)
+        self.assertEqual(len(set(workers)), 2)
+        self.assertNotIn(threading.current_thread(), workers)
+        self.assertEqual(set(workers[:2]), set(workers[2:]))
+
+        service.close()
+        for worker in set(workers):
+            worker.join(5)
+            self.assertFalse(worker.is_alive())
+        calls = list(manager.calls)
+        service.load(snapshot, "route-1", True)
+        self.assertEqual(manager.calls, calls)
+
+    def test_close_during_snapshot_does_not_start_role_requests(self) -> None:
+        manager = _ApiManager()
+        service = DesktopRefreshService(manager, TRAY_ROOT)
+        self.addCleanup(service.close)
+        snapshot = manager.snapshot()
+
+        def stop_during_snapshot():
+            service.close()
+            return snapshot
+
+        manager.snapshot = stop_during_snapshot
+        result = service.load(snapshot, "route-1", True)
+        self.assertIsNone(result.context_snapshot)
+        self.assertIsNone(result.plan_snapshot)
+        self.assertEqual(manager.calls, [("snapshot", "")])
+
+    def test_unbound_route_does_not_request_another_roles_details(self) -> None:
+        manager = _ApiManager()
+        manager.snapshot = lambda: ManagerSnapshot(True, manager.manager_url, {}, [{"id": "route-1"}])
+        result = DesktopRefreshService(manager, Path("C:/repo")).load(
+            ManagerSnapshot(False, manager.manager_url, {}, []), "route-1", True,
+        )
+        self.assertEqual(manager.calls, [])
+        self.assertIsNone(result.context_snapshot)
+        self.assertIsNone(result.plan_snapshot)
+        self.assertTrue(result.manager.connected)
 
     def test_hidden_panel_requests_only_the_lightweight_manager_snapshot(self) -> None:
         manager = _ApiManager()
@@ -336,7 +421,25 @@ class DesktopRefreshServiceTest(unittest.TestCase):
         self.assertTrue(result.manager.connected)
         self.assertIn("plans unavailable", result.manager.error)
         self.assertIsNone(result.plan_snapshot)
-        self.assertIsNone(result.context_snapshot)
+        self.assertEqual(result.context_snapshot.recent_memory[0].title, "API memory")
+
+    def test_memory_or_avatar_failure_still_applies_the_new_approval_step(self) -> None:
+        def failed(_role):
+            raise OSError("read interrupted")
+
+        for key in ("role_memory", "role_avatar"):
+            with self.subTest(key=key):
+                manager = _ApiManager()
+                setattr(manager, key, failed)
+                result = DesktopRefreshService(manager, Path("C:/repo")).load(
+                    ManagerSnapshot(False, manager.manager_url, {}, []), "route-1", True,
+                )
+                self.assertEqual(result.plan_snapshot.active[1].approval_step_id, "verify")
+                self.assertIn("read interrupted", result.manager.error)
+                if key == "role_memory":
+                    self.assertIsNone(result.context_snapshot)
+                else:
+                    self.assertEqual(result.context_snapshot.recent_memory[0].title, "API memory")
 
 
 if __name__ == "__main__":

@@ -207,7 +207,13 @@ async function relayJson(
   const response = await openRelayResponse(`${config.url}${pathname}`, { ...init, signal });
   const decoder = new TextDecoder();
   let text = "";
-  await readRelayBody(response, signal, chunk => { text += decoder.decode(chunk, { stream: true }); });
+  try {
+    await readRelayBody(response, signal, chunk => { text += decoder.decode(chunk, { stream: true }); });
+  } catch (error) {
+    // Once the server has rejected the request, a truncated body is not a lost claim.
+    if (!response.ok) throw new Error(String(response.status) + " " + response.statusText, { cause: error });
+    throw error;
+  }
   text += decoder.decode();
   let body: Record<string, unknown> = {};
   if (text.trim()) {
@@ -218,7 +224,7 @@ async function relayJson(
     }
   }
   if (!response.ok) {
-    throw new Error(String(body.message || body.error || `${response.status} ${response.statusText}`));
+    throw new Error(String(body?.message || body?.error || `${response.status} ${response.statusText}`));
   }
   return body;
 }
@@ -606,7 +612,8 @@ async function proxyWebguiRequest(
   signal: AbortSignal,
   assertCurrent: () => void,
   times: ChannelTimes,
-  onFirstRetry?: () => void
+  onFirstRetry: (() => void) | undefined,
+  onAcknowledged: () => void
 ): Promise<void> {
   const requestId = stringValue(request.id);
   if (!requestId || signal.aborted) return;
@@ -764,9 +771,11 @@ async function proxyWebguiRequest(
         onFirstRetry?.();
       });
       times.receiptReturnedAt = Date.now();
+      onAcknowledged();
     }
   } catch (error) {
-    if (!completionSignal.aborted) throw error;
+    // An expired response write still needs channel backoff. Stop only suppresses its own cancellation.
+    if (!signal.aborted) throw error;
   } finally {
     clearTimeout(overallTimer); clearTimeout(queryTimer);
   }
@@ -816,7 +825,8 @@ async function proxySpeechRequest(
   options: Required<RabiLinkRelayRuntimeOptions>,
   signal: AbortSignal,
   times: ChannelTimes,
-  onFirstRetry?: () => void
+  onFirstRetry: (() => void) | undefined,
+  onAcknowledged: () => void
 ): Promise<void> {
   const requestId = stringValue(request.id);
   if (!requestId || signal.aborted) return;
@@ -908,6 +918,7 @@ async function proxySpeechRequest(
       onFirstRetry?.();
     });
     times.receiptReturnedAt = Date.now();
+    onAcknowledged();
   }
 }
 
@@ -950,7 +961,13 @@ function normalizeConfig(config: RabiLinkRelayRuntimeConfig): RabiLinkRelayRunti
   };
 }
 
-type ChannelWake = { pending: boolean; resume?: () => void };
+type ChannelWake = {
+  pending: boolean;
+  resume?: () => void;
+  failed?: boolean;
+  notified?: boolean;
+  interruptBackoff?: () => void;
+};
 
 export class RabiLinkRelayRuntime {
   private currentConfig: RabiLinkRelayRuntimeConfig | null = null;
@@ -1115,6 +1132,7 @@ export class RabiLinkRelayRuntime {
           pending = undefined;
         }
         wake.pending = false;
+        wake.notified = false;
         times.claimStartedAt = Date.now();
         const requests = await claim(0, signal).catch(error => {
           if (!signal.aborted) times.claimFailedAt = Date.now();
@@ -1150,10 +1168,14 @@ export class RabiLinkRelayRuntime {
             const receipt = { id, done, settled: false };
             pending = receipt;
             const settle = () => { receipt.settled = true; wake.resume?.(); };
-            void done.then(settle, settle);
+            void done.then(settle, () => { wake.failed = true; settle(); });
           }
         }
       }
+    } catch (error) {
+      // Waiting for an older receipt must not allow that receipt to clear a newer failure.
+      wake.failed = true;
+      throw error;
     } finally {
       wake.resume = undefined;
       await pending?.done;
@@ -1163,12 +1185,8 @@ export class RabiLinkRelayRuntime {
   private async run(config: RabiLinkRelayRuntimeConfig, generation: number, signal: AbortSignal): Promise<void> {
     const webgui: ChannelTimes = {}, speech: ChannelTimes = {};
     this.channelTimes = { webgui, speech };
-    let webguiDrain: Promise<void> | null = null;
-    let speechDrain: Promise<void> | null = null;
-    const webguiWake: ChannelWake = { pending: false };
-    const speechWake: ChannelWake = { pending: false };
-    let webguiDrainFailures = 0;
-    let speechDrainFailures = 0;
+    let connection = new AbortController();
+    const faults = new Map<"WebGUI" | "语音", string>();
     let relayReady = false;
     let speechAvailabilityEpoch = 0;
     let capabilityFlight: Promise<void> | null = null;
@@ -1180,12 +1198,18 @@ export class RabiLinkRelayRuntime {
       try { this.onEvent?.(eventType, data); }
       catch { /* Relay ownership and proxy delivery do not depend on observers. */ }
     };
-    const markChannelsOnline = (): void => {
-      if (relayReady && webguiDrainFailures === 0
-        && (!speechEndpointAvailable(config) || speechDrainFailures === 0)
-        && this.active(generation, signal)) {
-        this.markOnline(asrAdvertisements.get(config)?.speechAvailable === true && allowsRabiLinkSpeechModelRequest(config, "/v1/capabilities"));
+    const reportChannels = (): void => {
+      if (!canClaim()) return;
+      for (const [name, error] of [...faults].reverse()) {
+        if (name === "语音" && !speechEndpointAvailable(config)) continue;
+        const message = 'RabiLink ' + name + ' 事件处理失败：' + error;
+        if (this.runtimeStatus.state !== "error" || this.runtimeStatus.message !== message) {
+          this.setStatus({ state: "error", message, error, lastConnectedAt: this.runtimeStatus.lastConnectedAt,
+            lastSuccessAt: this.runtimeStatus.lastSuccessAt });
+        }
+        return;
       }
+      this.markOnline(asrAdvertisements.get(config)?.speechAvailable === true && allowsRabiLinkSpeechModelRequest(config, "/v1/capabilities"));
     };
     const startWebguiEvents = (): void => {
       if (signal.aborted) return;
@@ -1206,94 +1230,101 @@ export class RabiLinkRelayRuntime {
         webguiEvents.set(streamPath, running);
       }
     };
-    const drainWebgui = (): void => {
-      if (!canClaim()) return;
-      if (webguiDrain) {
-        // The Relay may have already taken an empty snapshot for the active claim.
-        webguiWake.pending = true;
-        webguiWake.resume?.();
-        return;
-      }
-      let retry = false;
-      const attempt: Promise<void> = this.drainChannel(
-        signal,
-        canClaim,
-        (waitMs, channelSignal) => claimWebguiRequests(config, waitMs, channelSignal, this.options.relayWriteTimeoutMs),
-        webguiWake, webgui,
-        (request, onFirstRetry) => proxyWebguiRequest(config, request, this.options, signal, () => {
-          if (!this.active(generation, signal) || this.currentConfig !== config) throw new Error('RELAY_CONNECTION_CHANGED');
-        }, webgui, onFirstRetry)
-      ).then(() => {
-        webguiDrainFailures = 0;
-        markChannelsOnline();
-      }).catch(async error => {
+    const createChannel = (
+      name: "WebGUI" | "语音",
+      times: ChannelTimes,
+      claim: (signal: AbortSignal) => Promise<RelayProxyRequest[]>,
+      proxy: (request: RelayProxyRequest, onFirstRetry: (() => void) | undefined, onAcknowledged: () => void) => Promise<void>
+    ) => {
+      const wake: ChannelWake = { pending: false };
+      let flight: Promise<void> | null = null;
+      let failures = 0;
+      const drain = (notified = false): void => {
         if (!canClaim()) return;
-        webguiDrainFailures += 1;
-        retry = true;
-        const message = runtimeErrorMessage(error);
-        this.setStatus({
-          state: "error",
-          message: `RabiLink WebGUI 事件处理失败：${message}`,
-          lastConnectedAt: this.runtimeStatus.lastConnectedAt,
-          lastSuccessAt: this.runtimeStatus.lastSuccessAt,
-          error: message
+        if (flight) {
+          // An availability event can arrive after the Relay took an empty snapshot.
+          wake.pending = true;
+          wake.resume?.();
+          if (notified) {
+            wake.notified = true;
+            wake.interruptBackoff?.();
+          }
+          return;
+        }
+        const started = connection;
+        const current = () => canClaim() && !started.signal.aborted;
+        wake.failed = false;
+        let retry = false;
+        let lostClaim: Error | undefined;
+        const acknowledge = () => {
+          // A successful finish proves transport recovery even with a non-empty queue.
+          if (current() && !wake.failed && faults.delete(name)) {
+            failures = 0;
+            reportChannels();
+          }
+        };
+        const attempt: Promise<void> = this.drainChannel(
+          signal, current,
+          async (_waitMs, channelSignal) => {
+            try { return await claim(channelSignal); }
+            catch (error) {
+              // Preserve the exact failure source if an outstanding receipt also rejects.
+              if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
+                lostClaim = new Error(runtimeErrorMessage(error), { cause: error });
+                throw lostClaim;
+              }
+              throw error;
+            }
+          },
+          wake, times, (request, onFirstRetry) => proxy(request, onFirstRetry, acknowledge)
+        ).then(() => {
+          if (!current()) return;
+          failures = 0;
+          faults.delete(name);
+          reportChannels();
+        }).catch(async error => {
+          // A session reconnect does not settle a response already in flight.
+          if (!this.active(generation, signal)) return;
+          if (lostClaim && error === lostClaim && !current()) return;
+          retry = true;
+          failures++;
+          faults.set(name, runtimeErrorMessage(error));
+          reportChannels();
+          const wait = Math.min(this.options.channelRetryDelayMs * failures, MAX_CHANNEL_RETRY_DELAY_MS);
+          // Only a fresh notice on this queue may shorten transport backoff. Keep
+          // a floor under bursts. A failed receipt or HTTP rejection waits in full.
+          const floor = 1_000;
+          if (!lostClaim || error !== lostClaim || wait <= floor) return delay(wait, signal);
+          const interrupt = new AbortController();
+          const allowWake = setTimeout(() => {
+            wake.interruptBackoff = () => interrupt.abort();
+            if (wake.notified) interrupt.abort();
+          }, floor);
+          try { await delay(wait, AbortSignal.any([signal, started.signal, interrupt.signal])); }
+          finally { clearTimeout(allowWake); wake.interruptBackoff = undefined; }
+        }).finally(() => {
+          if (flight === attempt) flight = null;
+          if (retry || wake.pending) drain();
         });
-        await delay(Math.min(
-          this.options.channelRetryDelayMs * webguiDrainFailures,
-          MAX_CHANNEL_RETRY_DELAY_MS
-        ), signal);
-      }).finally(() => {
-        if (webguiDrain === attempt) webguiDrain = null;
-        if (retry || webguiWake.pending) drainWebgui();
-      });
-      webguiDrain = attempt;
+        flight = attempt;
+      };
+      return { drain, get flight() { return flight; } };
     };
-    const drainSpeech = (): void => {
-      if (!canClaim()) return;
-      if (speechDrain) {
-        speechWake.pending = true;
-        speechWake.resume?.();
-        return;
-      }
-      let retry = false;
-      const attempt: Promise<void> = this.drainChannel(
-        signal,
-        canClaim,
-        (waitMs, channelSignal) => claimSpeechRequests(config, waitMs, channelSignal, this.options.relayWriteTimeoutMs),
-        speechWake, speech,
-        (request, onFirstRetry) => proxySpeechRequest(config, request, this.options, signal, speech, onFirstRetry)
-      ).then(() => {
-        speechDrainFailures = 0;
-        markChannelsOnline();
-      }).catch(async error => {
-        if (!canClaim()) return;
-        speechDrainFailures += 1;
-        retry = true;
-        const message = runtimeErrorMessage(error);
-        this.setStatus({
-          state: "error",
-          message: `RabiLink 语音事件处理失败：${message}`,
-          lastConnectedAt: this.runtimeStatus.lastConnectedAt,
-          lastSuccessAt: this.runtimeStatus.lastSuccessAt,
-          error: message
-        });
-        await delay(Math.min(
-          this.options.channelRetryDelayMs * speechDrainFailures,
-          MAX_CHANNEL_RETRY_DELAY_MS
-        ), signal);
-      }).finally(() => {
-        if (speechDrain === attempt) speechDrain = null;
-        if (retry || speechWake.pending) drainSpeech();
-      });
-      speechDrain = attempt;
-    };
+    const web = createChannel("WebGUI", webgui,
+      s => claimWebguiRequests(config, 0, s, this.options.relayWriteTimeoutMs),
+      (request, retry, ack) => proxyWebguiRequest(config, request, this.options, signal, () => {
+        if (!this.active(generation, signal) || this.currentConfig !== config) throw new Error('RELAY_CONNECTION_CHANGED');
+      }, webgui, retry, ack));
+    const voice = createChannel("语音", speech,
+      s => claimSpeechRequests(config, 0, s, this.options.relayWriteTimeoutMs),
+      (request, retry, ack) => proxySpeechRequest(config, request, this.options, signal, speech, retry, ack));
     const publishCapabilities = (): void => {
       if (!this.active(generation, signal)) return;
       const capabilities = workerCapabilities(config);
       if (publishedCapabilities === capabilities) return;
       publishedCapabilities = capabilities;
       this.onStatus?.(this.status());
-      if (relayReady) { drainWebgui(); drainSpeech(); }
+      if (relayReady) { web.drain(); voice.drain(); }
     };
     this.publishModelCapabilities = publishCapabilities;
     // Manager/Speech own readiness. Coalesce their events; idle connections never poll business state.
@@ -1324,22 +1355,24 @@ export class RabiLinkRelayRuntime {
             notify(eventType, data);
             if (eventType === "ready") {
               relayReady = true;
-              markChannelsOnline();
+              if (connection.signal.aborted) connection = new AbortController();
+              reportChannels();
               startWebguiEvents();
-              drainWebgui();
-              drainSpeech();
+              web.drain();
+              voice.drain();
             } else if (eventType === "webgui_available") {
               webgui.notificationAt = Date.now();
-              drainWebgui();
+              web.drain(true);
             } else if (eventType === "speech_available") {
               speech.notificationAt = Date.now();
-              drainSpeech();
+              voice.drain(true);
             }
           });
           if (this.active(generation, signal)) throw new Error("RabiLink Relay event stream closed.");
         } catch (error) {
           if (!this.active(generation, signal)) return;
           relayReady = false;
+          connection.abort();
           if (config.accountTunnel) notify("relay_connection_lost", {});
           const message = runtimeErrorMessage(error);
           this.setStatus({
@@ -1356,8 +1389,8 @@ export class RabiLinkRelayRuntime {
       await Promise.allSettled([
         ...(capabilityFlight ? [capabilityFlight] : []),
         ...webguiEvents.values(),
-        ...(webguiDrain ? [webguiDrain] : []),
-        ...(speechDrain ? [speechDrain] : [])
+        ...(web.flight ? [web.flight] : []),
+        ...(voice.flight ? [voice.flight] : [])
       ]);
     }
   }

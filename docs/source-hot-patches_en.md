@@ -78,6 +78,8 @@ Named functions and ordinary class methods support synchronous and asynchronous 
 
 ## Trust and lifecycle
 
+At startup, Manager reads source patch receipts in batches of up to two, or one at a time when the filesystem thread pool has fewer than three threads. It applies them in directory order. On shutdown, if no publication or reconciliation is queued, the Manager finishes the current batch and stops scanning. Before switching baselines, the Manager checks the receipts again in batches. A missing receipt during this check stops the upgrade. Startup recovery skips files that have disappeared. Other read or parse errors stop recovery so unresolved operations cannot be skipped.
+
 `src/plugin-kernel/hotPatchProcess.ts` provides an isolated child-process execution unit with bounded request and mutation queues. Applying or rolling back a patch preserves the PID and module state. A synchronous infinite loop blocks only its execution unit. The process owner terminates a failed worker and keeps prior requests under their original execution. Default shutdown closes admission and drains accepted calls and queued mutations. Forced shutdown cannot establish business outcomes; callers must retain uncertain results. This is not a security sandbox. The read-only plugin catalog presentation route is connected; business writes are not.
 
 Compiled output is executable local code, not sandboxed data. `node:vm` creates implementation functions without providing a security boundary. Only trusted developers may create candidates for the managed publishing flow. Never pass untrusted HTTP bodies into compilation or installation. The publishing API accepts neither source code nor paths: only hashes already placed in the managed directory, with local Host authority.

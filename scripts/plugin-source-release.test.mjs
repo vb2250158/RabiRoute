@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { bumpPluginVersion } from "./bump-plugin-version.mjs";
 import { exportPluginSource } from "./export-plugin-source.mjs";
 import { rewriteHostApiImports } from "./rewrite-built-host-api-imports.mjs";
@@ -16,6 +17,7 @@ test("a plugin release preserves host and unrelated package versions and migrate
     for(const [file,value] of Object.entries({"package.json":{version:"0.7.0"},"src/plugins/io.test.one/package.json":{name:"io.test.one",version:"0.1.1"},"src/plugins/io.test.one/rabi.plugin.json":{id:"io.test.one",version:"0.1.1"},"plugins/profiles/desktop.json":{instances:[{id:"saved-id",package:"io.test.one",version:"0.1.1",enabled:false,config:{value:12}},{id:"two",package:"io.test.two",version:"0.1.1"}]},"plugins/profiles/package-migrations.json":{schemaVersion:1,packages:[{packageId:"io.test.one",fromVersions:["1.0.0"],toVersion:"0.1.1"}]}}))await fs.writeFile(path.join(root,file),JSON.stringify(value));
     const host=await fs.readFile(path.join(root,"package.json"),"utf8");
     await bumpPluginVersion(root,"io.test.one","0.1.2");
+    await assert.rejects(fs.access(path.join(root, "plugins/updates/io.test.one/update.json")), { code: "ENOENT" });
     assert.equal(await fs.readFile(path.join(root,"package.json"),"utf8"),host);
     const profile=JSON.parse(await fs.readFile(path.join(root,"plugins/profiles/desktop.json"),"utf8"));
     assert.deepEqual(profile.instances[0],{id:"saved-id",package:"io.test.one",version:"0.1.2",enabled:false,config:{value:12}});
@@ -24,6 +26,115 @@ test("a plugin release preserves host and unrelated package versions and migrate
     assert.deepEqual(migrations.packages[0],{packageId:"io.test.one",fromVersions:["1.0.0","0.1.1"],toVersion:"0.1.2"});
     await assert.rejects(bumpPluginVersion(root,"io.test.one","0.1.1"),/increase/);
   } finally {await fs.rm(root,{recursive:true,force:true});}
+});
+
+async function declaredPlugin(t) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-plugin-version-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const id = "io.test.one", version = "0.1.1";
+  const source = path.join(root, "src/plugins", id);
+  const declaration = path.join(root, "plugins/updates", id, "update.json");
+  const rules = { schemaVersion: 1, pluginId: id, version, host: ">=0.15.254 <0.16.0",
+    providers: { "example.speech@1": { id: "io.test.speech", range: ">=0.1.1" } },
+    features: { "example.speech@1": "Read a 0.1.1 event" }, components: [{ id: "node", range: ">=22.0.0" }] };
+  const entries = [
+    [path.join(source, "rabi.plugin.json"), { schemaVersion: 2, id, version, optional: ["example.speech@1"],
+      entries: { manager: { execution: "in_process", module: "./manager.mjs" } } }],
+    [path.join(source, "package.json"), { name: id, version }],
+    [path.join(root, "plugins/profiles/desktop.json"), { instances: [{ id, package: id, version }] }],
+    [path.join(root, "plugins/profiles/package-migrations.json"), { packages: [{ packageId: id, fromVersions: [], toVersion: version }] }]
+  ];
+  for (const [file, value] of entries) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify(value));
+  }
+  await fs.mkdir(path.dirname(declaration), { recursive: true });
+  const original = "\uFEFF" + JSON.stringify(rules, null, 2).replaceAll("\n", "\r\n") + "\r\n";
+  await fs.writeFile(declaration, original);
+  const metadata = () => Promise.all(entries.map(([file]) => fs.readFile(file, "utf8")));
+  return { declaration, rules, original, metadata, manifest: entries[0][0], profile: entries[2][0],
+    bump: (target = "0.1.2") => bumpPluginVersion(root, id, target) };
+}
+
+test("a declared release updates the exact version token and preserves every other publisher constraint", async t => {
+  const f = await declaredPlugin(t);
+  await f.bump();
+  assert.equal(await fs.readFile(f.declaration, "utf8"), f.original.replace('"version": "0.1.1"', '"version": "0.1.2"'));
+});
+
+test("a stale, ambiguous or malformed update declaration blocks all version writes", async t => {
+  const f = await declaredPlugin(t), base = await f.metadata(), rules = f.rules;
+  await assert.rejects(f.bump("1000000000.0.0"), /update\.json/);
+  assert.deepEqual(await f.metadata(), base);
+  assert.equal(await fs.readFile(f.declaration, "utf8"), f.original);
+  for (const raw of [
+    "{", "null", JSON.stringify({ ...rules, schemaVersion: 2 }), JSON.stringify({ ...rules, pluginId: "io.test.other" }),
+    JSON.stringify({ ...rules, version: "0.1.0" }), JSON.stringify({ ...rules, host: ">0.15.255 <0.15.256" }),
+    JSON.stringify({ ...rules, features: { "unknown.feature@1": "Not in this manifest" } }),
+    JSON.stringify(rules).replace('"version":', '"\\u0076ersion":"0.1.0","version":'),
+    JSON.stringify(rules).replace('"range":', '"range":"0.0.1","range":')
+  ]) {
+    await fs.writeFile(f.declaration, raw);
+    await assert.rejects(f.bump(), /update\.json/);
+    assert.deepEqual(await f.metadata(), base);
+    assert.equal(await fs.readFile(f.declaration, "utf8"), raw);
+  }
+});
+
+for (const missing of [false, true]) {
+  test("concurrent declaration " + (missing ? "creation" : "replacement") + " preserves the other writer and undoes the release", async t => {
+    const f = await declaredPlugin(t), base = await f.metadata();
+    if (missing) await fs.unlink(f.declaration);
+    const latest = JSON.stringify({ ...f.rules, host: "0.15.266" });
+    const write = fs.writeFile.bind(fs);
+    let changed = false;
+    t.mock.method(fs, "writeFile", async (file, ...args) => {
+      await write(file, ...args);
+      if (!changed && path.basename(file) === "rabi.plugin.json") {
+        changed = true;
+        await write(f.declaration, latest);
+      }
+    });
+    await assert.rejects(f.bump(), /inputs changed/);
+    assert.equal(changed, true);
+    assert.equal(await fs.readFile(f.declaration, "utf8"), latest);
+    assert.deepEqual(await f.metadata(), base);
+  });
+}
+
+test("a concurrent profile edit aborts the release and preserves subsequent edits to completed files", async t => {
+  const f = await declaredPlugin(t), base = await f.metadata(), write = fs.writeFile.bind(fs);
+  const manifest = JSON.stringify({ ...JSON.parse(base[0]), permissions: [] });
+  const profile = JSON.stringify({ ...JSON.parse(base[2]), readyRequires: [] });
+  let changed = false;
+  t.mock.method(fs, "writeFile", async (file, ...args) => {
+    await write(file, ...args);
+    if (!changed && file === f.manifest) {
+      changed = true;
+      await write(file, manifest);
+      await write(f.profile, profile);
+    }
+  });
+  await assert.rejects(f.bump(), /inputs changed/);
+  assert.equal(changed, true);
+  assert.deepEqual(await f.metadata(), [manifest, base[1], profile, base[3]]);
+  assert.equal(await fs.readFile(f.declaration, "utf8"), f.original);
+});
+
+test("a partially written update declaration and prior release files are restored together", async t => {
+  const f = await declaredPlugin(t), base = await f.metadata(), write = fs.writeFile.bind(fs);
+  let failed = false;
+  t.mock.method(fs, "writeFile", async (file, ...args) => {
+    if (file === f.declaration && !failed) {
+      failed = true;
+      await write(file, "{");
+      throw new Error("interrupted write");
+    }
+    return write(file, ...args);
+  });
+  await assert.rejects(f.bump(), /interrupted write/);
+  assert.equal(await fs.readFile(f.declaration, "utf8"), f.original);
+  assert.deepEqual(await f.metadata(), base);
 });
 
 test("source export keeps public defaults and implementation but excludes local credentials, saves and build outputs",async()=>{
@@ -112,7 +223,11 @@ test("external Codex releases align the authoritative manifest and npm metadata 
       "package.json": {name: "rabi-codex-context", version: "0.4.0"},
       "package-lock.json": {name: "rabi-codex-context", version: "0.4.0", packages: {"": {name: "rabi-codex-context", version: "0.4.0"}}}
     })) await fs.writeFile(path.join(directory, file), JSON.stringify(document));
+    const shadow = path.join(root, "plugins/updates/rabi-codex-context/update.json");
+    await fs.mkdir(path.dirname(shadow), { recursive: true });
+    await fs.writeFile(shadow, "external publisher owns this file");
     await bumpPluginVersion(root, "rabi-codex-context", "0.4.1");
+    assert.equal(await fs.readFile(shadow, "utf8"), "external publisher owns this file");
     for (const file of [".codex-plugin/plugin.json", "package.json", "package-lock.json"]) assert.equal(JSON.parse(await fs.readFile(path.join(directory, file), "utf8")).version, "0.4.1");
     assert.equal(JSON.parse(await fs.readFile(path.join(directory, "package-lock.json"), "utf8")).packages[""].version, "0.4.1");
     await fs.writeFile(path.join(directory, ".codex-plugin/plugin.json"), JSON.stringify({name: "rabi-codex-context", version: "0.3.0"}));
@@ -142,4 +257,49 @@ test("local-service releases update only project.version and reject a missing au
     assert.equal(JSON.parse(await fs.readFile(path.join(directory, "rabi-plugin.json"), "utf8")).version, "0.1.2");
     assert.equal(await fs.readFile(path.join(root, "package.json"), "utf8"), host);
   } finally { await fs.rm(root, {recursive: true, force: true}); }
+});
+
+test("an Agent release publishes its supported controls on the first activation", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-adapter-metadata-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const sdk = path.join(root, "node_modules", "@rabiroute", "plugin-sdk");
+  await fs.mkdir(sdk, { recursive: true });
+  await fs.writeFile(path.join(sdk, "package.json"), JSON.stringify({ main: "./index.mjs" }));
+  const original = new URL("../plugins/contracts/plugin-sdk/index.mjs", import.meta.url);
+  await fs.writeFile(path.join(sdk, "index.mjs"), "export * from " + JSON.stringify(original.href));
+
+  for (const name of ["cursor-cli", "astrbot", "grok-bot", "trae", "device-agent"]) {
+    const pluginId = "io.rabiroute.agent." + name;
+    const source = new URL("../src/plugins/" + pluginId + "/", import.meta.url);
+    const dir = path.join(root, name);
+    await fs.mkdir(dir);
+    for (const file of ["manager.mjs", "agent-adapter.json"]) {
+      await fs.copyFile(new URL(file, source), path.join(dir, file));
+    }
+    // Keep registration real without starting external processes or syncing skills.
+    await fs.writeFile(path.join(dir, "manager-runtime.mjs"), [
+      "export const hostModules = [];",
+      "export const createImplementation = () => ({ createManager: () => ({ operations: {} }) });"
+    ].join("\n"));
+    const { activate } = await import(pathToFileURL(path.join(dir, "manager.mjs")).href);
+    const descriptor = JSON.parse(await fs.readFile(path.join(dir, "agent-adapter.json"), "utf8"));
+    const host = { prepareModules() {}, manager: { rootDir: dir, packageRoot: dir } };
+    const services = new Map([["host.agent-adapters@1", host]]);
+    const contributions = [];
+    await activate({
+      identity: { host: "manager", instanceId: "agent:" + name },
+      lifecycle: { signal: new AbortController().signal },
+      services: { require: key => services.get(key), provide: (key, value) => services.set(key, value) },
+      contributions: { register: item => contributions.push(item) },
+      effects: { add() {}, adopt() {} }, publication: { add() {} }
+    });
+    const adapter = contributions.find(item => item.kind === "agent-adapter").value;
+    assert.equal(adapter.capability, descriptor.capability);
+    assert.equal(services.get(adapter.capability).manifest, adapter.manifest);
+    const { capabilities, agentStateReporting } = adapter.manifest;
+    assert.deepEqual(capabilities.agentServices, descriptor.agentServices);
+    if (name === "device-agent") assert.equal(capabilities.executionControls.selfManagedRuntime, true);
+    else assert.equal(agentStateReporting, true, pluginId);
+    if (name === "cursor-cli") assert.deepEqual(capabilities.rabiEnhancements, [{ id: "skills", label: "Skills" }]);
+  }
 });

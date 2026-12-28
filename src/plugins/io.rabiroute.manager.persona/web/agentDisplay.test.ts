@@ -18,3 +18,19 @@ test("supplement only the matching legacy plugin and prefer live fields", () => 
   assert.equal(preferred.agentStateReporting, false);
   assert.deepEqual(preferred.capabilities.rabiEnhancements, []);
 });
+
+test("the directory can check skills on published Copilot CLI and Roo Code builds", () => {
+  for (const [name, type, version] of [
+    ["copilot-cli", "copilotCli", "0.1.11"],
+    ["roo-code", "rooCode", "0.1.3"]
+  ] as const) {
+    const id = "io.rabiroute.agent." + name;
+    const capability = "agent.adapter." + name + "@1";
+    const manifest = { type, capabilities: {} as { rabiEnhancements?: unknown } };
+    assert.deepEqual(publishedDisplay(manifest, id, version, capability).capabilities.rabiEnhancements,
+      [{ id: "skills", label: "Skills" }]);
+    assert.equal(publishedDisplay(manifest, id, "unrecognized", capability), manifest);
+    const disabled = { type, capabilities: { rabiEnhancements: [] } };
+    assert.deepEqual(publishedDisplay(disabled, id, version, capability).capabilities.rabiEnhancements, []);
+  }
+});

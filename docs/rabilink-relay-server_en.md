@@ -14,6 +14,8 @@ The encrypted tunnel has no cumulative byte limit or per-second transfer cutoff.
 
 If the Relay event stream disconnects, Manager pauses new WebGUI and speech claims until Relay reconnects and sends `ready` again. Already-claimed requests retain their original IDs. A credential or device identity change retires the old connection before Manager subscribes with the new identity. Older Relay versions continue to use the existing event-stream endpoint and heartbeat.
 
+Manager tracks WebGUI and speech failures separately. If a claim fails because of a transport error or timeout, a fresh notification for the same queue can trigger another claim after at least one second. Server rejections and unconfirmed receipts keep the full retry delay. This includes history results sent before the deadline if the relay has yet to confirm receipt when the deadline passes. An acknowledged receipt can restore its channel, but a late receipt from an old connection cannot clear a newer failure. Check the claim and receipt for the original request ID before retrying.
+
 Hosts with account tunneling discover each other on the same server and account, then establish an encrypted session over LAN, WebRTC or Relay, in that order. SSE and WebSocket use the same tunnel. Relay checks each device credential, and the tunnel verifies each host's own key. Sign-out, credential rotation and loss of the event connection close affected tunnels. Older hosts retain their existing connection and can receive finite HTTP and speech requests from account hosts.
 
 An AIUI host limited to `wx.request` uses the existing buffered HTTP Relay fallback. Its capability is HTTP Relay, not verified AIUI LAN/P2P. Both transports reach the same public Manager APIs.

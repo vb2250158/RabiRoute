@@ -60,6 +60,7 @@ async function extractArchive(archivePath: string, destination: string): Promise
 }
 
 const MANIFEST_NAME = "rabi.plugin.json";
+const listingConcurrency = 4;
 // Directories that never hold the intended package and can be huge in a repo tarball.
 const UNSCANNED_DIRECTORIES = new Set(["node_modules", ".git", ".svn", "__pycache__", "dist", "build"]);
 
@@ -244,37 +245,81 @@ export class PluginPackageStore {
     return (await this.listResult()).packages;
   }
 
-  async listResult(): Promise<{ packages: readonly AvailablePluginPackage[]; diagnostics: readonly PluginPackageListDiagnostic[]; partial: boolean }> {
-    const packages = new Map<string, AvailablePluginPackage>();
-    const diagnostics: PluginPackageListDiagnostic[] = [];
-    const report = (root: string, file: string, error: unknown) => diagnostics.push({ root, path: file,
-      code: (error as NodeJS.ErrnoException)?.code ?? "PLUGIN_PACKAGE_UNREADABLE", message: error instanceof Error ? error.message : String(error) });
-    for (const root of this.options.roots) {
-      let identities;
-      try { identities = await fs.readdir(root, { withFileTypes: true }); }
-      catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === "ENOENT") continue;
-        // Filesystem failure belongs to this source root. The invocation owner
-        // separately checks caller authority before and after enumeration.
-        report(root, root, error); continue;
-      }
-      for (const identity of identities) {
-        if (!identity.isDirectory() || identity.name.startsWith(".")) continue;
-        let versions;
-        try { versions = await fs.readdir(path.join(root, identity.name), { withFileTypes: true }); }
-        catch (error) { report(root, path.join(root, identity.name), error); continue; }
-        for (const version of versions) {
-          if (!version.isDirectory()) continue;
-          try {
-            const manifest = parsePluginManifest(JSON.parse(await fs.readFile(path.join(root, identity.name, version.name, "rabi.plugin.json"), "utf8")));
-            if (manifest.id !== identity.name || manifest.version !== version.name) throw new Error("Plugin manifest identity differs from its package directory.");
-            const key = JSON.stringify([manifest.id, manifest.version]);
-            if (!packages.has(key)) packages.set(key, { pluginId: manifest.id, version: manifest.version, manifest,
-              source: this.options.bundledRoot && path.resolve(root) === path.resolve(this.options.bundledRoot) ? "bundled" : "local" });
-          } catch (error) { report(root, path.join(root, identity.name, version.name), error); }
+  // All enumerations on this store share four filesystem slots. Queue only
+  // active readers, never one pending promise per manifest or a cached result.
+  private listingReads = 0;
+  private readonly listingWaiters = new Set<() => void>();
+
+  private async readListing<T, R>(items: readonly T[], signal: AbortSignal | undefined, read: (item: T) => Promise<R>): Promise<R[]> {
+    const results = new Array<R>(items.length);
+    let next = 0;
+    const readers = await Promise.allSettled(Array.from({ length: Math.min(items.length, listingConcurrency) }, async () => {
+      while (next < items.length) {
+        signal?.throwIfAborted();
+        const index = next++;
+        if (this.listingReads < listingConcurrency) this.listingReads++;
+        else await new Promise<void>((resolve, reject) => {
+          const ready = () => { signal?.removeEventListener("abort", cancel); resolve(); };
+          const cancel = () => { this.listingWaiters.delete(ready); reject(signal!.reason); };
+          this.listingWaiters.add(ready);
+          signal?.addEventListener("abort", cancel, { once: true });
+        });
+        try {
+          signal?.throwIfAborted();
+          results[index] = await read(items[index]!);
+        } finally {
+          const waiting = this.listingWaiters.values().next().value;
+          if (waiting) { this.listingWaiters.delete(waiting); waiting(); }
+          else this.listingReads--;
         }
       }
+    }));
+    // A cancelled request still owns any uncancellable readdir already in flight.
+    signal?.throwIfAborted();
+    for (const reader of readers) if (reader.status === "rejected") throw reader.reason;
+    return results;
+  }
+
+  async listResult(signal?: AbortSignal): Promise<{ packages: readonly AvailablePluginPackage[]; diagnostics: readonly PluginPackageListDiagnostic[]; partial: boolean }> {
+    const diagnostic = (root: string, file: string, error: unknown): PluginPackageListDiagnostic => ({ root, path: file,
+      code: (error as NodeJS.ErrnoException)?.code ?? "PLUGIN_PACKAGE_UNREADABLE", message: error instanceof Error ? error.message : String(error) });
+    // Carry failures in their original positions so neither source precedence
+    // nor the order of diagnostics depends on filesystem completion order.
+    const identities = await this.readListing(this.options.roots, signal, async root => {
+      try {
+        return (await fs.readdir(root, { withFileTypes: true }))
+          .filter(entry => entry.isDirectory() && !entry.name.startsWith("."))
+          .map(entry => ({ root, id: entry.name }));
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : [diagnostic(root, root, error)];
+      }
+    });
+    const versions = await this.readListing(identities.flat(), signal, async identity => {
+      if ("code" in identity) return [identity];
+      const directory = path.join(identity.root, identity.id);
+      try {
+        return (await fs.readdir(directory, { withFileTypes: true })).filter(entry => entry.isDirectory())
+          .map(entry => ({ ...identity, version: entry.name }));
+      } catch (error) { return [diagnostic(identity.root, directory, error)]; }
+    });
+    const rows = await this.readListing(versions.flat(), signal, async entry => {
+      if ("code" in entry) return entry;
+      const { root, id, version } = entry;
+      const directory = path.join(root, id, version);
+      try {
+        const content = await fs.readFile(path.join(directory, MANIFEST_NAME), { encoding: "utf8", signal });
+        const manifest = parsePluginManifest(JSON.parse(content));
+        if (manifest.id !== id || manifest.version !== version) throw new Error("Plugin manifest identity differs from its package directory.");
+        return { pluginId: id, version, manifest,
+          source: this.options.bundledRoot && path.resolve(root) === path.resolve(this.options.bundledRoot) ? "bundled" : "local" } satisfies AvailablePluginPackage;
+      } catch (error) { return diagnostic(root, directory, error); }
+    });
+    const packages = new Map<string, AvailablePluginPackage>();
+    const diagnostics: PluginPackageListDiagnostic[] = [];
+    for (const row of rows) {
+      if ("code" in row) { diagnostics.push(row); continue; }
+      const key = JSON.stringify([row.pluginId, row.version]);
+      if (!packages.has(key)) packages.set(key, row);
     }
     return { packages: [...packages.values()].sort((a, b) => a.pluginId.localeCompare(b.pluginId) || a.version.localeCompare(b.version)), diagnostics, partial: diagnostics.length > 0 };
   }

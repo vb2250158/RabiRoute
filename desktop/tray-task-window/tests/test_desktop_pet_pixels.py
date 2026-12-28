@@ -24,7 +24,7 @@ class PixelSizeTest(unittest.TestCase):
         self.window.show()
         self.native = MagicMock()
         self.bounds = [400, 300, 256, 256]
-        self.native.sample.side_effect = lambda: ((450,350), tuple(self.bounds))
+        self.native.bounds.side_effect = lambda: tuple(self.bounds)
         def resize(width,height):
             self.bounds[2:] = width,height
             return True
@@ -42,6 +42,29 @@ class PixelSizeTest(unittest.TestCase):
         self.window.close()
         self.dpi_patch.stop()
         self.native_patch.stop()
+
+    def test_playback_and_scaling_never_query_the_cursor_or_reapply_an_unchanged_size(self):
+        self.native.sample.assert_not_called()
+        self.native.reset_mock()
+        self.assertTrue(self.window.play(self.pack, self.animation))
+        self.native.resize.assert_not_called()
+        self.native.move.assert_not_called()
+        self.ratio = 1.5
+        self.bounds[:2] = -1200, -340
+        self.window.set_height_preview(320)
+        self.assertEqual(self.bounds[2:], [320, 320])
+        self.native.move.assert_called_once_with(-1200, -340)
+        self.window._sync_pixel_size()
+        self.native.sample.assert_not_called()
+
+    def test_unavailable_window_rect_falls_back_to_qt_without_native_mutation(self):
+        self.native.reset_mock()
+        self.native.bounds.side_effect = lambda: None
+        self.ratio = 1.5
+        self.window._resize_pet(QSize(300, 330))
+        self.assertEqual(self.window.size(), QSize(200, 220))
+        self.native.resize.assert_not_called()
+        self.native.move.assert_not_called()
 
     def test_monitor_dpi_changes_preserve_native_pixels_frames_and_direction(self):
         frames = self.window._png_frames

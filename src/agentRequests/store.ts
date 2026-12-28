@@ -78,6 +78,10 @@ export class AgentRequestStore {
   private revision = 0;
   private readonly waiting: QueuedOperation[] = [];
   private active?: Promise<void>;
+  private rejectActive?: QueuedOperation["reject"];
+  private delayedReply?: AgentRequestStoreUnavailableError;
+  private readonly deferredAborts = new Map<string, { reservation: AgentCommunicationPreparation; boundGeneration?: string }>();
+  private notifyAfterCleanup = false;
   private queued = 0;
   private failure?: AgentRequestStoreUnavailableError;
   private closing = false;
@@ -135,6 +139,7 @@ export class AgentRequestStore {
   }
   ready(): Promise<void> {
     if (this.closing) return Promise.reject(new AgentRequestStoreUnavailableError("Agent request persistence owner is closing."));
+    if (this.delayedReply) return Promise.reject(this.delayedReply);
     if (this.failure && !this.loaded && this.failure.commitState === "not_started" && this.launchOwner) {
       if (!this.recovery) {
         this.recovery = (async () => {
@@ -188,6 +193,7 @@ export class AgentRequestStore {
     this.pending.delete(id); clearTimeout(pending.timer); pending.resolve(value as Reply);
   }
   private fail(error: AgentRequestStoreUnavailableError): void {
+    this.delayedReply = undefined;
     this.failure ??= error;
     this.evidence = { available: false, reason: this.failure.message };
     clearTimeout(this.startupTimer); this.rejectReady(this.failure);
@@ -198,6 +204,7 @@ export class AgentRequestStore {
   private hasUnconfirmedMutation(): boolean { return [...this.pending.values()].some(value => !readCommands.has(value.method)); }
   private assertLoaded(): void {
     if (this.failure) throw this.failure;
+    if (this.delayedReply) throw this.delayedReply;
     if (!this.loaded) throw new AgentRequestStoreUnavailableError("Agent request evidence is still loading.");
   }
   private assertComplete(): void {
@@ -206,6 +213,7 @@ export class AgentRequestStore {
   }
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     if (this.closing) return Promise.reject(new AgentRequestStoreUnavailableError("Agent request persistence owner is closing."));
+    if (this.delayedReply) return Promise.reject(new AgentRequestStoreUnavailableError("Agent request was not dispatched while waiting for the prior operation."));
     if (this.queued >= this.maxQueue) return Promise.reject(new AgentRequestStoreUnavailableError("Agent request mutation queue is full."));
     this.queued++;
     const resource = new AsyncResource("AgentRequestStoreOperation");
@@ -218,23 +226,58 @@ export class AgentRequestStore {
     if (this.active || this.closing) return;
     const next = this.waiting.shift();
     if (!next) return;
+    this.rejectActive = next.reject;
     this.active = (async () => {
       try { next.resolve(await next.run()); }
       catch (error) { next.reject(error); }
-      finally { next.resource.emitDestroy(); this.queued--; this.active = undefined; this.drain(); }
+      finally {
+        if (this.deferredAborts.size) await this.releaseAbandonedPreparations();
+        this.delayedReply = undefined; this.rejectActive = undefined;
+        if (this.notifyAfterCleanup) {
+          this.notifyAfterCleanup = false;
+          if (!this.failure) this.notifyListeners();
+        }
+        next.resource.emitDestroy(); this.queued--; this.active = undefined; this.drain();
+      }
     })();
   }
   private async rpc(method: string, args: unknown[]): Promise<Reply> {
     if (this.failure) throw this.failure;
     const id = randomUUID();
+    let receivedByOwner = false;
     const result = new Promise<Reply>((resolve, reject) => {
-      const timer = setTimeout(() => this.fail(new AgentRequestStoreUnavailableError("Agent request persistence operation timed out.",
-        readCommands.has(method) ? "not_started" : "unknown")), this.timeoutMs);
+      const timer = setTimeout(() => {
+        const pending = this.pending.get(id);
+        if (!pending) return;
+        const error = new AgentRequestStoreUnavailableError("Agent request persistence operation timed out.",
+          readCommands.has(method) ? "not_started" : "unknown");
+        if (this.closing || !receivedByOwner || !this.rejectActive) return this.fail(error);
+        // The transport ACK only proves receipt. Settle the caller on time, but keep
+        // this single command in the serial lane for one more interval. Never resend it.
+        this.delayedReply = error;
+        this.rejectActive(error);
+        this.rejectWaiting("Agent request was not dispatched while waiting for the prior operation.");
+        pending.timer = setTimeout(() => this.fail(error), this.timeoutMs);
+        pending.timer.unref();
+      }, this.timeoutMs);
       timer.unref(); this.pending.set(id, { method, resolve, reject, timer });
     });
     void this.wire!.send(id, { method, args, revision: this.revision, timestamp: this.now().getTime(), context: currentOperationContext() })
-      .catch(error => this.fail(new AgentRequestStoreUnavailableError("Agent request persistence dispatch failed.", readCommands.has(method) ? "not_started" : "unknown", { cause: error })));
-    return result;
+      .then(() => { receivedByOwner = true; }, error => this.fail(new AgentRequestStoreUnavailableError(
+        "Agent request persistence dispatch failed.", readCommands.has(method) ? "not_started" : "unknown", { cause: error })));
+    const reply = await result;
+    // The owner advances exactly one revision for a committed write, including
+    // replies that arrive after the caller has already received a timeout.
+    const writing = !readCommands.has(method);
+    const expected = this.revision + (writing && reply?.ok ? 1 : 0);
+    if (typeof reply?.ok !== "boolean" || reply.revision !== expected ||
+        (reply.ok && writing && !reply.delta) || (!reply.ok && !reply.error)) {
+      const error = new AgentRequestStoreUnavailableError("Agent request persistence acknowledgement revision mismatch.",
+        writing ? "unknown" : "not_started");
+      this.fail(error);
+      throw error;
+    }
+    return reply;
   }
   private apply(delta: Delta): void {
     for (const id of delta.removedRequests) this.requests.delete(id);
@@ -242,11 +285,15 @@ export class AgentRequestStore {
     for (const id of delta.removedDeliveries) this.deliveries.delete(id);
     for (const delivery of delta.deliveries) this.publishDelivery(delivery);
     if (delta.requests.length || delta.removedRequests.length || delta.deliveries.length || delta.removedDeliveries.length) {
-      const observerFailed = () => { console.error(JSON.stringify({ event: "endpoint_delivery_listener_failed", result: "observer_failed" })); };
-      for (const listener of this.listeners) {
-        try { void Promise.resolve(listener()).catch(observerFailed); }
-        catch { observerFailed(); }
-      }
+      if (this.deferredAborts.size) this.notifyAfterCleanup = true;
+      else this.notifyListeners();
+    }
+  }
+  private notifyListeners(): void {
+    const observerFailed = () => { console.error(JSON.stringify({ event: "endpoint_delivery_listener_failed", result: "observer_failed" })); };
+    for (const listener of this.listeners) {
+      try { void Promise.resolve(listener()).catch(observerFailed); }
+      catch { observerFailed(); }
     }
   }
   private mutationFailed(error: unknown): never {
@@ -257,7 +304,7 @@ export class AgentRequestStore {
     }
     throw error;
   }
-  private async mutate<T>(method: string, args: unknown[] | (() => unknown[])): Promise<T> {
+  private async mutate<T>(method: string, args: unknown[] | (() => unknown[]), releaseLatePreparation = false): Promise<T> {
     const captured = typeof args === "function" ? args : structuredClone(args);
     return this.enqueue(async () => {
       await this.ready(); this.assertComplete();
@@ -275,16 +322,67 @@ export class AgentRequestStore {
           this.revision++; this.apply(committed.delta); return structuredClone(committed.value) as T;
         } catch (error) { return this.mutationFailed(error); }
       }
-      const reply = await this.rpc(method, values);
-      for (const audit of reply.audit ?? []) recordDataMutationAudit(audit);
-      if (!reply.ok) {
-        return this.mutationFailed(revive(reply.error));
-      }
-      if (reply.revision !== this.revision + 1 || !reply.delta) {
-        const error = new AgentRequestStoreUnavailableError("Agent request persistence acknowledgement revision mismatch.", "unknown"); this.fail(error); throw error;
-      }
-      this.revision = reply.revision; this.apply(reply.delta); return reply.value as T;
+      return this.ownerMutation<T>(method, values, releaseLatePreparation);
     });
+  }
+  private async ownerMutation<T>(method: string, values: unknown[], releaseLatePreparation = false): Promise<T> {
+    const reply = await this.rpc(method, values);
+    for (const audit of reply.audit ?? []) recordDataMutationAudit(audit);
+    if (!reply.ok) return this.mutationFailed(revive(reply.error));
+    this.revision = reply.revision;
+    if (releaseLatePreparation && this.delayedReply) this.deferEndpointAbort(reply.value as AgentCommunicationPreparation);
+    if (!this.deferredAborts.size) this.delayedReply = undefined;
+    this.apply(reply.delta!);
+    return reply.value as T;
+  }
+  /** Recheck a rejected preparation in the original serial slot after the late reply. */
+  deferEndpointAbort(value: AgentCommunicationPreparation, boundGeneration?: string): boolean {
+    if (!this.delayedReply) return false;
+    if (boundGeneration || value.requestId || value.inReplyToRequestId) {
+      this.deferredAborts.set(value.deliveryId, { reservation: structuredClone(value), boundGeneration });
+    }
+    return true;
+  }
+  private async releaseAbandonedPreparations(): Promise<void> {
+    // Still in the original serial slot. The owner checks this revision on every RPC.
+    try {
+      for (const [id, { reservation, boundGeneration }] of this.deferredAborts) {
+        if (this.failure || !this.evidence.available) break;
+        if (this.unavailableDeliveryIds.has(id)) continue;
+        const delivery = this.deliveries.get(id);
+        if (boundGeneration === undefined) {
+          // A timed-out bind may have succeeded. Never undo that envelope.
+          if (delivery) continue;
+        } else if (!delivery || delivery.generation !== boundGeneration || delivery.state !== "prepared"
+          || delivery.attemptCount !== 0 || delivery.dispatchAttemptId || delivery.lastAttemptAt || delivery.lastNoFrameProof
+          || delivery.receipt || delivery.preparation.requestId !== reservation.requestId
+          || delivery.preparation.inReplyToRequestId !== reservation.inReplyToRequestId) continue;
+        if (reservation.requestId) {
+          const current = this.requests.get(reservation.requestId);
+          if (current?.status !== "pending_delivery" || current.deliveryId !== id || current.peerIntakeNonce
+            || !sameAgentParty(current.source, reservation.source) || !sameAgentParty(current.target, reservation.target)) continue;
+        }
+        if (reservation.inReplyToRequestId) {
+          const original = this.requests.get(reservation.inReplyToRequestId);
+          if (original?.status !== "awaiting_response" || original.pendingResponseDeliveryId !== id || original.pendingResponseEvidence
+            || !sameAgentPartyAddress(original.source, reservation.target)) continue;
+        }
+        try { await this.ownerMutation<void>("abort", [reservation]); }
+        catch {
+          // A lost commit or stale revision has already fenced this owner. A
+          // confirmed rejection retains this reservation without blocking others.
+          if (this.failure) break;
+          console.error(JSON.stringify({ event: "agent_request_preparation_cleanup_failed", result: "reservation_retained" }));
+        }
+      }
+    } finally { this.deferredAborts.clear(); }
+  }
+  private rejectWaiting(message: string): void {
+    for (const queued of this.waiting.splice(0)) {
+      this.queued--;
+      queued.reject(new AgentRequestStoreUnavailableError(message));
+      queued.resource.emitDestroy();
+    }
   }
   close(): Promise<void> {
     if (this.closure) return this.closure;
@@ -297,24 +395,24 @@ export class AgentRequestStore {
       // still join its real OS close instead of waiting on an unrelated read.
       this.fail(new AgentRequestStoreUnavailableError("Agent request owner closed while loading evidence."));
     }
-    for (const queued of this.waiting.splice(0)) {
-      this.queued--;
-      queued.reject(new AgentRequestStoreUnavailableError("Agent request operation was not dispatched before owner close."));
-      queued.resource.emitDestroy();
-    }
+    this.rejectWaiting("Agent request operation was not dispatched before owner close.");
     return this.closure = (async () => {
       await this.active; await this.initialized.catch(() => {});
-      if (this.child && !this.failure) {
-        const reply = await this.rpc("close", []);
-        if (!reply.ok) this.fail(new AgentRequestStoreUnavailableError("Agent request persistence owner did not acknowledge close."));
-      }
-      await this.childClosed;
+      try {
+        if (this.child && !this.failure) {
+          const reply = await this.rpc("close", []);
+          if (!reply.ok) this.fail(new AgentRequestStoreUnavailableError("Agent request persistence owner did not acknowledge close."));
+        }
+      } finally { await this.childClosed; }
       // Failed initialization admitted no mutation. Its business error is not a
       // cleanup failure once the real child is closed; unknown commits stay fenced.
       if (this.failure && (this.loaded || this.failure.commitState === "unknown")) throw this.failure;
     })();
   }
-  getEndpointDeliveryEvidenceStatus(): Model["evidence"] { return { ...this.evidence }; }
+  get pendingAcknowledgement(): Promise<void> | undefined { return this.delayedReply ? this.active : undefined; }
+  getEndpointDeliveryEvidenceStatus(): Model["evidence"] {
+    return this.delayedReply ? { available: false, reason: this.delayedReply.message } : { ...this.evidence };
+  }
   getEndpointDelivery(id: string): EndpointDeliverySnapshot | undefined {
     this.assertLoaded(); const value = this.deliveries.get(id);
     if (!value) this.assertComplete(); return value ? structuredClone(value) : undefined;
@@ -326,7 +424,6 @@ export class AgentRequestStore {
       if (this.local) return this.local.getEndpointDelivery(id);
       const reply = await this.rpc("readEndpointDelivery", [id]);
       if (!reply.ok) throw revive(reply.error);
-      if (reply.revision !== this.revision) throw new AgentRequestStoreUnavailableError("Agent request read revision mismatch.");
       return reply.value as PreparedEndpointDelivery | undefined;
     });
   }
@@ -338,7 +435,6 @@ export class AgentRequestStore {
       if (this.local) return this.local.readCallerEndpointDelivery(captured, callerDeliveryId);
       const reply = await this.rpc("readCallerEndpointDelivery", [captured, callerDeliveryId]);
       if (!reply.ok) throw revive(reply.error);
-      if (reply.revision !== this.revision) throw new AgentRequestStoreUnavailableError("Agent request read revision mismatch.");
       return reply.value as PreparedEndpointDelivery | undefined;
     });
   }
@@ -349,7 +445,6 @@ export class AgentRequestStore {
       if (this.local) return this.local.listEndpointDeliveries();
       const reply = await this.rpc("listEndpointDeliveries", []);
       if (!reply.ok) throw revive(reply.error);
-      if (reply.revision !== this.revision) throw new AgentRequestStoreUnavailableError("Agent request read revision mismatch.");
       return reply.value as PreparedEndpointDelivery[];
     });
   }
@@ -381,7 +476,6 @@ export class AgentRequestStore {
       if (this.local) return this.local.list();
       const reply = await this.rpc("readRequests", []);
       if (!reply.ok) throw revive(reply.error);
-      if (reply.revision !== this.revision) throw new AgentRequestStoreUnavailableError("Agent request read revision mismatch.");
       return reply.value as AgentRequestRecord[];
     });
   }
@@ -448,7 +542,9 @@ export class AgentRequestStore {
       target: resolve(structuredClone(record.target), structuredClone(record), "target")
     }])]);
   }
-  prepare(value: PrepareAgentCommunicationInput): Promise<AgentCommunicationPreparation> { return this.mutate("prepare", [value]); }
+  prepare(value: PrepareAgentCommunicationInput, options?: { releaseUnboundOnTimeout: boolean }): Promise<AgentCommunicationPreparation> {
+    return this.mutate("prepare", [value], options?.releaseUnboundOnTimeout === true && !value.peerIntakeNonce);
+  }
   recordConnectionResponse(requestId: string, actualSource: AgentRequestParty, responseDeliveryId: string, result: string, nextAction: string,
     assertCurrent: () => void = () => {}): Promise<AgentRequestRecord> {
     const captured = structuredClone([requestId, actualSource, responseDeliveryId, result, nextAction]);

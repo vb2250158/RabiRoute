@@ -145,8 +145,8 @@ export class PluginProfileSettings {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     const baseNames = new Set([...definitions.values()].map(instance => path.basename(this.settingsPath(instance.id))));
     const omittedIds = new Set(base.instances.filter(instance => omittedPackages.has(instance.package)).map(instance => instance.id));
-    for (const filename of filenames.sort()) {
-      if (!/^[a-f0-9]{64}\.json$/.test(filename) || baseNames.has(filename)) continue;
+    const extraNames = filenames.filter(name => /^[a-f0-9]{64}\.json$/.test(name) && !baseNames.has(name)).sort();
+    for (const filename of extraNames) {
       let raw: string | undefined;
       try {
         raw = await traceFsAwait(trace, "settings.extra.readFile", fs.readFile(path.join(this.options.settingsRoot, filename), "utf8"));
@@ -163,9 +163,27 @@ export class PluginProfileSettings {
           : error instanceof Error ? error.message : "Cannot read installed plugin settings." });
       }
     }
+    // A writer may have published an override while the additional definitions were read.
+    // Keep direct lookups under a writer lock or when enumeration may hide inaccessible files.
+    const absent = new Set(baseNames);
+    const accountFor = (entries: string[]) => {
+      for (const entry of entries) {
+        const filename = entry.toLowerCase();
+        if (filename === "profile-settings.lock") { absent.clear(); break; }
+        absent.delete(filename);
+      }
+    };
+    if (path.resolve(this.options.settingsRoot).startsWith("\\\\")) absent.clear();
+    else accountFor(filenames);
+    if (absent.size && extraNames.length) {
+      try { accountFor(await traceFsAwait(trace, "settings.readdir", fs.readdir(this.options.settingsRoot))); }
+      catch { absent.clear(); }
+    }
     const rows: { instance: PluginProfileEntry; revision: string; error?: string; removed?: boolean; pinned?: boolean }[] = await Promise.all([...definitions.values()].map(async instance => {
       let raw: string | undefined;
-      try { raw = extraFiles.get(instance.id) ?? await traceFsAwait(trace, "settings.instance.readFile", fs.readFile(this.settingsPath(instance.id), "utf8")); }
+      const file = this.settingsPath(instance.id);
+      if (absent.has(path.basename(file))) return { instance, revision: "absent" };
+      try { raw = extraFiles.get(instance.id) ?? await traceFsAwait(trace, "settings.instance.readFile", fs.readFile(file, "utf8")); }
       catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return { instance, revision: "absent" };
         const message = `Cannot read settings: ${(error as NodeJS.ErrnoException).code ?? "IO_ERROR"}`;

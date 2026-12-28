@@ -32,6 +32,7 @@ test("local package import preserves immutable versions and isolates a broken pa
     entries: { manager: { execution: "in_process", module: "./manager.mjs" } }, provides: [], requires: [], optional: [], permissions: [] }));
   await fs.writeFile(path.join(source, "manager.mjs"), "export async function activate() {}\n");
   const owner = new PluginPackageStore({ roots: [managed], managedRoot: managed, importRuntimeRoot: path.join(root, "imports") });
+  assert.deepEqual(await owner.list(), []);
   const imported = await owner.importDirectory(source, () => {});
   assert.equal(imported.id, 'io.test.import'); assert.equal(imported.version, '0.1.1'); assert.match(imported.revision, /^[a-f0-9]{64}$/);
   assert.deepEqual(await owner.importDirectory(source, () => {}), imported);
@@ -95,4 +96,93 @@ test("all package roots are checked before an existing managed package is accept
     assert.equal(await fs.readFile(path.join(managed, id, version, "manager.mjs"), "utf8"), same);
     assert.deepEqual(await fs.readdir(path.join(root, "imports")), []);
   }
+});
+
+function packageJson(id: string, version: string, module = "./manager.mjs") {
+  return JSON.stringify({ schemaVersion: 2, id, version,
+    entries: { manager: { execution: "in_process", module } }, provides: [], requires: [], optional: [], permissions: [] });
+}
+
+test("package scans bound aggregate reads, preserve root precedence and keep diagnostics in directory order", async t => {
+  const managed = path.resolve("fixture-managed"), bundled = path.resolve("fixture-bundled");
+  const parents = [managed, bundled];
+  const first = "io.test.first", second = "io.test.second", broken = "io.test.broken";
+  const versions = Array.from({ length: 12 }, (_, index) => `1.0.${index}`);
+  const directories = (names: string[]) => names.map(name => ({ name, isDirectory: () => true }));
+  let active = 0, peak = 0, readCount = 0, generation = "old";
+  const inspect = async <T>(file: string, operation: () => T) => {
+    peak = Math.max(peak, ++active);
+    try {
+      // Reverse completion order for two failures within the same identity.
+      await new Promise(resolve => setTimeout(resolve, file.includes("1.0.1" + path.sep) ? 12 : 1));
+      return operation();
+    } finally { active--; }
+  };
+  t.mock.method(fs, "readdir", async (file: string) => inspect(file, () => {
+    if (parents.includes(file)) return directories([first, ".staging", broken, second]);
+    if (path.basename(file) === broken) throw Object.assign(new Error("unavailable"), { code: "EIO" });
+    assert.notEqual(path.basename(file), ".staging");
+    return directories(path.basename(file) === first ? versions : ["1.0.0"]);
+  }));
+  t.mock.method(fs, "readFile", async (file: string) => inspect(file, () => {
+    readCount++;
+    const [id, version] = path.relative(file.startsWith(managed) ? managed : bundled, file).split(path.sep);
+    if (version === "1.0.1") return "{bad";
+    if (version === "1.0.2") return packageJson("io.test.mismatch", version);
+    return packageJson(id, version, `./${generation}.mjs`);
+  }));
+  const store = new PluginPackageStore({ roots: parents, managedRoot: managed, bundledRoot: bundled, importRuntimeRoot: path.resolve("fixture-imports") });
+  const [a, b] = await Promise.all([store.listResult(), store.listResult()]);
+  assert.deepEqual(a, b);
+  assert.notEqual(a.diagnostics, b.diagnostics);
+  assert.equal(a.partial, true);
+  assert.equal(a.packages.length, 11);
+  assert.ok(a.packages.every(item => item.source === "local"));
+  assert.deepEqual(a.diagnostics.map(row => row.path), parents.flatMap(root => [
+    path.join(root, first, "1.0.1"), path.join(root, first, "1.0.2"), path.join(root, broken)
+  ]));
+  assert.equal(readCount, 52);
+  assert.ok(peak <= 4, `aggregate package reads reached ${peak}`);
+  assert.equal(active, 0);
+  peak = 0;
+  generation = "new";
+  const updated = await store.listResult();
+  const manager = updated.packages[0].manifest.entries.manager;
+  assert.ok(manager && "module" in manager && manager.module === "./new.mjs");
+  assert.ok(peak > 1 && peak <= 4, `single package scan reached ${peak}`);
+  const reversed = new PluginPackageStore({ ...store.options, roots: [bundled, managed] });
+  assert.ok((await reversed.list()).every(item => item.source === "bundled"));
+});
+
+test("a cancelled package scan stops issuing reads without cancelling another caller", async t => {
+  const root = path.resolve("fixture-cancel");
+  const store = new PluginPackageStore({ roots: [root], managedRoot: root, importRuntimeRoot: path.resolve("fixture-imports") });
+  const versions = Array.from({ length: 16 }, (_, index) => `1.0.${index}`);
+  const controller = new AbortController();
+  const id = "io.test.cancel";
+  let active = 0, reads = 0;
+  let started!: () => void, release!: () => void;
+  const firstRead = new Promise<void>(resolve => { started = resolve; });
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(fs, "readdir", async (file: string) => (file === root ? [id] : versions).map(name => ({ name, isDirectory: () => true })));
+  t.mock.method(fs, "readFile", async (file: string) => {
+    reads++;
+    active++;
+    started();
+    try { await hold; return packageJson(id, path.basename(path.dirname(file))); }
+    finally { active--; }
+  });
+  const first = store.listResult(controller.signal);
+  await firstRead;
+  const second = store.listResult();
+  controller.abort(new Error("fixture cancelled"));
+  release();
+  const [cancelled, fresh] = await Promise.allSettled([first, second]);
+  assert.equal(cancelled.status, "rejected");
+  assert.match(String(cancelled.reason), /fixture cancelled/);
+  assert.ok(fresh.status === "fulfilled" && !fresh.value.partial);
+  assert.equal(fresh.value.packages.length, versions.length);
+  assert.ok(reads > versions.length && reads <= versions.length + 4);
+  assert.equal(active, 0);
+  await assert.rejects(store.listResult(controller.signal), /fixture cancelled/);
 });

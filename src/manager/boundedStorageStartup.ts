@@ -2,6 +2,7 @@ import { getTimeoutMs } from "../shared/timeoutSettings.js";
 export type StorageAttempt<Value> = Readonly<{
   result: Promise<Value>;
   cancel(): Promise<void>;
+  waitForExit?(): Promise<void>;
 }>;
 
 export type StorageStartupLimits = Readonly<{
@@ -73,6 +74,11 @@ export class BoundedStorageStartup {
       }
       if (!this.stopped) await new Promise<void>(resolve => setImmediate(resolve));
     }
+  }
+
+  async waitForExit(): Promise<void> {
+    // A batch may fail while children are still closing. Recheck cancellation after all close signals.
+    await Promise.allSettled([...this.active.keys()].map(attempt => attempt.waitForExit?.() ?? attempt.result));
   }
 
   cancel(): Promise<void> {

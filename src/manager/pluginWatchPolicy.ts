@@ -26,6 +26,7 @@ export function pluginWatchRule(selection: PluginWatchSelection, root: string) {
     .filter(file => canonical(path.dirname(path.resolve(file))) === directory)
     .map(file => canonical(path.basename(file))));
   return {
+    hasProfiles: profiles.size > 0,
     signature: JSON.stringify([catalog ? selection.versions : [], [...profiles]]),
     // Keep override and bundled files separate. A temporarily unavailable
     // directory must not make the other copy look like a new revision.

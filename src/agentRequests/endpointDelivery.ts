@@ -182,11 +182,9 @@ function requestInputHash(request: AgentThreadRequest, source: AgentRequestParty
 }
 
 function matchesRequestHash(original: PreparedEndpointDelivery, request: AgentThreadRequest, options: EndpointDeliveryOptions): boolean {
-  return [requestInputHash(request, original.preparation.source, original.preparation.target, options.callerExecutionOptions),
-    requestInputHash(request, original.preparation.source, original.preparation.target, options.callerExecutionOptions, "previous-metadata"),
-    requestInputHash(request, original.preparation.source, original.preparation.target, options.callerExecutionOptions, "previous-aliases"),
-    requestInputHash(request, original.preparation.source, original.preparation.target, options.callerExecutionOptions, "previous-address")]
-    .includes(original.requestHash!);
+  const { source, target } = original.preparation;
+  return (["current", "previous-metadata", "previous-aliases", "previous-address"] as const).some(format =>
+    requestInputHash(request, source, target, options.callerExecutionOptions, format) === original.requestHash);
 }
 
 async function resumeCallerDelivery(request: AgentThreadRequest, source: AgentRequestParty, target: AgentRequestParty,
@@ -461,8 +459,9 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
       responseInstruction: request.responseInstruction, inReplyToRequestId: request.inReplyToRequestId,
       result: request.result, nextAction: request.nextAction,
       messageProcessingRequirementId: request.messageProcessing?.requirementId, planId: request.messageProcessing?.planId,
-      peerIntakeNonce: options.peerIntakeNonce });
-    let delivery: PreparedEndpointDelivery;
+      peerIntakeNonce: options.peerIntakeNonce }, { releaseUnboundOnTimeout: true });
+    let delivery: PreparedEndpointDelivery | undefined;
+    let phase: "preparing" | "binding" | "bound" = "preparing";
     try {
       const attachmentBlock = webChatAttachments?.length ? await options.storeWebChatAttachments!(webChatAttachments) : undefined;
       const message = attachmentBlock ? { ...request, contextBlocks: [...(request.contextBlocks ?? []), attachmentBlock] } : request;
@@ -475,10 +474,21 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
         ...(executionOptions.workbuddyDeliveryMode === "steer" ? { blockedReason: "WorkBuddy guidance requires a fresh explicit request." } : {}),
         requestHash, ...(callerDeliveryId === undefined ? {} : { callerDeliveryId }) };
       options.assertRequestCurrent?.();
+      phase = "binding";
       await options.store.bindEndpointDelivery(delivery);
+      phase = "bound";
       guard(delivery, options)();
     } catch (error) {
-      await options.store.abort(preparation);
+      // A bind timeout is ambiguous. Its late reply can release only an orphaned
+      // reservation. A refusal after a successful bind owns that exact generation.
+      const defer = () => !options.peerIntakeNonce && options.store.deferEndpointAbort(
+        preparation, phase === "bound" ? delivery?.generation : undefined);
+      if (defer() || (phase === "binding" && (error as { commitState?: string })?.commitState === "unknown")) throw error;
+      try { await options.store.abort(preparation); }
+      catch (cleanup) {
+        // The abort itself can have been waiting behind another slow operation.
+        if ((cleanup as { commitState?: string })?.commitState !== "not_started" || !defer()) throw cleanup;
+      }
       throw error;
     }
     return dispatchPreparedDelivery(delivery, options);
@@ -596,7 +606,7 @@ export class EndpointDeliveryRecovery {
   private readonly pendingEvents = new Set<string>();
   private executing = 0;
   private readonly waiters: Array<() => void> = [];
-  private timer?: NodeJS.Timeout;
+  private timer?: { handle: NodeJS.Timeout; at: number };
   private unsubscribe?: () => void;
   private started = false;
   private starting?: Promise<void>;
@@ -604,6 +614,7 @@ export class EndpointDeliveryRecovery {
   private stopped = false;
   private readonly minimumDelayMs: number;
   private readonly maximumBatchSize: number;
+  private awaitingReply?: Promise<void>;
   constructor(private readonly options: EndpointDeliveryOptions, private readonly policy: {
     minimumDelayMs?: number; maximumBatchSize?: number; mobileChatOnly?: boolean
   } = {}) {
@@ -613,8 +624,12 @@ export class EndpointDeliveryRecovery {
   start(): Promise<void> {
     if (this.stopped) return Promise.resolve();
     return this.starting ??= (async () => {
-      await Promise.race([this.options.store.ready(), new Promise<void>(resolve => { this.releaseReadinessWait = resolve; })]);
-      this.releaseReadinessWait = undefined;
+      const stopped = new Promise<void>(resolve => { this.releaseReadinessWait = resolve; });
+      try {
+        const pending = this.options.store.pendingAcknowledgement;
+        if (pending) await Promise.race([pending, stopped]);
+        if (!this.stopped) await Promise.race([this.options.store.ready(), stopped]);
+      } finally { this.releaseReadinessWait = undefined; }
       if (this.started || this.stopped) return;
       this.started = true;
       this.unsubscribe = this.options.store.onEndpointDeliveryChange(() => this.schedule());
@@ -627,33 +642,52 @@ export class EndpointDeliveryRecovery {
     this.releaseReadinessWait = undefined;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
-    clearTimeout(this.timer);
-    this.timer = undefined;
+    this.clearTimer();
     await this.starting?.catch(() => {});
     await Promise.allSettled([...this.active.values()]);
   }
   private retryablePrepared() {
+    if (!this.options.store.getEndpointDeliveryEvidenceStatus().available) return [];
     return this.options.store.listEndpointDeliveryMetadata().filter(delivery => delivery.state === "prepared"
       && (delivery.target.kind === "local" || delivery.target.kind === "instance") && !delivery.blockedReason
       && (!this.policy.mobileChatOnly || delivery.recoverMobileChat === true) && !this.active.has(delivery.deliveryId));
   }
-  private schedule(): void {
-    if (!this.started || this.stopped) return;
-    clearTimeout(this.timer);
+  private clearTimer(): void {
+    clearTimeout(this.timer?.handle);
     this.timer = undefined;
-    if (this.active.size >= this.maximumBatchSize) return;
+  }
+  private schedule(): void {
+    if (!this.started || this.stopped || this.awaitingReply) return;
+    if (this.active.size >= this.maximumBatchSize) return this.clearTimer();
+    const pending = this.options.store.pendingAcknowledgement;
+    if (pending) {
+      this.clearTimer();
+      this.awaitingReply = pending;
+      void pending.then(() => { this.awaitingReply = undefined; this.schedule(); });
+      return;
+    }
     const records = this.retryablePrepared();
-    if (!records.length) return;
-    const dueAt = records.reduce((earliest, record) => Math.min(earliest,
-      Number.isFinite(Date.parse(record.nextAttemptAt ?? "")) ? Date.parse(record.nextAttemptAt!) : Date.now()), Infinity);
-    this.timer = setTimeout(() => {
+    if (!records.length) return this.clearTimer();
+    const now = Date.now();
+    const dueAt = records.reduce((earliest, record) => {
+      const due = Date.parse(record.nextAttemptAt ?? "");
+      return Math.min(earliest, Number.isFinite(due) ? due : now);
+    }, Infinity);
+    const delay = Math.max(this.minimumDelayMs, Math.min(2_147_483_647, dueAt - now));
+    // Unrelated ledger updates must not keep pushing a due retry into the future.
+    // Reschedule an obsolete wake if all remaining deadlines are later. Otherwise
+    // it could wake empty and add the minimum delay to the next eligible retry.
+    if (this.timer && this.timer.at <= now + delay && (dueAt <= now || this.timer.at >= dueAt)) return;
+    this.clearTimer();
+    const handle = setTimeout(() => {
       this.timer = undefined;
       const due = this.retryablePrepared().filter(record => !record.nextAttemptAt || Date.parse(record.nextAttemptAt) <= Date.now())
         .sort((left, right) => (left.nextAttemptAt ?? "").localeCompare(right.nextAttemptAt ?? ""))
         .slice(0, Math.max(0, this.maximumBatchSize - this.active.size));
       void Promise.allSettled(due.map(record => this.recover(record.deliveryId))).finally(() => this.schedule());
-    }, Math.max(this.minimumDelayMs, Math.min(2_147_483_647, dueAt - Date.now())));
-    this.timer.unref?.();
+    }, delay);
+    this.timer = { handle, at: now + delay };
+    handle.unref?.();
   }
   recover(deliveryId: string): Promise<boolean> {
     if (this.stopped) return Promise.resolve(false);
@@ -703,6 +737,9 @@ export class EndpointDeliveryRecovery {
     return recovery;
   }
   async onEvent(endpoint?: AgentRequestEndpoint): Promise<void> {
+    if (this.stopped) return;
+    const pending = this.options.store.pendingAcknowledgement;
+    if (pending) await pending;
     if (this.stopped) return;
     await this.options.store.ready();
     if (this.stopped) return;

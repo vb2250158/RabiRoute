@@ -4,11 +4,66 @@ import { pathToFileURL } from "node:url";
 import { pluginSourceDirectory } from "./lib/plugin-source-layout.mjs";
 import { readPluginSourceIdentity } from "./lib/plugin-source-identity.mjs";
 
+async function readVersionInput(file) {
+  try { return await fs.readFile(file, "utf8"); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+}
+
 async function writeVersionFiles(files, originals, updates) {
-  for (let i=0;i<files.length;i++) if (await fs.readFile(files[i], "utf8") !== originals[i]) throw new Error("Plugin release inputs changed; retry from their current versions.");
-  let written=0;
-  try { for(;written<files.length;written++)await fs.writeFile(files[written],updates[written]); }
-  catch(error) { for(let i=0;i<Math.min(written+1,files.length);i++)await fs.writeFile(files[i],originals[i]);throw error; }
+  const verify = async i => {
+    if (await readVersionInput(files[i]) !== originals[i]) throw new Error("Plugin release inputs changed; retry from their current versions.");
+  };
+  for (let i = 0; i < files.length; i++) await verify(i);
+  let index = 0, writing = false;
+  try {
+    for (; index < files.length; index++) {
+      // Recheck later inputs after each write, including a declaration that was absent.
+      if (index > 0) await verify(index);
+      if (updates[index] === undefined) continue;
+      writing = true;
+      await fs.writeFile(files[index], updates[index]);
+      writing = false;
+    }
+  } catch (error) {
+    // Preserve edits made after a successful write. A failed write may have truncated its file.
+    for (let i = 0; i < index; i++) {
+      if (await readVersionInput(files[i]) === updates[i]) await fs.writeFile(files[i], originals[i]);
+    }
+    if (writing) await fs.writeFile(files[index], originals[index]);
+    throw error;
+  }
+}
+
+let updateContract;
+
+async function loadUpdateContract() {
+  const { tsImport } = await import("tsx/esm/api");
+  const { parsePluginManifest } = await tsImport("../src/plugin-kernel/manifest.ts", import.meta.url);
+  const { parseCompatibility, versionPattern } = await tsImport("../src/manager/updates/contract.ts", import.meta.url);
+  const { default: ts } = await import("typescript");
+  return { parsePluginManifest, parseCompatibility, versionPattern, ts };
+}
+
+async function updateDeclaration(bytes, manifest, version) {
+  const { parsePluginManifest, parseCompatibility, versionPattern, ts } = await (updateContract ??= loadUpdateContract());
+  try {
+    parseCompatibility(JSON.parse(bytes.replace(/^\uFEFF/, "")), parsePluginManifest(manifest));
+    if (!versionPattern.test(version)) throw new Error("Unsupported release version.");
+    // JSON.parse silently accepts duplicate keys. Keep every byte outside the unique version token.
+    const source = ts.parseJsonText("update.json", bytes);
+    function checkKeys(node) {
+      if (ts.isObjectLiteralExpression(node)) {
+        const names = node.properties.map(p => p.name.text);
+        if (new Set(names).size !== names.length) throw new Error("Duplicate JSON field.");
+      }
+      ts.forEachChild(node, checkKeys);
+    }
+    checkKeys(source);
+    const token = source.statements[0].expression.properties.find(p => p.name.text === "version").initializer;
+    return bytes.slice(0, token.getStart(source)) + JSON.stringify(version) + bytes.slice(token.end);
+  } catch (error) {
+    throw new Error("Invalid update.json for " + manifest.id + ": " + error.message, { cause: error });
+  }
 }
 
 /** Plugin releases update their own metadata and explicit profile references, never the host version. */
@@ -54,9 +109,12 @@ export async function bumpPluginVersion(root, packageId, version) {
   const files = [path.join(directory, "rabi.plugin.json"), path.join(directory, "package.json"), path.join(root, "plugins/profiles/desktop.json"), path.join(root, "plugins/profiles/package-migrations.json")];
   const originals = await Promise.all(files.map(file => fs.readFile(file, "utf8")));
   const [manifest, metadata, profile, migrations] = originals.map(bytes => JSON.parse(bytes));
-  if (manifest.id !== packageId || metadata.name !== packageId || manifest.version !== metadata.version) throw new Error("Plugin version metadata is inconsistent.");
+  if (manifest.id !== packageId || metadata.name !== packageId || manifest.version !== metadata.version || manifest.version !== identity.version) throw new Error("Plugin version metadata is inconsistent.");
   const before = manifest.version;
   if (compare(version, before) <= 0) throw new Error("The new plugin version must increase.");
+  const declarationFile = path.join(root, "plugins", "updates", packageId, "update.json");
+  const declaration = await readVersionInput(declarationFile);
+  const nextDeclaration = declaration === undefined ? undefined : await updateDeclaration(declaration, manifest, version);
   manifest.version = metadata.version = version;
   for (const instance of profile.instances) if (instance.package === packageId && instance.version === before) instance.version = version;
   const migration = migrations.packages.find(item => item.packageId === packageId);
@@ -64,7 +122,8 @@ export async function bumpPluginVersion(root, packageId, version) {
     migration.fromVersions = [...new Set([...migration.fromVersions, before])]; migration.toVersion = version;
   }
   const documents = [manifest, metadata, profile, migrations];
-  await writeVersionFiles(files,originals,documents.map(value=>JSON.stringify(value,null,2)+"\n"));
+  const updates = documents.map(value => JSON.stringify(value, null, 2) + "\n");
+  await writeVersionFiles([...files, declarationFile], [...originals, declaration], [...updates, nextDeclaration]);
   return { packageId, before, version };
 }
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {

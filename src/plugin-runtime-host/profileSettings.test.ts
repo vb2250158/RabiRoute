@@ -20,6 +20,85 @@ async function fixture(t: test.TestContext) {
   return { root, profilePath, settingsRoot, profile, owner: new PluginProfileSettings({ profilePath, settingsRoot }) };
 }
 
+test("a snapshot opens only listed defaults and observes new overrides without a cross-call cache", async t => {
+  const f = await fixture(t);
+  const file = path.join(f.settingsRoot, createHash("sha256").update("manager:a").digest("hex") + ".json");
+  const read = t.mock.method(fs, "readFile");
+  const opens = () => read.mock.calls.map(call => String(call.arguments[0]))
+    .filter(name => path.dirname(name) === f.settingsRoot && name.endsWith(".json"));
+  await fs.mkdir(f.settingsRoot);
+  const empty = await f.owner.snapshot();
+  assert.deepEqual(opens(), []);
+  await fs.writeFile(file, JSON.stringify({ schemaVersion: 1, instanceId: "manager:a", enabled: false }));
+  const changed = await f.owner.snapshot();
+  assert.deepEqual(opens(), [file]);
+  assert.notEqual(changed.revision, empty.revision);
+  assert.deepEqual(changed.profile.instances.map(row => row.enabled), [false, true]);
+  await assert.rejects(f.owner.update("manager:b", { expectedRevision: empty.revision, enabled: false }), PluginSettingsConflict);
+  await fs.unlink(file);
+  assert.equal((await f.owner.snapshot()).revision, empty.revision);
+});
+
+test("listed settings use the canonical path for case aliases and keep read failures local", async t => {
+  const f = await fixture(t);
+  const name = createHash("sha256").update("manager:a").digest("hex") + ".json";
+  const file = path.join(f.settingsRoot, name);
+  await fs.mkdir(f.settingsRoot);
+  await fs.writeFile(path.join(f.settingsRoot, name.toUpperCase()), "{}");
+  const read = fs.readFile.bind(fs);
+  let attempted = false;
+  t.mock.method(fs, "readFile", async (...args: Parameters<typeof fs.readFile>) => {
+    if (args[0] === file) {
+      attempted = true;
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    }
+    return read(...args);
+  });
+  const snapshot = await f.owner.snapshot();
+  assert.equal(attempted, true);
+  assert.deepEqual(snapshot.profile.instances.map(row => row.enabled), [false, true]);
+  assert.deepEqual(snapshot.diagnostics.map(row => [row.instanceId, row.message]), [["manager:a", "Cannot read settings: EACCES"]]);
+});
+
+test("a default disabled while reading an additional plugin is included in the same snapshot", async t => {
+  const f = await fixture(t);
+  const file = (id: string) => path.join(f.settingsRoot, createHash("sha256").update(id).digest("hex") + ".json");
+  const extra = file("manager:extra");
+  await fs.mkdir(f.settingsRoot);
+  await fs.writeFile(extra, JSON.stringify({ schemaVersion: 1, instanceId: "manager:extra",
+    definition: { ...f.profile.instances[0], id: "manager:extra", package: "io.test.extra" } }));
+  const read = fs.readFile.bind(fs);
+  let additions = 0;
+  t.mock.method(fs, "readFile", async (...args: Parameters<typeof fs.readFile>) => {
+    const value = await read(...args);
+    if (args[0] === extra) {
+      await fs.writeFile(file("manager:a"), JSON.stringify({ schemaVersion: 1, instanceId: "manager:a", enabled: false }));
+      additions++;
+    }
+    return value;
+  });
+  const snapshot = await f.owner.snapshot();
+  assert.equal(additions, 1);
+  assert.deepEqual(snapshot.profile.instances.map(row => row.enabled), [false, true, true]);
+  assert.deepEqual(snapshot.diagnostics, []);
+});
+
+test("an in-progress settings writer keeps direct lookups for overrides published after listing", async t => {
+  const f = await fixture(t);
+  const file = path.join(f.settingsRoot, createHash("sha256").update("manager:a").digest("hex") + ".json");
+  await fs.mkdir(f.settingsRoot);
+  await fs.writeFile(path.join(f.settingsRoot, "profile-settings.lock"), "fixture");
+  const list = fs.readdir.bind(fs);
+  t.mock.method(fs, "readdir", async (...args: Parameters<typeof fs.readdir>) => {
+    const names = await list(...args);
+    if (args[0] === f.settingsRoot) {
+      await fs.writeFile(file, JSON.stringify({ schemaVersion: 1, instanceId: "manager:a", enabled: false }));
+    }
+    return names;
+  });
+  assert.deepEqual((await f.owner.snapshot()).profile.instances.map(row => row.enabled), [false, true]);
+});
+
 test("install and uninstall persist membership without rewriting defaults or losing stored configuration", async t => {
   const f = await fixture(t), original = await fs.readFile(f.profilePath);
   let snapshot = await f.owner.snapshot();

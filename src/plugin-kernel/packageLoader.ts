@@ -208,23 +208,29 @@ export async function loadPluginPackage(sourceRoot: string, runtimeRoot: string,
   const source = path.resolve(sourceRoot);
   const runtimeBase = path.resolve(runtimeRoot);
   await assertPlainDirectory(source, "Plugin package source");
-  const newRuntime = await fs.mkdir(runtimeBase, { recursive: true });
-  await assertPlainDirectory(runtimeBase, "Plugin runtime root");
+  const stagingId = options.stagingId ?? randomUUID();
+  if (!/^[0-9a-f-]{36}$/i.test(stagingId)) throw new Error("Plugin staging identity is invalid.");
+
+  // A warm load verifies both trees without creating a staging directory or
+  // requiring the runtime cache to be writable. Only a miss needs publication.
+  let created = false;
+  try { await assertPlainDirectory(runtimeBase, "Plugin runtime root"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    created = !!await fs.mkdir(runtimeBase, { recursive: true });
+    await assertPlainDirectory(runtimeBase, "Plugin runtime root");
+  }
+  if (!created) {
+    const existing = await existingRevision(source, runtimeBase, options.layout);
+    if (existing) return verifiedPackage(source, existing.target, existing.revision, existing.manifest, host);
+  }
 
   const stagingParent = path.join(runtimeBase, ".staging");
   await fs.mkdir(stagingParent, { recursive: true });
   await assertPlainDirectory(stagingParent, "Plugin staging root");
-  const stagingId = options.stagingId ?? randomUUID();
-  if (!/^[0-9a-f-]{36}$/i.test(stagingId)) throw new Error("Plugin staging identity is invalid.");
   const staging = path.join(stagingParent, stagingId);
   await fs.mkdir(staging);
   try {
-    const existing = newRuntime ? undefined : await existingRevision(source, runtimeBase, options.layout);
-    if (existing) {
-      const verified = await verifiedPackage(source, existing.target, existing.revision, existing.manifest, host);
-      await fs.rmdir(staging);
-      return verified;
-    }
     await visitPackage(source, staging);
     // The source may change after a cache miss. Only the staged bytes select
     // the revision that will be published.
