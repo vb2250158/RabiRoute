@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test, { type TestContext } from "node:test";
-import { clearPelicanHistory, deletePelicanHistory, readPelicanHistory, savePelicanHistory } from "../src/components/pelicanHistory";
+import { clearPelicanHistory, deletePelicanHistory, readPelicanHistory, savePelicanHistory, syncPelicanHistory } from "../src/components/pelicanHistory";
 import { pelicanPrompt } from "../src/components/pelicanTest";
 
 const first = "a".repeat(64), second = "b".repeat(64);
 const names = new Map([[first, "First"], [second, "Second"]]);
 const legacyKey = "rabiroute.codex.pelican.last.v1";
-const row = (account: string, start: number) => ({
-  account, service: "codex-sub-" + account.slice(0, 40), start, end: start + 10, phase: "ready",
+const row = (account: string, start: number, model = "old") => ({
+  account, service: "codex-sub-" + createHash("sha256").update(account + "\0" + model).digest("hex").slice(0, 40), start, end: start + 10, phase: "ready",
   text: "<svg></svg>", html: "untrusted", name: "obsolete", tools: [],
 });
 
@@ -48,10 +49,10 @@ function storage(t: TestContext) {
 
 test("a subset retest updates only that account, including failures, and ignores late or unfinished writes", async t => {
   const { records } = storage(t);
-  await savePelicanHistory([row(first, 1), row(second, 1)], "original", "low");
-  const error = { ...row(first, 20), phase: "error", text: "", reason: "Unavailable" };
+  await savePelicanHistory([row(first, 1, "original"), row(second, 1, "original")], "original", "low");
+  const error = { ...row(first, 20, "new"), phase: "error", text: "", reason: "Unavailable" };
   await savePelicanHistory([error], "new", "high");
-  await savePelicanHistory([row(first, 5), { ...row(second, 25), end: undefined }], "late", "high");
+  await savePelicanHistory([row(first, 5, "late"), { ...row(second, 25, "late"), end: undefined }], "late", "high");
   const history = await readPelicanHistory(names);
   assert.equal(history.get(first)?.reason, "Unavailable");
   assert.equal(history.get(first)?.html, "");
@@ -60,7 +61,7 @@ test("a subset retest updates only that account, including failures, and ignores
   assert.equal(history.get(second)?.name, "Second");
   assert.match(history.get(second)!.html, /Content-Security-Policy/);
   assert.doesNotMatch(JSON.stringify([...records.values()]), /obsolete|untrusted/);
-  await savePelicanHistory([{ ...row(second, 50), phase: "stopped" }], "new", "medium");
+  await savePelicanHistory([{ ...row(second, 50, "new"), phase: "stopped" }], "new", "medium");
   assert.equal((await readPelicanHistory(names)).get(second)?.phase, "stopped");
   await deletePelicanHistory(first);
   assert.deepEqual([...(await readPelicanHistory(names)).keys()], [second]);
@@ -86,7 +87,7 @@ test("migration recovers valid rows independently and only displays current acco
 
 test("failed migration leaves the previous batch available for a safe retry", async t => {
   const { local, db } = storage(t);
-  const old = JSON.stringify({ prompt: pelicanPrompt, model: "legacy", effort: "low", rows: [row(first, 100)] });
+  const old = JSON.stringify({ prompt: pelicanPrompt, model: "legacy", effort: "low", rows: [row(first, 100, "legacy")] });
   local.set(legacyKey, old);
   const failure = t.mock.method(db, "transaction", () => { throw Error("Storage unavailable"); });
   await assert.rejects(readPelicanHistory(names), /Storage unavailable/);
@@ -94,4 +95,120 @@ test("failed migration leaves the previous batch available for a safe retry", as
   failure.mock.restore();
   assert.equal((await readPelicanHistory(names)).get(first)?.model, "legacy");
   assert.equal(local.has(legacyKey), false);
+});
+
+const stored = (id: string, start: number) => ({ ...row(id, start), prompt: pelicanPrompt, model: "old", effort: "medium" });
+const identity = { applicationGenerationId: "gen", managerInstanceId: "manager" };
+function response(rows: unknown[], clearedThrough = {}, target = identity) {
+  return Response.json({ code: 0, data: { rows, identity: target, clearedThrough } });
+}
+
+test("imports only newer roster results by end, pulls new results and never sends cached markup or names", async t => {
+  const { records } = storage(t);
+  records.set(first, { ...stored(first, 1), end: 31 });
+  records.set(second, stored(second, 5));
+  const other = "c".repeat(64);
+  records.set(other, stored(other, 20));
+  let posts = 0;
+  let remote = [stored(first, 15), stored(second, 17)];
+  t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {
+    assert.equal(path, "/api/model-services/codex-pelican-history");
+    if (init.method === "POST") {
+      posts++;
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("x-rabiroute-expected-application-generation-id"), "gen");
+      assert.equal(headers.get("x-rabiroute-expected-manager-instance-id"), "manager");
+      const { rows, mode } = JSON.parse(String(init.body));
+      assert.equal(mode, "merge");
+      assert.deepEqual(rows.map((item: typeof remote[number]) => item.account), [first]);
+      assert.doesNotMatch(String(init.body), /obsolete|untrusted|First|Second/);
+      remote = [rows[0], remote[1]];
+    }
+    return response(remote);
+  });
+  const merged = await syncPelicanHistory(names);
+  assert.equal(merged.get(first)?.end, 31);
+  assert.equal(merged.get(second)?.end, 27);
+  assert.equal(merged.get(second)?.name, "Second");
+  assert.match(merged.get(second)!.html, /Content-Security-Policy/);
+  assert.equal((await readPelicanHistory(names)).get(second)?.end, 27);
+  remote[0] = { ...stored(first, 21), phase: "stopped" };
+  assert.equal((await syncPelicanHistory(names)).get(first)?.phase, "ready");
+  assert.equal(posts, 1);
+});
+
+test("mismatched services and cleared results never upload or reappear", async t => {
+  const { records } = storage(t);
+  records.set(first, stored(first, 5));
+  records.set(second, { ...stored(second, 9), service: row(first, 9).service });
+  const manager = t.mock.method(globalThis, "fetch", async () => response([
+    { ...stored(first, 30), model: "wrong" }, stored("c".repeat(64), 9),
+  ], { [first]: 15 }));
+  assert.equal((await syncPelicanHistory(names)).size, 0);
+  assert.equal((await readPelicanHistory(names)).size, 0);
+  assert.equal(manager.mock.callCount(), 1);
+});
+
+test("clear requires an acknowledged scoped removal and never wipes another account", async t => {
+  const { records } = storage(t);
+  records.set(first, stored(first, 5));
+  records.set(second, stored(second, 9));
+  let accepted = false;
+  t.mock.method(globalThis, "fetch", async (_path: string, init: RequestInit) => {
+    if (init.method !== "POST") return response([stored(first, 5)]);
+    assert.deepEqual(JSON.parse(String(init.body)), { mode: "clear", rows: [], ids: [first] });
+    return accepted ? response([], { [first]: 15 }) : response([stored(first, 5)]);
+  });
+  await assert.rejects(clearPelicanHistory([first]));
+  assert.equal(records.size, 2);
+  accepted = true;
+  await clearPelicanHistory([first]);
+  assert.deepEqual([...records.keys()], [second]);
+});
+
+test("restricted or unavailable histories preserve cached results and never report success", async t => {
+  const { records } = storage(t);
+  records.set(first, stored(first, 1));
+  const issues: string[] = [];
+  const manager = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 404 }));
+  assert.equal((await syncPelicanHistory(names, issue => issues.push(issue))).get(first)?.end, 11);
+  manager.mock.mockImplementation(async (_path: string, init: RequestInit) => init.method === "POST"
+    ? new Response(null, { status: 403 }) : response([stored(second, 10)]));
+  assert.equal((await syncPelicanHistory(names, issue => issues.push(issue))).get(second)?.end, 20);
+  assert.deepEqual(issues, ["manager", "manager"]);
+  await assert.rejects(syncPelicanHistory(names), /HTTP_403/);
+  await assert.rejects(clearPelicanHistory([first]), /HTTP_403/);
+  assert.equal(records.size, 2);
+});
+
+test("missing identity or a different Manager receipt cannot confirm a merge", async t => {
+  const { records } = storage(t);
+  records.set(first, stored(first, 20));
+  const manager = t.mock.method(globalThis, "fetch", async () => response([], {}, { ...identity, managerInstanceId: "" }));
+  await assert.rejects(syncPelicanHistory(names), /UNCONFIRMED/);
+  assert.equal(manager.mock.callCount(), 1);
+  manager.mock.mockImplementation(async (_path: string, init: RequestInit) => init.method === "POST"
+    ? response([stored(first, 100)], {}, { ...identity, managerInstanceId: "other" }) : response([]));
+  await assert.rejects(syncPelicanHistory(names), /UNCONFIRMED/);
+  assert.equal((await readPelicanHistory(names)).get(first)?.end, 30);
+});
+
+test("splits by encoded bytes, keeps oversized rows local and imports other results", async t => {
+  const { records } = storage(t);
+  const other = "c".repeat(64);
+  for (const id of [first, second, other]) {
+    records.set(id, { ...stored(id, 10), phase: "stopped", text: "字".repeat(id === first ? 700000 : 360000) });
+  }
+  const posted: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_path: string, init: RequestInit) => {
+    if (!init.body) return response([]);
+    assert.ok(Buffer.byteLength(String(init.body)) <= 1.8 * 1024 * 1024);
+    const {rows} = JSON.parse(String(init.body));
+    assert.equal(rows.length, 1);
+    posted.push(rows[0].account);
+    return response(rows);
+  });
+  await assert.rejects(syncPelicanHistory(new Map([...names, [other, "Other"]])), /TOO_LARGE/);
+  assert.deepEqual(posted, [second, other]);
+  assert.equal(records.size, 3);
 });

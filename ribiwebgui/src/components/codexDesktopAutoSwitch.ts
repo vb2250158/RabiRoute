@@ -104,7 +104,7 @@ export function useCodexDesktopAutoSwitch(accounts: Ref<readonly QuotaAccount[]>
     const low = remaining !== null && remaining <= (thresholdPercent.value ?? rule.value?.thresholdPercent ?? 0);
     const name = account.username || t("账号 ", "Account ") + account.number;
     return { account, name, id, current, status, rank: index + 1, remaining, low,
-      eligible: !current && status !== "auth" && !low };
+      eligible: !current && status !== "auth" && !account.desktopLoginRequired && !low };
   }));
   const targetIds = computed(() => rows.value.filter(row => row.eligible && selected.value.has(row.id)).map(row => row.id));
   const source = computed(() => rows.value.find(row => row.current));

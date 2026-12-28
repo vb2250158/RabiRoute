@@ -1,0 +1,165 @@
+import { createHash } from 'node:crypto';
+import { readDshCodexQuota } from './codex-dsh-http.mjs';
+import { subscriptionClaims, subscriptionTokenUsername } from './subscription-oauth.mjs';
+
+const invalid = () => Error('MODEL_SERVICE_SUBSCRIPTION_TRANSFER_INVALID');
+const unavailable = () => Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
+const id = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const text = value => typeof value === 'string' && value.trim() && !/[\0\r\n]/.test(value);
+const fingerprint = account => createHash('sha256').update(account.accessToken).digest('hex');
+
+// These claims constrain matching and ordering only. A live provider read
+// authenticates the access grant before it enters the sealed exchange.
+function member(account) {
+  const claims = subscriptionClaims(account?.accessToken);
+  const auth = claims?.['https://api.openai.com/auth'];
+  if (auth?.chatgpt_account_id !== account?.accountId) return;
+  return [auth?.chatgpt_user_id, auth?.user_id, claims?.sub].find(text);
+}
+
+function grant(account) {
+  if (!id(account?.id) || !text(account.accessToken) || account.accessToken.length > 32768 ||
+      !text(account.accountId) || !/^[a-z0-9][a-z0-9._:-]{0,255}$/i.test(account.accountId) ||
+      !member(account) || !Number.isSafeInteger(account.expiresAt)) return;
+  const { exp, iat } = subscriptionClaims(account.accessToken);
+  const expiresAt = Math.min(exp * 1000, account.expiresAt);
+  if (!Number.isSafeInteger(exp) || expiresAt <= Date.now() + 60_000 ||
+      (iat != null && (!Number.isSafeInteger(iat) || iat <= 0 || iat >= exp || iat * 1000 > Date.now() + 60_000))) return;
+  const username = subscriptionTokenUsername(account.accessToken) || account.username;
+  return {
+    provider: 'codex', id: account.id, accountId: account.accountId, accessToken: account.accessToken, expiresAt,
+    ...(text(username) && username.length <= 320 && { username: username.trim() }),
+    plan: text(account.plan) && /^[a-zA-Z0-9 _-]{1,32}$/.test(account.plan) ? account.plan : null,
+  };
+}
+
+function newer(candidate, current) {
+  const a = subscriptionClaims(candidate.accessToken)?.iat;
+  const b = subscriptionClaims(current.accessToken)?.iat;
+  if (Number.isSafeInteger(a) && Number.isSafeInteger(b) && a !== b) return a > b;
+  return candidate.expiresAt > current.expiresAt;
+}
+
+// Keep the local refresh family intact for Desktop, renewal and fallback.
+// The service sees only the peer's access token until a local rotation,
+// rejection, expiry or Desktop handoff supersedes this selection.
+export function codexServiceAccount(account, desktopId) {
+  const access = account.syncedAccess;
+  if (!access || account.id === desktopId || access.expiresAt <= Date.now() + 60_000 ||
+      access.local !== fingerprint(account)) return account;
+  return {
+    id: account.id, accountId: account.accountId, accessToken: access.accessToken,
+    expiresAt: access.expiresAt, plan: access.plan ?? account.plan, username: account.username ?? access.username,
+    models: account.models, proxyUrl: account.proxyUrl,
+  };
+}
+
+export function createCodexAccountSync({
+  enqueue, readAccounts, persist, writable, lifecycleSignal, available, invalidAccess, readQuota = readDshCodexQuota,
+}) {
+  function check(authorize) {
+    authorize();
+    if (lifecycleSignal?.aborted || !writable()) throw unavailable();
+  }
+  const snapshot = authorize => enqueue(async () => {
+    check(authorize);
+    const { accounts, desktopId } = await readAccounts(true);
+    return new Map([...accounts].map(([key, account]) => [key, codexServiceAccount(account, desktopId)]));
+  });
+
+  // Do not hold the account queue over network I/O or trigger a refresh
+  // on 401. Recheck the exact access token under the queue after probing.
+  async function probe(account, authorize) {
+    check(authorize);
+    const signal = AbortSignal.any([AbortSignal.timeout(12_000), lifecycleSignal].filter(Boolean));
+    try {
+      const value = await readQuota(account, signal);
+      signal.throwIfAborted();
+      const buckets = Array.isArray(value) ? value : value?.buckets;
+      const windows = buckets?.find(bucket => bucket.id === 'codex')?.windows;
+      if (!windows?.length || windows.some(w => !Number.isFinite(w.remainingPercent))) return 'unavailable';
+      return windows.some(w => w.remainingPercent <= 0) ? 'empty' : 'ok';
+    } catch (error) {
+      return error?.status === 401 ? 'invalid' : 'unavailable';
+    }
+  }
+
+  async function syncAccounts(allowedIds, authorize, stats = {}) {
+    if (!(Array.isArray(allowedIds) || allowedIds instanceof Set)) throw invalid();
+    const ids = [...new Set(allowedIds)];
+    if (ids.length > 128 || !ids.every(id)) throw invalid();
+    const before = await snapshot(authorize);
+    const outcomes = await Promise.all(ids.map(key => {
+      const account = before.get(key);
+      if (!account || invalidAccess(account) || !grant(account)) return 'invalid';
+      return available(account) ? probe(account, authorize) : 'unavailable';
+    }));
+    const after = await snapshot(authorize);
+    check(authorize);
+    Object.assign(stats, { invalid: 0, empty: 0, unavailable: 0 });
+    return ids.flatMap((key, index) => {
+      const account = after.get(key);
+      const verified = account && before.get(key)?.accessToken === account.accessToken &&
+        !invalidAccess(account) && grant(account);
+      if (!verified) stats.invalid++;
+      else if (!available(account)) stats.unavailable++;
+      else if (outcomes[index] === 'ok') return [verified];
+      else stats[outcomes[index]]++;
+      return [];
+    });
+  }
+
+  async function mergeAccounts(incoming, authorize) {
+    check(authorize);
+    if (!Array.isArray(incoming) || incoming.length > 128) throw invalid();
+    const seen = new Set();
+    const grants = incoming.map(entry => {
+      const clean = entry?.provider === 'codex' && grant(entry);
+      if (!clean || seen.has(clean.id)) throw invalid();
+      seen.add(clean.id);
+      return clean;
+    });
+    const before = await snapshot(authorize);
+    const rejected = new Set();
+    await Promise.all(grants.map(async candidate => {
+      const current = before.get(candidate.id);
+      if (!current || current.accountId !== candidate.accountId || member(current) !== member(candidate) ||
+          current.accessToken === candidate.accessToken || newer(candidate, current) || !available(current)) return;
+      if (await probe(current, authorize) === 'invalid') rejected.add(current.accessToken);
+    }));
+    return enqueue(async () => {
+      const guard = () => check(authorize);
+      guard();
+      const { accounts, desktopId } = await readAccounts(true);
+      const result = { added: 0, updated: 0, skipped: grants.length, ids: {} };
+      for (const candidate of grants) {
+        const current = accounts.get(candidate.id);
+        if (!grant(candidate) || (!current && before.has(candidate.id))) continue;
+        if (!current) {
+          if ([...accounts.values()].some(a => a.accountId === candidate.accountId &&
+              (!member(a) || member(a) === member(candidate)))) continue;
+          const { provider, ...access } = candidate;
+          accounts.set(candidate.id, { ...access, directLogin: true, models: [] });
+          result.added++;
+        } else {
+          if (current.accountId !== candidate.accountId || member(current) !== member(candidate)) continue;
+          result.ids[candidate.id] = current.id;
+          const active = codexServiceAccount(current, desktopId);
+          if (current.id === desktopId || active.accessToken === candidate.accessToken ||
+              (!invalidAccess(active) && !newer(candidate, active) && !rejected.has(active.accessToken))) continue;
+          const { accessToken, expiresAt, plan, username } = candidate;
+          accounts.set(current.id, { ...current,
+            syncedAccess: { accessToken, expiresAt, plan, username, local: fingerprint(current) },
+          });
+          result.updated++;
+        }
+        result.ids[candidate.id] = candidate.id;
+        result.skipped--;
+      }
+      guard();
+      if ((result.updated || result.added) && !await persist([...accounts.values()], guard)) throw unavailable();
+      return result;
+    });
+  }
+  return { syncAccounts, mergeAccounts };
+}

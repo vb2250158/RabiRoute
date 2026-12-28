@@ -17,8 +17,8 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
   const searchCooldowns = new Map();
   const catalogKey = account => 'codex:' + account.id;
   const catalogScope = account => JSON.stringify([account.id, account.accountId]);
-  const accountsWithStatus = (preview = false) => importedAccounts.quotaAccounts
-    ? importedAccounts.quotaAccounts(preview) : importedAccounts();
+  const accountsWithStatus = (preview = false, forDesktop = false) => importedAccounts.quotaAccounts
+    ? importedAccounts.quotaAccounts(preview, forDesktop) : importedAccounts();
 
   function catalogRows(account, models) {
     const username = account.username || subscriptionTokenUsername(account.accessToken);
@@ -152,7 +152,8 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
   // Read only the selected grant. Never let a preview, retry of a rejected
   // grant or the batch cache authorize a Desktop login change.
   async function readLiveQuotaForSwitch(id, signal) {
-    const account = (await accountsWithStatus(true)).find(entry => entry.id === id);
+    const account = (await accountsWithStatus(true, true)).find(entry => entry.id === id);
+    if (account?.desktopLoginRequired) throw codexFailure('missing_refresh');
     if (!account || account.quotaIssue) throw codexFailure(account?.quotaIssue || 'refresh_unavailable');
     const request = deadline(12_000, signal);
     request.throwIfAborted();
@@ -173,7 +174,10 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
     const accounts = await accountsWithStatus(preview);
     const result = await readSubscriptionQuotas(accounts, readAccountQuota, signal, lifecycleSignal, {
       snapshots, provider: 'codex', preview,
-      accountIdentity: account => ({ id: account.id, username: account.username || subscriptionTokenUsername(account.accessToken) || null }),
+      accountIdentity: account => ({
+        id: account.id, username: account.username || subscriptionTokenUsername(account.accessToken) || null,
+        ...(account.desktopLoginRequired && { desktopLoginRequired: true }),
+      }),
     });
     const plans = new Map(accounts.map(a => [a.id, a.plan]));
     for (const [index, row] of result.accounts.entries()) {

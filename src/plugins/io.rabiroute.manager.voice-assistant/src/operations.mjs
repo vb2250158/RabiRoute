@@ -8,6 +8,7 @@ import {subscriptionLoginOperations} from './subscription-login-operations.mjs';
 import {codexSubscriptionAccountOperations} from './codex-subscription-account-operations.mjs';
 import {mobileModelTransferOperations} from './mobile-model-transfer.mjs';
 import {modelServiceTransferOperations} from './model-service-transfer-operations.mjs';
+import {codexHistoryOperations, codexSyncOperations} from './codex-sync-operations.mjs';
 import {modelServiceCatalogKinds,modelServiceCatalogLimit} from '../../../../apps/desktop-assistant/src/model-services.mjs';
 
 const object={type:'object'},response={mediaType:'application/json',schema:{type:'object',additionalProperties:true}};
@@ -113,7 +114,9 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
   }
   operations.push(...subscriptionLoginOperations(owner,run,identity,input=>accessPolicy(input,false)));
   operations.push(...codexSubscriptionAccountOperations(owner,run,identity,input=>accessPolicy(input,false)));
+  operations.push(...codexHistoryOperations(owner,run,identity,localModelSettingsRequestAllowed));
   if (peerPorts) operations.push(
+    ...codexSyncOperations(owner,run,identity,peerPorts,localModelSettingsRequestAllowed),
     ...modelServiceTransferOperations(owner, run, identity, peerPorts, modelSharingForRequest, localModelSettingsRequestAllowed),
     ...mobileModelTransferOperations(owner, run, identity, peerPorts, modelSharingForRequest),
   );

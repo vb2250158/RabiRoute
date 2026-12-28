@@ -865,9 +865,10 @@
         "0.1.231",
         "0.1.232",
         "0.1.233",
-        "0.1.234"
+        "0.1.234",
+        "0.1.235"
       ],
-      "toVersion": "0.1.235"
+      "toVersion": "0.1.236"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -1490,9 +1491,10 @@
         "1.1.126",
         "1.1.127",
         "1.1.128",
-        "1.1.129"
+        "1.1.129",
+        "1.1.130"
       ],
-      "toVersion": "1.1.130"
+      "toVersion": "1.1.131"
     },
     {
       "packageId": "io.rabiroute.manager.speech",

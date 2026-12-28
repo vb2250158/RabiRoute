@@ -10,11 +10,15 @@ import ModelQuotaReadings from "./ModelQuotaReadings.vue";
 import PelicanBatch from "./PelicanBatch.vue";
 import { deletePelicanHistory } from "./pelicanHistory";
 import CodexDesktopAutoSwitch from "./CodexDesktopAutoSwitch.vue";
+import CodexAccountSync from "./CodexAccountSync.vue";
 import { codexProxyMessage, groupQuotaAccounts, type AccountStatus, type QuotaAccount, type QuotaBucket } from "./modelQuotaPresentation";
 
 const props = defineProps<{ serviceName?: string; source?: "codex" | ModelQuotaSource; connectionId?: string; deviceId?: string; fallbackUrl?: string }>();
 const emit = defineEmits<{ accounts: [provider: "codex" | "workbuddy", accountId?: string]; codexRemoved: [empty: boolean] }>();
 const canManage = computed(() => !props.deviceId && (props.source === "codex-subscription" || props.source === "workbuddy-http"));
+const canSync = computed(() => canManage.value && props.source === "codex-subscription" && typeof window !== "undefined" &&
+  ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) && !/relay|rabilink/i.test(window.location.pathname));
+const syncOpen = ref(false);
 function manage(id?: string) {
   if (!canManage.value || removing.value) return;
   detailsOpen.value = false;
@@ -182,6 +186,13 @@ async function load(preload = false) {
   }
 }
 
+async function refreshAfterSync() {
+  if (!canSync.value || request || removing.value) return false;
+  window.dispatchEvent(new Event("rabi:codex-notes-synced"));
+  await load();
+  return !failed.value;
+}
+
 function handleToggle(event: Event) {
   if ((event.currentTarget as HTMLDetailsElement).open) void load();
 }
@@ -227,6 +238,8 @@ onBeforeUnmount(() => {
             {{ label(`查看 ${accounts.length} 个账号`, `View ${accounts.length} accounts`) }}
           </v-btn>
           <v-btn v-if="canManage" size="small" color="primary" variant="text" prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
+          <v-btn v-if="canSync" size="small" color="primary" variant="text" prepend-icon="mdi-sync"
+            :disabled="loading || !!removing || desktop?.busy" @click="syncOpen = true">{{ label("同步账号", "Sync accounts") }}</v-btn>
           </div>
         </template>
         <v-card :title="detailsTitle">
@@ -250,6 +263,8 @@ onBeforeUnmount(() => {
           <v-card-actions class="flex-wrap" :inert="!!removing">
             <v-btn prepend-icon="mdi-refresh" :loading="loading" @click="load()">{{ refreshLabel }}</v-btn>
             <v-btn v-if="canManage" color="primary" prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
+            <v-btn v-if="canSync" color="primary" prepend-icon="mdi-sync" :disabled="loading || desktop?.busy"
+              @click="syncOpen = true">{{ label("同步账号", "Sync accounts") }}</v-btn>
             <PelicanBatch v-if="canManage && source === 'codex-subscription'" :accounts="accounts" :quota-loading="loading" @refresh-quota="load()"
               :desktop="desktop" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
             <CodexDesktopAutoSwitch v-if="canManage && source === 'codex-subscription'" :accounts="accounts"
@@ -268,6 +283,10 @@ onBeforeUnmount(() => {
       @click:close="removalNotice = undefined">{{ removalNotice.message }}</v-alert>
     <v-btn v-if="canManage && accounts.length <= 1" :disabled="!!removing" class="quota-details" color="primary" size="small" variant="text"
       prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
+    <v-btn v-if="canSync && accounts.length <= 1" class="quota-details" color="primary" size="small" variant="text"
+      prepend-icon="mdi-sync" :disabled="loading || !!removing || desktop?.busy" @click="syncOpen = true">{{ label("同步账号", "Sync accounts") }}</v-btn>
+    <CodexAccountSync v-if="canSync" v-model="syncOpen" :accounts="accounts" :refresh="refreshAfterSync"
+      :disabled="loading || !!removing || desktop?.busy" />
     <PelicanBatch v-if="canManage && source === 'codex-subscription' && accounts.length === 1"
       :accounts="accounts" :quota-loading="loading" :desktop="desktop" :disabled="!!removing"
       @refresh-quota="load()" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />

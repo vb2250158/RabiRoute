@@ -209,7 +209,8 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, acco
   async function switchDesktop(account: QuotaAccount) {
     const before = state.value;
     const id = account.id;
-    if (!desktop.value?.supported || desktop.value.busy || !before || !id || before.currentId === id || account.authorizationRequired) return;
+    if (!desktop.value?.supported || desktop.value.busy || !before || !id || before.currentId === id ||
+      account.authorizationRequired || account.desktopLoginRequired) return;
     const openedIn = view;
     const name = account.username || label("账号 ", "Account ") + account.number;
     const status = accountStatus(account, true);
@@ -235,7 +236,7 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, acco
     const latest = accounts ? accounts.value.find(item => item.id === id) : account;
     if (!latest) { error.value = "MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND"; return; }
     const latestStatus = accountStatus(latest, true);
-    if (latestStatus === "auth") {
+    if (latestStatus === "auth" || latest.desktopLoginRequired) {
       targetName.value = name;
       retryLogin.value = id;
       error.value = signIn;

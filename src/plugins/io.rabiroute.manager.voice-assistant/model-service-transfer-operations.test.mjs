@@ -22,7 +22,7 @@ const secret = 'fake-sensitive-value';
 const request = headers => ({socket:{remoteAddress:'127.0.0.1'},headers:{host:'127.0.0.1:8000',...headers}});
 
 // In-memory wire, real Manager hop authentication, separate account sessions and operation owners.
-function fixture() {
+function fixture(base = '/api/model-services/transfer/', extend = () => ({})) {
   const computers = new Map();
   const state = {prepared:0,saved:[],wire:[],shared:true};
   function pc(deviceId) {
@@ -50,6 +50,7 @@ function fixture() {
       rabiLinkHostAccount:{relay:()=>account},rabiLinkAgentDevicePrincipal,
     };
     const owner = {
+      ...extend(deviceId),
       async transferableServices(kind,allowed) {
         return allowed(kind,'api:saved-llm')?[{id:selection.id,name:'Example',model:'example',provider:'compatible',apiKey:secret}]:[];
       },
@@ -90,6 +91,63 @@ function fixture() {
   }
   return {state,source:pc('source'),target:pc('target')};
 }
+
+const syncPath = '/api/model-services/codex-sync/';
+const allow = {deviceId:'target'}, run = {deviceId:'source'};
+function pair() {
+  return fixture(syncPath, device => ({
+    async codexSyncSnapshot(guard) {
+      guard();
+      return {grants:[{secret,from:device}],keys:[],stats:{live:1,secret}};
+    },
+    async codexSyncAccept(packet,guard) {
+      guard();
+      assert.equal(packet.grants[0].from,device === 'source'?'target':'source');
+      return {allowed:['ok'],counts:{updated:1,secret}};
+    },
+    async codexSyncRecords(ids,rows,guard) {
+      guard();
+      assert.deepEqual(ids,['ok']);
+      if (rows) assert.equal(rows[0].note,secret);
+      return {rows:[{note:secret}],counts:{notes:1,results:1,secret}};
+    },
+  }));
+}
+
+test('Codex sync requires consent on both PCs and only exposes counts to the caller',async()=>{
+  const {state,source,target} = pair();
+  const compiled = Object.values(target.operations).map(compileApiContract);
+  assert.deepEqual(compiled.filter(op=>op.contract.exposure==='public').map(op=>op.contract.pathTemplate),
+    ['allow','cancel','run'].map(action=>syncPath+action));
+  assert.equal((await source.receive('target','allow',allow)).status,403);
+  assert.equal((await target.local('run',run)).status,409);
+  assert.equal((await source.local('allow',allow)).status,200);
+  assert.equal((await source.local('cancel',allow)).status,200);
+  assert.equal((await target.local('run',run)).status,409);
+  assert.equal((await source.local('allow',allow)).status,200);
+  state.wire.length = 0;
+  const reply = await target.local('run',run);
+  assert.equal(reply.status,200);
+  assert.doesNotMatch(JSON.stringify(reply),/fake-sensitive-value|ticket|secret/);
+  for (const side of [reply.body.data.local,reply.body.data.remote]) {
+    assert.equal(side.live,1);
+    assert.equal(side.updated,1);
+    assert.equal(side.notes,1);
+    assert.equal(side.results,1);
+  }
+  assert.deepEqual(state.wire.map(o=>o.action),['begin','claim','offer','apply','finish']);
+  assert.equal((await target.receive('source','finish',state.wire.at(-1).body)).status,409);
+  assert.equal((await target.local('run',run)).status,409);
+});
+
+test('Codex sync binds a pending permit to the authenticated tunnel and generation',async()=>{
+  const {source,target,state} = pair();
+  assert.equal((await source.local('allow',allow,{'x-rabiroute-expected-manager-instance-id':'old'})).status,409);
+  assert.equal((await source.local('allow',allow)).status,200);
+  source.tunnel = {...source.tunnel};
+  assert.equal((await target.local('run',run)).status,409);
+  assert.deepEqual(state.wire.map(o=>o.action),['begin']);
+});
 
 test('only list/import are public, and secrets travel on a reverse POST to the initiating PC',async()=>{
   const {state,target} = fixture();

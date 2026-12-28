@@ -55,6 +55,7 @@ function time(value: number) {
 }
 function quota(row: typeof rows.value[number]) {
   if (row.status === "auth") return t("需登录", "Sign in");
+  if (row.account.desktopLoginRequired) return t("需授权桌面登录", "Authorize desktop sign-in first");
   if (row.status === "empty") return t("已用完", "Exhausted");
   if (row.status !== "remaining") return t("切换前复查", "Check before switching");
   return t("剩余 ", "") + row.remaining + t("%", "% left") +

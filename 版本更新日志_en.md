@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Model services (Core 0.1.236 and Voice Assistant 1.1.131) can sync verified Codex access, account notes, tested models and the latest pelican results between two trusted computers. Each side confirms the exchange and keeps its own refresh credentials and desktop sign-in.
+
 - `io.rabiroute.manager.core` 0.1.235 adds **Sign in** to the batch pelican account list. You can switch accounts before testing without changing your selection.
 - `io.rabiroute.manager.voice-assistant` 1.1.130 and `io.rabiroute.manager.core` 0.1.234 require a proxy for Codex subscription APIs and Pelican tests. Missing, bypassed or unreachable proxies stop the request and prompt a proxy check while preserving account authorization.
 - When you view sessions from another computer, `io.rabiroute.manager.agent-thread-control` 0.1.29 combines refresh requests during slow scans and pauses before the next scan. Cached sessions stay visible and activity updates still arrive in real time.

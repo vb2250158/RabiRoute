@@ -10,7 +10,7 @@ import { requestApiModel } from "./apiModelCatalog";
 import { pelicanLoginAccount, pelicanPrompt, pelicanTargets } from "./pelicanTest";
 import { usePelicanJob } from "./pelicanJob";
 import { confirmDialog } from "./ui/confirmDialog";
-import { readPelicanHistory, clearPelicanHistory, type PelicanRecord, type PelicanResult as Result } from "./pelicanHistory";
+import { syncPelicanHistory, clearPelicanHistory, type PelicanRecord, type PelicanResult as Result } from "./pelicanHistory";
 import CodexPlan from "./CodexPlan.vue";
 import CodexQuotaSummary from "./CodexQuotaSummary.vue";
 import QuotaAccountNote from "./QuotaAccountNote.vue";
@@ -22,6 +22,8 @@ const t = (zh: string, en: string) => isEnglish.value ? en : zh;
 const byId = computed(() => new Map(props.accounts.flatMap(a => a.id ? [[a.id, a] as const] : [])));
 const names = computed(() => new Map(Array.from(byId.value, ([id, a]) => [id, a.username || "#" + a.number])));
 const history = shallowRef(new Map<string, PelicanRecord>());
+const historyWarning = ref("");
+const clearing = ref(false);
 const reviewing = shallowRef<PelicanRecord>();
 const showBatch = ref(false);
 const title = computed(() => t("批量鹈鹕测试", "Batch pelican test"));
@@ -176,14 +178,24 @@ function resetView() {
   current.value = 0;
   reviewing.value = undefined;
 }
+let historyRevision = 0;
+async function refreshHistory() {
+  const revision = ++historyRevision;
+  const roster = names.value;
+  if (!roster.size) { history.value = new Map(); return; }
+  let incomplete = false;
+  const cached = await syncPelicanHistory(roster, issue => {
+    if (issue === "browser") cacheError.value = true;
+    else incomplete = true;
+  });
+  if (revision !== historyRevision) return;
+  history.value = cached;
+  historyWarning.value = incomplete ? t("测试记录未能与本机同步。请稍后重新打开。","Test history could not sync with this computer. Reopen to retry.") : "";
+}
 async function selectAccounts() {
   resetView();
   showBatch.value = false;
-  const [cached] = await Promise.all([
-    readPelicanHistory(names.value).catch(() => { cacheError.value = true; return history.value; }),
-    refresh(),
-  ]);
-  history.value = cached;
+  await Promise.all([refreshHistory(), refresh()]);
 }
 function viewHistory(record:PelicanRecord) {
   reviewing.value = record;
@@ -194,17 +206,24 @@ function backToList() {
   else void selectAccounts();
 }
 async function clearLast() {
+  if (clearing.value || running.value) return;
+  const ids = [...history.value.keys()].filter(id => names.value.has(id));
+  if (!ids.length) return;
   if (!await confirmDialog({
     title:t("清除测试缓存？", "Clear test history?"),
-    message:t("这会清除当前浏览器中所有账号的鹈鹕测试结果。账号和备注会保留。",
-      "This clears pelican test results for all accounts in this browser. Accounts and notes are kept."),
+    message:t("这会清除当前浏览器和本机服务上这些账号的鹈鹕测试结果。账号和备注会保留。",
+      "This clears these accounts’ pelican test results in this browser and on this computer. Accounts and notes are kept."),
     tone:"danger", confirmText:t("清除缓存", "Clear cache"),
   })) return;
+  clearing.value = true;
+  ++historyRevision;
   try {
-    await clearPelicanHistory();
-    history.value = new Map();
-    cacheError.value = false;
-  } catch { cacheError.value = true; }
+    await clearPelicanHistory(ids);
+    history.value = new Map([...history.value].filter(([id]) => !ids.includes(id)));
+    historyWarning.value = "";
+  } catch {
+    historyWarning.value = t("未确认清除测试记录，请重新打开后核对。","Could not confirm clearing test history. Reopen to check.");
+  } finally { clearing.value = false; }
 }
 async function show() {
   resetView();
@@ -216,7 +235,7 @@ async function show() {
   if (!showBatch.value) await selectAccounts();
 }
 async function run() {
-  if (running.value || syncing.value || loading.value || warning.value || !picked.value.length) return;
+  if (clearing.value || running.value || syncing.value || loading.value || warning.value || !picked.value.length) return;
   remember();
   resetView();
   showBatch.value = true;
@@ -239,6 +258,8 @@ watch([open, saved, showBatch, resultsTop, syncing], () => {
     void selectAccounts();
   } else acknowledge();
 }, { flush:"post" });
+watch(() => [...names.value.keys()].sort().join(","), () => { void refreshHistory(); }, { immediate:true });
+watch(saved, id => { if (id) void refreshHistory(); });
 onMounted(() => {
   document.addEventListener("visibilitychange", acknowledge);
   void sync();
@@ -256,6 +277,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
           <v-btn variant="text" @click="show">{{ t("重试","Retry") }}</v-btn>
         </div>
         <p v-if="cacheError" class="text-warning">{{ t("无法读写本地缓存，请检查浏览器存储空间。","Cache unavailable. Check browser storage.") }}</p>
+        <p v-if="historyWarning" role="status" class="text-warning">{{ historyWarning }}</p>
         <v-progress-linear v-if="syncing || loading || (showBatch && !results.length && !warning)" indeterminate color="primary" />
         <template v-else-if="!results.length">
           <div v-if="failed" role="alert">{{ failed }}
@@ -395,12 +417,12 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
       <v-card-actions class="flex-wrap">
         <CodexDesktopNotice v-if="!results.length || finished" :desktop="desktop" :defer-sign-in="running"
           @refresh-desktop="emit('refreshDesktop')" @signin="emit('signin', $event)" />
-        <v-btn v-if="!results.length && history.size && !running" @click="clearLast">{{ t("清除缓存","Clear cache") }}</v-btn>
+        <v-btn v-if="!results.length && history.size && !running" :loading="clearing" :disabled="loading || syncing" @click="clearLast">{{ t("清除缓存","Clear cache") }}</v-btn>
         <v-btn v-if="results.length && !running && (reviewing || saved === job?.id)" @click="backToList">{{ t("返回账号列表","Back to accounts") }}</v-btn>
         <v-spacer />
         <v-btn v-if="running" :loading="stopping" color="warning" @click="stop">{{ t("停止全部","Stop all") }}</v-btn>
         <v-btn @click="open = false">{{ t("关闭","Close") }}</v-btn>
-        <v-btn v-if="!showBatch && !reviewing" color="primary" variant="flat" :disabled="syncing || loading || !!failed || !!warning || !picked.length" @click="run">{{ t("开始测试","Start test") }} ({{ picked.length }})</v-btn>
+        <v-btn v-if="!showBatch && !reviewing" color="primary" variant="flat" :disabled="clearing || syncing || loading || !!failed || !!warning || !picked.length" @click="run">{{ t("开始测试","Start test") }} ({{ picked.length }})</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

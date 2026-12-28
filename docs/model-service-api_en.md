@@ -28,6 +28,12 @@ In the local account quota list, choose **Remove account** under the account nam
 
 In **Model services → Services → Codex API**, open account quotas. **Signed in** identifies the local Codex account. Saved notes stay visible under each account name in the quota list and when you select accounts for a batch pelican test. Notes are stored as plain text on this PC. Keep passwords and two-factor secrets out of them.
 
+Sign in to the same RabiLink account on both computers. Open **Sync accounts** on each local console. Select the other computer and choose **Allow this sync**. Within five minutes, select the first computer on the other console and choose **Start two-way sync**. You can cancel unused permission. Choose only a trusted computer because both sides share full notes. Use localhost on each computer to read private notes and start a sync. These actions are unavailable over LAN addresses.
+
+Each computer checks quota through its own proxy. Only verified access grants with quota left can transfer. For matching accounts, the newer usable grant takes priority. Each computer keeps its own refresh credentials, proxy settings and desktop sign-in. An access-only account supports model calls until the grant expires. Sync again to renew access or sign in locally before switching desktop accounts.
+
+Matching accounts already saved on both computers also merge notes, tested models and pelican results if a quota check fails. The newer nonempty note wins, with a recovery copy for conflicts. Evidence merges by account and model. Each account keeps the result with the latest finish time. Quota and proxy status are checked locally. If the connection drops, refresh both lists before retrying.
+
 Choose **Switch**, check the target, then choose **Switch and restart**. Save your work first. Quitting Codex can interrupt tasks. The dialog flags exhausted, stale or unavailable main quota. Independent feature limits do not affect the main quota classification. If the login changes during confirmation, check the new state before trying again.
 
 Rabi waits for the desktop app and its backend to exit, keeps the previous sign-in in the native account list, and reopens Codex with its configured launcher. Model and proxy settings stay in place. CLI clients sharing the login file pick up the change. A sign-in missing from Rabi's list cannot be selected there. The two most recent protected login backups stay on this PC and are never automatically imported.
@@ -69,7 +75,7 @@ In **Batch pelican test**, select an account’s thumbnail or status to inspect 
 
 Requests run concurrently using subscription quota without switching desktop login. You can close the dialog or browser. Keep RabiRoute running on this PC. Select **View running test** to return to the progress grid, then select a card for output and tool activity. Each request can take up to ten minutes. **Stop all** cancels unfinished requests. Submitted requests may still use quota.
 
-If the test finishes in the background, select **View test results** to see the full batch. Once you have seen it, close and reopen to return to account selection. This browser saves each account’s latest result, including failures and stops. Retesting a subset leaves the other accounts’ results intact. **Clear cache** removes the saved results from this browser.
+If the test finishes in the background, select **View test results** to see the full batch. Once you have seen it, close and reopen to return to account selection. The browser and local model service merge each account’s latest result, including failures and stops. To bring in older results, open account quotas in the original browser on localhost. Retesting a subset leaves the other accounts’ results intact. **Clear cache** removes results for the listed accounts from this browser and the local service. Copies on other computers stay intact.
 
 In the account list, choose **Sign in** next to **Edit** without checking the account or running a test first. Review the account and confirm **Switch and restart** to switch the local Codex sign-in. Your test selections stay unchanged. **Signed in** marks the current account.
 

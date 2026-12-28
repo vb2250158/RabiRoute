@@ -159,9 +159,10 @@ export function createCodexDesktopAutoSwitch({ file, source, service, desktop, a
         if (!id(state.currentId) || state.currentId !== change.expectedCurrentId ||
             !state.currentRevision || state.currentRevision !== change.expectedCurrentRevision) throw error('CHANGED');
         if (change.confirmRestart !== true || change.targetIds.includes(state.currentId)) throw error('INVALID');
-        const accounts = new Map((await source.quotaAccounts(true)).map(account => [account.id, account]));
+        const accounts = new Map((await source.quotaAccounts(true, true)).map(account => [account.id, account]));
         if (!accounts.has(state.currentId) ||
-            change.targetIds.some(key => !accounts.has(key) || accounts.get(key).quotaIssue)) throw error('CHANGED');
+            change.targetIds.some(key => !accounts.has(key) || accounts.get(key).quotaIssue ||
+              accounts.get(key).desktopLoginRequired)) throw error('CHANGED');
       }
       const targetIds = change.order.filter(key => change.targetIds.includes(key));
       await save({ ...empty(), enabled: change.enabled, order: [...change.order], targetIds, resume: change.resume,

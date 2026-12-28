@@ -100,7 +100,10 @@ const windowName = (minutes: number | null) => quotaWindowName(minutes, label);
         </div>
       </div>
       <div v-if="desktop && account.id && (desktop.supported || account.id === desktop.currentId)" class="quota-desktop-action">
-        <CodexDesktopAction :desktop="desktop" :account="account" @switch="emit('switch', $event)" />
+        <v-btn v-if="canManage && account.desktopLoginRequired && !account.authorizationRequired &&
+          account.id !== desktop.currentId && account.id !== desktop.retryLogin" size="small" color="primary" variant="text"
+          :disabled="desktop.busy" @click="emit('signin', account.id)">{{ label("授权桌面登录", "Authorize desktop sign-in") }}</v-btn>
+        <CodexDesktopAction v-else :desktop="desktop" :account="account" @switch="emit('switch', $event)" />
       </div>
     </section>
   </div>

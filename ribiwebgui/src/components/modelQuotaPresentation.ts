@@ -34,6 +34,7 @@ export type QuotaAccount = {
   unavailable?: boolean;
   stale?: boolean;
   authorizationRequired?: boolean;
+  desktopLoginRequired?: boolean;
   quotaIssue?: "missing_refresh" | "refresh_expired" | "refresh_revoked" | "refresh_reused" | "refresh_invalid" |
     "region_restricted" | "access_denied" | "refresh_unavailable" | "rate_limited" | "desktop_refresh" | "session_rejected" |
     "proxy_required" | "proxy_unavailable";

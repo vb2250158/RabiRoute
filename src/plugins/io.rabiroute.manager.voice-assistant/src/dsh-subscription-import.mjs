@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { refreshSubscriptionAccount, subscriptionClaims, subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { createCodexDesktopAccount } from './codex-desktop-account.mjs';
+import { codexServiceAccount, createCodexAccountSync } from './codex-sync-accounts.mjs';
 import { codexFailure, codexIssue, needsCodexLogin } from './codex-authorization.mjs';
 
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -119,7 +120,7 @@ export function createDshSubscriptionAccountSource({
   provider,
   dshHome = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'),
   snapshotFile, protect, unprotect, assertWritable, lifecycleSignal, refresh=refreshSubscriptionAccount, manage=false,
-  codexDesktop, codexHome,
+  codexDesktop, codexHome, syncQuota,
 } = {}) {
   if (provider !== 'codex' && provider !== 'grok') throw Error('MODEL_SERVICE_DSH_SUBSCRIPTION_INVALID_PROVIDER');
   const source = join(dshHome, 'plugins', 'subscriptions');
@@ -140,6 +141,14 @@ export function createDshSubscriptionAccountSource({
     return state?.issue ?? (!live(account) && !account.refreshToken ? 'missing_refresh' : undefined);
   }
   const available = account => live(account) && !failure(account);
+  const invalidAccess = account => !live(account) || needsCodexLogin(failure(account));
+  // A still-live access token can serve models after a failed background
+  // rotation. Desktop handoff additionally requires a local refresh grant.
+  function desktopFailure(account) {
+    const issue = renewalState(account)?.issue;
+    if (needsCodexLogin(issue)) return issue;
+    return account.refreshToken ? failure(account) : 'missing_refresh';
+  }
   async function rejectGrant(account, accounts, issue, background) {
     // Keep permanent rejections inside the encrypted slot. Restarting must not
     // replay a spent refresh token. A new login replaces the whole slot.
@@ -173,7 +182,7 @@ export function createDshSubscriptionAccountSource({
             (before && after && before !== after)) throw codexFailure('refresh_unavailable');
         // A second 401 on the just-issued token must not start a rotation loop.
         renewals.set(account.id, { stamp: stamp(updated), until: Date.now() + 60_000 });
-        return { ...updated, renewalRejection: undefined, lastRenewedAt: Date.now() };
+        return { ...updated, renewalRejection: undefined, syncedAccess: undefined, lastRenewedAt: Date.now() };
       } else renewals.delete(account.id);
       return updated;
     } catch (error) {
@@ -292,16 +301,23 @@ export function createDshSubscriptionAccountSource({
     flight ??= enqueue(scan).finally(() => { flight = undefined; });
     return flight;
   };
-  const read = async () => [...(await scanAll()).accounts.values()].filter(available);
-  if (provider === 'codex' && manage) read.quotaAccounts = async (preview = false) => {
+  const serviceAccounts = ({ accounts, desktopId }) => [...accounts.values()].map(account =>
+    provider === 'codex' && manage ? codexServiceAccount(account, desktopId) : account);
+  const read = async () => serviceAccounts(await scanAll()).filter(available);
+  if (provider === 'codex' && manage) read.quotaAccounts = async (preview = false, forDesktop = false) => {
     const { accounts, desktopId } = await (preview ? enqueue(() => readAccounts()) : scanAll());
-    return [...accounts.values()].map(account => {
-      if (available(account)) return account;
+    const selected = forDesktop ? [...accounts.values()] : serviceAccounts({ accounts, desktopId });
+    return selected.map(account => {
+      if (available(account)) {
+        const local = accounts.get(account.id);
+        return needsCodexLogin(desktopFailure(local))
+          ? { ...account, desktopLoginRequired: true } : account;
+      }
       const quotaIssue = failure(account) ?? (account.id === desktopId ? 'desktop_refresh' : 'refresh_unavailable');
       return { id: account.id, username: codexUsername(account), plan: account.plan, quotaIssue };
     });
   };
-  read.catalogAccounts = () => enqueue(async () => [...(await readAccounts()).accounts.values()].filter(available));
+  read.catalogAccounts = () => enqueue(async () => serviceAccounts(await readAccounts()).filter(available));
   read.transferAccounts = () => enqueue(async () => {
     const { accounts } = await readAccounts(true);
     return [...accounts.values()].flatMap(account => {
@@ -338,6 +354,10 @@ export function createDshSubscriptionAccountSource({
   });
   if (manage) {
     if (provider === 'codex') {
+      Object.assign(read, createCodexAccountSync({
+        enqueue, readAccounts, persist, available, invalidAccess, lifecycleSignal, readQuota: syncQuota,
+        writable: () => snapshotFile && assertWritable(),
+      }));
       // Take one short roster lease per account. Interactive edits can run
       // between rotations; each lease rechecks removal, login and Desktop.
       const due = (account, desktopId) => account && account.id !== desktopId && account.refreshToken &&
@@ -369,7 +389,7 @@ export function createDshSubscriptionAccountSource({
       };
       read.desktop = createCodexDesktopAccount({
         desktop: codexDesktop, home: codexHome, snapshotFile, protect, enqueue, readAccounts, persist,
-        matches: sameCodexLogin, refresh: renew, failure, assertWritable,
+        matches: sameCodexLogin, refresh: renew, failure: desktopFailure, assertWritable,
       });
       read.saveLogin = (grant, authorize, expectedId) => enqueue(async () => {
         const guard = () => {
@@ -423,6 +443,17 @@ export function createDshSubscriptionAccountSource({
       const { accounts, desktopId } = await readAccounts(true);
       const account = accounts.get(rejected.id);
       if (!account || account.accountId !== rejected.accountId) return;
+      if (provider === 'codex' && account.syncedAccess) {
+        const active = codexServiceAccount(account, desktopId);
+        if (active !== account && active.accessToken !== rejected.accessToken) return active;
+        if (account.syncedAccess.accessToken === rejected.accessToken) {
+          // A failed peer token has no local refresh authority. Retry only
+          // with the independent local access grant, never rotate either here.
+          delete account.syncedAccess;
+          if (!await persist([...accounts.values()])) throw Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE');
+          return available(account) ? account : undefined;
+        }
+      }
       if (account.accessToken !== rejected.accessToken || account.refreshToken !== rejected.refreshToken) {
         return available(account) ? account : undefined;
       }
@@ -446,9 +477,9 @@ export function createDshSubscriptionAccountSource({
       }
       return false;
     }
-    function roster({ accounts, discovered }) {
+    function roster({ accounts, discovered, desktopId }) {
       return {
-        accounts: [...accounts.values()].map(summarize),
+        accounts: serviceAccounts({ accounts, desktopId }).map(summarize),
         available: discovered.filter(account => !connected(accounts, account)).map(summarize),
         writable: Boolean(snapshotFile && assertWritable()),
       };

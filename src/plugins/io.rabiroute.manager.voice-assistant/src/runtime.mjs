@@ -4,6 +4,8 @@ import {chatGPTPlanServices} from './chatgpt-plan-services.mjs';
 import {workBuddyHttpServices} from './workbuddy-http-services.mjs';
 import {createModelServiceTransfer} from './model-service-transfer.mjs';
 import {codexSubscriptionServices} from './codex-subscription-services.mjs';
+import {createCodexSyncRecords} from './codex-sync-records.mjs';
+import {createCodexSyncOwner} from './codex-sync-owner.mjs';
 import {codexRenewalSchedule} from './codex-renewal-schedule.mjs';
 import {createCodexDesktopAutoSwitch} from './codex-desktop-auto-switch.mjs';
 import {createDshSubscriptionAccountSource} from './dsh-subscription-import.mjs';
@@ -235,6 +237,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   const codexAccounts=importAccounts('codex');
   const codexRenewals=codexRenewalSchedule({source:codexAccounts,signal,readOnly,publish});
   const codexServices=codexSubscriptionServices({confirmed:confirmedModels(connectionDirectory),lifecycleSignal:signal,importedAccounts:codexAccounts,snapshots:quotaSnapshots,catalogSnapshots});
+  const syncRecords=createCodexSyncRecords(connectionDirectory);
   const autoSwitch=createCodexDesktopAutoSwitch({file:join(connectionDirectory,'codex-desktop-auto-switch.json'),
     source:codexAccounts,service:codexServices,desktop:codexDesktop,assertWritable,signal,readOnly});
   const grokAccounts=importAccounts('grok');
@@ -1160,6 +1163,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   }
   return {
     refreshWakePersonas,
+    ...createCodexSyncOwner(codexAccounts, syncRecords, codexServices.invalidate, assertWritable, assertCurrent),
     ...createModelServiceTransfer({connectionSettings, assertWritable, withModelSelection, subscriptions:[
       {provider:'codex-subscription', name:'Codex API', accounts:codexAccounts, catalog:codexServices.displayList,
         belongsTo:codexServices.belongsTo, invalidate:codexServices.invalidate},
