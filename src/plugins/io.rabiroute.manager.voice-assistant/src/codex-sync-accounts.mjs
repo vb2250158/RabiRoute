@@ -63,6 +63,35 @@ function newer(candidate, current) {
   return candidate.expiresAt > current.expiresAt;
 }
 
+// Only attach the ID and renewal grant that accompanied this exact access
+// token. Never borrow them from a local slot when service access came from a peer.
+function desktopFields(access, source) {
+  if (!text(source?.refreshToken) || !text(source.idToken) ||
+      source.refreshToken.length > 8192 || source.idToken.length > 16384) return;
+  const claims = subscriptionClaims(source.idToken);
+  const auth = claims?.['https://api.openai.com/auth'];
+  const user = [auth?.chatgpt_user_id, auth?.user_id, claims?.sub].find(text);
+  if (!user || user !== member(access) || (auth?.chatgpt_account_id && auth.chatgpt_account_id !== access.accountId)) return;
+  const { refreshToken, idToken, loginOwnerId, oauthProvenance } = source;
+  const fields = { refreshToken, idToken };
+  if (text(loginOwnerId) && loginOwnerId.length <= 256) fields.loginOwnerId = loginOwnerId;
+  if (oauthProvenance?.issuer === 'https://auth.openai.com' && text(oauthProvenance.client_id) &&
+      oauthProvenance.client_id.length <= 256) {
+    fields.oauthProvenance = { issuer: oauthProvenance.issuer, client_id: oauthProvenance.client_id };
+  }
+  return fields;
+}
+
+// Kept inside the protected account snapshot. The ordinary model and daily
+// renewal paths cannot spend this grant while it waits for an explicit switch.
+export function desktopTarget(account) {
+  const saved = account?.pendingDesktop;
+  if (!saved || saved.expiresAt <= Date.now() + 60_000 || saved.accountId !== account.accountId ||
+      member(saved) !== member(account) || !desktopFields(saved, saved)) return account;
+  return { ...saved, id: account.id, username: account.username, models: account.models, plan: account.plan,
+    proxyUrl: account.proxyUrl, directLogin: true, receivedDesktop: true };
+}
+
 // Keep the local refresh family intact for Desktop, renewal and fallback.
 // The service sees only the peer's access token until a local rotation,
 // rejection, expiry or Desktop handoff supersedes this selection.
@@ -78,7 +107,7 @@ export function codexServiceAccount(account, desktopId) {
 }
 
 export function createCodexAccountSync({
-  enqueue, readAccounts, persist, writable, lifecycleSignal, available, invalidAccess, matches, readQuota = readDshCodexQuota,
+  enqueue, readAccounts, persist, writable, lifecycleSignal, available, invalidAccess, matches, needsLogin, readQuota = readDshCodexQuota,
 }) {
   function check(authorize) {
     authorize();
@@ -107,7 +136,7 @@ export function createCodexAccountSync({
     }
   }
 
-  async function syncAccounts(allowedIds, authorize, stats = {}, profiles = []) {
+  async function syncAccounts(allowedIds, authorize, stats = {}, profiles = [], includeDesktop = false) {
     if (!(Array.isArray(allowedIds) || allowedIds instanceof Set)) throw invalid();
     const ids = [...new Set(allowedIds)];
     if (ids.length > 128 || !ids.every(id)) throw invalid();
@@ -126,6 +155,11 @@ export function createCodexAccountSync({
       if (identity) profiles.push(identity);
       const verified = account && before.get(key)?.accessToken === account.accessToken &&
         !invalidAccess(account) && grant(account);
+      if (verified && includeDesktop === true && !account.receivedDesktop && !needsLogin(account) &&
+          account.refreshToken === before.get(key).refreshToken && account.idToken === before.get(key).idToken) {
+        const desktop = desktopFields(verified, account);
+        if (desktop) verified.desktop = desktop;
+      }
       if (!verified) stats.invalid++;
       else if (!available(account)) stats.unavailable++;
       else if (outcomes[index] === 'ok') return [verified];
@@ -138,13 +172,19 @@ export function createCodexAccountSync({
     });
   }
 
-  async function mergeAccounts(incoming, authorize, profiles = []) {
+  async function mergeAccounts(incoming, authorize, profiles = [], includeDesktop = false) {
     check(authorize);
     if (!Array.isArray(incoming) || !Array.isArray(profiles) || incoming.length + profiles.length > 128) throw invalid();
     const seen = new Set();
+    const desktops = new Map();
     const grants = incoming.map(entry => {
       const clean = entry?.provider === 'codex' && grant(entry);
       if (!clean || seen.has(clean.id)) throw invalid();
+      if (includeDesktop === true) {
+        const fields = desktopFields(clean, entry.desktop);
+        if (fields) desktops.set(clean.id, { accountId: clean.accountId, accessToken: clean.accessToken,
+          expiresAt: clean.expiresAt, ...fields });
+      }
       seen.add(clean.id);
       return entry.depleted === true ? { ...clean, depleted: true } : clean;
     });
@@ -166,7 +206,7 @@ export function createCodexAccountSync({
     return enqueue(async () => {
       const guard = () => check(authorize);
       guard();
-      const { accounts, desktopId } = await readAccounts(true);
+      const { accounts, desktopId, currentDesktopId } = await readAccounts(true);
       const result = { added: 0, updated: 0, skipped: seen.size, ids: {} };
       for (const candidate of [...grants, ...pending]) {
         const current = accounts.get(candidate.id);
@@ -203,10 +243,25 @@ export function createCodexAccountSync({
         result.ids[candidate.id] = candidate.id;
         result.skipped--;
       }
+      // Evaluate desktop access independently of service quota. A peer can
+      // complete an access-only slot even if the service token didn't change.
+      if (includeDesktop === true) result.desktop = 0;
+      for (const [id, candidate] of desktops) {
+        const local = accounts.get(id);
+        if (result.ids[id] !== id || id === desktopId || id === currentDesktopId || !local ||
+            local.accountId !== candidate.accountId || member(local) !== member(candidate) ||
+            candidate.expiresAt <= Date.now() + 60_000 ||
+            (!local.receivedDesktop && !needsLogin(local)) ||
+            (local.renewalRejection && local.refreshToken === candidate.refreshToken)) continue;
+        const previous = local.pendingDesktop ?? (local.receivedDesktop ? local : undefined);
+        if (previous && !newer(candidate, previous)) continue;
+        accounts.set(id, { ...local, pendingDesktop: candidate });
+        result.desktop++;
+      }
       // A larger union cannot travel back in the same bounded exchange.
       if (accounts.size > 128) throw invalid();
       guard();
-      if ((result.updated || result.added) && !await persist([...accounts.values()], guard)) throw unavailable();
+      if ((result.updated || result.added || result.desktop) && !await persist([...accounts.values()], guard)) throw unavailable();
       return result;
     });
   }

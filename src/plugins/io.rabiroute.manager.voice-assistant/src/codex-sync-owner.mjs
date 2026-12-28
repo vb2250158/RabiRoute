@@ -12,6 +12,13 @@ function memberKey(account) {
   return createHash('sha256').update(JSON.stringify([account.id,account.accountId,account.rosterMember])).digest('hex');
 }
 
+// Extra fields on the wire cannot elevate an ordinary, access-only exchange.
+function withoutDesktop(row) {
+  if (!row || row.desktop === undefined) return row;
+  const {desktop,...access} = row;
+  return access;
+}
+
 export function createCodexSyncOwner(accounts, records, invalidate, writable, current) {
   async function roster(authorize) {
     const { accounts: rows } = await accounts.roster();
@@ -29,22 +36,23 @@ export function createCodexSyncOwner(accounts, records, invalidate, writable, cu
       }
       return {rows:records.history(ids),clearedThrough:records.clearedThrough(ids)};
     },
-    async codexSyncSnapshot(authorize) {
+    async codexSyncSnapshot(authorize, includeDesktop = false) {
       writable();
       const rows = await roster(authorize);
       const stats = {};
       const identities = [];
-      const verified = await accounts.syncAccounts(rows.map(a => a.id), authorize, stats, identities);
+      const result = await accounts.syncAccounts(rows.map(a => a.id), authorize, stats, identities, includeDesktop);
       authorize();
+      const verified = includeDesktop ? result : result.map(withoutDesktop);
       // Older peers ignore the separate recovery list and keep their existing
       // rule of importing only accounts with usable quota.
       const grants = verified.filter(row => !row.depleted);
       const depleted = verified.filter(row => row.depleted);
       const offered = new Set(verified.map(row => row.id));
-      const profiles = identities.filter(row => !offered.has(row.id));
+      const profiles = identities.filter(row => !offered.has(row.id)).map(withoutDesktop);
       return {grants,depleted,profiles,keys:identities.map(matchKey).filter(Boolean),stats:{...stats,live:grants.length}};
     },
-    async codexSyncAccept(packet, authorize, sending) {
+    async codexSyncAccept(packet, authorize, sending, includeDesktop = false) {
       if (!Array.isArray(packet?.keys) || packet.keys.length > 128 ||
           !packet.keys.every(key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key))) {
         throw Error('MODEL_SERVICE_SYNC_UNAVAILABLE');
@@ -56,8 +64,9 @@ export function createCodexSyncOwner(accounts, records, invalidate, writable, cu
           grants.length + depleted.length + profiles.length > 128 ||
           depleted.some(row => row?.depleted !== true)) throw Error('MODEL_SERVICE_SYNC_UNAVAILABLE');
       const incoming = grants.concat(depleted);
-      const {ids,added,updated,skipped} = await accounts.mergeAccounts(incoming, guard, profiles);
-      if (added || updated) invalidate();
+      const {ids,added,updated,skipped,desktop = 0} = await accounts.mergeAccounts(
+        includeDesktop ? incoming : incoming.map(withoutDesktop), guard, profiles.map(withoutDesktop), includeDesktop);
+      if (added || updated || desktop) invalidate();
       const keys = new Set(packet.keys);
       const offered = new Set([...incoming,...profiles].map(row => row.id));
       // Both upgraded peers exchange complete rosters. Include the initiator's
@@ -72,7 +81,8 @@ export function createCodexSyncOwner(accounts, records, invalidate, writable, cu
         ? ids[row.id] === row.id : outgoing.has(row.id) || keys.has(key(row)));
       // Acknowledge newly accepted peer identities in this same exchange so
       // the peer can return their notes and test results in the finish step.
-      return {allowed:accepted.map(row => row.id),keys:accepted.map(key).filter(Boolean),counts:{added,updated,skipped}};
+      return {allowed:accepted.map(row => row.id),keys:accepted.map(key).filter(Boolean),
+        counts:{added,updated,skipped,...(includeDesktop && {desktop})}};
     },
     async codexSyncRecords(allowed, incoming, authorize) {
       const guard = () => { authorize(); writable(); };

@@ -13,6 +13,9 @@ const account = { id: "a".repeat(64), username: "Test", number: 1, desktopLoginR
   buckets: [{ id: "codex", name: null, windows: [{ remainingPercent: 42, durationMinutes: 300, resetsAt: null }] }] };
 const counts = { added: 1, updated: 2, skipped: 3, notes: 4, confirmed: 5, results: 6, conflicts: 0 };
 const receipt = { local: counts, remote: { ...counts, added: 0 }, unverified: 2 };
+const desktopReceipt = {
+  ...receipt, includeDesktop: true, local: { ...counts, desktop: 0 }, remote: { ...counts, desktop: 2 },
+};
 
 function setup(t: TestContext, respond: () => unknown, note = false) {
   const file = new URL("../src/components/" + (note ? "QuotaAccountNote" : "CodexAccountSync") + ".vue", import.meta.url);
@@ -77,8 +80,120 @@ test("permission is bound to the selected computer until cancelled", async t => 
   await ui.submit("cancel");
   assert.equal(ui.expiresAt.value, 0);
   assert.deepEqual(posts.map(post => post.path.split("/").pop()), ["allow", "cancel"]);
+  assert.deepEqual(JSON.parse(String(posts[0]!.init.body)), { deviceId: "other" });
   assert.deepEqual(JSON.parse(String(posts[1]!.init.body)), { deviceId: "other" });
   assert.equal(events.filter(item => item === "history Test").length, 1);
+});
+
+test("desktop consent follows one selected computer and cannot change during an active permission", async t => {
+  const grant = Promise.withResolvers<unknown>();
+  let granting = true;
+  const { ui, posts } = setup(t, () => granting ? grant.promise : { cancelled: true });
+  ui.setDesktop(true);
+  assert.equal(ui.includeDesktop.value, false);
+  ui.select("first");
+  ui.setDesktop(true);
+  ui.select("other");
+  assert.equal(ui.includeDesktop.value, false);
+  ui.setDesktop(true);
+  const pending = ui.submit("allow");
+  ui.setDesktop(false);
+  ui.select("different");
+  assert.equal(ui.settingsLocked.value, true);
+  grant.resolve({ expiresAt: Date.now() + 300_000, includeDesktop: true });
+  await pending;
+  assert.equal(ui.error.value, "");
+  ui.open.value = false;
+  await vue.nextTick();
+  ui.open.value = true;
+  await vue.nextTick();
+  ui.setDesktop(false);
+  assert.equal(ui.includeDesktop.value, true);
+  assert.equal(ui.device.value, "other");
+  assert.equal(ui.settingsLocked.value, true);
+  granting = false;
+  await ui.submit("cancel");
+  assert.equal(ui.includeDesktop.value, false);
+  assert.equal(ui.settingsLocked.value, false);
+  assert.deepEqual(posts.map(post => JSON.parse(String(post.init.body))), [
+    { deviceId: "other", includeDesktop: true }, { deviceId: "other" },
+  ]);
+});
+
+test("an expired permission clears desktop sharing even when the dialog is closed", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { ui } = setup(t, () => ({ expiresAt: Date.now() + 300_000, includeDesktop: true }));
+  ui.select("other");
+  ui.setDesktop(true);
+  await ui.submit("allow");
+  ui.open.value = false;
+  await vue.nextTick();
+  assert.equal(ui.includeDesktop.value, true);
+  t.mock.timers.tick(300_001);
+  assert.equal(ui.includeDesktop.value, false);
+  assert.equal(ui.device.value, "");
+  assert.equal(ui.expiresAt.value, 0);
+  assert.equal(ui.settingsLocked.value, false);
+});
+
+test("desktop sync requires an explicit choice each time and shows both counts after refresh", async t => {
+  const { ui, events, posts } = setup(t, () => desktopReceipt);
+  ui.select("other");
+  ui.setDesktop(true);
+  await ui.submit("run");
+  assert.deepEqual(JSON.parse(String(posts[0]!.init.body)), { deviceId: "other", includeDesktop: true });
+  assert.deepEqual(ui.summary.value, desktopReceipt);
+  assert.ok(events.includes("refresh"));
+  assert.equal(ui.includeDesktop.value, false);
+  ui.select("different");
+  ui.setDesktop(true);
+  assert.equal(ui.device.value, "other");
+  assert.equal(ui.includeDesktop.value, false);
+  ui.open.value = false;
+  await vue.nextTick();
+  assert.equal(ui.summary.value, undefined);
+  assert.equal(ui.device.value, "");
+});
+
+test("an unconfirmed desktop permission can be revoked even if an older service issued ordinary consent", async t => {
+  const { ui, posts } = setup(t, () => ({ expiresAt: Date.now() + 300_000, cancelled: true }));
+  ui.select("other");
+  ui.setDesktop(true);
+  await ui.submit("allow");
+  assert.match(ui.error.value, /更新/);
+  assert.match(ui.notice.value, /撤销/);
+  assert.equal(ui.settingsLocked.value, true);
+  await ui.submit("run");
+  assert.equal(posts.length, 1);
+  await ui.submit("cancel");
+  assert.equal(ui.expiresAt.value, 0);
+  assert.equal(ui.includeDesktop.value, false);
+  assert.equal(ui.error.value, "");
+});
+
+test("old, mismatched and incomplete desktop receipts never show a successful sync or retry", async t => {
+  let response: unknown;
+  const { ui, posts, events } = setup(t, () => {
+    if (response instanceof Error) throw response;
+    return response;
+  });
+  ui.select("other");
+  ui.setDesktop(true);
+  for (const [value, reason] of [
+    [receipt, /更新/],
+    [Error("MODEL_SERVICE_TRANSFER_UPGRADE_REQUIRED"), /更新/],
+    [Object.assign(Error("HTTP_400"), { status: 400 }), /更新/],
+    [Error("MODEL_SERVICE_SYNC_CONSENT_REQUIRED"), /选项一致/],
+    [{ ...desktopReceipt, local: counts }, /勿重复提交/],
+    [{ ...desktopReceipt, remote: { ...counts, desktop: -1 } }, /勿重复提交/],
+  ] as const) {
+    response = value;
+    await ui.submit("run");
+    assert.equal(ui.summary.value, undefined);
+    assert.match(ui.error.value, reason);
+  }
+  assert.equal(posts.length, 6);
+  assert.equal(events.includes("refresh"), false);
 });
 
 test("missing permission and uncertain writes are distinct, without an automatic retry", async t => {

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { refreshSubscriptionAccount, subscriptionClaims, subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { createCodexDesktopAccount } from './codex-desktop-account.mjs';
-import { codexServiceAccount, createCodexAccountSync } from './codex-sync-accounts.mjs';
+import { codexServiceAccount, createCodexAccountSync, desktopTarget } from './codex-sync-accounts.mjs';
 import { codexFailure, codexIssue, needsCodexLogin } from './codex-authorization.mjs';
 
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -58,7 +58,7 @@ function portableAccount(provider, account) {
     ...(provider === 'grok' && text(account.subject) ? { subject: account.subject } : {}),
     ...(text(account.username) ? { username: account.username.trim() } : {}),
     accessToken: account.accessToken,
-    ...(text(account.refreshToken) ? { refreshToken: account.refreshToken } : {}),
+    ...(!account.receivedDesktop && text(account.refreshToken) ? { refreshToken: account.refreshToken } : {}),
     expiresAt: account.expiresAt,
     plan: text(account.plan) ? account.plan : null,
     models: catalogModels(account.models),
@@ -148,6 +148,7 @@ export function createDshSubscriptionAccountSource({
   function desktopFailure(account) {
     const issue = renewalState(account)?.issue;
     if (needsCodexLogin(issue)) return issue;
+    if (account.receivedDesktop && !live(account)) return 'missing_refresh';
     return account.refreshToken ? failure(account) : 'missing_refresh';
   }
   async function rejectGrant(account, accounts, issue, background) {
@@ -183,7 +184,7 @@ export function createDshSubscriptionAccountSource({
             (before && after && before !== after)) throw codexFailure('refresh_unavailable');
         // A second 401 on the just-issued token must not start a rotation loop.
         renewals.set(account.id, { stamp: stamp(updated), until: Date.now() + 60_000 });
-        return { ...updated, renewalRejection: undefined, syncedAccess: undefined, lastRenewedAt: Date.now() };
+        return { ...updated, renewalRejection: undefined, syncedAccess: undefined, pendingDesktop: undefined, lastRenewedAt: Date.now() };
       } else renewals.delete(account.id);
       return updated;
     } catch (error) {
@@ -279,8 +280,10 @@ export function createDshSubscriptionAccountSource({
       } : sourceAccount;
       accounts.set(current.id,proxyUrl?{...current,proxyUrl}:current);
     }
-    const desktopId = await read.desktop?.syncActive(accounts);
-    return { accounts, desktopId, saved: snapshot.exists, discovered: discovered.map(account => proxyUrl ? { ...account, proxyUrl } : account) };
+    const current = {};
+    const desktopId = await read.desktop?.syncActive(accounts, current);
+    return { accounts, desktopId, currentDesktopId: current.id, saved: snapshot.exists,
+      discovered: discovered.map(account => proxyUrl ? { ...account, proxyUrl } : account) };
   }
 
   async function scan() {
@@ -289,7 +292,7 @@ export function createDshSubscriptionAccountSource({
     if (!snapshotFile || !assertWritable() || !await persist([...accounts.values()])) return { accounts, desktopId };
     for (const [id,account] of accounts) {
       if (lifecycleSignal?.aborted || !assertWritable()) break;
-      if (id === desktopId || live(account) || !account.refreshToken || renewalState(account)) continue;
+      if (id === desktopId || account.receivedDesktop || live(account) || !account.refreshToken || renewalState(account)) continue;
       let updated;
       try { updated = await renew(account, accounts); }
       catch { continue; }
@@ -308,10 +311,10 @@ export function createDshSubscriptionAccountSource({
   const read = async () => serviceAccounts(await scanAll()).filter(available);
   if (provider === 'codex' && manage) read.quotaAccounts = async (preview = false, forDesktop = false) => {
     const { accounts, desktopId } = await (preview ? enqueue(() => readAccounts()) : scanAll());
-    const selected = forDesktop ? [...accounts.values()] : serviceAccounts({ accounts, desktopId });
+    const selected = forDesktop ? [...accounts.values()].map(desktopTarget) : serviceAccounts({ accounts, desktopId });
     return selected.map(account => {
       if (available(account)) {
-        const local = accounts.get(account.id);
+        const local = desktopTarget(accounts.get(account.id));
         return needsCodexLogin(desktopFailure(local))
           ? { ...account, desktopLoginRequired: true } : account;
       }
@@ -358,11 +361,12 @@ export function createDshSubscriptionAccountSource({
     if (provider === 'codex') {
       Object.assign(read, createCodexAccountSync({
         enqueue, readAccounts, persist, available, invalidAccess, lifecycleSignal, readQuota: syncQuota, matches: sameCodexLogin,
+        needsLogin: account => needsCodexLogin(desktopFailure(account)),
         writable: () => snapshotFile && assertWritable(),
       }));
       // Take one short roster lease per account. Interactive edits can run
       // between rotations; each lease rechecks removal, login and Desktop.
-      const due = (account, desktopId) => account && account.id !== desktopId && account.refreshToken &&
+      const due = (account, desktopId) => account && account.id !== desktopId && !account.receivedDesktop && account.refreshToken &&
         !renewalState(account) && renewalDue(account);
       read.renewDue = async (accepting = () => true) => {
         const counts = { renewed: 0, failed: 0 };
@@ -459,7 +463,7 @@ export function createDshSubscriptionAccountSource({
       if (account.accessToken !== rejected.accessToken || account.refreshToken !== rejected.refreshToken) {
         return available(account) ? account : undefined;
       }
-      if (account.id === desktopId) throw codexFailure('desktop_refresh');
+      if (account.id === desktopId || account.receivedDesktop) throw codexFailure('desktop_refresh');
       if (!await persist([...accounts.values()]) || signal.aborted) return;
       const updated = await renew(account, accounts);
       accounts.set(account.id, updated);

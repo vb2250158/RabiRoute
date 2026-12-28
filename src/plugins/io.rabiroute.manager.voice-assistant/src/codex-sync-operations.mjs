@@ -7,9 +7,10 @@ const consent = 'MODEL_SERVICE_SYNC_CONSENT_REQUIRED';
 const unavailable = 'MODEL_SERVICE_SYNC_UNAVAILABLE';
 const uncertain = 'MODEL_SERVICE_SYNC_UNCERTAIN';
 const invalid = 'MODEL_SERVICE_LLM_INPUT_INVALID';
+const upgrade = 'MODEL_SERVICE_TRANSFER_UPGRADE_REQUIRED';
 const statuses = new Map([[denied,403],[consent,409],[unavailable,503],[uncertain,409],[invalid,400]]);
 statuses.set('MODEL_SERVICE_MANAGER_CHANGED',409);
-statuses.set('MODEL_SERVICE_TRANSFER_UPGRADE_REQUIRED',409);
+statuses.set(upgrade,409);
 const base = '/api/model-services/codex-sync/';
 const empty = {type:'object',additionalProperties:false};
 const text = {type:'string',minLength:1};
@@ -72,9 +73,10 @@ export function codexHistoryOperations(owner, run, identity, allowed) {
 
 // Never forward a peer object to the browser. Access grants and private notes
 // travel only in request bodies over the native same-owner account tunnel.
-function summary(input) {
-  return Object.fromEntries(['live','unavailable','invalid','empty','added','updated','skipped','notes','results','confirmed','conflicts']
-    .map(k => [k,Number.isSafeInteger(input?.[k]) && input[k] >= 0 ? input[k] : 0]));
+function summary(input, includeDesktop) {
+  const keys = ['live','unavailable','invalid','empty','added','updated','skipped','notes','results','confirmed','conflicts'];
+  if (includeDesktop) keys.push('desktop');
+  return Object.fromEntries(keys.map(k => [k,Number.isSafeInteger(input?.[k]) && input[k] >= 0 ? input[k] : 0]));
 }
 
 export function codexSyncOperations(owner, run, identity, ports, allowed) {
@@ -83,6 +85,8 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
   async function exchange(action, input, local) {
     if (local) requireLocalBatch(input.request);
     const {device,tunnel,guard,post} = connection(input,local);
+    const includeDesktop = input.body.includeDesktop === true;
+    const scope = includeDesktop ? {includeDesktop:true} : {};
     const now = Date.now();
     if (current?.until <= now) current = undefined;
     if (permit?.until <= now) permit = undefined;
@@ -93,11 +97,11 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
     }
     if (action === 'allow') {
       if (current) throw Error(unavailable);
-      permit = {device,tunnel,until:now+300_000};
-      return {expiresAt:permit.until};
+      permit = {device,tunnel,includeDesktop,until:now+300_000};
+      return {expiresAt:permit.until,...scope};
     }
     const id = action === 'run' ? randomUUID() : input.body.ticket;
-    const session = {id,device,tunnel,until:now+120_000};
+    const session = {id,device,tunnel,includeDesktop,until:now+120_000};
     const enter = phase => {
       if (current) throw Error(unavailable);
       current = {...session,phase};
@@ -110,17 +114,28 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
     }
     const verify = () => check();
     const close = () => { if (current?.id === id && current.device === device) current = undefined; };
+    // Validate the scope in both directions before preparing either snapshot.
+    // Older peers can keep the original exchange but cannot grant a new scope.
+    async function agree(step) {
+      const reply = await post(step,{ticket:id,...scope}).catch(error => {
+        if (includeDesktop && [invalid,'MODEL_SERVICE_TRANSFER_FAILED'].includes(error.message)) throw Error(upgrade);
+        throw error;
+      });
+      if (reply?.accepted !== true) throw Error(denied);
+      if (includeDesktop && reply.includeDesktop !== true) throw Error(upgrade);
+      if (!includeDesktop && reply.includeDesktop === true) throw Error(consent);
+    }
     if (action === 'run') {
       enter('claim');
       const task = current;
       task.origin = guard;
       try {
-        await post('begin',{ticket:id});
+        await agree('begin');
         check('offered');
-        const snapshot = await owner.codexSyncSnapshot(verify);
+        const snapshot = await owner.codexSyncSnapshot(verify,task.includeDesktop);
         check('offered');
         task.phase = 'merging';
-        const accepted = await owner.codexSyncAccept(task.incoming,verify,snapshot);
+        const accepted = await owner.codexSyncAccept(task.incoming,verify,snapshot,task.includeDesktop);
         task.allowed = accepted.allowed;
         task.counts = {...snapshot.stats,...accepted.counts};
         const {rows} = await owner.codexSyncRecords(task.allowed,undefined,verify);
@@ -129,38 +144,39 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
           grants:snapshot.grants,depleted:snapshot.depleted,profiles:snapshot.profiles,keys:accepted.keys ?? snapshot.keys,rows,
         }});
         check('done');
-        const here = summary(task.counts), there = summary(remote);
-        return {local:here, remote:there, unverified:here.unavailable+there.unavailable};
+        const here = summary(task.counts,task.includeDesktop), there = summary(remote,task.includeDesktop);
+        return {local:here, remote:there, unverified:here.unavailable+there.unavailable,...scope};
       } catch (error) {
         if (['merging','finish','saving','done'].includes(task.phase)) throw Error(uncertain);
         throw error;
       } finally { close(); }
     }
     if (action === 'begin') {
-      if (permit?.device !== device || permit.tunnel !== tunnel) throw Error(consent);
+      if (permit?.device !== device || permit.tunnel !== tunnel || permit.includeDesktop !== includeDesktop) throw Error(consent);
       enter('preparing');
       const task = current;
       try {
         // A peer request alone cannot authorize a transfer. Both PCs must
         // have started a matching local operation, bound to this tunnel.
-        if (!(await post('claim',{ticket:id}))?.accepted) throw Error(denied);
+        await agree('claim');
         check('preparing');
-        const snapshot = await owner.codexSyncSnapshot(verify);
+        const snapshot = await owner.codexSyncSnapshot(verify,task.includeDesktop);
         task.stats = snapshot.stats;
         await post('offer',{ticket:id,packet:{
           grants:snapshot.grants,depleted:snapshot.depleted,profiles:snapshot.profiles,keys:snapshot.keys,
         }});
         check('preparing');
         task.phase = 'apply';
-        return {accepted:true};
+        return {accepted:true,...scope};
       } catch (error) { close(); throw error; }
     }
     check(action);
     const task = current;
     task.origin?.();
     if (action === 'claim') {
+      if (task.includeDesktop !== includeDesktop) throw Error(consent);
       task.phase = 'offer';
-      return {accepted:true};
+      return {accepted:true,...scope};
     }
     if (action === 'offer') {
       task.incoming = input.body.packet;
@@ -172,10 +188,10 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
     if (!Array.isArray(packet?.rows)) throw Error(invalid);
     if (action === 'apply') {
       try {
-        const accepted = await owner.codexSyncAccept(packet,verify);
+        const accepted = await owner.codexSyncAccept(packet,verify,undefined,task.includeDesktop);
         const {rows,counts} = await owner.codexSyncRecords(accepted.allowed,packet.rows,verify);
         if (!(await post('finish',{ticket:id,packet:{rows}}))?.accepted) throw Error(uncertain);
-        return summary({...task.stats,...accepted.counts,...counts});
+        return summary({...task.stats,...accepted.counts,...counts},task.includeDesktop);
       } finally { close(); }
     }
     const guardOrigin = () => { task.origin(); verify(); };
@@ -186,16 +202,17 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
     return {accepted:true};
   }
 
+  const includeDesktop = {type:'boolean'};
   return [
-    ['allow','允许本次 Codex 同步',{deviceId},true],
+    ['allow','允许本次 Codex 同步',{deviceId,includeDesktop},true],
     ['cancel','取消本次 Codex 同步授权',{deviceId},true],
-    ['run','双向同步 Codex 账号清单、可用授权和测试记录',{deviceId},true],
-    ['begin','核对同步设备',{ticket}],
-    ['claim','核对本次同步请求',{ticket}],
+    ['run','双向同步 Codex 账号清单、可用授权和测试记录',{deviceId,includeDesktop},true],
+    ['begin','核对同步设备',{ticket,includeDesktop}],
+    ['claim','核对本次同步请求',{ticket,includeDesktop}],
     ['offer','接收账号清单和已验证的授权',{ticket,packet}],
     ['apply','合并账号和测试记录',{ticket,packet}],
     ['finish','接收合并后的测试记录',{ticket,packet}],
   ].map(([action,title,properties,local]) => route('codex-sync.'+action,title,base+action,'POST',
-    {...empty,properties,required:Object.keys(properties)},local?'public':'internal',
+    {...empty,properties,required:Object.keys(properties).filter(key => key !== 'includeDesktop')},local?'public':'internal',
     input => run(() => exchange(action,input,local))));
 }

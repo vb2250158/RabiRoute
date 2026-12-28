@@ -3,6 +3,7 @@ import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
+import { desktopTarget } from './codex-sync-accounts.mjs';
 import { codexFailure, codexIssue, isCodexProxyIssue, needsCodexLogin } from './codex-authorization.mjs';
 
 const unavailable = () => Error('MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE');
@@ -190,19 +191,20 @@ export function createCodexDesktopAccount({
 
   // After the handoff, Desktop owns refresh for this grant. Keep API calls
   // on the latest token without rotating the same refresh token twice.
-  async function syncActive(accounts) {
+  async function syncActive(accounts, current = {}) {
     if (!accounts.size || (!desktop && !suppliedHome && ![...accounts.values()].some(account => account.desktopGrant))) return;
     const { active } = await readLogin().catch(() => ({}));
     if (!active) return;
     const account = accounts.get(identify(accounts, active));
     if (!account) return;
+    current.id = account.id;
     // Old snapshots predate the handoff flag. An exact refresh grant is shared,
     // but an independent sign-in for the same workspace member is not.
     const shared = text(active.refreshToken) && account.refreshToken === active.refreshToken;
     if (!shared && (!account.desktopGrant || (account.loginOwnerId && active.loginOwnerId !== account.loginOwnerId))) return;
     if (shared && !account.desktopGrant) accounts.set(account.id, { ...account, desktopGrant: true });
     if (active.accessToken !== account.accessToken && active.expiresAt >= account.expiresAt && usable(active)) {
-      accounts.set(account.id, { ...account, ...active, desktopGrant: true, renewalRejection: undefined,
+      accounts.set(account.id, { ...account, ...active, desktopGrant: true, renewalRejection: undefined, pendingDesktop: undefined,
         username: active.username || account.username, lastRenewedAt: Date.now() });
     }
     if (accounts.get(account.id).refreshToken === active.refreshToken) return account.id;
@@ -234,7 +236,7 @@ export function createCodexDesktopAccount({
         if (confirmRestart !== true || !snapshotFile || !assertWritable() || !service?.restartForAccountSwitch) throw unavailable();
         const { accounts } = await readAccounts(true);
         const original = await readLogin().catch(() => { throw unavailable(); });
-        let target = accounts.get(id);
+        let target = desktopTarget(accounts.get(id));
         if (!target) throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND');
         const currentId = identify(accounts, original.active);
         const currentRevision = revision(original.active);
