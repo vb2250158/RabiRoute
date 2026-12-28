@@ -20,7 +20,7 @@ The destination stores its own encrypted copy of the API key or selected Codex o
 
 In the local account quota list, choose **Remove account** under the account name, check the account and confirm. You can remove an account even if it needs to sign in again. RabiRoute stops using its models and keeps its local notes. This leaves Codex Desktop signed in and the OpenAI account intact. To clear notes too, choose **Edit**, clear the text and save before removing the account.
 
-In **Model services → Services → Codex API**, open account quotas. **Signed in** identifies the local Codex account. Notes start hidden. Choose **Show note** to reveal a note. It hides when you switch tabs, after one minute, or when you choose **Hide note**. Notes remain plain text on this PC. Keep passwords and two-factor secrets out of them.
+In **Model services → Services → Codex API**, open account quotas. **Signed in** identifies the local Codex account. Saved notes stay visible under each account name in the quota list and when you select accounts for a batch pelican test. Notes are stored as plain text on this PC. Keep passwords and two-factor secrets out of them.
 
 Choose **Switch**, check the target, then choose **Switch and restart**. Save your work first. Quitting Codex can interrupt tasks. The dialog flags exhausted, stale or unavailable main quota. Independent feature limits do not affect the main quota classification. If the login changes during confirmation, check the new state before trying again.
 
@@ -59,11 +59,17 @@ Clients with model settings access can read `GET /api/model-services/codex-subsc
 
 Under Model services → Codex API, open the account list and click an account or Edit to change its Markdown source. Notes appear below the account and links open in a new tab. RabiPC saves plain Markdown files by account ID. Anyone with file access can read credentials in these notes. Save an empty note to clear it. Local GET and PUT requests use `/api/model-services/codex-subscription-accounts/:id/note`. Send markdown, the last revision and both Manager identity headers on PUT. Re-read on 409.
 
-In Batch pelican test, select a model, reasoning effort and accounts. The browser remembers the model and effort. Switching models keeps compatible selections. Verified indicates a previous successful call on this account. For models listed on other accounts, manually check an unlisted account to try it locally. Select all skips unverified trials. Requests run concurrently using subscription quota without switching desktop login. Select a grid card to see output and reported tool names and states. Generation waits up to ten minutes. Stopping may still consume quota. This browser caches the latest batch with output. Reopening does not resend requests. Use Clear cache to remove it.
+In **Batch pelican test**, select an account’s thumbnail or status to inspect its latest result. Choose a model and reasoning effort, check accounts and select **Start test**. The browser remembers the model and effort. Switching models keeps compatible selections. **Verified** indicates a previous successful call on this account. For models listed on other accounts, manually check an unlisted account to try it locally. **Select available** skips unverified trials.
+
+Requests run concurrently using subscription quota without switching desktop login. You can close the dialog or browser. Keep RabiRoute running on this PC. Select **View running test** to return to the progress grid, then select a card for output and tool activity. Each request can take up to ten minutes. **Stop all** cancels unfinished requests. Submitted requests may still use quota.
+
+If the test finishes in the background, select **View test results** to see the full batch. Once you have seen it, close and reopen to return to account selection. This browser saves each account’s latest result, including failures and stops. Retesting a subset leaves the other accounts’ results intact. **Clear cache** removes the saved results from this browser.
 
 The results show remaining quota for each time window. Refreshing quota does not run the test again. Once an account finishes, choose **Sign in** on its card or in Details. Check the account and confirm **Switch and restart** to change the local Codex sign-in. The current account is marked **In use**. This also works for cached results.
 
 `POST /api/model-services/codex-batch` accepts `ids` (1–64 same-model Codex service IDs), `model`, `input` and `reasoningEffort` (`low`, `medium`, `high`, `xhigh`). SSE `progress` events carry output snapshots, tool status and terminal results by `index`. Do not replay disconnected requests. Single `generate-text` calls also accept optional `reasoningEffort`.
+
+Local background tests use `POST /start` under the same path with a UUID v4 `id` and the fixed pelican test prompt. The running plugin holds the current or most recent batch in memory. Use `GET /current` to check the job, `GET /:id/events` to subscribe to snapshots and progress, and `DELETE /:id` to stop that batch. Disconnecting a reader leaves generation running. If a start receipt is lost, read back the original job without resubmitting.
 
 Configure standalone search providers under **Model services → API management → Search services**. Grant access in the API key's model permissions and call the service through `/search`.
 

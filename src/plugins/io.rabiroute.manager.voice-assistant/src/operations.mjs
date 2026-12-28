@@ -1,4 +1,5 @@
 import { codexBatchOperation } from './codex-batch.mjs';
+import { codexBatchJobOperations } from './codex-batch-jobs.mjs';
 import {mobileAsrAudioLimit,mobileAsrDurationMs} from './mobile-asr-stream.mjs';
 import {mobileTtsAudioLimit,mobileTtsTextLimit} from './mobile-tts.mjs';
 import {localModelSettingsRequestAllowed} from '@rabiroute/host-api/manager/speechModelSettingsAccess';
@@ -44,7 +45,7 @@ function modelReplyError(error, fallback) {
   return {status,headers:modelHeaders,body:{code:-1,message}};
 }
 
-export function createVoiceAssistantOperations(owner,run,identity,modelSharingForRequest,peerPorts){
+export function createVoiceAssistantOperations(owner,run,identity,modelSharingForRequest,peerPorts,lifecycle){
   function accessPolicy(input, requiresSharingPort) {
     input.signal?.throwIfAborted();
     if (!localModelSettingsRequestAllowed(input.request)) throw Error('MODEL_SERVICE_ACCESS_DENIED');
@@ -206,6 +207,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
   const noQuery={...object,additionalProperties:false};
   const modelJson=(field,maxLength,extra={})=>({kind:'json',maxBytes:262144,schema:{...object,required:['id',field],properties:{id:modelId,...extra,[field]:{type:'string',minLength:1,maxLength}},additionalProperties:false}});
   operations.push(codexBatchOperation(owner,run,authorizeModel,modelReplyError));
+  operations.push(...codexBatchJobOperations(owner,run,authorizeModel,modelReplyError,input=>accessPolicy(input,false),lifecycle));
   const sharedInvocations=[
     {action:'generate-text',kind:'llm',title:'通过共享模型生成文字',description:'Generate text with a saved language model. Codex subscriptions also accept an optional reasoningEffort.',deadlineMs:155000,
       query:noQuery,body:modelJson('input',500000,{reasoningEffort:{enum:['low','medium','high','xhigh']}}),id:input=>input.body.id,

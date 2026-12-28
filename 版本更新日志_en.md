@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- `io.rabiroute.manager.core` 0.1.232 and `io.rabiroute.manager.voice-assistant` 1.1.129 keep Codex account notes visible. Pelican tests continue when you close the page. Reopen to see progress or completed results. After viewing the finished batch, reopen to select accounts and see the latest result for each one.
+
 - Core `io.rabiroute.manager.core` 0.1.231 updates only the affected rows when a message arrives. The conversation keeps your reading position and expanded messages and progress. Dates refresh at local midnight, with English and Japanese labels in the corresponding languages.
 
 - `io.rabiroute.manager.core` 0.1.230 and `io.rabiroute.manager.voice-assistant` 1.1.128 add a remaining quota threshold from 0% to 99% to automatic account switching. After two readings at or below that threshold, the first selected account above it takes over. Existing rules keep their 0% threshold.
@@ -17,7 +19,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Select and reorder fallback accounts in the Codex quota dialog. After two live checks confirm an exhausted main quota, Codex switches once. Optional recovery checks interrupted tasks in their original conversations. A repair action appears when Desktop is disconnected. Updated `io.rabiroute.manager.core` 0.1.229, `io.rabiroute.manager.voice-assistant` 1.1.127 and `io.rabiroute.agent.codex` 0.1.80.
 
-- Codex switching in `io.rabiroute.manager.core` 0.1.228, `io.rabiroute.manager.voice-assistant` 1.1.126 and `io.rabiroute.agent.codex` 0.1.79 preserves the previous native login. Confirmation checks login changes and main quota risks and survives routine refreshes. After restart the page distinguishes local login, connection, model response and previous session activity. Account notes start hidden.
+- Codex switching in `io.rabiroute.manager.core` 0.1.228, `io.rabiroute.manager.voice-assistant` 1.1.126 and `io.rabiroute.agent.codex` 0.1.79 preserves the previous native login. Confirmation checks login changes and main quota risks and survives routine refreshes. After restart the page distinguishes local login, connection, model response and previous session activity.
 
 - Model services `io.rabiroute.manager.core` 0.1.227 adds **Remove account** to Codex API account quotas, including accounts that need to sign in again. After confirmation, RabiRoute updates the local account list and counts while keeping notes and the desktop sign-in.
 - Model services `io.rabiroute.manager.voice-assistant` 1.1.125 renews saved Codex sign-ins every 24 hours and catches up after startup or wake. Quota and model requests can retry once after a 401. Network errors, rate limits and access restrictions now appear separately from sign-in failures.

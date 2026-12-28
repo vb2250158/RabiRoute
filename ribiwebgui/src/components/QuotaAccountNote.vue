@@ -15,20 +15,6 @@ const draft = ref("");
 const editing = ref(false);
 const failed = ref(false);
 const conflict = ref(false);
-const revealed = ref(false);
-let concealTimer: ReturnType<typeof setTimeout> | undefined;
-function conceal() {
-  clearTimeout(concealTimer);
-  revealed.value = false;
-}
-function toggleNote() {
-  if (revealed.value) return conceal();
-  revealed.value = true;
-  concealTimer = setTimeout(conceal, 60_000);
-}
-function visibilityChanged() {
-  if (document.hidden) conceal();
-}
 watch(editing, open => { if (!open) draft.value = ""; });
 
 const url = "/api/model-services/codex-subscription-accounts/" + encodeURIComponent(props.accountId) + "/note";
@@ -54,24 +40,19 @@ async function read() {
   } catch { if (turn === sequence) failed.value = true; }
 }
 function refreshNote() {
-  conceal();
   if (editing.value) conflict.value = true;
   else void read();
 }
 onMounted(() => {
   void read();
   window.addEventListener(changed, refreshNote);
-  document.addEventListener("visibilitychange", visibilityChanged);
 });
 onBeforeUnmount(() => {
-  conceal();
   sequence++;
   window.removeEventListener(changed, refreshNote);
-  document.removeEventListener("visibilitychange", visibilityChanged);
 });
 async function edit() {
   if (busy.value) return;
-  conceal();
   busy.value = true;
   await read();
   busy.value = false;
@@ -116,12 +97,7 @@ async function save() {
         <slot name="actions" :busy="busy || editing" />
       </div>
     </div>
-    <v-btn v-if="note" variant="text" color="primary" size="x-small"
-      :prepend-icon="revealed ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-      :aria-expanded="revealed" :disabled="busy || editing" @click="toggleNote">
-      {{ revealed ? label("收起备注", "Hide note") : label("查看备注", "Show note") }}
-    </v-btn>
-    <ChatContent v-if="revealed && note" class="quota-note" :text="note" />
+    <ChatContent v-if="note" class="quota-note" :text="note" />
     <span v-if="failed && !editing" class="text-error">{{ label("无法读取备注", "Could not read note") }}</span>
     <v-dialog :persistent="busy" v-model="editing" max-width="560" scrollable :aria-label="label('编辑备注', 'Edit note')">
       <v-card :title="label('编辑备注', 'Edit note')">

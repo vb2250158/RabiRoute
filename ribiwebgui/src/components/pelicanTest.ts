@@ -11,6 +11,12 @@ export function pelicanLoginAccount(row: { account: string; phase: string; end?:
 
 type Service = { provider: string; model: string; id: string; callable: boolean; invocation: string };
 
+export async function pelicanServiceId(id: string, model: string) {
+  const bytes = new TextEncoder().encode(id + "\0" + model);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return "codex-sub-" + Array.from(digest.slice(0, 20), b => b.toString(16).padStart(2, "0")).join("");
+}
+
 // Match codex-subscription-services.mjs. Never fall back to a pool or a different login.
 export async function pelicanTargets(ids: string[], services: Service[], candidates?: Map<string, Map<string,string>>) {
   const available = services.filter(s => s.provider === "codex-subscription" && s.callable && s.invocation === "generate-text");
@@ -21,9 +27,7 @@ export async function pelicanTargets(ids: string[], services: Service[], candida
     const missing = new Map<string,string>();
     const matches = new Map<string, string>();
     await Promise.all(ids.map(async id => {
-      const bytes = new TextEncoder().encode(id + "\0" + model);
-      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-      const service = "codex-sub-" + Array.from(digest.slice(0, 20), b => b.toString(16).padStart(2, "0")).join("");
+      const service = await pelicanServiceId(id, model);
       if (catalog.get(service) === model) matches.set(id, service);
       else if (!known.has(service)) missing.set(id, service);
     }));

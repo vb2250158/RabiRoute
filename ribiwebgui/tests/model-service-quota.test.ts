@@ -1,7 +1,34 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { parse } from "@vue/compiler-sfc";
+import { h } from "vue";
+import { renderToString } from "vue/server-renderer";
 import { accountStatus, codexQuotaMessage, codexQuotaWindows, groupQuotaAccounts, quotaTone, quotaWindowName, type QuotaAccount } from "../src/components/modelQuotaPresentation";
 import { apiModelLibraryRows } from "../src/components/modelLibraryPresentation";
+
+test("a saved Codex note appears inline without a reveal action and an empty note takes no space", async () => {
+  const file = new URL("../src/components/QuotaAccountNote.vue", import.meta.url);
+  const template = parse(await readFile(file, "utf8")).descriptor.template!.content;
+  const row = {
+    template,
+    props: ["note"],
+    setup: () => ({
+      name: "demo", account: {}, busy: false, editing: false, failed: false,
+      edit() {}, label: (zh: string) => zh,
+    }),
+    components: {
+      CodexPlan: () => null, VDialog: () => null, VCard: () => null, VCardText: () => null,
+      VTextarea: () => null, VCardActions: () => null, VSpacer: () => null,
+      VBtn: { template: "<button><slot /></button>" },
+      ChatContent: { props: ["text"], template: "<div>{{ text }}</div>" },
+    },
+  };
+  const saved = await renderToString(h(row, { note: "Project A" }));
+  assert.match(saved, /Project A/);
+  assert.doesNotMatch(saved, /查看备注|收起备注/);
+  assert.doesNotMatch(await renderToString(h(row, { note: "" })), /quota-note/);
+});
 
 const sample = (number: number, ...percentages: number[]): QuotaAccount => ({
   number, buckets: [{ id: "plan", name: null, windows: percentages.map(remainingPercent => ({

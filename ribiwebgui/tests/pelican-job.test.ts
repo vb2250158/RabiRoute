@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { computed, effectScope } from "vue";
+import { applyPelicanFrame, pelicanFrames, usePelicanJob } from "../src/components/pelicanJob";
+import { pelicanServiceId } from "../src/components/pelicanTest";
+import type { PelicanResult } from "../src/components/pelicanHistory";
+
+const t = (zh: string) => zh;
+const row = (): PelicanResult => ({
+  name: "demo", account: "a", service: "test", start: 5, phase: "waiting", text: "", html: "", tools: [],
+});
+
+test("resumed output uses byte-safe SSE decoding and replaces a partial preview by offset", async () => {
+  const frames = [
+    { index: 0, state: "output", text: "<svg>测试" },
+    { index: 0, state: "complete", text: "结果</svg>", offset: 5, end: 12 },
+    { index: 0, state: "error", code: "late" },
+  ];
+  const bytes = new TextEncoder().encode(frames.map(data => "data: " + JSON.stringify({ data })).join("\r\n\r\n"));
+  const stream = new ReadableStream({ start(controller) {
+    for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+    controller.close();
+  } });
+  const result = row();
+  for await (const frame of pelicanFrames(stream)) applyPelicanFrame(result, frame, String, t);
+  assert.equal(result.text, "<svg>结果</svg>");
+  assert.equal(result.phase, "ready");
+  assert.equal(result.end, 12);
+  assert.match(result.html, /Content-Security-Policy/);
+});
+
+test("gaps never generate a false preview and stopping retains partial text without rendering it", () => {
+  const result = row();
+  assert.throws(() => applyPelicanFrame(result, { index: 0, state: "output", text: "x", offset: 1 }, String, t), /STREAM_GAP/);
+  applyPelicanFrame(result, { index: 0, state: "stopped", text: "<svg></svg>", end: 10 }, String, t);
+  assert.equal(result.phase, "stopped");
+  assert.equal(result.html, "");
+  assert.equal(result.text, "<svg></svg>");
+});
+
+test("a lost start receipt reconnects once by job ID and unmount only disconnects the reader", async ctx => {
+  const names = computed(() => new Map([["a", "Alice"]]));
+  const ids = [await pelicanServiceId("removed", "demo"), await pelicanServiceId("a", "demo")];
+  const selection = { ids, trials: [], model: "demo", reasoningEffort: "medium" };
+  const paths: string[] = [];
+  let id: string | undefined;
+  let reader: AbortSignal | undefined;
+  ctx.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    paths.push((init.method ?? "GET") + " " + url.split("/").pop());
+    if (url.endsWith("/start")) {
+      id = JSON.parse(String(init.body)).id;
+      throw Error("lost");
+    }
+    if (url.endsWith("/current")) return Response.json({ code: 0, data: { job: { ...selection, id, start: 1, running: true } } });
+    assert.ok(url.endsWith("/" + id + "/events"));
+    reader = init.signal!;
+    return new Response(new ReadableStream({ start(controller) {
+      reader!.addEventListener("abort", () => controller.close());
+    } }));
+  });
+  const scope = effectScope();
+  const state = scope.run(() => usePelicanJob(names, t, String, () => {}))!;
+  await Promise.all([state.sync(selection), state.sync(selection)]);
+  assert.equal(state.running.value, true);
+  assert.deepEqual(state.rows.value.map(r => r.name), ["Alice"]);
+  assert.equal(state.rows.value[0]?.service, ids[1]);
+  state.markViewed(id!);
+  assert.equal(state.unseen.value, true);
+  scope.stop();
+  assert.equal(reader?.aborted, true);
+  assert.deepEqual(paths, ["POST start", "GET current", "GET events"]);
+});

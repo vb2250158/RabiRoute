@@ -8,6 +8,7 @@ import { isMediaQuotaSource, type ModelQuotaSource } from "./modelLibraryPresent
 
 import ModelQuotaReadings from "./ModelQuotaReadings.vue";
 import PelicanBatch from "./PelicanBatch.vue";
+import { deletePelicanHistory } from "./pelicanHistory";
 import CodexDesktopAutoSwitch from "./CodexDesktopAutoSwitch.vue";
 import { groupQuotaAccounts, type AccountStatus, type QuotaAccount, type QuotaBucket } from "./modelQuotaPresentation";
 
@@ -55,6 +56,7 @@ const visibleAccounts = computed(() => filter.value && groups.value[filter.value
 const { removing, remove, removalNotice } = useCodexAccountRemoval(
   account => desktopVisible.value && !desktop.value?.busy && !loading.value && visibleAccounts.value.includes(account),
   id => {
+    void deletePelicanHistory(id).catch(() => { /* The roster still excludes the removed account. */ });
     accounts.value = accounts.value.filter(account => account.id !== id);
     if (filter.value && !groups.value[filter.value].length) filter.value = undefined;
     if (accounts.value.length < 2) detailsOpen.value = false;
@@ -262,6 +264,9 @@ onBeforeUnmount(() => {
       @click:close="removalNotice = undefined">{{ removalNotice.message }}</v-alert>
     <v-btn v-if="canManage && accounts.length <= 1" :disabled="!!removing" class="quota-details" color="primary" size="small" variant="text"
       prepend-icon="mdi-account-plus-outline" @click="manage()">{{ label("添加账号", "Add account") }}</v-btn>
+    <PelicanBatch v-if="canManage && source === 'codex-subscription' && accounts.length === 1"
+      :accounts="accounts" :quota-loading="loading" :desktop="desktop" :disabled="!!removing"
+      @refresh-quota="load()" @switch="switchDesktop" @signin="manage" @refresh-desktop="refreshDesktop" />
     <CodexDesktopAutoSwitch v-if="quotaLoaded && canManage && source === 'codex-subscription' && accounts.length <= 1"
       @quota-stale="markQuotaStale"
       :accounts="accounts" :current-id="desktop?.currentId" :busy="desktop?.busy || !!removing" @refresh-desktop="refreshDesktop()" />
