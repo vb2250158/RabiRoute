@@ -7,19 +7,42 @@ const unavailable = () => Error('MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILAB
 const id = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const text = value => typeof value === 'string' && value.trim() && !/[\0\r\n]/.test(value);
 const fingerprint = account => createHash('sha256').update(account.accessToken).digest('hex');
+const workspace = value => text(value) && /^[a-z0-9][a-z0-9._:-]{0,255}$/i.test(value);
 
 // These claims constrain matching and ordering only. A live provider read
 // authenticates the access grant before it enters the sealed exchange.
 function member(account) {
+  if (account?.rosterOnly) return account.rosterMember;
   const claims = subscriptionClaims(account?.accessToken);
   const auth = claims?.['https://api.openai.com/auth'];
   if (auth?.chatgpt_account_id !== account?.accountId) return;
   return [auth?.chatgpt_user_id, auth?.user_id, claims?.sub].find(text);
 }
 
+// Rebuild both outbound and inbound profiles from an allowlist. A roster
+// entry can carry identity across a failed probe, never authority to call.
+function profile(account) {
+  if (!id(account?.id) || !workspace(account.accountId)) return;
+  const user = member(account);
+  const name = account.rosterOnly ? account.username : subscriptionTokenUsername(account.accessToken) || account.username;
+  if ((!user && !name) || (user != null && (!text(user) || user.length > 256)) ||
+      (name != null && (!text(name) || name.length > 320))) return;
+  return {
+    id: account.id, accountId: account.accountId, rosterOnly: true,
+    ...(user && { rosterMember: user }), ...(name && { username: name.trim() }),
+    plan: text(account.plan) && /^[a-zA-Z0-9 _-]{1,32}$/.test(account.plan) ? account.plan : null,
+  };
+}
+
+function newSlot(candidate) {
+  if (candidate.rosterOnly) return { ...candidate, expiresAt: 0, models: [] };
+  const { provider, depleted, ...access } = candidate;
+  return { ...access, directLogin: true, models: [] };
+}
+
 function grant(account) {
   if (!id(account?.id) || !text(account.accessToken) || account.accessToken.length > 32768 ||
-      !text(account.accountId) || !/^[a-z0-9][a-z0-9._:-]{0,255}$/i.test(account.accountId) ||
+      !workspace(account.accountId) || account.rosterOnly ||
       !member(account) || !Number.isSafeInteger(account.expiresAt)) return;
   const { exp, iat } = subscriptionClaims(account.accessToken);
   const expiresAt = Math.min(exp * 1000, account.expiresAt);
@@ -55,7 +78,7 @@ export function codexServiceAccount(account, desktopId) {
 }
 
 export function createCodexAccountSync({
-  enqueue, readAccounts, persist, writable, lifecycleSignal, available, invalidAccess, readQuota = readDshCodexQuota,
+  enqueue, readAccounts, persist, writable, lifecycleSignal, available, invalidAccess, matches, readQuota = readDshCodexQuota,
 }) {
   function check(authorize) {
     authorize();
@@ -84,7 +107,7 @@ export function createCodexAccountSync({
     }
   }
 
-  async function syncAccounts(allowedIds, authorize, stats = {}) {
+  async function syncAccounts(allowedIds, authorize, stats = {}, profiles = []) {
     if (!(Array.isArray(allowedIds) || allowedIds instanceof Set)) throw invalid();
     const ids = [...new Set(allowedIds)];
     if (ids.length > 128 || !ids.every(id)) throw invalid();
@@ -99,6 +122,8 @@ export function createCodexAccountSync({
     Object.assign(stats, { invalid: 0, empty: 0, unavailable: 0 });
     return ids.flatMap((key, index) => {
       const account = after.get(key);
+      const identity = profile(account);
+      if (identity) profiles.push(identity);
       const verified = account && before.get(key)?.accessToken === account.accessToken &&
         !invalidAccess(account) && grant(account);
       if (!verified) stats.invalid++;
@@ -113,15 +138,21 @@ export function createCodexAccountSync({
     });
   }
 
-  async function mergeAccounts(incoming, authorize) {
+  async function mergeAccounts(incoming, authorize, profiles = []) {
     check(authorize);
-    if (!Array.isArray(incoming) || incoming.length > 128) throw invalid();
+    if (!Array.isArray(incoming) || !Array.isArray(profiles) || incoming.length + profiles.length > 128) throw invalid();
     const seen = new Set();
     const grants = incoming.map(entry => {
       const clean = entry?.provider === 'codex' && grant(entry);
       if (!clean || seen.has(clean.id)) throw invalid();
       seen.add(clean.id);
       return entry.depleted === true ? { ...clean, depleted: true } : clean;
+    });
+    const pending = profiles.map(entry => {
+      const clean = entry?.rosterOnly === true && profile(entry);
+      if (!clean || seen.has(clean.id)) throw invalid();
+      seen.add(clean.id);
+      return clean;
     });
     const before = await snapshot(authorize);
     const checked = new Map();
@@ -136,17 +167,21 @@ export function createCodexAccountSync({
       const guard = () => check(authorize);
       guard();
       const { accounts, desktopId } = await readAccounts(true);
-      const result = { added: 0, updated: 0, skipped: grants.length, ids: {} };
-      for (const candidate of grants) {
+      const result = { added: 0, updated: 0, skipped: seen.size, ids: {} };
+      for (const candidate of [...grants, ...pending]) {
         const current = accounts.get(candidate.id);
-        if (!grant(candidate) || (!current && before.has(candidate.id))) continue;
+        if ((!candidate.rosterOnly && !grant(candidate)) || (!current && before.has(candidate.id))) continue;
         if (!current) {
-          if (candidate.depleted) continue;
           if ([...accounts.values()].some(a => a.accountId === candidate.accountId &&
-              (!member(a) || member(a) === member(candidate)))) continue;
-          const { provider, ...access } = candidate;
-          accounts.set(candidate.id, { ...access, directLogin: true, models: [] });
+              (!member(a) || matches(a, candidate)))) continue;
+          accounts.set(candidate.id, newSlot(candidate));
           result.added++;
+        } else if (candidate.rosterOnly || current.rosterOnly) {
+          if (!matches(current, candidate)) continue;
+          result.ids[candidate.id] = current.id;
+          if (candidate.rosterOnly || current.id === desktopId) continue;
+          accounts.set(current.id, newSlot(candidate));
+          result.updated++;
         } else {
           if (current.accountId !== candidate.accountId || member(current) !== member(candidate)) continue;
           result.ids[candidate.id] = current.id;
@@ -168,10 +203,15 @@ export function createCodexAccountSync({
         result.ids[candidate.id] = candidate.id;
         result.skipped--;
       }
+      // A larger union cannot travel back in the same bounded exchange.
+      if (accounts.size > 128) throw invalid();
       guard();
       if ((result.updated || result.added) && !await persist([...accounts.values()], guard)) throw unavailable();
       return result;
     });
   }
-  return { syncAccounts, mergeAccounts };
+  async function syncRoster(authorize) {
+    return [...(await snapshot(authorize)).values()].map(profile).filter(Boolean);
+  }
+  return { syncAccounts, mergeAccounts, syncRoster };
 }

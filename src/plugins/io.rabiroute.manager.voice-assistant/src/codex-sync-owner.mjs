@@ -1,10 +1,15 @@
 import {createHash} from 'node:crypto';
 
-// The same saved account may have a spent grant on both PCs. Keep its existing
-// notes and evidence in sync, but never create a login from those records.
+// Older peers match on the saved name. Prefer a stable workspace member for
+// acknowledgements between peers that both support credential-free profiles.
 function matchKey(account) {
   const name = account.username?.trim().toLowerCase();
   if (name) return createHash('sha256').update(JSON.stringify([account.id,name])).digest('hex');
+}
+
+function memberKey(account) {
+  if (!account.rosterMember) return matchKey(account);
+  return createHash('sha256').update(JSON.stringify([account.id,account.accountId,account.rosterMember])).digest('hex');
 }
 
 export function createCodexSyncOwner(accounts, records, invalidate, writable, current) {
@@ -28,32 +33,46 @@ export function createCodexSyncOwner(accounts, records, invalidate, writable, cu
       writable();
       const rows = await roster(authorize);
       const stats = {};
-      const verified = await accounts.syncAccounts(rows.map(a => a.id), authorize, stats);
+      const identities = [];
+      const verified = await accounts.syncAccounts(rows.map(a => a.id), authorize, stats, identities);
       authorize();
       // Older peers ignore the separate recovery list and keep their existing
       // rule of importing only accounts with usable quota.
       const grants = verified.filter(row => !row.depleted);
       const depleted = verified.filter(row => row.depleted);
-      return {grants,depleted,keys:rows.map(matchKey).filter(Boolean),stats:{...stats,live:grants.length}};
+      const offered = new Set(verified.map(row => row.id));
+      const profiles = identities.filter(row => !offered.has(row.id));
+      return {grants,depleted,profiles,keys:identities.map(matchKey).filter(Boolean),stats:{...stats,live:grants.length}};
     },
-    async codexSyncAccept(packet, authorize) {
+    async codexSyncAccept(packet, authorize, sending) {
       if (!Array.isArray(packet?.keys) || packet.keys.length > 128 ||
           !packet.keys.every(key => typeof key === 'string' && /^[0-9a-f]{64}$/.test(key))) {
         throw Error('MODEL_SERVICE_SYNC_UNAVAILABLE');
       }
       const guard = () => { authorize(); writable(); };
       guard();
-      const {grants,depleted = []} = packet;
-      if (!Array.isArray(grants) || !Array.isArray(depleted) || grants.length + depleted.length > 128 ||
+      const {grants,depleted = [],profiles = []} = packet;
+      if (!Array.isArray(grants) || !Array.isArray(depleted) || !Array.isArray(profiles) ||
+          grants.length + depleted.length + profiles.length > 128 ||
           depleted.some(row => row?.depleted !== true)) throw Error('MODEL_SERVICE_SYNC_UNAVAILABLE');
       const incoming = grants.concat(depleted);
-      const {ids,added,updated,skipped} = await accounts.mergeAccounts(incoming, guard);
+      const {ids,added,updated,skipped} = await accounts.mergeAccounts(incoming, guard, profiles);
       if (added || updated) invalidate();
       const keys = new Set(packet.keys);
-      const offered = new Set(incoming.map(grant => grant.id));
-      const allowed = (await roster(guard)).filter(row => offered.has(row.id)
-        ? ids[row.id] === row.id : keys.has(matchKey(row))).map(row => row.id);
-      return {allowed,counts:{added,updated,skipped}};
+      const offered = new Set([...incoming,...profiles].map(row => row.id));
+      // Both upgraded peers exchange complete rosters. Include the initiator's
+      // unique records on apply, where the peer will check each imported ID.
+      const key = packet.profiles ? memberKey : matchKey;
+      const outgoing = new Set(sending && packet.profiles
+        ? [...sending.grants,...sending.depleted,...sending.profiles].map(row => row.id) : []);
+      const merged = await accounts.syncRoster(guard);
+      guard();
+      current();
+      const accepted = merged.filter(row => offered.has(row.id)
+        ? ids[row.id] === row.id : outgoing.has(row.id) || keys.has(key(row)));
+      // Acknowledge newly accepted peer identities in this same exchange so
+      // the peer can return their notes and test results in the finish step.
+      return {allowed:accepted.map(row => row.id),keys:accepted.map(key).filter(Boolean),counts:{added,updated,skipped}};
     },
     async codexSyncRecords(allowed, incoming, authorize) {
       const guard = () => { authorize(); writable(); };

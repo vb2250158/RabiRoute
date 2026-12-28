@@ -65,7 +65,7 @@ test('export verifies selected live grants, marks depleted quota and never rotat
   assert.equal(renewals, 0);
 });
 
-test('an exhausted but authenticated account repairs a rejected grant without adding an unusable account', async t => {
+test('an exhausted but authenticated account joins the roster and repairs a rejected grant', async t => {
   const owner = f => createCodexSyncOwner(f.source, {}, permit, permit, permit);
   const peer = await fixture(t, { syncQuota: async () => quota(0) });
   const prior = login('member');
@@ -76,8 +76,9 @@ test('an exhausted but authenticated account repairs a rejected grant without ad
   assert.equal(packet.stats.empty,1);
   assert.equal(packet.stats.live,0);
   const missing = await fixture(t);
-  assert.equal((await owner(missing).codexSyncAccept(packet,permit)).counts.added,0);
-  assert.equal((await missing.source.roster()).accounts.length,0);
+  assert.equal((await owner(missing).codexSyncAccept(packet,permit)).counts.added,1);
+  assert.equal((await missing.source.roster()).accounts[0].authorizationRequired,false);
+  assert.equal((await missing.saved())[0].refreshToken,undefined);
   const rejected = await fixture(t, {syncQuota:denied});
   const current = login('member',-50);
   await rejected.save(current);
@@ -88,6 +89,58 @@ test('an exhausted but authenticated account repairs a rejected grant without ad
   assert.equal((await rejected.saved())[0].refreshToken,current.refreshToken);
   assert.equal((await owner(rejected).codexSyncAccept(packet,permit)).counts.updated,0);
   assert.equal((await owner(rejected).codexSyncAccept({grants:[],keys:packet.keys},permit)).counts.updated,0);
+});
+
+test('a roster-only entry persists without authority until the same member returns', async t => {
+  const owner = f => createCodexSyncOwner(f.source, {}, permit, permit, permit);
+  const peer = await fixture(t, { syncQuota: denied });
+  const grant = login('absent');
+  const id = await peer.save(grant);
+  const packet = await owner(peer).codexSyncSnapshot(permit);
+  assert.deepEqual(packet.grants, []);
+  assert.deepEqual(packet.profiles, [{ id, accountId: grant.accountId, username: grant.username,
+    rosterOnly: true, rosterMember: 'absent', plan: 'test' }]);
+  assert.doesNotMatch(JSON.stringify(packet), /fixture\.|refreshToken|idToken|accessToken/);
+  const local = await fixture(t);
+  const extra = { ...packet.profiles[0], ...grant, directLogin: true, syncedAccess: grant, desktopGrant: true };
+  assert.equal((await owner(local).codexSyncAccept({ ...packet, profiles: [extra] }, permit)).counts.added, 1);
+  assert.deepEqual(await local.saved(), [{ ...packet.profiles[0], expiresAt: 0, models: [] }]);
+  const reopened = local.open();
+  assert.deepEqual(await reopened(), []);
+  assert.deepEqual(await reopened.transferAccounts(), []);
+  assert.deepEqual(await reopened.renewDue(), { renewed: 0, failed: 0 });
+  assert.equal((await reopened.quotaAccounts())[0].quotaIssue, 'missing_refresh');
+  assert.equal((await owner(local).codexSyncAccept(packet, permit)).counts.added, 0);
+  const other = { ...login('different'), username: grant.username };
+  await assert.rejects(reopened.saveLogin(other, permit, id), /ACCOUNT_MISMATCH/);
+  const conflict = { ...packet.profiles[0], rosterMember: 'different' };
+  assert.deepEqual((await owner(local).codexSyncAccept({ ...packet, profiles: [conflict] }, permit)).allowed, []);
+  const restored = await reopened.saveLogin(login('absent', -10), permit, id);
+  assert.equal(restored.id, id);
+  assert.equal((await owner(local).codexSyncAccept(packet, permit)).counts.updated, 0);
+  assert.equal((await local.saved())[0].refreshToken, login('absent', -10).refreshToken);
+  const replacement = await fixture(t);
+  await owner(replacement).codexSyncAccept(packet, permit);
+  const live = await owner({ source: peer.open({ syncQuota: ok }) }).codexSyncSnapshot(permit);
+  assert.equal((await owner(replacement).codexSyncAccept(live, permit)).counts.updated, 1);
+  assert.equal((await replacement.open()())[0].accessToken, grant.accessToken);
+  assert.equal((await replacement.saved())[0].refreshToken, undefined);
+  assert.equal((await replacement.saved())[0].rosterOnly, undefined);
+});
+
+test('ambiguous, duplicate or oversized roster changes never commit a partial list', async t => {
+  const local = await fixture(t);
+  await local.save(login('saved'));
+  const before = await local.snapshot();
+  const entry = { rosterOnly: true, id: 'a'.repeat(64), accountId: 'workspace-a', username: 'a@example.test' };
+  const merge = entries => local.source.mergeAccounts([], permit, entries);
+  await assert.rejects(merge([{ ...entry, username: '' }]), /INVALID/);
+  await assert.rejects(merge([entry, entry]), /INVALID/);
+  const entries = Array.from({length:128}, (_,i) => ({
+    ...entry,id:i.toString(16).padStart(64,'0'),accountId:'workspace-'+i,
+  }));
+  await assert.rejects(merge(entries), /INVALID/);
+  assert.equal(await local.snapshot(), before);
 });
 
 test('usable quota wins in both directions, then newer issuance for two exhausted authorizations', async t => {

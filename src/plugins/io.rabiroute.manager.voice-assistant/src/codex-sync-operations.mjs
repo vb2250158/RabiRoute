@@ -120,12 +120,14 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
         const snapshot = await owner.codexSyncSnapshot(verify);
         check('offered');
         task.phase = 'merging';
-        const accepted = await owner.codexSyncAccept(task.incoming,verify);
+        const accepted = await owner.codexSyncAccept(task.incoming,verify,snapshot);
         task.allowed = accepted.allowed;
         task.counts = {...snapshot.stats,...accepted.counts};
         const {rows} = await owner.codexSyncRecords(task.allowed,undefined,verify);
         task.phase = 'finish';
-        const remote = await post('apply',{ticket:id,packet:{grants:snapshot.grants,depleted:snapshot.depleted,keys:snapshot.keys,rows}});
+        const remote = await post('apply',{ticket:id,packet:{
+          grants:snapshot.grants,depleted:snapshot.depleted,profiles:snapshot.profiles,keys:accepted.keys ?? snapshot.keys,rows,
+        }});
         check('done');
         const here = summary(task.counts), there = summary(remote);
         return {local:here, remote:there, unverified:here.unavailable+there.unavailable};
@@ -145,7 +147,9 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
         check('preparing');
         const snapshot = await owner.codexSyncSnapshot(verify);
         task.stats = snapshot.stats;
-        await post('offer',{ticket:id,packet:{grants:snapshot.grants,depleted:snapshot.depleted,keys:snapshot.keys}});
+        await post('offer',{ticket:id,packet:{
+          grants:snapshot.grants,depleted:snapshot.depleted,profiles:snapshot.profiles,keys:snapshot.keys,
+        }});
         check('preparing');
         task.phase = 'apply';
         return {accepted:true};
@@ -185,10 +189,10 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
   return [
     ['allow','允许本次 Codex 同步',{deviceId},true],
     ['cancel','取消本次 Codex 同步授权',{deviceId},true],
-    ['run','双向同步可用 Codex 账号和测试记录',{deviceId},true],
+    ['run','双向同步 Codex 账号清单、可用授权和测试记录',{deviceId},true],
     ['begin','核对同步设备',{ticket}],
     ['claim','核对本次同步请求',{ticket}],
-    ['offer','接收已验证的账号',{ticket,packet}],
+    ['offer','接收账号清单和已验证的授权',{ticket,packet}],
     ['apply','合并账号和测试记录',{ticket,packet}],
     ['finish','接收合并后的测试记录',{ticket,packet}],
   ].map(([action,title,properties,local]) => route('codex-sync.'+action,title,base+action,'POST',

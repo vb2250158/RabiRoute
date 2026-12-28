@@ -15,6 +15,7 @@ const text = value => typeof value === 'string' && value.trim() && !/[\0\r\n]/.t
 // Codex accountId identifies a workspace, which may have multiple members.
 // Compare the user in already-authorized grants, never accept a browser-supplied identity.
 function codexUser(account) {
+  if (account.rosterOnly) return account.rosterMember;
   const claims = subscriptionClaims(account.accessToken);
   const auth = claims?.['https://api.openai.com/auth'];
   return [auth?.chatgpt_user_id, auth?.user_id, claims?.sub].find(text);
@@ -35,7 +36,7 @@ function sameCodexLogin(a, b) {
   if (left && right) return left === right;
   const name = codexUsername(a), other = codexUsername(b);
   if (name && other) return name.toLowerCase() === other.toLowerCase();
-  return a.accessToken === b.accessToken;
+  return Boolean(a.accessToken) && a.accessToken === b.accessToken;
 }
 
 function catalogModels(models) {
@@ -269,7 +270,8 @@ export function createDshSubscriptionAccountSource({
     for (const sourceAccount of discovered) {
       const owned=accounts.get(sourceAccount.id);
       // A direct sign-in takes ownership of this slot even when DSH has a later expiry.
-      if (owned?.directLogin || (manage && snapshot.exists && !owned)) continue;
+      if (owned?.directLogin || (manage && snapshot.exists && !owned) ||
+          (owned?.rosterOnly && !sameCodexLogin(owned, sourceAccount))) continue;
       const current=owned && owned.expiresAt>=sourceAccount.expiresAt ? {
         ...sourceAccount, ...owned,
         username: sourceAccount.username ?? owned.username,
@@ -355,7 +357,7 @@ export function createDshSubscriptionAccountSource({
   if (manage) {
     if (provider === 'codex') {
       Object.assign(read, createCodexAccountSync({
-        enqueue, readAccounts, persist, available, invalidAccess, lifecycleSignal, readQuota: syncQuota,
+        enqueue, readAccounts, persist, available, invalidAccess, lifecycleSignal, readQuota: syncQuota, matches: sameCodexLogin,
         writable: () => snapshotFile && assertWritable(),
       }));
       // Take one short roster lease per account. Interactive edits can run
