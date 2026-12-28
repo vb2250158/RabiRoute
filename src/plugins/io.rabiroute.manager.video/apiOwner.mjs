@@ -4,6 +4,8 @@ import { VideoError, isCliImageModel } from "./service.mjs";
 import { assetTypes } from "./assets.mjs";
 import { openMedia } from "./media.mjs";
 
+const diagnosticCodes = new Set(["EACCES", "EPERM", "ENOENT", "ENOSPC", "EIO", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "ABORT_ERR"]);
+
 export function presentVideoError(cause, access, method = "GET") {
   try { access?.assert(); } catch (denied) { cause = denied; }
   if (cause?.code === "VIDEO_REQUEST_FORBIDDEN" || access?.denied) return {
@@ -12,6 +14,13 @@ export function presentVideoError(cause, access, method = "GET") {
     body: { error: "forbidden", message: "视频请求权限已失效。", ...(method !== "GET" ? { mutation: access?.mutationStarted ? "unknown" : "not_started" } : {}) }
   };
   const downloadFailure = cause instanceof VideoError && (cause.code === "VIDEO_MODEL_DOWNLOAD_FAILED" || cause.code === "VIDEO_MODEL_DOWNLOAD_INTEGRITY_FAILED");
+  if (!(cause instanceof VideoError)) {
+    // Upstream messages and stacks may contain signed URLs, prompts or local paths.
+    const kind = cause instanceof TypeError ? "TypeError" : cause instanceof RangeError ? "RangeError" : "Error";
+    const verb = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].includes(method) ? method : "OTHER";
+    const code = cause?.code;
+    console.error("[VideoUnhandled]", verb, kind, diagnosticCodes.has(code) ? code : "UNKNOWN");
+  }
   return { status: cause instanceof VideoError ? cause.status : 503, body: { message: cause instanceof VideoError ? cause.message : "视频服务不可用，请检查运行环境与视频服务日志。",
     ...(downloadFailure ? { errorCode: cause.code, field: cause.field, reason: cause.reason, repair: cause.repair, retryable: false } : {}) } };
 }

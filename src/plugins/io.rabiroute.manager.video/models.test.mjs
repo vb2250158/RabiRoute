@@ -7,6 +7,21 @@ import { createHash } from "node:crypto";
 import { VideoModels, downloadFile, safeTarget } from "./models.mjs";
 import { presentVideoError } from "./apiOwner.mjs";
 
+test("unexpected video errors log only bounded diagnostics", t => {
+  const calls = [];
+  t.mock.method(console, "error", (...args) => calls.push(args));
+  const failure = Object.assign(new TypeError("private request"), { code: "ENOSPC" });
+  const result = presentVideoError(failure, undefined, "POST");
+  assert.equal(result.status, 503);
+  assert.doesNotMatch(JSON.stringify(result.body), /private request/);
+  presentVideoError({ code: "private value", stack: "private path" }, undefined, "unexpected verb");
+  presentVideoError(failure, { denied: true });
+  assert.deepEqual(calls, [
+    ["[VideoUnhandled]", "POST", "TypeError", "ENOSPC"],
+    ["[VideoUnhandled]", "OTHER", "Error", "UNKNOWN"],
+  ]);
+});
+
 async function fixture(t, dependencies = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "video-init-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
