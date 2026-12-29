@@ -26,9 +26,14 @@ type CollectWatchedConfigFilesOptions = {
 
 export type WatchedConfigFilesResult = {
   files: string[];
+  timedOutFiles: string[];
   partial: boolean;
   errors: string[];
 };
+
+function timedOut(error: unknown): boolean {
+  return error instanceof Error && (error as NodeJS.ErrnoException).code === "ETIMEDOUT";
+}
 
 function errorSummary(directory: string, error: unknown): string {
   const code = typeof error === "object" && error && "code" in error
@@ -65,11 +70,13 @@ export async function collectWatchedConfigFiles(
     try {
       await fs.promises.access(filePath, fs.constants.F_OK);
       return true;
-    } catch {
+    } catch (error) {
+      if (timedOut(error)) throw error;
       return false;
     }
   });
   const files = new Set<string>();
+  const timedOutFiles: string[] = [];
   const errors: string[] = [];
 
   const read = async (directory: string): Promise<ConfigWatchDirectoryEntry[]> => {
@@ -85,51 +92,51 @@ export async function collectWatchedConfigFiles(
     read(options.routeRoot),
     read(options.rolesRoot)
   ]);
+  const inspect = async (candidate: string): Promise<void> => {
+    try {
+      if (await bounded(Promise.resolve(fileExists(candidate)), timeoutMs, candidate)) files.add(candidate);
+    } catch (error) {
+      if (timedOut(error)) timedOutFiles.push(candidate);
+      errors.push(errorSummary(candidate, error));
+    }
+  };
   for (const file of options.explicitFiles ?? []) files.add(path.resolve(file));
   await Promise.all(routeEntries
     .filter(entry => entry.isDirectory() && (options.includeDirectory?.(entry.name) ?? true))
-    .map(async entry => {
-      const candidate = options.adapterConfigPath(entry.name);
-      try {
-        if (await bounded(Promise.resolve(fileExists(candidate)), timeoutMs, candidate)) files.add(candidate);
-      } catch (error) {
-        errors.push(errorSummary(candidate, error));
-      }
-    }));
+    .map(entry => inspect(options.adapterConfigPath(entry.name))));
   await Promise.all(roleEntries
     .filter(entry => entry.isDirectory() && (options.includeDirectory?.(entry.name) ?? true))
     .flatMap(entry => [
       options.personaConfigPath(entry.name),
       options.roleConnectionConfigPath?.(entry.name)
     ].filter((candidate): candidate is string => candidate !== undefined))
-    .map(async candidate => {
-    try {
-      if (await bounded(Promise.resolve(fileExists(candidate)), timeoutMs, candidate)) files.add(candidate);
-    } catch (error) {
-      errors.push(errorSummary(candidate, error));
-    }
-    }));
+    .map(inspect));
 
   return {
     files: [...files].sort((left, right) => left.localeCompare(right)),
+    timedOutFiles,
     partial: errors.length > 0,
     errors
   };
 }
 
+/** A null stamp is an inconclusive access/stat probe, never a confirmed removal. */
+export type ConfigFileStamp = readonly [file: string, stamp: string | null];
+
 export async function configFilesSnapshot(
   files: string[],
   timeoutMs = getTimeoutMs("backend.manager.configWatchSnapshot.configFilesSnapshot.timeoutMs", 1500)
-): Promise<{ snapshot: string; partial: boolean; errors: string[] }> {
+): Promise<{ snapshot: string; stamps: ConfigFileStamp[]; partial: boolean; errors: string[] }> {
   const errors: string[] = [];
-  const rows = await Promise.all(files.map(async file => {
+  const stamps = await Promise.all(files.map(async (file): Promise<ConfigFileStamp> => {
     try {
       const stat = await bounded(fs.promises.stat(file), timeoutMs, file);
-      return `${file}|${stat.mtimeMs}|${stat.size}`;
+      return [file, `${stat.mtimeMs}|${stat.size}`];
     } catch (error) {
       errors.push(errorSummary(file, error));
-      return `${file}|unavailable`;
+      return [file, timedOut(error) ? null : "unavailable"];
     }
   }));
-  return { snapshot: rows.join("\n"), partial: errors.length > 0, errors };
+  const snapshot = stamps.map(([file, stamp]) => `${file}|${stamp ?? "unavailable"}`).join("\n");
+  return { snapshot, stamps, partial: errors.length > 0, errors };
 }

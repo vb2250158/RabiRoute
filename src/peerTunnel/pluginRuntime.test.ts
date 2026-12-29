@@ -19,6 +19,7 @@ import { PeerConnections } from "./connections.js";
 import { TunnelRtc } from "./rtc.js";
 import { canonicalManagerPluginFixture } from "../manager/canonicalManagerPlugin.fixture.js";
 import { PeerLanServer } from "../manager/peerLanServer.js";
+import { RabiLinkAccountTunnel } from "../manager/rabiLinkAccountTunnel.js";
 
 function gate() {
   let release!: () => void;
@@ -400,6 +401,58 @@ test("one native channel close failure is retained while other sessions and prod
   healthyClose.release(); await assert.rejects(stopped,error=>error===undefined); assert.equal(healthyClosed,true);
   assert.equal(bad.close(),bad.close()); await assert.rejects(bad.close(),error=>error===undefined);
 });
+
+for (const previous of [false, true]) {
+  test("account retirement preserves a failed socket close " + (previous ? "after invalidation" : "during stop"), { timeout: 10_000 }, async t => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "peer-account-stop-"));
+    const account = new RabiLinkAccountTunnel({
+      dataDir: folder, generation: "fixture",
+      relay: () => ({ url: "http://127.0.0.1", token: "fixture", accountId: "fixture", deviceId: "fixture" }),
+      discover: async () => [], services: () => ({}), onStatus() {}
+    });
+    const server = net.createServer(socket => socket.on("error", () => socket.destroy()));
+    server.listen(0, "127.0.0.1"); await once(server, "listening");
+    const socket = net.connect((server.address() as net.AddressInfo).port, "127.0.0.1");
+    const cleanup = gate();
+    t.after(async () => {
+      cleanup.release(); socket.destroy(); server.close();
+      await account.stop().catch(() => {});
+      rmSync(folder, { recursive: true, force: true });
+    });
+    await once(socket, "connect");
+    const channel = new EventEmitter() as TunnelChannel;
+    const failure = new Error("controlled socket failure");
+    let closes = 0;
+    channel.send = async () => {};
+    channel.close = () => new Promise<void>((resolve, reject) => {
+      closes++;
+      socket.once("error", reject);
+      socket.once("close", hadError => { channel.emit("close"); if (!hadError) resolve(); });
+      socket.destroy(failure);
+    });
+    const session = new TunnelSession({} as never, {} as never, channel, { encode: () => Buffer.alloc(0), decode: () => ({}) }, true);
+    const tunnel = account.runtime()!;
+    Reflect.get(tunnel.connections, "own").call(tunnel.connections, session, "remote", "lan");
+    session.trackProducer(cleanup.promise);
+    if (previous) {
+      account.invalidateAll();
+      cleanup.release();
+      await assert.rejects(tunnel.stop(), error => error === failure);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+    const retirement = account.stop();
+    let returned = false;
+    void retirement.then(() => { returned = true; }, () => { returned = true; });
+    if (!previous) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(returned, false, "must join the producer even on socket failure");
+      cleanup.release();
+    }
+    await assert.rejects(retirement, error => error === failure);
+    await assert.rejects(account.stop(), error => error === failure);
+    assert.equal(closes, 1);
+  });
+}
 
 test("RTC stop retains a native close failure observed before final retirement", async () => {
   const rtc = new TunnelRtc([]), current = Reflect.get(rtc,"create").call(rtc);

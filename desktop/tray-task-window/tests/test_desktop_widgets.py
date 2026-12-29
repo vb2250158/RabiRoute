@@ -41,7 +41,7 @@ class WidgetTests(unittest.TestCase):
         stream.persona_chat_history_changed.connect(lambda _: stream._stop.set())
         frames = io.BytesIO(b'event: persona_chat_history_changed\ndata: false\n\n'
                             b'event: persona_chat_history_changed\ndata: {"roleId":"demo"}\n\n')
-        with patch("rabiroute_tray.desktop_pet_events.urlopen", return_value=frames):
+        with patch.object(stream, "_open_subscription", return_value=frames):
             stream._run()
         self.assertEqual(events, [{"roleId": "demo"}])
 

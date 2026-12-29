@@ -1,7 +1,7 @@
 import { getTimeoutMs } from "../shared/timeoutSettings.js";
 import { pluginTreeSnapshot } from "./pluginWatchSnapshot.js";
 import type { PluginWatchSelection } from "./pluginWatchPolicy.js";
-import { collectWatchedConfigFiles, configFilesSnapshot } from "./configWatchSnapshot.js";
+import { collectWatchedConfigFiles, configFilesSnapshot, type ConfigFileStamp } from "./configWatchSnapshot.js";
 import { adapterConfigPath, personaConfigPath, roleConnectionConfigPath } from "../shared/routePaths.js";
 import { sanitizeRoleId } from "../shared/routeIdentity.js";
 
@@ -26,6 +26,7 @@ export type ManagerWatchSnapshotResult = {
   files: string[];
   snapshot: string;
   pluginGroups?: Record<string, string>;
+  configStamps?: readonly ConfigFileStamp[];
   partial: boolean;
   errors: string[];
 };
@@ -51,6 +52,7 @@ async function configSnapshot(request: ConfigWatchSnapshotRequest): Promise<Mana
   return {
     files: discovered.files,
     snapshot: snapshot.snapshot,
+    configStamps: [...snapshot.stamps, ...discovered.timedOutFiles.map(file => [file, null] as const)],
     partial: errors.length > 0,
     errors
   };

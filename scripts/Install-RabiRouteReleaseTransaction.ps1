@@ -15,12 +15,17 @@ param(
     [switch]$RecoverOnly,
     [ValidateSet("", "after-recovery", "after-stage", "after-legacy-task-remove", "after-legacy-task-remove-before-journal", "after-version-move-before-journal", "before-pointer", "after-bootstrap", "after-pointer", "after-autostart-before-journal", "after-autostart")][string]$FaultPoint = "",
     [string]$TestSelfTestScript,
-    [string]$TestLegacyTaskStorePath
+    [string]$TestLegacyTaskStorePath,
+    [switch]$RespectPowerShellExecutionPolicy
 )
 
 $ErrorActionPreference = "Stop"
 $AppId = "io.rabiroute.windows"
 . (Join-Path $PSScriptRoot "windows-release-component-selection.ps1")
+
+$helperPowerShell = @("-NoProfile", "-NonInteractive")
+if (-not $RespectPowerShellExecutionPolicy) { $helperPowerShell += @("-ExecutionPolicy", "Bypass") }
+$helperPowerShell += "-File"
 
 function Full([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\') }
 function Get-InstallMutexName([string]$NormalizedInstallRoot) {
@@ -162,18 +167,26 @@ function Invoke-Checked([string]$File, [string[]]$Arguments, [string]$Label) {
 }
 function Invoke-BootstrapSelfTest([string]$Bootstrap, [string]$Label) {
     if ($TestSelfTestScript) {
-        Invoke-Checked "powershell.exe" @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$TestSelfTestScript,"-Bootstrap",$Bootstrap) $Label
+        Invoke-Checked "powershell.exe" ($helperPowerShell + @($TestSelfTestScript,"-Bootstrap",$Bootstrap)) $Label
     } else { Invoke-Checked $Bootstrap @("--self-test") $Label }
 }
 function Invoke-LegacyTaskMigration([string]$Mode, [string]$BackupRoot = "") {
-    $arguments = @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$LegacyTaskMigrationScript,"-Mode",$Mode)
+    $arguments = $helperPowerShell + @($LegacyTaskMigrationScript,"-Mode",$Mode)
+    if ($RespectPowerShellExecutionPolicy) { $arguments += "-RespectPowerShellExecutionPolicy" }
     if ($BackupRoot) { $arguments += @("-BackupRoot",$BackupRoot) }
     if ($TestLegacyTaskStorePath) { $arguments += @("-TaskStorePath",$TestLegacyTaskStorePath) }
     & powershell.exe @arguments | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Legacy wearable task $Mode failed with ExitCode=$LASTEXITCODE." }
 }
+function Get-RecoveryTaskBackup($Previous, [string]$PreviousRoot) {
+    $path = Full (Join-Path $PreviousRoot "backup\legacy-wearable-task")
+    if ((Full ([string]$Previous.legacyTaskBackupRoot)) -ne $path) {
+        throw "Transaction journal references an unsafe legacy task backup root."
+    }
+    return $path
+}
 function Invoke-Autostart([switch]$Preflight, [switch]$Restore, [string]$SnapshotRoot = "") {
-    $arguments = @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$AutostartScript,"-InstallRoot",$install,"-Enabled",$AutostartEnabled)
+    $arguments = $helperPowerShell + @($AutostartScript,"-InstallRoot",$install,"-Enabled",$AutostartEnabled)
     if ($Preflight) { $arguments += "-PreflightOnly" }
     if ($Restore) { $arguments += "-RestoreSnapshot" }
     elseif ($PreserveAutostart) { $arguments += "-PreserveAutostart" }
@@ -609,6 +622,10 @@ if (Test-Path -LiteralPath $journal) {
     # Validate both files before ANY recovery mutation, including helpers,
     # quarantine restoration, version deletion, or journal/staging cleanup.
     Assert-RecoveryOwnership $previous $install $previousRoot
+    $needsTaskRestore = [string]$previous.legacyTaskMigrationState -in @("planned", "removed")
+    if ($RespectPowerShellExecutionPolicy -and $needsTaskRestore) {
+        Invoke-LegacyTaskMigration "Inspect" (Get-RecoveryTaskBackup $previous $previousRoot)
+    }
     $needsPointerRestore = [string]$previous.state -in @("switching","switched","autostart-applying","autostart-applied","rolled-back")
     $initialPointerRecoveryFailure = $null
     if ($needsPointerRestore) {
@@ -641,12 +658,8 @@ if (Test-Path -LiteralPath $journal) {
     } catch {
         $pointerRecoveryFailure = $_
     }
-    if ([string]$previous.legacyTaskMigrationState -in @("planned", "removed")) {
-        $expectedTaskBackup = Full (Join-Path $previousRoot "backup\legacy-wearable-task")
-        if ((Full ([string]$previous.legacyTaskBackupRoot)) -ne $expectedTaskBackup) {
-            throw "Transaction journal references an unsafe legacy task backup root."
-        }
-        Invoke-LegacyTaskMigration "Restore" $expectedTaskBackup
+    if ($needsTaskRestore) {
+        Invoke-LegacyTaskMigration "Restore" (Get-RecoveryTaskBackup $previous $previousRoot)
     }
     if ($previous.quarantineMoves) { Restore-Quarantined @($previous.quarantineMoves) $install ([string]$previous.quarantineRoot) $previousRoot }
     if (-not $pointerRecoveryFailure) { Remove-JournalVersionIfOwned $previous $install }
@@ -739,8 +752,8 @@ try {
     $legacyTaskMigrationState = "removed"
     Save-Journal "legacy-task-removed" "not-started" $false
     if ($FaultPoint -eq "after-legacy-task-remove") { throw "Injected fault after-legacy-task-remove" }
-    Invoke-Checked "powershell.exe" @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$StopHostScript,"-InstallRoot",$install,"-WorkingRoot",$transactionRoot) "Fenced Host stop"
-    Invoke-Checked "powershell.exe" @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$LegacyMigrationScript,"-InstallRoot",$install) "Legacy lifecycle migration"
+    Invoke-Checked "powershell.exe" ($helperPowerShell + @($StopHostScript,"-InstallRoot",$install,"-WorkingRoot",$transactionRoot)) "Fenced Host stop"
+    Invoke-Checked "powershell.exe" ($helperPowerShell + @($LegacyMigrationScript,"-InstallRoot",$install)) "Legacy lifecycle migration"
     $quarantineMoves = @(Get-LegacyQuarantinePlan $install $release.version $quarantineRoot)
     if ($quarantineMoves.Count) {
         Save-Journal "quarantining" "not-started" $false

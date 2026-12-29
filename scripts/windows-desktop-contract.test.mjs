@@ -132,11 +132,11 @@ test("RabiSpeech documentation has one Host-owned lifecycle entry", () => {
 });
 
 test("installer commits its autostart choice to the Manager desktop settings truth", () => {
-  assert.match(installer, /function InstallTransaction: Boolean/);
+  assert.match(installer, /function InstallTransaction\(var FailureMessage: String\): Boolean;/);
   assert.match(installer, /WizardIsTaskSelected\('autostart'\)/);
   assert.match(installer, /Configure-WindowsAutostart\.ps1/);
   assert.match(installer, /RunPowerShell\([\s\S]*ResultCode/);
-  assert.match(installer, /PrepareToInstall[\s\S]*InstallTransaction/);
+  assert.match(installer, /PrepareToInstall[\s\S]*InstallTransaction\(Result\)/);
   assert.match(releaseTransaction, /\$AutostartEnabled/);
   assert.match(installer, / -AutostartEnabled /);
   assert.match(releaseTransaction, /"-PreflightOnly"/);

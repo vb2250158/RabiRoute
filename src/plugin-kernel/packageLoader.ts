@@ -92,10 +92,16 @@ export function hashPluginPackage(packageRoot: string): Promise<string> {
   return digestPackage(packageRoot);
 }
 
-async function digestPackage(packageRoot: string, watchFiles?: WatchedFile[]): Promise<string> {
+type ReleasedFiles = ReadonlyMap<string, { size: number; sha256: string }>;
+export function verifyReleasedPluginPackage(packageRoot: string, expected: ReleasedFiles): Promise<string> {
+  return digestPackage(packageRoot, undefined, expected);
+}
+
+async function digestPackage(packageRoot: string, watchFiles?: WatchedFile[], expected?: ReleasedFiles): Promise<string> {
   const digest = createHash("sha256");
   let watchBudget = 8 * 1024 * 1024;
   const files = await visitPackage(path.resolve(packageRoot));
+  if (expected && expected.size !== files.length) throw new Error("Release package file count mismatch.");
   files.sort((left, right) => left.relative.localeCompare(right.relative));
   for (let i = 0; i < files.length;) {
     // Read large assets alone. Update the digest in the existing path order.
@@ -107,6 +113,12 @@ async function digestPackage(packageRoot: string, watchFiles?: WatchedFile[]): P
     const data = await readBatch(batch, file => readBytes(file.absolute));
     for (const [index, file] of batch.entries()) {
       const content = data[index]!;
+      if (expected) {
+        const fileRecord = expected.get(file.relative);
+        if (!fileRecord || fileRecord.size !== content.length || fileRecord.sha256 !== createHash("sha256").update(content).digest("hex")) {
+          throw new Error("Release package contents changed.");
+        }
+      }
       digest.update(file.relative, "utf8").update("\0").update(content).update("\0");
       // Reuse the immutable verification read. Unknown and oversized entries
       // take the normal package loading path when their watcher fires.

@@ -3,10 +3,12 @@ from __future__ import annotations
 from .timeout_settings import get_timeout_seconds
 
 import json
+import socket
 import threading
 from collections.abc import Iterator
+from http.client import HTTPConnection, HTTPException, HTTPResponse
 from typing import BinaryIO
-from urllib.request import Request, urlopen
+from urllib.request import HTTPHandler, Request, build_opener
 
 from PySide6.QtCore import QObject, Signal
 
@@ -62,8 +64,8 @@ class DesktopPetEventStream(QObject):
             self._headers["x-rabiroute-desktop-presentation"] = "1"
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._response: object | None = None
-        self._response_lock = threading.Lock()
+        self._reader: socket.socket | None = None
+        self._reader_lock = threading.Lock()
         self._connected = False
 
     @property
@@ -79,28 +81,50 @@ class DesktopPetEventStream(QObject):
 
     def stop(self) -> None:
         self._stop.set()
-        with self._response_lock:
-            response = self._response
-        if response is not None:
-            try:
-                response.close()  # type: ignore[attr-defined]
-            except OSError:
-                pass
+        # Closing HTTPResponse here waits for the reader's buffered I/O lock.
+        # Wake only this subscription and let the worker close its own response.
+        with self._reader_lock:
+            if self._reader is not None:
+                try:
+                    self._reader.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass  # The peer already closed this subscription.
         thread = self._thread
-        if thread is not None and thread.is_alive():
+        if thread is not None and thread is not threading.current_thread() and thread.is_alive():
             thread.join(timeout=get_timeout_seconds("desktop.pet.eventsStop", 2))
         if thread is None or not thread.is_alive():
             self._thread = None
 
+    def _watch_socket(self, connection: socket.socket) -> None:
+        with self._reader_lock:
+            if self._stop.is_set():
+                raise InterruptedError("Subscription stopped during connect")
+            if self._reader is not None:
+                self._reader.close()
+            # urllib relinquishes its socket when it hands off the response.
+            self._reader = connection.dup()
+
+    def _open_subscription(self) -> HTTPResponse:
+        watch = self._watch_socket
+
+        class SubscriptionConnection(HTTPConnection):
+            def connect(self) -> None:
+                super().connect()
+                watch(self.sock)  # Arm cancellation before waiting for headers.
+
+        class SubscriptionHandler(HTTPHandler):
+            def http_open(self, request: Request) -> HTTPResponse:
+                return self.do_open(SubscriptionConnection, request)
+
+        request = Request(self._url, method="GET", headers=self._headers)
+        return build_opener(SubscriptionHandler()).open(
+            request, timeout=get_timeout_seconds("desktop.pet.eventsIdle", 65)
+        )
+
     def _run(self) -> None:
         while not self._stop.is_set():
-            response: object | None = None
             try:
-                request = Request(self._url, method="GET", headers=self._headers)
-                with urlopen(request, timeout=get_timeout_seconds("desktop.pet.eventsIdle", 65)) as opened_response:
-                    response = opened_response
-                    with self._response_lock:
-                        self._response = response
+                with self._open_subscription() as response:
                     if self._stop.is_set():
                         return
                     if not self._connected:
@@ -137,16 +161,15 @@ class DesktopPetEventStream(QObject):
                             self.voice_assistant_playback.emit(payload)
                         elif event_name == "playback_changed" and isinstance(payload, dict):
                             self.playback_changed.emit(payload)
-            except AttributeError:
-                if not self._stop.is_set():
-                    raise
-            except (OSError, TimeoutError, ValueError):
+            except (OSError, HTTPException, ValueError):
                 pass
             finally:
-                with self._response_lock:
-                    if self._response is response:
-                        self._response = None
-                if self._connected and not self._stop.is_set():
+                with self._reader_lock:
+                    if self._reader is not None:
+                        self._reader.close()
+                        self._reader = None
+                if self._connected:
                     self._connected = False
-                    self.connection_changed.emit(False)
+                    if not self._stop.is_set():
+                        self.connection_changed.emit(False)
             self._stop.wait(3.0)

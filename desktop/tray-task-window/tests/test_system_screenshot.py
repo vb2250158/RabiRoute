@@ -1691,6 +1691,23 @@ class SystemScreenshotTest(unittest.TestCase):
             self.assertTrue(screenshot_hotkey.stopped)
             self.assertTrue(clipboard_hotkey.stopped)
 
+    def test_login_shortcut_failure_notifies_once_until_recovery(self) -> None:
+        from unittest.mock import Mock
+        from rabiroute_tray.windows_app_identity import StartupShortcutConflict
+
+        controller = Mock(_startup_failure=None)
+        sync = SystemScreenshotController._sync_login_startup
+        conflict = StartupShortcutConflict("cannot verify shortcut")
+        results = [conflict, conflict, None, conflict, OSError("full"), OSError("still full"), None]
+        with patch("rabiroute_tray.system_screenshot.sync_startup_shortcut", side_effect=results) as apply:
+            for expected in (1, 1, 1, 2, 3, 3, 3):
+                sync(controller, True)
+                self.assertEqual(controller._notify.call_count, expected)
+            self.assertEqual(apply.call_count, len(results))
+        self.assertIn("RabiRoute.lnk", controller._notify.call_args_list[0].args[1])
+        self.assertIn("磁盘空间", controller._notify.call_args.args[1])
+        self.assertIsNone(controller._startup_failure)
+
     def test_clipboard_image_creates_a_pinned_window(self) -> None:
         image = QImage(24, 18, QImage.Format.Format_ARGB32)
         image.fill(Qt.GlobalColor.yellow)

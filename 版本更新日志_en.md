@@ -9,6 +9,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Fixed a persistent page outage when the plugin catalog worker exits before publication. During an upgrade, a verified catalog can resume read-only access while the original publication remains unresolved.
+- WebGUI prioritizes resources for the requested plugin page and retries temporary catalog or module-list outages. Recovery keeps the original link. Access denial removes the previous pages and commands.
+- Device Link no longer preloads the role list. Legacy bookmarks open only their bound role. Connector edits preserve account templates and activation settings. If an older Manager could change another account or reset rules, WebGUI retains the draft and explains how to proceed.
+- Web updates exclude local reference caches and preserve assets used by open pages and rollback versions.
+- Windows login startup now keeps valid shortcuts and verifies new ones before placing them in the Startup folder. It warns once per incident when storage is full or a shortcut is unrecognized.
+- The tray interrupts idle desktop event subscriptions during shutdown so it can exit without waiting for the next server heartbeat.
+- Windows releases and incremental updates include both installation guides so Agent skills can resolve their documentation links during sync.
+- Plugin update checks report missing scripts and styles referenced by local HTML files before installation.
 - The update audit compares plugin versions, running files and pinning policies across computers. It reports different files under the same version and preserves disabled plugins and optional component choices.
 - The Windows submission check reads Git paths and files as UTF-8, preventing false reports for Chinese manifests and checking new and staged files with Chinese names.
 - Voice Assistant 1.1.137 shares one asynchronous Windows proxy lookup across concurrent requests, with a three-second timeout. Cancelling a request leaves other accounts unaffected.
@@ -99,6 +107,15 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Codex plugin io.rabiroute.agent.codex 0.1.77 loads pasted images and images viewed during progress on demand. Chat history keeps the message text and image order.
 
 - Persona (io.rabiroute.manager.persona 0.1.207) moves the Agent Services tabs into the page header and shows the destination and status alongside the conversation title. Tighter spacing fits more messages, conversations and subagents on screen. You can also preview, zoom and download images in Codex conversations and progress updates.
+
+## 0.15.268 - 2026-12-29
+
+- Configuration monitoring reports a timed-out file check and keeps the last confirmed state for that file. Other edits still take effect while the check recovers.
+- The local update API can switch between bundled and approved managed packages of the same version. Version pins, disabled instances and permissions stay in place.
+- If the previous heartbeat scheduler blocks its replacement, the Manager waits for both instances to retire, checks package selections and permissions again, and attempts one startup. It checks existing delivery receipts without resending accepted requests.
+- Relay 0.1.18 cancels read-only device and model catalog probes on shutdown. Accepted writes keep their original requests, and failed connection closes remain visible.
+- Computer connector 0.4.72 updates plugin loading and Voice Assistant. Windows workers extract the recorder faster on first start and still check its size and hash. Existing work stays in place while each node’s running version is checked separately.
+- Managed Windows installers can use the target computer’s PowerShell execution policy. Developer releases refresh the setup scripts and rebuild and verify the Web archive against the final backend and pages.
 
 ## 0.15.267 - 2026-12-28
 

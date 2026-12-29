@@ -104,15 +104,18 @@ function collectFiles(root, current = root, output = []) {
   return output;
 }
 
+function isReleaseDocumentation(releasePath) {
+  return releasePath.toLowerCase().startsWith("docs/") || /^(?:README(?:_zh)?|INSTALL(?:_en)?)\.md$/i.test(releasePath);
+}
+
 function isActiveManagerTruthPath(releasePath) {
   const normalized = releasePath.toLowerCase();
   return normalized.startsWith("dist/")
     || normalized.startsWith("ribiwebgui/dist/")
     || normalized.startsWith("scripts/")
     || normalized.startsWith("plugin-adapters/")
-    || normalized.startsWith("docs/")
+    || isReleaseDocumentation(releasePath)
     || normalized.startsWith("skills/")
-    || /^README(?:_zh)?\.md$/i.test(releasePath)
     || /^plugin-adapters\/[^/]+\/README(?:_en)?\.md$/i.test(releasePath);
 }
 
@@ -153,7 +156,7 @@ function assertNoRetiredManagerSemantics(payloadRoot, files) {
     const pluginOwned = pluginPackage || normalized.startsWith("plugin-adapters/");
     const strictOperational = normalized.startsWith("dist/manager")
       || (normalized.startsWith("scripts/") && /(?:^|[\/_.-])manager/i.test(normalized));
-    const documentation = normalized.startsWith("docs/") || /^readme(?:_zh)?\.md$/i.test(entry.path);
+    const documentation = isReleaseDocumentation(entry.path);
     const managerPatterns = strictOperational
       ? RETIRED_OPERATIONAL_MANAGER_PATTERNS
       : documentation

@@ -125,6 +125,30 @@ for (const mode of ["failure", "abort"] as const) test(`backend ${mode} stops cl
   } finally { reads.releaseAll(); await outcome; }
 });
 
+test("local reference cache trees stay outside Web builds without hiding public assets", async t => {
+  const f = await fixture(t);
+  await f.write("assets/reference-cache-demo/public.svg", "public");
+  await f.write("ribiwebgui/dist/assets/reference-cache.css", "public");
+  await f.write("assets/icons/reference-cache/icon.svg", "nested public");
+  await f.write("docs/assets/reference-cache/example.md", "documentation");
+  const baseline = await buildWebPatch(f.packageRoot, f.output);
+  await f.write("assets/reference-cache/private/fixture.js", "local only");
+  await f.write("ribiwebgui/dist/ASSETS/Reference-Cache/nested/fixture.json", "local only");
+  const reads = t.mock.method(fs, "readdir");
+  const revision = await buildWebPatch(f.packageRoot, f.output);
+  const manifest = await verifyWebPatch(path.join(f.output, revision), revision);
+  assert.deepEqual(manifest.files.filter(file => /^web\/assets\/reference-cache\//i.test(file.path)), []);
+  assert.equal(revision, baseline);
+  assert.equal(manifest.backend, referenceBackend(f.contents));
+  assert.deepEqual(manifest.modules, [{ pluginId: "io.fixture", version: "1", entry: "web/assets/0.js" }]);
+  for (const name of ["web/assets/reference-cache-demo/public.svg", "web/assets/reference-cache.css",
+    "web/assets/icons/reference-cache/icon.svg", "docs/assets/reference-cache/example.md"]) {
+    assert.ok(manifest.files.some(file => file.path === name), name);
+  }
+  const scanned = reads.mock.calls.map(call => path.relative(f.packageRoot, String(call.arguments[0])).split(path.sep).join("/"));
+  assert.deepEqual(scanned.filter(dir => /^(?:ribiwebgui\/dist\/)?assets\/reference-cache(?:\/|$)/i.test(dir)), []);
+});
+
 test("parallel Web build keeps duplicate precedence, complete hashes and the serial manifest contract", async t => {
   const f = await fixture(t), original = fs.copyFile.bind(fs);
   let active = 0, peak = 0, copies = 0;

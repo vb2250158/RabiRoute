@@ -222,6 +222,8 @@ export type GatewayPayload = {
 };
 
 export type RouteCatalogVersion = {
+  /** Exact account identifiers and preservation of account-owned settings. */
+  connectorIdentityVersion?: number;
   contentHash: string;
   routeConfigHash: string;
   presentationHash: string;

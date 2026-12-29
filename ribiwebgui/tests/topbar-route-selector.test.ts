@@ -33,7 +33,7 @@ test("the sidebar owns the role switcher and the scoped Route selector", () => {
   assert.doesNotMatch(app, /<v-app-bar\b/);
   assert.equal((app.match(/<v-(?:select|autocomplete)\b/g) || []).length, 1);
   assert.doesNotMatch(topbar, /<v-select|<v-autocomplete|RoleSourcePicker/);
-  assert.match(sidebar, /class="sidebar-context">\s*<RoleSourcePicker @select="selectRole" \/>/);
+  assert.match(sidebar, /class="sidebar-context">\s*<RoleSourcePicker v-if="showRoleSwitcher" @select="selectRole" \/>/);
   assert.match(topbar, /class="page-bar-title">\{\{ pageTitle \}\}<\/h1>/);
   const picker = fs.readFileSync(path.join(root, "src/components/RoleSourcePicker.vue"), "utf8");
   assert.match(picker, /store\.selectedRoleId/);

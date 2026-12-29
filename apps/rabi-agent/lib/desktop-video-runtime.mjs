@@ -7,6 +7,9 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { createGunzip } from "node:zlib";
 
+// Large recorder assets are verified before the worker declares itself ready.
+// Bound stream buffers while avoiding thousands of small reads and writes on cold installs.
+const recorderChunkBytes = 1024 * 1024;
 const bundledDirectory = fileURLToPath(new URL("../dist/desktop-video/win-x64/", import.meta.url));
 const previousDirectory = fileURLToPath(new URL("../runtime/desktop-video/win-x64/", import.meta.url));
 const runtimeDirectory = existsSync(path.join(bundledDirectory, "ffmpeg.json")) ? bundledDirectory : previousDirectory;
@@ -23,7 +26,7 @@ export async function prepareDesktopVideoRuntime(directory = runtimeDirectory) {
   const executable = path.join(directory, "ffmpeg.exe");
   if ((await stat(executable).catch(error => { if (error.code !== "ENOENT") throw error; }))?.size === size) {
     const currentHash = createHash("sha256");
-    for await (const chunk of createReadStream(executable)) currentHash.update(chunk);
+    for await (const chunk of createReadStream(executable, { highWaterMark: recorderChunkBytes })) currentHash.update(chunk);
     if (currentHash.digest("hex") === sha256) return;
   }
   const temporary = path.join(directory, `.ffmpeg-${randomUUID()}.tmp`);
@@ -36,8 +39,12 @@ export async function prepareDesktopVideoRuntime(directory = runtimeDirectory) {
     callback(null, chunk);
   } });
   try {
-    await pipeline(createReadStream(path.join(directory, "ffmpeg.exe.gz")), createGunzip(), verify,
-      createWriteStream(temporary, { flags: "wx" }));
+    await pipeline(
+      createReadStream(path.join(directory, "ffmpeg.exe.gz"), { highWaterMark: recorderChunkBytes }),
+      createGunzip({ chunkSize: recorderChunkBytes }),
+      verify,
+      createWriteStream(temporary, { flags: "wx", highWaterMark: recorderChunkBytes })
+    );
     if (bytes !== size || hash.digest("hex") !== sha256) throw new Error("Packaged FFmpeg failed SHA-256 verification.");
     await rename(temporary, executable);
   } finally { await rm(temporary, { force: true }); }

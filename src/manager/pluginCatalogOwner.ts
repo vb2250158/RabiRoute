@@ -6,7 +6,9 @@ import { assertTrustedLanAgentPrincipal } from "./lanAgentRequestAccess.js";
 import { getTrustedLanAgentSource } from "./lanAgentBodyAuthority.js";
 import type { PluginCatalogApiContext, PluginCatalogInvocation } from "./pluginCatalogRoutes.js";
 import { errorResponsePresentation } from "../shared/errorPresentation.js";
-import { isNodeEnrollmentInstallerResource } from "./webguiLanAccess.js";
+import { isDirectLoopbackRequest, isNodeEnrollmentInstallerResource } from "./webguiLanAccess.js";
+import { rabiLinkTransportAssertionPresent } from "./rabiLinkAgentDeviceConnection.js";
+import type { InstalledSourceChoice } from "./updates/installedSource.js";
 
 export type PluginCatalogAction = "catalog.read" | "reconciliation.read" | "reconciliation.run" | "modules.list" | "modules.read" | "instances.read" | "instances.update"
   | "packages.list" | "packages.import" | "packages.inspectUrl" | "packages.importUrl" | "instances.install" | "instances.remove";
@@ -87,7 +89,7 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
         invocation,
         async execute(input: { host?: string | null; webRelease?: string | null; id?: string; rev?: string; relativePath?: string; expectedRevision?: string; enabled?: boolean;
           sourceDirectory?: string; pluginId?: string; version?: string; instanceId?: string; followPackageMigrations?: true;
-          url?: string; expectedArchiveSha256?: string; subdirectory?: string }): Promise<ApiOperationResult> {
+          installedSource?: InstalledSourceChoice; url?: string; expectedArchiveSha256?: string; subdirectory?: string }): Promise<ApiOperationResult> {
           try {
             assertCurrent();
             if (mutation && readOnly) return { ...json(403, { code: -1, message: "Manager is running in read-only acceptance mode." }), mutationOutcome: "not_started" };
@@ -110,10 +112,19 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
               if (!management || !listInstances || !updateInstance) return json(503, { code: -1, message: "Plugin management is unavailable." });
               let value: unknown;
               if (action === "instances.update") {
+                if (input.installedSource !== undefined) {
+                  if (input.enabled !== undefined || input.version !== undefined || input.followPackageMigrations !== undefined) {
+                    fail(400, "API_PLUGIN_VERSION_SELECTION_CONFLICT", "body.installedSource");
+                  }
+                  if (principal || source || !isDirectLoopbackRequest(request) || rabiLinkTransportAssertionPresent(request)) {
+                    fail(403, "API_PLUGIN_SOURCE_LOCAL_ONLY", "body.installedSource");
+                  }
+                }
                 if (input.followPackageMigrations === true && input.version !== undefined) fail(400, "API_PLUGIN_VERSION_SELECTION_CONFLICT", "body.followPackageMigrations");
                 assertCurrent(); dispatched = true;
                 value = await updateInstance.call(management, input.id!, { expectedRevision: input.expectedRevision!,
-                  enabled: input.enabled, version: input.version, followPackageMigrations: input.followPackageMigrations }, invocation);
+                  enabled: input.enabled, version: input.version, followPackageMigrations: input.followPackageMigrations,
+                  ...(input.installedSource && { installedSource: input.installedSource }) }, invocation);
               } else value = await listInstances.call(management, invocation);
               assertCurrent();
               return { ...json(200, { code: 0, data: value }), ...(mutation ? { mutationOutcome: "unknown" as const } : {}) };
@@ -173,6 +184,8 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
               || action === "instances.update" && (input.version !== undefined || input.followPackageMigrations === true);
             const hint = instanceMutation && nativeCode === "PLUGIN_SETTINGS_REVISION_CONFLICT"
               ? help(nativeCode, "body.expectedRevision", "Read GET /api/plugins/instances for data.revision and instances[].instanceId. Merge the intended change with the current state before submitting its exact revision.")
+              : action === "instances.update" && nativeCode === "PLUGIN_INSTALLED_SOURCE_CONFLICT"
+                ? help(nativeCode, "body.installedSource", "Read GET /api/plugins/instances for the original instance's revision, pinned state, selected source and running hash. Preserve the existing operation. Check its result before making another change.")
               : instanceMutation && nativeCode === "PLUGIN_INSTANCE_NOT_FOUND"
                 ? help(nativeCode, "path.id", "Read GET /api/plugins/instances for currently visible data.instances[].instanceId, including disabled and failed instances. Use the complete instance ID from the original target, not a package ID. Fully retired instances may be absent; an empty listing does not authorize replacing their identity.")
                 : instanceMutation && nativeCode === "PLUGIN_INSTANCE_SETTINGS_INVALID"

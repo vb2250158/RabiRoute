@@ -2,6 +2,14 @@ import { ref } from "vue";
 import { activeWebPlugins, type WebPluginCatalogStatus } from "./pluginContributions";
 import { prefetchWebPluginModuleCatalog, refreshWebPluginModules, webPluginModulesPending } from "./pluginModules";
 import { pluginCatalogStore } from "./pluginCatalogStore";
+import { pluginCatalogClient, WebPluginCatalogRequestError } from "./pluginCatalogClient";
+import { createPluginCatalogRecovery } from "./pluginCatalogRecovery";
+
+export const catalogRecovery = createPluginCatalogRecovery();
+pluginCatalogClient.onDeferredAccessDenied = failure => {
+  pluginCatalogStore.revokeAccess(failure);
+  catalogRecovery.settled(failure);
+};
 
 type Refresh = () => Promise<void>;
 type ReportFailure = (message: string, error: unknown) => void;
@@ -12,7 +20,7 @@ let catalogFlight: Promise<void> | undefined;
 let catalogChangedDuringRead = false;
 let initialModuleRead: AbortController | undefined;
 
-async function refreshInitialCatalog(): Promise<void> {
+async function refreshInitialCatalog(report?: ReportFailure): Promise<void> {
   const controller = new AbortController();
   initialModuleRead = controller;
   const modules = prefetchWebPluginModuleCatalog(controller.signal).then(value => ({ value }), error => ({ error }));
@@ -37,8 +45,8 @@ async function refreshInitialCatalog(): Promise<void> {
           const plugin = active.get(id);
           return plugin?.pluginId === pluginId && plugin.manifest.version === version;
         });
-      await refreshWebPluginModules({ initialization: "background", prefetched: matches ? result.value : undefined });
-    });
+      await refreshWebPluginModules({ initialization: "background", presentation: confirmed, prefetched: matches ? result.value : undefined });
+    }, report);
   } finally {
     if (initialModuleRead === controller) initialModuleRead = undefined;
     controller.abort();
@@ -53,17 +61,36 @@ export function refreshWebPluginCatalog(catalogChanged = false): Promise<void> {
     }
     return catalogFlight;
   }
+  catalogRecovery.reading();
+  let moduleFailure: WebPluginCatalogRequestError | undefined;
+  const report: ReportFailure = (message, error) => {
+    if (error instanceof WebPluginCatalogRequestError) {
+      moduleFailure = error;
+      if (error.denied) pluginCatalogStore.revokeAccess(error);
+    }
+    console.error(message, error);
+  };
   catalogFlight = (async () => {
     do {
       catalogChangedDuringRead = false;
+      moduleFailure = undefined;
       if (pluginCatalogStore.status.value === "idle") {
-        await refreshInitialCatalog();
+        await refreshInitialCatalog(report);
       } else {
         await pluginCatalogStore.refresh();
-        if (pluginCatalogStore.status.value === "ready") await refreshWebPluginModulesSafely();
+        // Keep the last confirmed graph intact if its matching catalog could not be read.
+        if (!catalogChangedDuringRead && pluginCatalogStore.status.value === "ready" && !pluginCatalogStore.lastRefreshError.value) {
+          await refreshWebPluginModulesSafely(undefined, report);
+        }
       }
     } while (catalogChangedDuringRead);
-  })().finally(() => { catalogFlight = undefined; });
+  })().finally(() => {
+    // A publication may cancel the prefetch just before the first catalog is
+    // accepted. Even if its follow-up fails, leave the retry controls available.
+    initialRefreshSettled.value = true;
+    catalogFlight = undefined;
+    catalogRecovery.settled(pluginCatalogStore.lastReadFailure() ?? moduleFailure);
+  });
   return catalogFlight;
 }
 
@@ -78,7 +105,7 @@ export function webPluginPageLoading(status: WebPluginCatalogStatus): boolean {
  * rendering its recovery controls or other active Bundle pages.
  */
 export async function refreshWebPluginModulesSafely(
-  refresh: Refresh = () => refreshWebPluginModules({ initialization: "background" }),
+  refresh: Refresh = () => refreshWebPluginModules({ initialization: "background", presentation: pluginCatalogStore.currentCatalog() }),
   reportFailure: ReportFailure = (message, error) => console.error(message, error)
 ): Promise<boolean> {
   pendingRefreshes.value++;

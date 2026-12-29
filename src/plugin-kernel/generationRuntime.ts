@@ -81,6 +81,22 @@ export type GenerationRuntimeOptions = Readonly<{
   onPublished?: (generation: PluginGeneration) => void;
 }>;
 
+/** A rejected exclusive-start barrier whose two physical owners later closed. */
+export type ConfirmedStartupHandoff = Readonly<{
+  previous: PluginIdentity;
+  blocked: PluginIdentity;
+  generationId: string;
+  /** Only admit an unchanged graph with this one missing activation. */
+  matches(candidates: readonly PluginCandidate[], readyRequires: readonly string[]): boolean;
+}>;
+
+type BlockedStartup = Readonly<{
+  previous: ActivePluginState;
+  replacementId: string;
+  intent: number;
+  notify: (handoff: ConfirmedStartupHandoff) => void;
+}>;
+
 export type GenerationSwitchOptions = Readonly<{
   readyRequires?: readonly string[];
   /** Await remains the default; background returns the committed initialization intent. */
@@ -89,6 +105,10 @@ export type GenerationSwitchOptions = Readonly<{
   requiredCapabilityPolicy?: "strict" | "report";
   /** Per-invocation synchronous source/identity assertion after preparation, before publication. */
   beforePublish?: () => void;
+  /** Refresh the recovery profile after preparation and before the synchronous publication fence. */
+  startupHandoff?: Readonly<{ confirmation: ConfirmedStartupHandoff; verifyPrepared(): Promise<void> }>;
+  /** Host-owned opt-in. A notification never authorizes a switch or replays work. */
+  onStartupRetirementConfirmed?: (handoff: ConfirmedStartupHandoff) => void;
 }>;
 
 function assertBeforePublish(options: GenerationSwitchOptions): void {
@@ -358,6 +378,7 @@ export class GenerationRuntime {
   #active = new Map<string, ActivePluginState>();
   readonly #unconfirmedRetirements = new Map<string, Set<ActivePluginState>>();
   readonly #cancelledInitializationScopes = new WeakSet<EffectScope>();
+  readonly #blockedStartups = new WeakMap<object, BlockedStartup>();
 
   constructor(options: GenerationRuntimeOptions) {
     this.#host = options.host;
@@ -409,6 +430,9 @@ export class GenerationRuntime {
     const retrying = candidates.filter(candidate => this.#current.records.some(record =>
       record.identity.instanceId === candidate.instanceId && record.status === "failed"));
     if (retrying.length) await Promise.all(retrying.map(candidate => this.#joinWork(candidate.instanceId)));
+    if (options.startupHandoff && !options.startupHandoff.confirmation.matches(candidates, options.readyRequires ?? this.#defaultReadyRequires)) {
+      throw new Error("Startup handoff is no longer current.");
+    }
     const intent = ++this.#intent;
     const previousGenerationId = this.#current.id;
     await this.#enqueue(async () => {
@@ -697,6 +721,11 @@ export class GenerationRuntime {
     };
 
     const activationPlan = dependencyComponents(effectiveCandidates, plan, previousActive, signatures);
+    const confirmation = options.startupHandoff?.confirmation;
+    if (confirmation && (confirmation.generationId !== previous.id || isolated.diagnostics.size
+      || activationPlan.rebuilding.size !== 1 || !activationPlan.rebuilding.has(confirmation.blocked.instanceId))) {
+      throw new Error("Startup handoff cannot change another activation.");
+    }
     for (const component of activationPlan.components) {
       for (const instanceId of component) componentForInstance.set(instanceId, component);
       const waiting = component.filter(instanceId => plan.waiting.has(instanceId));
@@ -1063,6 +1092,11 @@ export class GenerationRuntime {
     // publication and the services/contributions generation pointer.
     const publicationCandidates = preparedToCommit.filter(state => nextActive.get(state.identity.instanceId) === state);
     try {
+      if (options.startupHandoff) {
+        const admission = this.#intent;
+        await options.startupHandoff.verifyPrepared();
+        if (this.#disposal || this.#disposed || admission !== this.#intent) throw new Error("Startup handoff was superseded.");
+      }
       assertBeforePublish(options);
       for (const state of publicationCandidates) {
         if (nextActive.get(state.identity.instanceId) !== state) continue;
@@ -1145,11 +1179,20 @@ export class GenerationRuntime {
       this.#trackWork([state.identity.instanceId], recorded);
       return [state.identity.instanceId, retirement] as const;
     }));
+    const intent = this.#intent;
     for (const state of publishing) {
       const retirement = retirements.get(state.identity.instanceId);
       const previousRetirement = retirement ? retirement.then(diagnostics => {
-        if (diagnostics.length) throw new AggregateError(diagnostics.map(item => new Error(item.message)),
+        // An earlier effect can time out while another disposer still joins the same owner.
+        if (!diagnostics.some(item => !item.lateConfirmed)) return;
+        const error = new AggregateError(diagnostics.map(item => new Error(item.message)),
           `Previous plugin activation did not retire: ${state.identity.instanceId}.`);
+        // Bind the actual rejection. A plugin error with the same message is unrelated.
+        const previous = previousActive.get(state.identity.instanceId);
+        if (options.onStartupRetirementConfirmed && previous?.signature === state.signature) this.#blockedStartups.set(error, {
+          previous, replacementId: state.identity.activationId, intent, notify: options.onStartupRetirementConfirmed
+        });
+        throw error;
       }) : Promise.resolve();
       const retirementBarrier = previousRetirement.then(() => {
         this.#assertRetirementConfirmed(state.identity.instanceId);
@@ -1312,6 +1355,43 @@ export class GenerationRuntime {
       ? Object.freeze({ ...generation, cleanupDiagnostics })
       : generation;
     this.#current = published;
+    const blocker = error instanceof Error ? this.#blockedStartups.get(error) : undefined;
+    if (blocker && blocker.replacementId === identity.activationId && removedStates.length === 1 && !uncertain.size) {
+      this.#observeBlockedStartup(blocker, failedState, generation.id);
+    }
+  }
+
+  #observeBlockedStartup(blocker: BlockedStartup, failed: ActivePluginState, generationId: string): void {
+    const { previous, intent, notify } = blocker;
+    const current = () => !this.#disposal && !this.#disposed && intent === this.#intent
+      && this.#current.id === generationId && this.#pumpFailure === undefined && !this.#ownedWork.size
+      && ![...this.#initializations.values()].some(flight => !flight.settled || flight.failure)
+      && !this.pendingRetirements().length && this.#current.records.every(record =>
+        record.identity.activationId === failed.identity.activationId
+          ? record.status === "failed" : record.status === "active" && !record.error && !record.initialization);
+    // Observe outside the queue. Unconfirmed work must never hold up a disable or shutdown.
+    const owners = new Set([previous.scope, failed.scope]);
+    for (const states of this.#unconfirmedRetirements.values()) for (const state of states) owners.add(state.scope);
+    void Promise.all([...owners].map(scope => scope.whenRetirementSettles())).then(async () => {
+      if ([...owners].some(scope => !scope.retirementConfirmed())) return;
+      await this.#joinWork();
+      if (!current()) return;
+      notify(Object.freeze({
+        previous: previous.identity, blocked: failed.identity, generationId,
+        matches: (candidates: readonly PluginCandidate[], readyRequires: readonly string[]) => {
+          if (!current() || candidates.length !== this.#active.size + 1
+            || JSON.stringify([...readyRequires].sort()) !== JSON.stringify(this.#current.readyRequires)) return false;
+          const pending = new Map(this.#active);
+          pending.set(failed.identity.instanceId, failed);
+          for (const candidate of candidates) {
+            const state = pending.get(candidate.instanceId);
+            if (!state || candidateSignature(candidate, candidate.manifest.permissions) !== state.signature) return false;
+            pending.delete(candidate.instanceId);
+          }
+          return !pending.size;
+        }
+      }));
+    }).catch(() => { /* A notification cannot change a published runtime failure. */ });
   }
 
   async #disposeNow(): Promise<void> {

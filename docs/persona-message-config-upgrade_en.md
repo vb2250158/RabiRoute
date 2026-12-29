@@ -4,6 +4,12 @@ English | [简体中文](persona-message-config-upgrade.md)
 
 Messages, the second tab in Role configuration, manages a persona's message Routes. The separate Route configuration sidebar entry is removed. Create persona replaces Quick setup and opens the persona creation dialog. The entry now sits at the top right of Role services → Role list.
 
+## Editing a message account
+
+A message account can connect independently. Editing it in Message Services retains existing templates and its activation setting. Link a role explicitly when the account needs a role identity, memory or role-specific rules. Old bookmarks resolve the role and source computer from the original connection. If the binding is missing, the page prompts you to check the connection and keeps the previous role editor closed.
+
+Older Managers can misread double underscores in account names or reset existing automation rules while saving a connection. If a warning appears, keep the page open and update the Manager. WebGUI retains the draft and stops before sending the affected save or delete request. Earlier requests awaiting confirmation are still checked by their original operation ID.
+
 ## Configuration ownership
 
 | File | Contents |

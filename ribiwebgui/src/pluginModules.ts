@@ -1,8 +1,8 @@
 import { h, ref, type Component } from "vue";
 import { webReleaseQuery } from "./webRelease";
-import { getTimeoutMs } from "./timeoutSettingsClient";
 import { checkWebRuntime } from "./webRuntime";
 import { managerResourceUrl } from "./managerApi";
+import { getTimeoutMs } from "./timeoutSettingsClient";
 import type { WebRuntimeImports } from "../../plugins/contracts/plugin-sdk/web-runtime.mjs";
 import {
   beginTrustedWebPageReplacement,
@@ -24,7 +24,8 @@ import {
 } from "./pluginRenderers";
 import { registerTrustedWebCommand, type TrustedWebCommandRegistration } from "./pluginCommands";
 import { registerPluginTranslations, type PluginTranslationCatalogs } from "./i18n/translationRegistry";
-import type { WebPluginCatalogRevision } from "./pluginCatalogClient";
+import { pluginCatalogClient, readWebPluginJson, WebPluginCatalogRequestError, type WebPluginCatalog, type WebPluginCatalogRevision } from "./pluginCatalogClient";
+import { availableWebContributions } from "./pluginContributions";
 
 type WebPluginModuleInstanceDescriptor = Readonly<{
   instanceId: string;
@@ -87,6 +88,7 @@ type ModuleSlot = {
   intent: number;
   processed: number;
   work?: Promise<void>;
+  preparation?: AbortController;
   failure?: Readonly<{ error: unknown }>;
   retiringPeers?: readonly { id: string; slot: ModuleSlot; owner?: ModuleOwner }[];
 };
@@ -115,8 +117,17 @@ export function retainActiveWebPluginModule(
 onActiveTrustedWebPageChanged(() => {
   if (!deferredReplacement || deferredRefreshFlight || disposing) return;
   // Re-read the current catalog; an earlier queued descriptor may already be superseded.
+  const epoch = metadataEpoch;
   deferredRefreshFlight = refreshWebPluginModules({ initialization: "background" })
-    .catch(error => console.warn('Deferred Web plugin refresh failed; unrelated modules remain available.', error))
+    .catch(error => {
+      if (epoch !== metadataEpoch) return;
+      if (error instanceof WebPluginCatalogRequestError && error.denied) {
+        if (pluginCatalogClient.onDeferredAccessDenied) pluginCatalogClient.onDeferredAccessDenied(error);
+        else return disposeWebPluginModules().catch(reason => console.error("Deferred Web plugin retirement failed.", reason));
+        return;
+      }
+      console.warn('Deferred Web plugin refresh failed; unrelated modules remain available.', error);
+    })
     .finally(() => { deferredRefreshFlight = undefined; });
 });
 
@@ -150,12 +161,7 @@ export function sameWebPluginModuleInstances(
 }
 
 async function list(signal: AbortSignal): Promise<{ modules: readonly WebPluginModuleDescriptor[]; invalidIds: ReadonlySet<string>; unidentified: boolean; failures: unknown[]; snapshot?: WebModuleCatalogSnapshot }> {
-  const response = await fetch(`/api/plugins/modules${webReleaseQuery()}`, {
-    cache: "no-store",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("webgui.plugins.read", 15000))])
-  });
-  if (!response.ok) throw new Error(`Unable to load Web plugin modules: ${response.status}.`);
-  const body = await response.json() as { code?: unknown; data?: { modules?: unknown; catalogSnapshot?: WebModuleCatalogSnapshot } };
+  const body = await readWebPluginJson(`/api/plugins/modules${webReleaseQuery()}`, { cache: "no-store", signal }) as { code?: unknown; data?: { modules?: unknown; catalogSnapshot?: WebModuleCatalogSnapshot } };
   if (body.code !== 0 || !Array.isArray(body.data?.modules)) {
     throw new Error("Web plugin module catalog is invalid.");
   }
@@ -232,16 +238,36 @@ function moduleResourceUrl(descriptor: WebPluginModuleDescriptor, filename: stri
   const pathname = `/api/plugins/modules/${encodeURIComponent(descriptor.id)}/${descriptor.rev}/${filename.split("/").map(encodeURIComponent).join("/")}`;
   return typeof window === "undefined" ? pathname : managerResourceUrl(pathname);
 }
-async function preparePackageWeb(descriptor: WebPluginModuleDescriptor): Promise<PackageWebManifest | undefined> {
+async function preparePackageWeb(slot: ModuleSlot, descriptor: WebPluginModuleDescriptor, priority?: RequestPriority): Promise<PackageWebManifest | undefined> {
   if (descriptor.resourceMode !== "package") return undefined;
-  const response = await fetch(moduleResourceUrl(descriptor, "web/module.json"), { cache: "force-cache" });
-  if (!response.ok) throw new Error(`Web plugin resource manifest is unavailable: ${descriptor.id}.`);
-  const manifest = await response.json() as PackageWebManifest;
-  if (manifest.schemaVersion !== 1 || manifest.pluginId !== descriptor.pluginId || manifest.version !== descriptor.version
-    || `web/${manifest.entry}` !== descriptor.entryPath || manifest.backend?.pluginId !== descriptor.pluginId || manifest.backend.version !== descriptor.version
-    || !Array.isArray(manifest.styles)) throw new Error(`Web plugin resource manifest does not describe this candidate: ${descriptor.id}.`);
-  checkWebRuntime(manifest.runtime);
-  return manifest;
+  // A cold package can take longer than the catalog list. Honor an explicit Web read limit.
+  const limit = getTimeoutMs("webgui.plugins.read", getTimeoutMs("plugin.packageLoad", 60_000));
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(limit)]);
+  slot.preparation = controller;
+  // Bound both headers and body even if a transport settles after cancellation.
+  let abort!: () => void;
+  const interrupted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    signal.throwIfAborted();
+    const request = fetch(moduleResourceUrl(descriptor, "web/module.json"), { cache: "force-cache", priority, signal });
+    const response = await Promise.race([request, interrupted]);
+    signal.throwIfAborted();
+    if (!response.ok) throw new Error(`Web plugin resource manifest is unavailable: ${descriptor.id}.`);
+    const manifest = await Promise.race([response.json(), interrupted]) as PackageWebManifest;
+    signal.throwIfAborted();
+    if (manifest.schemaVersion !== 1 || manifest.pluginId !== descriptor.pluginId || manifest.version !== descriptor.version
+      || `web/${manifest.entry}` !== descriptor.entryPath || manifest.backend?.pluginId !== descriptor.pluginId || manifest.backend.version !== descriptor.version
+      || !Array.isArray(manifest.styles)) throw new Error(`Web plugin resource manifest does not describe this candidate: ${descriptor.id}.`);
+    checkWebRuntime(manifest.runtime);
+    return manifest;
+  } finally {
+    signal.removeEventListener("abort", abort);
+    slot.preparation = undefined;
+  }
 }
 async function installPackageStyles(owner: ModuleOwner, manifest: PackageWebManifest): Promise<void> {
   await Promise.all(manifest.styles.map(filename => new Promise<void>((resolve, reject) => {
@@ -288,7 +314,7 @@ function cancelOwner(owner: ModuleOwner): void {
   moduleActivity.value++;
 }
 
-function createOwner(descriptor: WebPluginModuleDescriptor, prepared?: PackageWebManifest): ModuleOwner {
+function createOwner(slot: ModuleSlot, descriptor: WebPluginModuleDescriptor, prepared?: PackageWebManifest): ModuleOwner {
   const owner: ModuleOwner = { descriptor, lifetime: new AbortController(), registrations: new Set(),
     startup: Promise.resolve(), ready: false, cleanupDone: false };
   const track = (start: () => () => void) => {
@@ -303,7 +329,7 @@ function createOwner(descriptor: WebPluginModuleDescriptor, prepared?: PackageWe
     owner.registrations.add(release); return release;
   };
   owner.startup = (async () => {
-    const manifest = prepared ?? await preparePackageWeb(descriptor);
+    const manifest = prepared ?? await preparePackageWeb(slot, descriptor);
     owner.lifetime.signal.throwIfAborted();
     if (manifest) await installPackageStyles(owner, manifest);
     owner.lifetime.signal.throwIfAborted();
@@ -344,13 +370,31 @@ function sameDescriptor(left: WebPluginModuleDescriptor, right: WebPluginModuleD
   return left.rev === right.rev && sameWebPluginModuleInstances(left.instances, right.instances);
 }
 
-async function driveModule(slot: ModuleSlot): Promise<void> {
+function setModuleTarget(slot: ModuleSlot, target?: WebPluginModuleDescriptor): void {
+  const previous = slot.desired;
+  // Duplicate catalog notices join the same read and its original deadline.
+  if (slot.work && previous && target && previous.id === target.id && previous.pluginId === target.pluginId
+    && previous.version === target.version && previous.entryPath === target.entryPath
+    && previous.resourceMode === target.resourceMode && sameDescriptor(previous, target)) return;
+  slot.desired = target; slot.intent++; slot.failure = undefined;
+  slot.preparation?.abort();
+}
+
+async function driveModule(slot: ModuleSlot, initialPriority?: RequestPriority): Promise<void> {
   for (;;) {
     const intent = slot.intent, target = slot.desired;
     try {
       let owner = slot.owner;
       // Check only this replacement before retiring its still-working owner.
-      const prepared = target && (!owner || !sameDescriptor(owner.descriptor, target)) ? await preparePackageWeb(target) : undefined;
+      let prepared: PackageWebManifest | undefined;
+      try {
+        if (target && (!owner || !sameDescriptor(owner.descriptor, target))) {
+          prepared = await preparePackageWeb(slot, target, initialPriority);
+        }
+      } catch (error) {
+        if (intent !== slot.intent) continue;
+        throw error;
+      } finally { initialPriority = undefined; }
       if (intent !== slot.intent) continue;
       const held = [owner, ...(slot.retiringPeers ?? []).map(peer => peer.owner)].some(current => current?.ready && !current.lifetime.signal.aborted
         && target && !sameDescriptor(current.descriptor, target) && retainActiveWebPluginModule(current.descriptor, target));
@@ -360,7 +404,7 @@ async function driveModule(slot: ModuleSlot): Promise<void> {
         const closing: Promise<void>[] = [];
         for (const peer of peers) {
           if (peer.slot.owner !== peer.owner) continue;
-          peer.slot.desired = undefined; peer.slot.intent++; peer.slot.failure = undefined;
+          setModuleTarget(peer.slot);
           if (peer.owner) { cancelOwner(peer.owner); closing.push(stopOwner(peer.owner).then(() => { if (peer.slot.owner === peer.owner) peer.slot.owner = undefined; })); }
           void startModuleWork(peer.id, peer.slot);
         }
@@ -376,7 +420,7 @@ async function driveModule(slot: ModuleSlot): Promise<void> {
       }
       if (intent !== slot.intent) continue;
       if (!target) { slot.processed = intent; return; }
-      if (!owner) { owner = createOwner(target, prepared); slot.owner = owner; moduleActivity.value++; }
+      if (!owner) { owner = createOwner(slot, target, prepared); slot.owner = owner; moduleActivity.value++; }
       try {
         await owner.startup;
         if (intent !== slot.intent || owner.lifetime.signal.aborted) continue;
@@ -397,11 +441,12 @@ async function driveModule(slot: ModuleSlot): Promise<void> {
           // Rollback never restores an instance revoked by the current catalog.
           const instances = previous.instances.filter(instance => target.instances.some(next => next.instanceId === instance.instanceId));
           if (instances.length) {
-            const restored = createOwner({ ...previous, instances }); slot.owner = restored;
+            const restored = createOwner(slot, { ...previous, instances }); slot.owner = restored;
             try { await restored.startup; }
             catch (restoreError) {
               try { await stopOwner(restored); if (slot.owner === restored) slot.owner = undefined; }
               catch (cleanupError) { throw new AggregateError([error, restoreError, cleanupError], `Web plugin module update and rollback failed: ${target.id}.`); }
+              if (intent !== slot.intent) continue;
               throw new AggregateError([error, restoreError], `Web plugin module update and rollback failed: ${target.id}.`);
             }
           }
@@ -412,9 +457,9 @@ async function driveModule(slot: ModuleSlot): Promise<void> {
   }
 }
 
-function startModuleWork(id: string, slot: ModuleSlot): Promise<void> {
+function startModuleWork(id: string, slot: ModuleSlot, priority?: RequestPriority): Promise<void> {
   if (slot.work) return slot.work;
-  const work = driveModule(slot); slot.work = work;
+  const work = driveModule(slot, priority); slot.work = work;
   const finished = (failed: boolean, error?: unknown) => {
     if (failed) {
       slot.failure = { error };
@@ -434,7 +479,34 @@ function startModuleWork(id: string, slot: ModuleSlot): Promise<void> {
   return work;
 }
 
-async function syncIntent(epoch: number, prefetched?: PrefetchedModuleCatalog): Promise<{ work: Promise<void>[]; failures: unknown[] }> {
+/** Prioritize visible contributions only on first load. Hints never change admission or ownership. */
+function startupOrder(
+  desired: ReadonlyMap<string, WebPluginModuleDescriptor>,
+  snapshot?: WebModuleCatalogSnapshot,
+  presentation?: WebPluginCatalog | null
+) {
+  const entries = [...desired.values()];
+  const ranks = new Map<string, number>();
+  if (!modules.size && snapshot && presentation && presentation.generation === snapshot.generation
+    && presentation.revision.plugins === snapshot.revision.plugins
+    && presentation.revision.contributions === snapshot.revision.contributions) {
+    for (const value of availableWebContributions(presentation)) {
+      const { instanceId, kind } = value as { instanceId: string; kind?: string };
+      if (kind === "theme") ranks.set(instanceId, 0);
+      else if (kind === "page" && !ranks.has(instanceId)) ranks.set(instanceId, 1);
+    }
+  }
+  const ranked = entries.map(descriptor => ({
+    descriptor,
+    rank: descriptor.instances.reduce((rank, item) => Math.min(rank, ranks.get(item.instanceId) ?? 2), 2)
+  }));
+  if (ranks.size) ranked.sort((left, right) => left.rank - right.rank);
+  return ranked.map(({ descriptor, rank }) => ({
+    descriptor, priority: !ranks.size ? undefined : rank < 2 ? "high" as const : "low" as const
+  }));
+}
+
+async function syncIntent(epoch: number, prefetched?: PrefetchedModuleCatalog, presentation?: WebPluginCatalog | null): Promise<{ work: Promise<void>[]; failures: unknown[] }> {
   if (epoch !== metadataEpoch) throw new Error('Web module catalog intent was revoked.');
   let catalog: Awaited<ReturnType<typeof list>>;
   if (prefetched?.epoch === epoch) {
@@ -458,7 +530,7 @@ async function syncIntent(epoch: number, prefetched?: PrefetchedModuleCatalog): 
       const group = groups.get(target.id) ?? { target, previous: [] };
       group.previous.push({ id, slot }); groups.set(target.id, group); continue;
     }
-    slot.desired = undefined; slot.intent++; slot.failure = undefined; slot.confirmed = undefined;
+    setModuleTarget(slot); slot.confirmed = undefined;
     if (slot.owner) cancelOwner(slot.owner);
     work.push(startModuleWork(id, slot));
   }
@@ -470,14 +542,14 @@ async function syncIntent(epoch: number, prefetched?: PrefetchedModuleCatalog): 
       for (const { slot } of previous) {
         // Revoke an older in-flight replacement intent while preserving these
         // still-mounted physical owners; do not start duplicate successors.
-        slot.desired = slot.owner?.descriptor; slot.retiringPeers = undefined; slot.intent++; slot.failure = undefined;
+        setModuleTarget(slot, slot.owner?.descriptor); slot.retiringPeers = undefined;
         if (!slot.work) slot.processed = slot.intent;
       }
       continue;
     }
     const primary = previous.find(entry => entry.id === target.id) ?? previous[0]!;
     const { id, slot } = primary;
-    slot.desired = target; slot.intent++; slot.failure = undefined;
+    setModuleTarget(slot, target);
     slot.retiringPeers = previous.filter(entry => entry !== primary).map(entry => ({ ...entry, owner: entry.slot.owner }));
     if (slot.owner) {
       const revoked = slot.owner.descriptor.instances.some(instance => !target.instances.some(next => next.instanceId === instance.instanceId));
@@ -485,9 +557,10 @@ async function syncIntent(epoch: number, prefetched?: PrefetchedModuleCatalog): 
     }
     work.push(startModuleWork(id, slot));
   }
-  for (const [id, descriptor] of desired) {
+  for (const { descriptor, priority } of startupOrder(desired, catalog.snapshot, presentation)) {
+    const id = descriptor.id;
     const slot: ModuleSlot = { desired: descriptor, intent: 1, processed: 0 };
-    modules.set(id, slot); work.push(startModuleWork(id, slot));
+    modules.set(id, slot); work.push(startModuleWork(id, slot, priority));
   }
   moduleActivity.value++;
   return { work, failures: catalog.failures };
@@ -500,9 +573,9 @@ export function webPluginModulesPending(): boolean {
     && (!slot.owner?.ready || slot.owner.lifetime.signal.aborted || !sameDescriptor(slot.owner.descriptor, slot.desired)));
 }
 
-export async function refreshWebPluginModules(options: Readonly<{ initialization?: "await" | "background"; prefetched?: PrefetchedModuleCatalog }> = {}): Promise<void> {
+export async function refreshWebPluginModules(options: Readonly<{ initialization?: "await" | "background"; prefetched?: PrefetchedModuleCatalog; presentation?: WebPluginCatalog | null }> = {}): Promise<void> {
   const epoch = metadataEpoch;
-  const intent = syncQueue.then(() => syncIntent(epoch, options.prefetched));
+  const intent = syncQueue.then(() => syncIntent(epoch, options.prefetched, options.presentation));
   syncQueue = intent.then(() => {}, () => {});
   const scheduled = await intent;
   const failures = [...scheduled.failures];
@@ -520,7 +593,7 @@ export function disposeWebPluginModules(): Promise<void> {
   const work: Promise<unknown>[] = [syncQueue];
   try {
     for (const [id, slot] of modules) {
-      slot.desired = undefined; slot.confirmed = undefined; slot.intent++; slot.failure = undefined;
+      setModuleTarget(slot); slot.confirmed = undefined;
       if (slot.owner) {
         cancelOwner(slot.owner);
         work.push(stopOwner(slot.owner));

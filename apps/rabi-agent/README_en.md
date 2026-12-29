@@ -120,6 +120,8 @@ Node package 0.4.9 contains updated native Agent adapters and Hooks. Manager upd
 
 Starting with 0.4.71, Windows node packages include the matching Hook launchers for Codex, Antigravity and WorkBuddy. The packager includes `rabi-hook.exe` only in the corresponding plugin’s scripts directory alongside `windows-hook-worker.mjs`. Portable packages can omit the native launchers. After a node update, check the installed Hook in each Agent. Existing settings and approvals stay in place.
 
+Version 0.4.72 updates the connector’s plugin loader and Voice Assistant. On Windows, the worker unpacks the recorder in larger blocks on first start and checks its length and SHA-256 before replacing the file. Check running tasks and terminal sessions before updating. After the update receipt arrives, confirm the version and package digest in the running connector. On Windows, also check the tray binding.
+
 Windows shows a separate tray icon for each instance. Hover to check its host. Pause, reconnect, exit, and login startup apply to that instance. macOS and Linux register separate background startup entries. Pass the instance’s absolute configuration path to `--config` when starting, managing, or calling it manually.
 
 ## Windows tray (0.2.1, experimental)

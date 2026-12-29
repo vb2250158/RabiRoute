@@ -274,6 +274,8 @@ Developer Channel 将 Qt 依赖的临时构建放在本机 `%TEMP%/rabi-qt-<唯�
 
 从 Git 工作区封装时，开发版按 Windows 安装包的公开文件规则更新 `src/plugins`，移除已退役源文件，保留语音服务原生程序。使用独立源码快照时，给 `new-rabiroute-developer-candidate.mjs` 传入 `--tracked-manifest <文件>`，使用 Windows 构建的版本 1 清单，包含所有受管插件源码的 `path` 和 `sha256`。没有 Git 和清单的纯编译产物仍沿用基底的源码副本。插件运行版本以当前 Manager 加载的包及其哈希为准。
 
+开发版在封包前用本次构建的安装与恢复脚本替换旧版副本。含 Web 快照的候选根据最终的后台文件与页面资源重建 `web-release.json`、`web-release.zip` 和 `web-release-info.json`。构建器逐项解压到内存核对摘要，跳过源码目录的 `dist/web-patches` 缓存。缺少本次快照构建器或安装事务依赖时，保留当前安装并报告缺项。
+
 Developer Channel 只在本机执行增量 build，以当前不可变版本为基底生成带完整 manifest 的新候选版本，然后通过唯一 Host 做 fenced quit、原子切换 `current.json`、启动完整新 application generation，并核对 Host→Manager/Tray、动态 URL 与 `/meta` 身份。失败时指针自动回滚并恢复上一版本。它不从 NAS 运行代码、不直接启动 Manager/Tray，也不生成发行压缩包；`package-lock.json`、根 Bootstrap 或依赖运行时变化仍必须走完整发行流程。默认会重新构建托盘 Desktop runtime 与 Host Core，避免候选版本夹带基底中的陈旧二进制；只有明确复用已安装构建时才传 `-RebuildDesktopRuntime:$false` 或 `-RebuildHostCore:$false`。
 
 复用已安装的托盘运行时时，候选包跳过 Python 启动后生成的 `__pycache__`，避免把可变缓存写入发布清单。托盘源码随候选包交付。
@@ -330,6 +332,16 @@ Windows 构建必须在本机磁盘完成；NAS 只保存源码，不能作为�
 powershell -ExecutionPolicy Bypass -File .\scripts\build-windows-release.ps1 `
   -OutputRoot C:\RabiRouteBuild
 ```
+
+在受管 Windows 环境中，从获准的构建会话为已完成构建的源码单独生成安装包。
+
+```powershell
+.\scripts\build-windows-release.ps1 -SkipBuild -RespectPowerShellExecutionPolicy -OutputRoot C:\RabiRouteBuild-Managed
+```
+
+生成的 `*-managed-setup.exe` 沿用目标环境生效的 PowerShell 执行策略，覆盖安装、恢复、卸载预检、卸载和事务调用的脚本。普通安装包、组件选择及完整性校验保持原样。手动恢复时，在完整的事务参数中同时保留 `-RespectPowerShellExecutionPolicy` 和 `-RecoverOnly`。若策略拒绝执行，先检查安装日志及事务记录，使用组织批准的部署流程。
+
+旧版穿戴设备计划任务的启动命令会覆盖执行策略。受管安装包在识别到该任务，或确认未完成事务需要恢复该任务时，会在切换程序或停止 Host 前中止，保留任务和恢复证据。请按原获准流程处理旧任务或完成原事务，再运行受管安装包。
 
 GitHub Actions 通过 `RABIROUTE_RELEASE_OUTPUT` 显式指定 Runner 本机输出目录，并将同一目录传给打包脚本、构建产物上传和 Release 上传。依赖安装、完整构建、测试及公开配置检查分别执行；先构建 Agent runtime，再执行需要该产物的测试，任何步骤失败都阻止发布。
 

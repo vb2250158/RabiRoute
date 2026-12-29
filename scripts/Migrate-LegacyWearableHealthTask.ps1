@@ -5,7 +5,8 @@ param(
     [string]$Mode,
 
     [string]$BackupRoot,
-    [string]$TaskStorePath
+    [string]$TaskStorePath,
+    [switch]$RespectPowerShellExecutionPolicy
 )
 
 $ErrorActionPreference = "Stop"
@@ -142,6 +143,11 @@ function Get-ManagedTask {
     if ($candidates.Count -eq 0) { return $null }
     if ($candidates.Count -ne 1) { throw "Multiple scheduled tasks share the retired wearable task name." }
     Assert-ManagedTask $candidates[0] (Get-CurrentSid)
+    # The exact retired action overrides policy. Do not remove a task that
+    # managed rollback could only restore by registering that action again.
+    if ($RespectPowerShellExecutionPolicy) {
+        throw "Managed Setup cannot migrate the legacy wearable task with its execution policy override. The task is unchanged."
+    }
     return $candidates[0]
 }
 
@@ -229,6 +235,9 @@ function Read-Backup {
         if ((Get-Sha256Text $xml) -ne [string]$metadata.xmlSha256) { throw "Legacy task recovery XML hash mismatch." }
         $metadata | Add-Member -NotePropertyName recoveredXml -NotePropertyValue $xml
     }
+    if ($RespectPowerShellExecutionPolicy -and ($metadata.wasPresent -isnot [bool] -or $metadata.wasPresent)) {
+        throw "Managed Setup cannot confirm an absent legacy wearable task in this backup. Preserve the journal and use the original approved recovery procedure."
+    }
     return $metadata
 }
 
@@ -278,6 +287,7 @@ if ($TaskStorePath -and -not (Test-Path -LiteralPath $TaskStorePath -PathType Le
 switch ($Mode) {
     "Inspect" {
         $task = Get-ManagedTask
+        if ($RespectPowerShellExecutionPolicy -and $BackupRoot) { [void](Read-Backup) }
         [pscustomobject]@{ ok=$true; state=$(if ($task) { "managed" } else { "absent" }); taskName=$TaskName } | ConvertTo-Json -Compress
     }
     "Remove" {

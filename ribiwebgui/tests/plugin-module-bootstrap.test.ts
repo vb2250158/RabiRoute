@@ -121,7 +121,7 @@ test("cold bootstrap discards a prefetched module after a same-instance publicat
   assert.equal(fallbackReads, 0);
 });
 
-function actualRecovery(status: Ref<WebPluginCatalogStatus>) {
+function actualRecovery(status: Ref<WebPluginCatalogStatus>, recovering = ref(false), denied = ref(false)) {
   const route=reactive({name:"plugin-recovery",meta:{title:"插件恢复"},query:{from:"/roles"}});
   const moved:string[]=[];
   const router={resolve:(path:string)=>({fullPath:path,meta:{pluginRouteId:"route.roles"}}),replace:async(path:string)=>{moved.push(path);route.name="roles";route.meta.title="角色配置";}};
@@ -131,8 +131,8 @@ function actualRecovery(status: Ref<WebPluginCatalogStatus>) {
   const source=ts.createSourceFile("recovery.ts",descriptor.scriptSetup.content,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
   const body=source.statements.filter(node=>!ts.isImportDeclaration(node)).map(node=>node.getFullText(source)).join("\n");
   const compile=(code:string)=>ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-  const state=new Function("computed","ref","useRoute","useRouter","pluginCatalogStore","isWebPageRouteActive","webPluginPageLoading","refreshWebPluginCatalog","useI18n",compile(body)+";return {loading,refreshing,requestedPath,retry,t};")(
-    computed,ref,()=>route,()=>router,catalog,()=>status.value==="ready",webPluginPageLoading,catalog.refresh,()=>({t:(text:string)=>text})
+  const state=new Function("computed","ref","useRoute","useRouter","pluginCatalogStore","isWebPageRouteActive","webPluginPageLoading","refreshWebPluginCatalog","useI18n","catalogRecovery",compile(body)+";return {loading,refreshing,requestedPath,retry,t,recovering,denied,pluginCatalogStore};")(
+    computed,ref,()=>route,()=>router,catalog,()=>status.value==="ready",webPluginPageLoading,catalog.refresh,()=>({t:(text:string)=>text}),{recovering,denied}
   ) as {loading:ComputedRef<boolean>;refreshing:Ref<boolean>;requestedPath:ComputedRef<string>;retry():Promise<void>;t(text:string):string};
   const template=compileTemplate({source:descriptor.template.content,filename:file.pathname,id:"recovery-test"});assert.deepEqual(template.errors,[]);
   const exports:{render?:RenderFunction}={};new Function("require","exports",compile(template.code))((name:string)=>{assert.equal(name,"vue");return Vue;},exports);assert.ok(exports.render);
@@ -180,4 +180,19 @@ test("one completed refresh does not hide another real module refresh still in f
   const b=refreshWebPluginModulesSafely(()=>new Promise<void>(resolve=>{last=resolve;}));
   first();await a;assert.equal(webPluginPageLoading("ready"),true);
   last();await b;assert.equal(webPluginPageLoading("ready"),false);
+});
+
+test("recovery offers an immediate retry, distinguishes denied access, and stays on the chosen page", async () => {
+  const recovering = ref(true), denied = ref(false);
+  const view = actualRecovery(ref<WebPluginCatalogStatus>("unavailable"), recovering, denied);
+  assert.match(await view.html(), /正在自动重试/);
+  assert.match(await view.html(), /立即重试/);
+  recovering.value = false;
+  denied.value = true;
+  assert.match(await view.html(), /登录状态和访问权限/);
+  assert.doesNotMatch(await view.html(), /自动重试/);
+  const attempt = view.state.retry();
+  Object.assign(view.route, { name: "home", fullPath: "/home" });
+  await attempt;
+  assert.deepEqual(view.moved, []);
 });

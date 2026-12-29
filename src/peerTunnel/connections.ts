@@ -40,6 +40,8 @@ export class PeerConnections extends EventEmitter {
   private readonly retired = new Map<TunnelSession, string>();
   private readonly idleTimers = new Map<TunnelSession, ReturnType<typeof setTimeout>>();
   private readonly ownedSessions = new Set<TunnelSession>();
+  private readonly closingCandidates = new Set<Promise<void>>();
+  private candidateCloseFailure?: { error: unknown };
   private readonly upgrades = new Set<Promise<void>>();
   private retirement?: Promise<void>;
   constructor(private readonly connect: (target: TunnelCandidate, transport: TunnelTransport, signal: AbortSignal) => Promise<TunnelSession>) {
@@ -215,6 +217,17 @@ export class PeerConnections extends EventEmitter {
   private assertTrusted(entry: ConnectionEntry) {
     if (!entry.status.trusted || !entry.status.supported) throw new TunnelDenied("peer_upgrade_or_trust_required");
   }
+  // A failed or superseded dial is expected. Failure to close a session it
+  // already returned must survive the dial's error handling and reach stop().
+  private closeCandidate(session: TunnelSession): Promise<void> {
+    const closing = Promise.resolve().then(() => session.close());
+    this.closingCandidates.add(closing);
+    void closing.then(() => this.closingCandidates.delete(closing), error => {
+      this.candidateCloseFailure ??= { error };
+      this.closingCandidates.delete(closing);
+    });
+    return closing;
+  }
   private async connectVerified(entry: ConnectionEntry, target: TunnelCandidate, transport: TunnelTransport) {
     this.controller.signal.throwIfAborted();
     this.assertTrusted(entry);
@@ -232,7 +245,7 @@ export class PeerConnections extends EventEmitter {
       this.assertTrusted(entry);
       return { session, transport, latency };
     } catch (error) {
-      await session?.close();
+      if (session) await this.closeCandidate(session);
       throw error;
     } finally { clearTimeout(timer); }
   }
@@ -248,12 +261,11 @@ export class PeerConnections extends EventEmitter {
       direct = await this.connectVerified(entry, discovered, "lan");
     } catch (error) {
       if (!(error instanceof TunnelDenied) && !this.controller.signal.aborted && !connected.session.closed) return connected;
-      await connected.session.close();
+      await this.closeCandidate(connected.session);
       throw error;
     }
-    if (direct.session.closed) return connected;
-    this.ownedSessions.add(connected.session);
-    void connected.session.close().then(() => this.ownedSessions.delete(connected.session), () => undefined);
+    if (direct.session.closed) { void this.closeCandidate(direct.session); return connected; }
+    void this.closeCandidate(connected.session);
     return direct;
   }
   private async establish(entry: ConnectionEntry) {
@@ -268,7 +280,7 @@ export class PeerConnections extends EventEmitter {
         try {
           const { session, transport, latency } = await this.resolveConnectionAttempt(entry, target, candidateTransport, attemptedLan);
           if (this.controller.signal.aborted || !entry.status.trusted || !entry.status.supported || session.closed) {
-            await session.close();
+            await this.closeCandidate(session);
             this.controller.signal.throwIfAborted();
             this.assertTrusted(entry);
             continue;
@@ -332,12 +344,12 @@ export class PeerConnections extends EventEmitter {
         const controller = new AbortController(), timer = setTimeout(() => controller.abort(), connectionBudgetMs(peer, transport));
         try {
           const session = await this.connect(peer, transport, AbortSignal.any([controller.signal, this.controller.signal]));
-          if (superseded()) { await session.close(); return; }
-          if (controller.signal.aborted || session.closed) { await session.close(); continue; }
+          if (superseded()) { await this.closeCandidate(session); return; }
+          if (controller.signal.aborted || session.closed) { await this.closeCandidate(session); continue; }
           let latency: number;
-          try { latency = await session.ping(); } catch (error) { await session.close(); throw error; }
-          if (superseded()) { await session.close(); return; }
-          if (controller.signal.aborted || session.closed) { await session.close(); continue; }
+          try { latency = await session.ping(); } catch (error) { await this.closeCandidate(session); throw error; }
+          if (superseded()) { await this.closeCandidate(session); return; }
+          if (controller.signal.aborted || session.closed) { await this.closeCandidate(session); continue; }
           entry.session = session; this.own(session, peer.id, transport); entry.status.transport = transport; entry.status.latencyMs = Math.round(latency * 10) / 10; entry.status.measuredAt = Date.now();
           this.publish(entry.status);
           session.once("close", () => { if (entry.session === session) { entry.session = undefined; Object.assign(entry.status, { state: "idle", transport: null, latencyMs: null, measuredAt: null }); this.publish(entry.status); } });
@@ -388,8 +400,11 @@ export class PeerConnections extends EventEmitter {
     void Promise.all([
       Promise.allSettled(closures), Promise.allSettled([...this.upgrades,
         ...[...this.entries.values()].flatMap(entry => entry.flight ? [entry.flight] : [])])
-    ]).then(([results]) => {
+    ]).then(async ([results]) => {
+      // An in-flight dial can hand back an unadmitted session after the snapshot.
+      await Promise.allSettled([...this.closingCandidates]);
       const errors = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+      if (this.candidateCloseFailure) errors.push(this.candidateCloseFailure.error);
       if (errors.length === 1) throw errors[0];
       if (errors.length) throw new AggregateError(errors, "Peer connections cleanup failed.");
     }).then(resolve, reject);

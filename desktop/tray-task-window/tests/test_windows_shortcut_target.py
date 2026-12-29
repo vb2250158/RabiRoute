@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -10,7 +11,12 @@ sys.path.insert(0, str(TRAY_ROOT))
 
 from unittest.mock import patch
 
-from rabiroute_tray.windows_app_identity import _shortcut_target, _startup_shortcut_ownership
+from rabiroute_tray.windows_app_identity import (
+    _create_windows_shortcut,
+    _shortcut_target,
+    _startup_shortcut_ownership,
+    sync_startup_shortcut,
+)
 
 
 class WindowsShortcutTargetTest(unittest.TestCase):
@@ -51,6 +57,75 @@ class WindowsShortcutTargetTest(unittest.TestCase):
                 return_value=(host, "--legacy", project_root),
             ):
                 self.assertEqual(_startup_shortcut_ownership(shortcut, project_root, host), "foreign")
+
+    @unittest.skipUnless(sys.platform == "win32", "ShellLink requires Windows")
+    def test_repeated_sync_preserves_valid_shortcut_and_removes_only_on_disable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"APPDATA": directory}):
+            root = Path(directory)
+            host = root / "RabiRouteHost.exe"
+            host.touch()
+            shortcut = root / "Microsoft/Windows/Start Menu/Programs/Startup/RabiRoute.lnk"
+            sync_startup_shortcut(root, True, host)
+            self.assertEqual(_startup_shortcut_ownership(shortcut, root, host), "owned")
+            before = shortcut.read_bytes()
+            with patch("rabiroute_tray.windows_app_identity._create_windows_shortcut") as write:
+                sync_startup_shortcut(root, True, host)
+                write.assert_not_called()
+                self.assertEqual(shortcut.read_bytes(), before)
+                sync_startup_shortcut(root, False, host)
+                self.assertFalse(shortcut.exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "ShellLink requires Windows")
+    def test_unrecognized_files_are_preserved_with_either_setting(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"APPDATA": directory}):
+            root = Path(directory)
+            host = root / "RabiRouteHost.exe"
+            host.touch()
+            shortcut = root / "Microsoft/Windows/Start Menu/Programs/Startup/RabiRoute.lnk"
+            shortcut.parent.mkdir(parents=True)
+            for data in (b"", b"not a shell link"):
+                shortcut.write_bytes(data)
+                for enabled in (True, False):
+                    with self.assertRaises(RuntimeError):
+                        sync_startup_shortcut(root, enabled, host)
+                    self.assertEqual(shortcut.read_bytes(), data)
+
+    @unittest.skipUnless(sys.platform == "win32", "Uses Windows rename semantics")
+    def test_interrupted_or_invalid_save_is_never_published(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"APPDATA": directory}):
+            root = Path(directory)
+            host = root / "RabiRouteHost.exe"
+            host.touch()
+            shortcut = root / "Microsoft/Windows/Start Menu/Programs/Startup/RabiRoute.lnk"
+            for interrupted in (True, False):
+                def fail_write(*, shortcut_path: Path, **kwargs: object) -> None:
+                    self.assertFalse(shortcut_path.is_relative_to(shortcut.parent))
+                    shortcut_path.touch()
+                    if interrupted:
+                        raise OSError("disk full")
+
+                with patch("rabiroute_tray.windows_app_identity._create_windows_shortcut", fail_write):
+                    with self.assertRaises(OSError):
+                        sync_startup_shortcut(root, True, host)
+                self.assertFalse(shortcut.exists())
+                self.assertEqual(list(shortcut.parent.parent.glob(".rabiroute-*")), [])
+
+    @unittest.skipUnless(sys.platform == "win32", "Uses Windows rename semantics")
+    def test_concurrent_creator_is_not_overwritten(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"APPDATA": directory}):
+            root = Path(directory)
+            host = root / "RabiRouteHost.exe"
+            host.touch()
+            shortcut = root / "Microsoft/Windows/Start Menu/Programs/Startup/RabiRoute.lnk"
+
+            def create_competing_shortcut(*, shortcut_path: Path, **kwargs: object) -> None:
+                _create_windows_shortcut(shortcut_path=shortcut_path, **kwargs)
+                shortcut.write_bytes(b"external")
+
+            with patch("rabiroute_tray.windows_app_identity._create_windows_shortcut", create_competing_shortcut):
+                with self.assertRaises(RuntimeError):
+                    sync_startup_shortcut(root, True, host)
+            self.assertEqual(shortcut.read_bytes(), b"external")
 
 
 if __name__ == "__main__":

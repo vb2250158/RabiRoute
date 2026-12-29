@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { isWebReferenceCache } from "./web-patch-inputs.mjs";
 
 const excluded = new Set([".git", "node_modules", "dist", ".web-patch-build.lock"]);
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -18,7 +19,7 @@ export async function captureAutomaticInputs(root, roots, options = {}) {
     if (!relative || relative.includes("\\") || relative.split("/").some(part => !part || part === "." || part === "..") || path.isAbsolute(relative)) {
       throw new Error("Invalid automatic update input path.");
     }
-    if (relative.split("/").some(part => excluded.has(part))) return;
+    if (isWebReferenceCache(relative) || relative.split("/").some(part => excluded.has(part))) return;
     const filename = path.join(root, relative);
     let stat;
     try { stat = await reader.lstat(filename); }

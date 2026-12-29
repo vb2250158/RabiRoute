@@ -4,6 +4,14 @@ English | [简体中文](web-hot-patches.md)
 
 Status: experimental. Covers WebGUI, static resources, user guides compiled into the page, and independent Web Bundles. Compatible Web updates keep the Manager PID, application generation and instance unchanged. A changed backend fingerprint, dependency lock or plugin contract cannot be published with Web-only updates; follow the actual [source hot-patch](source-hot-patches_en.md) and state-migration support matrix. Only a concrete non-migratable boundary or missing runtime support on first installation requires a Host-controlled switch.
 
+## When a plugin page cannot open
+
+WebGUI prioritizes the modules for the requested page, such as Device Link. A temporary timeout when reading the catalog or module list triggers automatic retries. You can retry immediately or use another page. If you stay on the recovery page, a successful retry returns to the requested URL with its original query and fragment.
+
+If the page reports an authentication or permission problem, check access before reloading the catalog. An access denial from the catalog or module list removes the previous plugin pages and commands. Check the plugin and installed version when a plugin is disabled, a response is invalid or a URL is missing. Manual retries only read the catalog and page resources. They never resubmit forms or messages.
+
+An interrupted refresh leaves other available pages usable. A timeout reading one package manifest affects only that package. Replacing it cancels the previous read.
+
 ## Pages and versions
 
 - Each content-addressed candidate contains the Web output, documentation and plugin entry mapping. Root HTML `data-rabi-web-release` and `x-rabiroute-web-revision` identify that candidate.
@@ -11,6 +19,8 @@ Status: experimental. Covers WebGUI, static resources, user guides compiled into
 - New or deliberately refreshed pages use the current release. Existing pages retain the old release. Publication does not force-refresh Vue instances, resubmit forms or restart business consumers.
 - Root HTML is not cached; versioned assets use immutable caching. Legacy `/assets/...` and unversioned module routes serve the installed baseline solely for pages opened before the upgrade. They are not a publication mechanism. Their retirement condition is closure or refresh of all pre-upgrade pages; new root HTML must reference versioned assets only.
 - Rollback changes subsequent page selection, not committed business data. Backend source compatibility is documented separately in [source hot patches](source-hot-patches_en.md).
+
+New revisions skip local reference files in `assets/reference-cache/` and `ribiwebgui/dist/assets/reference-cache/`. Keep assets intended for publication in a versioned public directory. Existing pages and rollbacks continue to read the original files from their retained revisions.
 
 ## Automatic build and activation
 

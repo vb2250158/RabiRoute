@@ -32,15 +32,22 @@ const sameManager = (a: ManagerTransportContext | undefined, b: ManagerTransport
 /** Storage keys identify current authority and exact remote Manager. They do not authorize API calls. */
 export function createPeerModelCatalogPreview(
   authority: () => string | undefined,
-  resolve: (deviceId: string, signal: AbortSignal) => Promise<Reader | undefined>
+  resolve: (deviceId: string, signal: AbortSignal) => Promise<Reader | undefined>,
+  retirement?: AbortSignal
 ) {
   const secret = randomBytes(32);
   const scopes = new Map<string, Scope>();
+  const observation = (caller?: AbortSignal) => {
+    const signal = retirement && caller ? AbortSignal.any([retirement, caller]) : retirement ?? caller;
+    signal?.throwIfAborted();
+    return signal;
+  };
   function assertAuthority(original: string) {
     if (authority() !== original) throw new TunnelDenied("peer_service_denied");
   }
   return {
     async scope(deviceId: string, signal?: AbortSignal): Promise<string | null> {
+      signal = observation(signal);
       const current = authority();
       if (!current) return null;
       const probe = AbortSignal.timeout(6_000);
@@ -81,6 +88,7 @@ export function createPeerModelCatalogPreview(
     },
 
     async read(deviceId: string, source: Catalog, key: string, signal?: AbortSignal): Promise<ReadResult> {
+      signal = observation(signal);
       const scope = scopes.get(key);
       if (!scope || scope.deviceId !== deviceId || scope.expiresAt <= Date.now()) {
         return { status: 409, body: { error: "peer_model_preview_scope_changed" } };

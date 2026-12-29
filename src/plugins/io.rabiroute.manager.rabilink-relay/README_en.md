@@ -16,6 +16,8 @@ Retirement releases only the activation's own routes and native sessions, joinin
 
 When the shared LAN listener stops, Peer starts closing the upgraded connections it owns, and the listener waits for those sockets to close. Deadlines and cancellation for finite Relay and local HTTP requests remain active through the response body. The Relay event stream reconnects automatically after disconnect or heartbeat expiry. A fresh `ready` event restores online status.
 
+Starting with 0.1.18, retiring a Relay instance cancels pending read-only peer discovery and model catalog probes. Accepted selections and writes keep their original requests. Check the original receipt if a result is uncertain. A pending or failed connection close keeps retirement unconfirmed until the connection actually closes.
+
 Isolated verification: `node --import tsx --test --test-concurrency=1 src/peerTunnel/pluginRuntime.test.ts` covers candidate failure, publication rollback, successful replacement, old slow-request drain, native HEAD, and actual cancellation cleanup without connecting to real remote peers. Installed-runtime acceptance belongs to the coordinated publication workflow.
 
 Version `2.0.0`: Device Agent management belongs to its independent Agent plugin; this package retains Relay/Peer transport and device configuration.

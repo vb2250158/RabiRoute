@@ -125,7 +125,7 @@ test("Web navigation resolves activated page routes and registered slots", () =>
   assert.deepEqual(groups.utility.map(item => item.to), [
     "/settings"
   ], "the speech page redirects to model services and no longer registers navigation");
-  assert.deepEqual(groups.interconnection.map(item => item.to), [`/routes/${encodeURIComponent(selected)}/overview`]);
+  assert.deepEqual(groups.interconnection.map(item => item.to), ["/overview"], "Role services do not inherit a selected Route");
   assert.deepEqual(groups.footer.map(item => item.to), ["/docs"]);
 });
 

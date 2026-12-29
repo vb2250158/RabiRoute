@@ -47,7 +47,11 @@ export async function createManagerPeerRuntime(options: ManagerPeerRuntimeOption
       return relay && "deviceId" in relay && typeof relay.deviceId === "string" ? { ...relay, deviceId: relay.deviceId } : undefined;
     }
   });
-  const runtime = Object.assign(createRabiPeerRuntime({ ...options.peer, tunnelOffer: input => tunnel.offer(input) }), { accountTunnel });
+  const runtime = Object.assign(createRabiPeerRuntime({
+    ...options.peer,
+    peers: caller => tunnel.observeDiscovery(signal => options.peer.peers(signal), caller),
+    tunnelOffer: input => tunnel.offer(input)
+  }), { accountTunnel });
   const isPublished = () => options.publication.current().tunnel === tunnel;
   try {
     tunnel = new PeerTunnelRuntime({ ...options.tunnel, accountTunnel: () => accountTunnel.runtime(), signal: (call, signal) => runtime.signal(call, signal) });

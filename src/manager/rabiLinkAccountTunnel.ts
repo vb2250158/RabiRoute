@@ -16,6 +16,7 @@ type TunnelOptions = ConstructorParameters<typeof PeerTunnelRuntime>[0];
 export class RabiLinkAccountTunnel {
   private current?: { relay: AccountTunnelRelay; runtime: PeerTunnelRuntime };
   private readonly retiring = new Set<Promise<void>>();
+  private closeFailure?: { error: unknown };
   private readonly revokedAt = new Map<string, number>();
   private stopped = false;
 
@@ -39,7 +40,11 @@ export class RabiLinkAccountTunnel {
     if (!previous) return;
     const stopping = previous.runtime.stop();
     this.retiring.add(stopping);
-    void stopping.then(() => this.retiring.delete(stopping), () => this.retiring.delete(stopping));
+    // Account changes can retire a tunnel long before the Relay owner stops.
+    void stopping.then(() => this.retiring.delete(stopping), error => {
+      this.closeFailure ??= { error };
+      this.retiring.delete(stopping);
+    });
   }
 
   runtime() {
@@ -100,6 +105,7 @@ export class RabiLinkAccountTunnel {
     this.stopped = true;
     this.retire();
     await Promise.allSettled([...this.retiring]);
+    if (this.closeFailure) throw this.closeFailure.error;
   }
 
   invalidatePeer(deviceId: string, revokedAt: number) {

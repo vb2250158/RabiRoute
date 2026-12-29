@@ -26,6 +26,37 @@ function gate() {
   return { wait, release };
 }
 
+for (const route of ["first dial", "LAN upgrade"]) {
+  test("a failed close from a late " + route + " is not a harmless dial cancellation", { timeout: 5000 }, async () => {
+    const entered = gate(), closing = gate(), release = gate();
+    const current = session(), late = session();
+    const failure = route === "first dial" ? new Error("controlled late close failure") : false;
+    let closes = 0;
+    late.close = async () => { closes++; closing.release(); await release.wait; throw failure; };
+    const pool = new PeerConnections(async (_peer, transport, signal) => {
+      if (route === "LAN upgrade" && transport === "p2p") return current;
+      entered.release();
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      return late;
+    });
+    if (route === "LAN upgrade") await pool.get(peer);
+    const attempt = Promise.allSettled([route === "first dial" ? pool.get(peer) : pool.reconsider(lan)]);
+    await entered.wait;
+    const retirement = pool.stop();
+    let settled = false;
+    void retirement.then(() => { settled = true; }, () => { settled = true; });
+    await closing.wait;
+    await nextTurn();
+    assert.equal(settled, false);
+    release.release();
+    await attempt;
+    await assert.rejects(retirement, error => error === failure);
+    assert.equal(pool.stop(), retirement);
+    assert.equal(closes, 1);
+    if (route === "LAN upgrade") assert.equal(current.closed, true);
+  });
+}
+
 test("overlapping stale probes share one measurement and reconnect once after the old session closes", async t => {
   const old = session(), replacement = session();
   let dials = 0;

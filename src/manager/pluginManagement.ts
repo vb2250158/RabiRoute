@@ -7,6 +7,7 @@ import type { PluginPackageStore } from "./pluginPackageStore.js";
 import type { PluginManifest } from "../plugin-kernel/types.js";
 import { PluginSettingsConflict, type PluginProfileSettings } from "../plugin-runtime-host/profileSettings.js";
 import type { PluginCatalogApiContext, PluginCatalogInvocation } from "./pluginCatalogRoutes.js";
+import type { InstalledSourceChoice } from "./updates/installedSource.js";
 import type { ManualChange } from "./updates/changeGuard.js";
 
 /** Listing an inactive package needs its manifest, never executable package preparation. */
@@ -32,6 +33,7 @@ export function createPluginManagement(options: {
   reconcile(): Promise<void>;
   packages?: PluginPackageStore;
   guard?(change: ManualChange): Promise<void>;
+  selectSource?(id: string, revision: string, input: InstalledSourceChoice, check: () => void): Promise<void>;
   packageSource?(packageId: string, version: string): Promise<string>;
   /** Schedules only actual presentation work, never joins plugin initialization. */
   changed?(): void;
@@ -53,6 +55,7 @@ export function createPluginManagement(options: {
     const instances = [...snapshot.profile.instances, ...snapshot.removedInstances.filter(instance =>
       records.has(instance.id) || initialRetiringIds.has(instance.id))];
     const installedIds = new Set(snapshot.profile.instances.map(instance => instance.id));
+    const pinned = new Set(snapshot.pinnedInstances), bundled = new Set(snapshot.bundledPackages);
     const metadata: { manifest?: PluginManifest; error?: string }[] = new Array(instances.length);
     const listedManifest = (instance: typeof instances[number]) => {
       const manifest = records.get(instance.id)?.manifest;
@@ -94,6 +97,7 @@ export function createPluginManagement(options: {
       instances: instances.flatMap((instance, index) => {
         if (!installedIds.has(instance.id) && !records.has(instance.id) && !retiringById.has(instance.id)) return [];
         const active = records.get(instance.id), manifest = listedManifest(instance);
+        const approvedPackageHash = snapshot.approvedPackages?.[instance.package + "@" + instance.version];
         const loaded: typeof metadata[number] = manifest ? { manifest } : metadata[index]!;
         const retiring = retiringById.get(instance.id) ?? [];
         const retirementStatus = retiring.some(row => row.status === "retirement_unconfirmed") ? "retirement_unconfirmed" : retiring.length ? "stopping" : undefined;
@@ -102,6 +106,9 @@ export function createPluginManagement(options: {
         const error = failure && typeof failure === "object" && "message" in failure ? String(failure.message) : failure;
         return [{
           instanceId: instance.id, pluginId: instance.package, version: instance.version, enabled: installedIds.has(instance.id) && instance.enabled, installed: installedIds.has(instance.id),
+          pinned: pinned.has(instance.id),
+          ...(approvedPackageHash && { approvedPackageHash }),
+          packagePreference: bundled.has(instance.package + "@" + instance.version) ? "bundled" : approvedPackageHash ? "managed" : "default",
           ...(active?.status === "active" && active.identity.pluginId === instance.package ? {
             runningVersion: active.identity.version,
             runningPackageHash: active.identity.revision,
@@ -177,6 +184,13 @@ export function createPluginManagement(options: {
       return list(invocation);
     },
     async update(instanceId, input, invocation) {
+      if (input.installedSource) {
+        invocation.assertCurrent();
+        if (!options.selectSource) throw Object.assign(new Error("当前宿主不支持切换已安装包来源"), { status: 409 });
+        await options.selectSource(instanceId, input.expectedRevision, input.installedSource, invocation.assertCurrent);
+        invocation.assertCurrent();
+        return list(invocation);
+      }
       let selectedManifest: PluginManifest | undefined;
       if (input.version !== undefined) {
         invocation.assertCurrent();

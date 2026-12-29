@@ -1,6 +1,6 @@
+import { resolveNavigationPath } from "./resolveNavigationPath";
 import {
   isWebNavigationPageActive,
-  resolveRegisteredWebPagePath,
   resolveWebPageCatalog,
   webPageAllowsNavigation,
   webPageRenderer,
@@ -158,7 +158,7 @@ export function buildWebNavigation(
     .flatMap((item): WebNavigationItem[] => {
       let to = "";
       try {
-        to = resolveRegisteredWebPagePath(item.routeId, selectedRouteId.trim(), selectedRoleId.trim());
+        to = resolveNavigationPath(item.routeId, selectedRouteId.trim(), selectedRoleId.trim());
       } catch {
         return [];
       }

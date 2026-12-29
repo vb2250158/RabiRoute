@@ -21,6 +21,8 @@ import type {
 // candidate object. Keeping it out of JSON prevents a caller from substituting
 // an arbitrary dirname/revision as a transport package proof.
 const candidatePackages = new WeakMap<PluginCandidate, LoadedPluginPackage>();
+// An activation retained after a failed update keeps its original source proof.
+const bundledCandidates = new WeakSet<PluginCandidate>();
 export function pluginPackageForCandidate(candidate: PluginCandidate): LoadedPluginPackage | undefined {
   return candidatePackages.get(candidate);
 }
@@ -257,7 +259,9 @@ export async function migratePluginProfile(profile: PluginProfile, migrationsPat
 
 export class PluginPackageCatalog {
   readonly #roots: readonly Readonly<{ path: string; inProcessTrusted: boolean }>[];
-  readonly #bundled: ReadonlySet<string>;
+  #bundled: ReadonlySet<string>;
+  #approved?: Readonly<Record<string, string>>;
+  readonly #managedRoots: readonly Readonly<{ path: string; inProcessTrusted: boolean }>[];
   readonly #bundledRoots: readonly Readonly<{ path: string; inProcessTrusted: boolean }>[];
   readonly #restrictInProcess: boolean;
   readonly #loader: PluginPackageLoader;
@@ -265,7 +269,7 @@ export class PluginPackageCatalog {
   constructor(
     roots: readonly string[],
     options: Readonly<{ trustedInProcessRoots?: readonly string[]; configurationDiagnostics?: readonly PluginExecutionConfigurationDiagnostic[]; loading?: PluginPackageLoadingOptions;
-      release?: { root: string; bundled?: readonly string[] } }> = {}
+      release?: { root: string; managedRoot?: string; bundled?: readonly string[]; approvedPackages?: Readonly<Record<string, string>> } }> = {}
   ) {
     if (!roots.length) throw new Error("At least one plugin package root is required.");
     const trustedRoots = new Set((options.trustedInProcessRoots ?? roots).map(packageRootKey));
@@ -285,14 +289,34 @@ export class PluginPackageCatalog {
     // An approved host transition may select the bundled build for a specific
     // identity. Never overwrite a same-version package in the user's store.
     this.#bundled = new Set(options.release?.bundled);
+    this.#approved = options.release?.approvedPackages;
+    this.#managedRoots = this.#roots.filter(root => options.release?.managedRoot &&
+      packageRootKey(root.path) === packageRootKey(options.release.managedRoot));
     this.#bundledRoots = this.#roots.filter(root => options.release && packageRootKey(root.path) === packageRootKey(options.release.root));
     this.#loader = new PluginPackageLoader(options.loading);
   }
-  #rootsFor(id: string, version: string) {
-    return this.#bundled.has(id + "@" + version) ? this.#bundledRoots : this.#roots;
+  /** Only selection keys are refreshed in each host's reconciliation queue.
+   * The approved roots and in-process trust policy remain immutable. */
+  selectBundled(keys: readonly string[], approved?: Readonly<Record<string, string>>): void {
+    this.#bundled = new Set(keys);
+    this.#approved = approved;
   }
-  loadPackage(packageId: string, packageVersion: string, runtimeRoot: string, host: PluginHost, options: Readonly<{ layout?: "revision" }> = {}): Promise<LoadedPluginPackage> {
-    return this.#loader.load({ kind: "package", packageId, version: packageVersion, runtimeRoot: path.resolve(runtimeRoot), host, roots: this.#rootsFor(packageId, packageVersion), ...(options.layout ? { layout: options.layout } : {}) }) as Promise<LoadedPluginPackage>;
+  prefersBundled(id: string, version: string): boolean { return this.#bundled.has(id + "@" + version); }
+  acceptsRevision(pkg: LoadedPluginPackage): boolean {
+    const expected = this.#approved?.[pkg.manifest.id + "@" + pkg.manifest.version];
+    if (!expected) return true;
+    const { id, version } = pkg.manifest;
+    return pkg.revision === expected && this.#rootsFor(id, version).some(root =>
+      packageRootKey(pkg.sourceRoot) === packageRootKey(path.join(root.path, encodeURIComponent(id), version)));
+  }
+  #rootsFor(id: string, version: string) {
+    if (this.prefersBundled(id, version)) return this.#bundledRoots;
+    return this.#approved?.[id + "@" + version] ? this.#managedRoots : this.#roots;
+  }
+  async loadPackage(packageId: string, packageVersion: string, runtimeRoot: string, host: PluginHost, options: Readonly<{ layout?: "revision" }> = {}): Promise<LoadedPluginPackage> {
+    const pkg = await this.#loader.load({ kind: "package", packageId, version: packageVersion, runtimeRoot: path.resolve(runtimeRoot), host, roots: this.#rootsFor(packageId, packageVersion), ...(options.layout ? { layout: options.layout } : {}) }) as LoadedPluginPackage;
+    if (!this.acceptsRevision(pkg)) throw new Error("Approved plugin package hash changed.");
+    return pkg;
   }
   async prepareManagerPackages(entries: readonly PluginProfileEntry[], runtimeRoot: string): Promise<BatchPreparation["items"]> {
     const result = await this.#loader.load({ kind: "prepare", runtimeRoot: path.resolve(runtimeRoot),
@@ -302,7 +326,8 @@ export class PluginPackageCatalog {
         item.value?.manifest?.id === entries[i]!.package && item.value.manifest.version === entries[i]!.version))) {
       throw new Error("Invalid Manager package preparation reply.");
     }
-    return result.items;
+    return this.#approved ? result.items.map(row =>
+      "value" in row && !this.acceptsRevision(row.value) ? { error: "Approved plugin package hash changed." } : row) : result.items;
   }
   /** Lost watcher paths require a full comparison. Group the reads in bounded
    * metadata children without granting execution or publishing candidates. */
@@ -366,6 +391,9 @@ export class PluginPackageCatalog {
       try {
         if ((await fs.stat(candidate)).isDirectory()) {
           const [canonicalRoot, canonicalCandidate] = await Promise.all([fs.realpath(root.path), fs.realpath(candidate)]);
+          if (this.#approved?.[packageId + "@" + packageVersion] && packageRootKey(canonicalCandidate) !== packageRootKey(candidate)) {
+            throw new Error("Approved plugin package source changed.");
+          }
           if (!isInsidePackageRoot(canonicalRoot, canonicalCandidate)) {
             throw new Error(`Plugin package escapes its catalog root: ${packageId}@${packageVersion}.`);
           }
@@ -487,6 +515,8 @@ export async function loadPluginProfile(input: Readonly<{
       for (const instance of instances) {
         const entry = previousEntries.get(instance.id), candidate = previousCandidates.get(instance.id);
         if (!entry || !candidate || !isDeepStrictEqual(entry.instance, instance)
+          || !input.packageCatalog.acceptsRevision(entry.package)
+          || bundledCandidates.has(candidate) !== input.packageCatalog.prefersBundled(instance.package, instance.version)
           || pluginPackageForCandidate(candidate) !== entry.package
           || selected && (selected.revision !== entry.package.revision || selected.runtimeRoot !== entry.package.runtimeRoot)) {
           selected = undefined; break;
@@ -592,6 +622,7 @@ export async function loadPluginProfile(input: Readonly<{
         entry: Object.freeze({ execution: plugin.execution, path: plugin.entryPath }), policy: instance.policy
       });
       candidatePackages.set(candidate, plugin);
+      if (input.packageCatalog.prefersBundled(instance.package, instance.version)) bundledCandidates.add(candidate);
       loaded.push(Object.freeze({ instance, package: plugin, candidate }));
       continue;
     }

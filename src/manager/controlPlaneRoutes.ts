@@ -353,6 +353,7 @@ import {
   selectReadyPluginCandidates,
   type HostService,
   type LoadedPluginProfile,
+  type ConfirmedStartupHandoff,
   type PluginGeneration
 } from "../plugin-kernel/index.js";
 import { createFullPluginExecutor } from "../plugin-runtime-host/executor.js";
@@ -9917,7 +9918,7 @@ get roleDirForApi() { return roleDirForApi; } }) }),
   const managerPluginPackageRoots = resolvePluginPackageRoots({ packageRoot, stateRoot: rootDir });
   const managerPluginExecutionSettings = resolveInProcessRoots();
   const managerPluginPackageCatalog = new PluginPackageCatalog(managerPluginPackageRoots, {
-    release: await managerPluginSettings.catalogRelease(),
+    release: await managerPluginSettings.catalogRelease() ?? managerPluginSettings.catalogRoots,
     trustedInProcessRoots: managerPluginExecutionSettings.roots,
     configurationDiagnostics: managerPluginExecutionSettings.diagnostics
   });
@@ -10097,7 +10098,8 @@ get roleDirForApi() { return roleDirForApi; } }) }),
   let desiredPackageVersions: readonly string[] = [];
   const reconcileManagerPlugins = (
     reason: string,
-    options: Readonly<{ readyOnly?: boolean; invocation?: PluginCatalogInvocation; reuseUnchangedPackages?: Parameters<typeof loadPluginProfile>[0]["reuseUnchangedPackages"]; startupContinuation?: boolean }> = {}
+    options: Readonly<{ readyOnly?: boolean; invocation?: PluginCatalogInvocation; reuseUnchangedPackages?: Parameters<typeof loadPluginProfile>[0]["reuseUnchangedPackages"]; startupContinuation?: boolean;
+      handoff?: Readonly<{ event: ConfirmedStartupHandoff; revision: string }> }> = {}
   ): Promise<void> => {
     const assertReconciliationOpen = (): void => {
       if (shuttingDown) throw new Error("Manager plugin reconciliation stopped during shutdown.");
@@ -10109,7 +10111,14 @@ get roleDirForApi() { return roleDirForApi; } }) }),
       const previousGenerationId = managerPluginKernel!.current().id;
       const reuseStartupRequired = options.startupContinuation && startupRequiredGenerationId === previousGenerationId;
       startupRequiredGenerationId = undefined;
-      const desiredProfile = (await managerPluginSettings.snapshot()).profile;
+      const handoff = options.handoff;
+      const handoffCurrent = () => !handoff || (!managerReadOnly && managerServicesReady && !shuttingDown
+        && managerPluginKernel!.current().id === handoff.event.generationId
+        && !updateRuntime.ctx.busy([handoff.event.blocked.instanceId]));
+      if (!handoffCurrent()) return;
+      const settings = await managerPluginSettings.snapshotForCatalog(managerPluginPackageCatalog);
+      if (handoff && (settings.revision !== handoff.revision || settings.diagnostics.length)) return;
+      const desiredProfile = settings.profile;
       // Includes disabled declarations used for metadata and missing packages awaiting installation.
       desiredPackageVersions = desiredProfile.instances.map(entry => pluginVersionKey(entry.package, entry.version));
       const loaded = await loadPluginProfile({
@@ -10128,6 +10137,7 @@ get roleDirForApi() { return roleDirForApi; } }) }),
         assertCurrent: assertReconciliationOpen
       });
       assertReconciliationOpen();
+      if (handoff && (loaded.loadFailures.length || !handoff.event.matches(loaded.candidates, loaded.profile.readyRequires))) return;
       const metadata = pluginProfilePackageResolution(options.readyOnly ? loaded.profile : desiredProfile, loaded, managerPluginPackageCatalog);
       const manifestReads = new Map<string, ReturnType<typeof readPluginManagementManifest>>();
       const readInstalledManifest = (packageId: string, version: string) => {
@@ -10189,11 +10199,37 @@ get roleDirForApi() { return roleDirForApi; } }) }),
         // Its first publication consumes the original plugin-generation baseline;
         // subsequent components keep the live request/application fence below.
         assertReconciliationOpen();
+        if (handoff) {
+          if (!handoffCurrent() || selection.failures.length
+            || !handoff.event.matches(selection.candidates, loaded.profile.readyRequires)) return;
+        }
         const result = await managerPluginKernel!.switch(selection.candidates, {
           readyRequires: loaded.profile.readyRequires,
           requiredCapabilityPolicy: "report",
-          initialization: options.readyOnly ? "await" : "background",
-          beforePublish: createPluginReconciliationPublicationFence(assertReconciliationOpen, selection.assertCurrent)
+          initialization: options.readyOnly || handoff ? "await" : "background",
+          startupHandoff: handoff && {
+            confirmation: handoff.event,
+            verifyPrepared: () => managerPluginSettings.assertRevision(handoff.revision)
+          },
+          beforePublish: createPluginReconciliationPublicationFence(() => {
+            assertReconciliationOpen();
+            if (handoff && (!handoffCurrent() || loaded.packages.some(entry =>
+              !managerPluginPackageCatalog.acceptsRevision(entry.package)))) throw new Error("Startup handoff is no longer current.");
+          }, selection.assertCurrent),
+          onStartupRetirementConfirmed: handoff || options.invocation || options.readyOnly || managerReadOnly ? undefined : event => {
+            // Only this audited Manager worker waits before accepting work and reconciles its
+            // dispatching ledger by original ID. Other activations may already have committed I/O.
+            const owner = event.blocked;
+            const target = selection.candidates.find(candidate => candidate.instanceId === owner.instanceId);
+            if (owner.host !== "manager" || owner.pluginId !== "io.rabiroute.endpoint.heartbeat"
+              || event.previous.pluginId !== owner.pluginId || event.previous.version !== owner.version
+              || target?.entry.execution !== "in_process" || !target.manifest.provides.includes("endpoint.heartbeat@1")) return;
+            void reconcileManagerPlugins("confirmed startup handoff", {
+              handoff: { event, revision: settings.revision }
+            }).catch(error => managerOperationalLog.record("warn", "plugin_startup_handoff_failed", {
+              owner: owner.instanceId, error: managerOperationalError(error, rootDir)
+            }));
+          }
         });
         published = true;
         // Complete committed-generation bookkeeping even if the caller expires after publication.
@@ -10328,6 +10364,7 @@ createManagerEventOperationDefinition
   const pluginManagement = createPluginManagement({
     runtime: managerPluginKernel!, settings: managerPluginSettings,
     guard: change => updateService.guard(change),
+    selectSource: (id, revision, selection, check) => updateService.selectSource(id, revision, selection, check),
     manifest: (packageId, version) => readPluginManagementManifest(managerPluginPackageCatalog, packageId, version),
     packageSource: async (packageId, version) => (await managerPluginPackageCatalog.resolve(packageId, version)).sourceRoot,
     reconcile: () => reconcileManagerPlugins("committed plugin instance settings changed", { reuseUnchangedPackages: true }),
@@ -10349,6 +10386,9 @@ createManagerEventOperationDefinition
     source: async (id, version) => (await managerPluginPackageCatalog.resolve(id, version)).sourceRoot,
     hosted: Boolean(managerHostIdentity), configuredProfile: Boolean(configuredPluginProfile),
     trustManaged: managerPluginPackageCatalog.trustsInProcessRoot(managedPluginPackageRoot),
+    trustBundled: managerPluginPackageCatalog.trustsInProcessRoot(builtinPluginPackageRoot),
+    unobservedGateway: () => [...runtimes.values()].some(({ definition, process }) =>
+      !!process && !gatewayListenerPublicationHost?.readEndpointPlugins(definition.id, process)),
     gateways() {
       const owners = new Map<string, readonly import("../runtime/gatewayListenerRuntime.js").GatewayEndpointPluginInstance[]>();
       for (const { definition, process } of runtimes.values()) {
@@ -10380,12 +10420,17 @@ createManagerEventOperationDefinition
       return undefined;
     }
   });
-  const updateService = new UpdateService(new UpdateStore(rootDir), updateRuntime, managerReadOnly,
+  const updateService = new UpdateService(new UpdateStore(rootDir, undefined, undefined, packageRoot), updateRuntime, managerReadOnly,
     () => publishManagerEvent("update_catalog_changed", {}));
   const updateRegistration = managerApplicationRoutes.run(() => managerPluginRoutes.registerOperations(managerApplicationRoutes.instanceId,
     createUpdateOperations(pluginManagementContext, updateService, rabiLinkTransportAssertionPresent)));
   managerRuntimeOwner.register("update_center", async () => { await updateService.close(); await updateRegistration.dispose(); });
-  if (process.env.RABIROUTE_MANAGER_ACCEPTANCE_MODE !== "1") updateService.start();
+  if (process.env.RABIROUTE_MANAGER_ACCEPTANCE_MODE !== "1") {
+    await updateService.prepareSourceRecovery().catch(() => {
+      managerOperationalLog.record("warn", "plugin_source_recovery_pending", { group: "updates", owner: "update_center" });
+    });
+    updateService.start();
+  }
 
   const restartForDataUpgrade = createDataUpgradeHostRestart({
     layout: { packageRoot, stateRoot: rootDir },

@@ -1153,6 +1153,52 @@ foreach ($command in @('status', 'quit', 'restart', 'activate-something-else')) 
   assert.equal(result.status, 0, result.stderr + result.stdout);
 });
 
+test("managed Setup selects an isolated artifact and keeps component and checksum inputs", () => {
+  assert.match(build, /\[switch\]\$RespectPowerShellExecutionPolicy/);
+  assert.match(build, /\$installerBase = "RabiRoute-\$Version-windows-x64-setup"\s+\$setupDefines = @\(\)\s+if \(\$RespectPowerShellExecutionPolicy\) \{\s+\$installerBase = "RabiRoute-\$Version-windows-x64-managed-setup"\s+\$setupDefines = @\('\/DRespectPowerShellExecutionPolicy=1'\)/);
+  assert.match(build, /\$releaseLeaves = @\([^)]*"\$installerBase\.exe"[\s\S]*?-OwnedLeaves \$releaseLeaves/);
+  assert.match(build, /& \$iscc [^\n]*\/DComponentDefinitions=\$componentDefinesPath[^\n]*\/DOutputBaseFilename=\$installerBase" @setupDefines /);
+  assert.match(build, /\$installerPath = Join-Path \$OutputRoot "\$installerBase\.exe"[\s\S]*?\$artifacts \+= \$installerPath/);
+  assert.match(installer, /^PrivilegesRequired=lowest$/m);
+  assert.match(installer, /#ifdef RespectPowerShellExecutionPolicy\s+#define ShellPolicyArgs ""\s+#define TransactionPolicyArgs " -RespectPowerShellExecutionPolicy"\s+#else\s+#define ShellPolicyArgs " -ExecutionPolicy Bypass"\s+#define TransactionPolicyArgs ""\s+#endif/);
+  assert.match(installer, /-NonInteractive\{#ShellPolicyArgs\} -File [^\n]*\n[^\n]*Arguments \+ '\{#TransactionPolicyArgs\}'/);
+  assert.match(installer, /RunPowerShell\('Install-RabiRouteReleaseTransaction\.ps1'/);
+  assert.match(installer, /RunPowerShell\('Uninstall-RabiRouteReleaseTransaction\.ps1'/);
+});
+
+test("managed Setup gives troubleshooting guidance only at the install script boundary", () => {
+  const hint = "受管安装未完成。请查看安装日志，核对 Windows PowerShell 执行策略和原事务状态。";
+  const transaction = installer.slice(installer.indexOf("function InstallTransaction"), installer.indexOf("function PrepareToInstall"));
+  const prepare = installer.slice(installer.indexOf("function PrepareToInstall"), installer.indexOf("procedure CurStepChanged"));
+  assert.equal(installer.split(hint).length - 1, 1);
+  assert.match(transaction, /^function InstallTransaction\(var FailureMessage: String\): Boolean;/);
+  assert.match(transaction, /ExtractTransactionFiles;\s+ExtractReleaseArchives;[\s\S]+?ComponentArguments[\s\S]+?' -ReuseVerifiedRelease';\s+#ifdef RespectPowerShellExecutionPolicy\s+FailureMessage := '[^']+';\s+#endif\s+Result := RunPowerShell\('Install-RabiRouteReleaseTransaction\.ps1', Arguments, ResultCode\);\s+end;/);
+  assert.ok(transaction.includes("FailureMessage := '" + hint + "';"));
+  assert.match(prepare, /if not AcquireSelectedComponents then exit;\s+if InstallTransaction\(Result\) then Result := '';\s+except\s+Log\('Installation stopped: ' \+ GetExceptionMessage\);\s+end;/);
+});
+
+test("managed Setup covers every transaction child including rollback and the legacy task action", () => {
+  for (const [source, helpers] of [
+    [transactionContract, ["TestSelfTestScript", "LegacyTaskMigrationScript", "AutostartScript", "StopHostScript", "LegacyMigrationScript"]],
+    [uninstallContract, ["LegacyTaskMigrationScript", "AutostartScript", "StopHostScript"]],
+  ]) {
+    assert.match(source, /\[switch\]\$RespectPowerShellExecutionPolicy/);
+    assert.match(source, /\$helperPowerShell = @\("-NoProfile", "-NonInteractive"\)\s+if \(-not \$RespectPowerShellExecutionPolicy\) \{ \$helperPowerShell \+= @\("-ExecutionPolicy", "Bypass"\) \}\s+\$helperPowerShell \+= "-File"/);
+    assert.equal(source.match(/\bBypass\b/gi)?.length, 1);
+    assert.equal(source.match(/\bpowershell\.exe\b/gi)?.length, helpers.length);
+    assert.deepEqual([...source.matchAll(/\$helperPowerShell \+ @\(\$(\w+)/g)].map(match => match[1]), helpers);
+    assert.match(source, /\$LegacyTaskMigrationScript,"-Mode",\$Mode\)\s+if \(\$RespectPowerShellExecutionPolicy\) \{ \$arguments \+= "-RespectPowerShellExecutionPolicy" \}/);
+  }
+  const migration = fs.readFileSync(legacyTaskMigration, "utf8");
+  assert.match(migration, /Assert-ManagedTask \$candidates\[0\] \(Get-CurrentSid\)\s+(?:#[^\n]*\n\s*)*if \(\$RespectPowerShellExecutionPolicy\) \{\s+throw/);
+  assert.match(migration, /if \(\$RespectPowerShellExecutionPolicy -and \$BackupRoot\) \{ \[void\]\(Read-Backup\) \}/);
+  assert.match(migration, /if \(\$RespectPowerShellExecutionPolicy -and \(\$metadata\.wasPresent -isnot \[bool\] -or \$metadata\.wasPresent\)\) \{\s+throw/);
+  assert.match(transactionContract, /Invoke-LegacyTaskMigration "Inspect"\s+\[IO\.Directory\]::CreateDirectory\(\$install\)/);
+  assert.match(transactionContract, /Assert-RecoveryOwnership \$previous[\s\S]*?Invoke-LegacyTaskMigration "Inspect" \(Get-RecoveryTaskBackup[\s\S]*?Restore-Previous \$install[\s\S]*?Invoke-LegacyTaskMigration "Restore"[\s\S]*?if \(\$RecoverOnly\)/);
+  assert.match(uninstallContract, /Invoke-LegacyTaskMigration "Inspect"\s+Invoke-Autostart "Preflight"[\s\S]*?\$journal = Read-ValidatedJournal[\s\S]*?Invoke-LegacyTaskMigration "Inspect" \$journal\.taskBackupRoot[\s\S]*?& powershell\.exe @stopArguments/);
+  assert.match(uninstallContract, /\$journal\.taskBackupRoot "task-backup\.json"[^\n]+-or\s+\(Test-Path[^\n]+\$journal\.taskBackupRoot "task\.xml"/);
+});
+
 test("installer embeds component archives and trusted rules without flat overwrite or unfenced quit", () => {
   assert.match(installer, /^#include ComponentDefinitions\s*$/m);
   assert.match(build, /\/DComponentDefinitions=\$componentDefinesPath/);
@@ -1164,7 +1210,7 @@ test("installer embeds component archives and trusted rules without flat overwri
   assert.match(installer, /if not Result then Log\(Format\('[^']*ResultCode=%d/);
   assert.match(installer, /^SetupLogging=yes$/m);
   assert.match(installer, /^DisableDirPage=no$/m);
-  assert.match(installer, /PrepareToInstall[\s\S]*Result := '暂时无法完成安装，请稍后重试。';[\s\S]*if InstallTransaction then Result := '';/);
+  assert.match(installer, /PrepareToInstall[\s\S]*Result := '暂时无法完成安装，请稍后重试。';[\s\S]*if InstallTransaction\(Result\) then Result := '';/);
   assert.match(installer, /Install-RabiRouteReleaseTransaction\.ps1/);
   assert.match(installer, /Uninstall-RabiRouteReleaseTransaction\.ps1/);
   assert.match(installer, /RunUninstallTransaction[\s\S]*-AutostartScript[\s\S]*Configure-WindowsAutostart\.ps1/);

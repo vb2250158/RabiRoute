@@ -43,6 +43,18 @@ node $check compare --before "$evidence/before.json" --target "$evidence/target.
 - 原生插件目录与当前页面分别验收。按[Web 热补丁合同](../../../docs/web-hot-patches.md)从原入口读取根 HTML 和带 `webRelease` 的模块目录。独立资源包保持自身修订，随页发布的模块核对适用的页面修订。入口引用的脚本、样式、懒加载资源和业务操作另验。
 - 旧版缺接口时，从对应的受支持管理入口取得等价事实。某项无法确认时保留缺口。不要为通过检查而启动停用项、清理策略或把可选故障扩大成启动条件。
 
+### 原生窗口引用的本地文件
+
+单包构建后、导入前执行[本地 HTML 检查](../scripts/local-html-assets.mjs)。`$packageDirectory` 指向包含 `rabi.plugin.json` 的版本目录。
+
+```powershell
+node skills/rabiroute-build/scripts/local-html-assets.mjs $packageDirectory
+```
+
+页面引用 `canvas.js` 时，包里只有 `canvas.mjs` 会报缺件。先用对应构建入口生成运行文件，再重新选包并验证窗口。检查成功退出 0，缺件或路径不安全退出 1，输入不可读退出 2。
+
+`plan` 和 `compare` 指定 `--packages` 后也会检查。检查器按包读取本地 HTML 和目录清单，核对静态脚本、样式和预加载引用。外部地址不发请求，动态导入和 CSS 内部引用另验。异常实例列入 `unavailable`，详情见 `plan` 的 `htmlIssues` 或 `compare` 的 `releaseCoverage.htmlIssues`。发现引用异常时退出 1，其余实例继续核验。
+
 ## 整代切换时确认旧实例已退出
 
 仅在确需整代切换时执行。先记录原安装根、活动指针、进程启动时间、代次、在途工作和可用回退。先用隔离副本完整演练实际切换工具，复用同一份脚本和参数解析。用结构化回执传递阶段与身份，避免从脚本文本截取后重跑。比较时间时保留原始字符串，或转换成同一时区的时间值。

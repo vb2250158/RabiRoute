@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 APP_NAME = "RabiRoute"
@@ -57,6 +58,10 @@ def ensure_start_menu_shortcut(project_root: Path, host_executable: Path) -> Non
         print(f"[RabiRoute] Failed to register Windows shortcut identity: {error}", file=sys.stderr)
 
 
+class StartupShortcutConflict(RuntimeError):
+    """A shortcut exists but this installation cannot claim it."""
+
+
 def sync_startup_shortcut(project_root: Path, enabled: bool, host_executable: Path | None = None) -> None:
     """Keep the per-user Windows login shortcut in sync with the desktop setting."""
     if sys.platform != "win32":
@@ -68,27 +73,37 @@ def sync_startup_shortcut(project_root: Path, enabled: bool, host_executable: Pa
     shortcut_path = startup_dir / f"{APP_NAME}.lnk"
     ownership = _startup_shortcut_ownership(shortcut_path, project_root, host_executable)
     if ownership == "foreign":
-        raise RuntimeError(f"Refusing to overwrite or delete foreign startup shortcut: {shortcut_path}")
+        raise StartupShortcutConflict("Unrecognized RabiRoute.lnk in the Startup folder")
     if not enabled:
         if ownership == "owned":
             shortcut_path.unlink(missing_ok=True)
         return
-    if host_executable is None:
-        print("[RabiRoute] Refusing to register Windows startup without the Host executable.", file=sys.stderr)
+    if ownership == "owned":
         return
+    if host_executable is None:
+        raise ValueError("RabiRoute Host executable is unavailable.")
     target_path, arguments = _shortcut_target(project_root, host_executable)
-    try:
-        startup_dir.mkdir(parents=True, exist_ok=True)
+    startup_dir.mkdir(parents=True, exist_ok=True)
+    # IPersistFile.Save can truncate its destination before reporting a failure.
+    # Keep incomplete Shell links outside Startup, even if the tray exits mid-save.
+    with tempfile.TemporaryDirectory(prefix=".rabiroute-", dir=startup_dir.parent) as staging:
+        candidate = Path(staging) / shortcut_path.name
         _create_windows_shortcut(
-            shortcut_path=shortcut_path,
+            shortcut_path=candidate,
             target_path=target_path,
             arguments=arguments,
             working_dir=project_root,
             icon_path=_shortcut_icon(project_root, target_path),
             app_user_model_id=APP_USER_MODEL_ID,
         )
-    except Exception as error:
-        print(f"[RabiRoute] Failed to register Windows startup shortcut: {error}", file=sys.stderr)
+        if _startup_shortcut_ownership(candidate, project_root, host_executable) != "owned":
+            raise OSError("Could not verify the new login shortcut.")
+        try:
+            # Windows rename is atomic on the same volume and refuses replacement.
+            candidate.rename(shortcut_path)
+        except FileExistsError as error:
+            if _startup_shortcut_ownership(shortcut_path, project_root, host_executable) != "owned":
+                raise StartupShortcutConflict("The login shortcut was created by another application.") from error
 
 
 def _same_windows_path(left: Path, right: Path) -> bool:
@@ -96,6 +111,8 @@ def _same_windows_path(left: Path, right: Path) -> bool:
 
 
 def _startup_shortcut_ownership(shortcut_path: Path, project_root: Path, host_executable: Path | None) -> str:
+    if shortcut_path.is_symlink():
+        return "foreign"
     if not shortcut_path.exists():
         return "absent"
     if host_executable is None:

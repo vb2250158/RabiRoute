@@ -4,6 +4,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
+import { once } from "node:events";
+import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
+import { createManagerTransportIdentity } from "./managerTransportIdentity.js";
 import { PeerTunnelRuntime } from "../peerTunnel/runtime.js";
 import { createManagerApiOperationsService, ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
 import { createManagerPeerRuntime, type ManagerPeerPublication, type ManagerPeerRuntimeOptions } from "./managerPeerRuntime.js";
@@ -106,6 +110,136 @@ test("replacing Peer releases a slow probe before native stop but drains an acce
     assert.deepEqual((await f.current().tunnel!.directory()).peers, []);
   } finally { release.resolve(); }
 });
+
+test("an accepted selection sharing discovery commits once after old read cancellation", { timeout: 10_000 }, async t => {
+  const f = fixture(t), entered = gate(), release = gate();
+  let discoveries = 0;
+  const selections: unknown[] = [];
+  const original = await f.prepare("old-selection", options => {
+    options.tunnel.readOnly = false;
+    options.tunnel.accountRelay = () => ({ url: "http://127.0.0.1", token: "fixture", accountId: "fixture" });
+    options.tunnel.onStatus = event => selections.push(event);
+    options.tunnel.discover = async () => {
+      discoveries++; entered.resolve(); await release.promise;
+      return [{ id: "remote", name: "Remote", deviceKind: "pc", online: true, capabilities: ["host-account-http-v1"], peerUrls: [] }];
+    };
+  });
+  original.publish();
+  const tunnel = f.current().tunnel!;
+  const op = original.operations.find(o => o.contract.operationId === "manager.rabilink.peer.selection.update")!;
+  const write = Promise.resolve(op.handler({ request: { headers: {}, socket: {} },
+    url: new URL("http://localhost" + op.contract.pathTemplate), body: { deviceId: "remote" } } as Parameters<typeof op.handler>[0]));
+  let settled = false;
+  void write.then(() => { settled = true; }, () => { settled = true; });
+  try {
+    await entered.promise;
+    const read = tunnel.directory(false, "observation");
+    (await f.prepare("new-selection")).publish();
+    original.stopAccepting();
+    await assert.rejects(read, { name: "AbortError" });
+    assert.equal(settled, false);
+    assert.equal(tunnel.selected(), "");
+    release.resolve();
+    assert.equal((await write).status, 200);
+    assert.equal(tunnel.selected(), "remote");
+    assert.equal(discoveries, 1);
+    assert.deepEqual(selections, [{ selectedDeviceId: "remote" }]);
+  } finally { release.resolve(); await write; }
+});
+
+test("retiring a real Peer list registration releases a stalled discovery without disclosing late results", { timeout: 10_000 }, async t => {
+  const f = fixture(t), entered = gate(), release = gate();
+  let calls = 0, provider: AbortSignal | undefined;
+  const original = await f.prepare("old-list", options => {
+    options.peer.peers = async signal => {
+      calls++; provider = signal; entered.resolve(); await release.promise;
+      return [{ id: "hidden-late-peer", online: true, capabilities: [], peerUrls: [] }];
+    };
+  });
+  original.publish();
+  const registry = new ManagerPluginRouteRegistry();
+  const registration = registry.registerOperations("fixture-peer", [f.current().runtime!.discoveryOperation]);
+  const server = http.createServer((request, response) => {
+    markAuthenticatedConnectionRequest(request);
+    if (!registry.handle(request, new URL(request.url!, "http://fixture"), response)) response.writeHead(404).end();
+  });
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const port = (server.address() as import("node:net").AddressInfo).port;
+  const pending = fetch("http://127.0.0.1:" + port + "/api/rabilink/peer/list");
+  await entered.promise;
+  const replacement = await f.prepare("new-list");
+  replacement.publish();
+  const current = f.current();
+  original.stopAccepting();
+  const retiring = registration.dispose();
+  try {
+    assert.equal(await Promise.race([retiring.then(() => true), delay(800, false, { ref: false })]), true,
+      "the regular registration must drain before native shutdown");
+    const response = await pending;
+    assert.equal(provider?.aborted, true);
+    assert.equal(response.status, 502);
+    assert.doesNotMatch(await response.text(), /hidden-late-peer/);
+    await original.stop();
+    assert.deepEqual(f.current(), current);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([retiring, pending]);
+    server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+  assert.equal(calls, 1);
+});
+
+for (const blocked of ["identity", "catalog"]) {
+  test("old Peer retirement aborts the actual model " + blocked + " response body", { timeout: 10_000 }, async t => {
+    const f = fixture(t), entered = gate(), closed = gate();
+    const generation = "fixture-generation", instance = "fixture-manager", guid = "22222222-2222-4222-8222-222222222222";
+    const identity = createManagerTransportIdentity(() => ({ applicationGenerationId: generation, managerInstanceId: instance, metadataRevision: "1" }));
+    let calls = 0;
+    const remote = http.createServer((request, response) => {
+      request.resume();
+      if (++calls === 1 && blocked === "catalog") {
+        identity.capture(response);
+        const body = { applicationGenerationId: generation, managerInstanceId: instance, rabiGuid: guid };
+        response.end(JSON.stringify({ data: { structuredContent: { statusCode: 200, headers: response.getHeaders(),
+          verifiedTargetDeviceGuid: guid, data: { contentType: "application/json", bodyBase64: Buffer.from(JSON.stringify(body)).toString("base64") } } } }));
+        return;
+      }
+      response.once("close", closed.resolve);
+      response.writeHead(200, { "content-type": "application/json" }); response.write('{"data":');
+      entered.resolve();
+    });
+    remote.listen(0, "127.0.0.1"); await once(remote, "listening");
+    const port = (remote.address() as import("node:net").AddressInfo).port;
+    t.after(() => { remote.closeAllConnections(); remote.close(); });
+    const original = await f.prepare("old-model", options => {
+      options.tunnel.readOnly = false;
+      options.tunnel.accountRelay = () => ({ url: "http://127.0.0.1:" + port, token: "fixture", accountId: "fixture" });
+      options.tunnel.discover = async () => [{ id: "remote", name: "remote", deviceKind: "pc", online: true, guid,
+        capabilities: ["host-account-http-v1"], peerUrls: [] }];
+    });
+    original.publish();
+    const op = original.operations.find(o => o.contract.operationId === "manager.rabilink.peer.model-catalog.read")!;
+    const invoke = (suffix = "") => Promise.resolve(op.handler({
+      request: { headers: {}, socket: {} }, url: new URL("http://localhost" + op.contract.pathTemplate + "?deviceId=remote" + suffix)
+    } as Parameters<typeof op.handler>[0]));
+    let suffix = "";
+    if (blocked === "catalog") {
+      const result = await invoke();
+      assert.equal(result.status, 200);
+      const scope = (result.body as { scope: string }).scope;
+      assert.match(scope, /^[0-9a-f]{64}$/);
+      suffix = "&source=cli&scope=" + scope;
+    }
+    const reading = invoke(suffix);
+    await entered.promise;
+    (await f.prepare("new-model")).publish();
+    original.stopAccepting();
+    assert.equal(await Promise.race([reading.then(r => r.status), delay(800, "blocked", { ref: false })]), 502);
+    await closed.promise;
+    assert.equal((await invoke(suffix)).status, 502, "a late observer cannot issue a second read");
+    assert.equal(calls, blocked === "identity" ? 1 : 2);
+  });
+}
 
 test("stop unpublishes immediately and joins all owned cleanup before completing", async t => {
   const f = fixture(t), owner = await f.prepare("pending"); owner.publish();

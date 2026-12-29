@@ -8,6 +8,7 @@ import type { UpdateView } from "../../shared/updateCenterContract.js";
 import { relations } from "./relations.js";
 import { expected, isRunning, UpdateRunner } from "./runner.js";
 import { InstalledRuntime } from "./runtime.js";
+import { selectInstalledSource, recoverInstalledSource, type InstalledSourceChoice } from "./installedSource.js";
 import { finished, message, presentation, UpdateStore, type Receipt, type Feed } from "./store.js";
 
 const scopes = ["all", "plugins", "host"] as const;
@@ -81,6 +82,38 @@ export class UpdateService {
     await this.runner.stop();
   }
 
+  /** Restore an interrupted, unconfirmed source before required capabilities
+   * start. The existing update worker verifies that same receipt after boot. */
+  async prepareSourceRecovery() {
+    if (this.readOnly || !this.runtime.ctx.hosted) return;
+    await this.exclusive(async () => {
+      const job = await this.store.pendingSource();
+      if (job) await recoverInstalledSource(this.runtime, this.store, job, this.controller.signal, true);
+    });
+  }
+
+  async selectSource(id: string, revision: string, selection: InstalledSourceChoice, check: () => void) {
+    return this.exclusive(async () => {
+      check();
+      const job = await this.store.current();
+      if (this.readOnly || (job && !finished(job.phase))) throw Object.assign(new Error("当前仅可读取或仍有更新在执行"), { status: 409 });
+      const feed = await this.store.feed((await this.store.settings()).channel);
+      if (feed.error || (feed.catalog.sequence && !feed.valid)) throw Object.assign(new Error("请先修复更新目录签名或读取错误"), { status: 409 });
+      try {
+        await selectInstalledSource(this.runtime, this.store, feed.catalog, id, revision, selection, check, this.controller.signal);
+      } catch (error) {
+        // Keep recovery on the existing scheduler even if it was previously
+        // waiting for the next periodic catalog check.
+        if (this.timer && (await this.store.pendingSource())?.plan.target === id && !this.controller.signal.aborted) {
+          clearTimeout(this.timer); this.start();
+        }
+        check();
+        if ((error as { status?: number }).status === 409) throw error;
+        throw Object.assign(new Error("包来源核验或切换未完成，请检查原操作和实际运行包"), { status: 409 });
+      } finally { this.summary = undefined; this.changed(); }
+    });
+  }
+
   async guard(change: ManualChange): Promise<void> {
     const feed = await this.store.feed((await this.store.settings()).channel);
     const env = await this.runtime.inventory(feed.catalog);
@@ -121,6 +154,12 @@ export class UpdateService {
 
   private async recover(job: Receipt) {
     if (this.runner.owns(job.id) || isRunning(job)) return;
+    if (job.installedSource) {
+      await recoverInstalledSource(this.runtime, this.store, job, this.controller.signal);
+      this.summary = undefined;
+      this.changed();
+      return;
+    }
     const feed = await this.store.feed(job.channel);
     const env = await this.runtime.inventory(feed.catalog);
     // The host may have closed after committing the overlay but before recording

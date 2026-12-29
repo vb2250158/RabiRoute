@@ -1,23 +1,31 @@
 import type { ApiOperationContract, ApiOperationDefinition, ApiOperationInput } from "./apiOperationContract.js";
 import { createPluginCatalogOwner, type PluginCatalogAction } from "./pluginCatalogOwner.js";
+import type { InstalledSourceChoice } from "./updates/installedSource.js";
 import type { PluginCatalogApiContext } from "./pluginCatalogRoutes.js";
 
 /** Bootstrap-owned management stays reachable when a business plugin is disabled. */
 export function createPluginManagementOperations(context: PluginCatalogApiContext, readOnly = false): readonly ApiOperationDefinition[] {
   const owner = createPluginCatalogOwner(context, readOnly);
+  const revision = { type: "string", pattern: "^[a-f0-9]{64}$" };
   const instanceOperations = [false, true].map<ApiOperationDefinition>(update => {
     const action = update ? "instances.update" : "instances.read";
     const empty = { type: "object", additionalProperties: false };
     const contract: ApiOperationContract = {
-      operationId: `manager.plugins.${action}`, contractVersion: "1.1.0", method: update ? "PATCH" : "GET",
+      operationId: `manager.plugins.${action}`, contractVersion: update ? "1.2.0" : "1.1.0", method: update ? "PATCH" : "GET",
       pathTemplate: update ? "/api/plugins/instances/:id" : "/api/plugins/instances", exposure: "public", transport: "http",
-      description: update ? "Set the enabled state, select an installed version, or follow the release's declared package migrations using revision CAS. Use only one version selection mode per request. Read actual lifecycle status separately."
+      description: update ? "Set the enabled state, select an installed version, or follow the release's declared package migrations using revision CAS. To choose an existing same-version source on loopback, send installedSource on its own with expectedRevision. Verify the running hash separately."
         : "List configured plugin instances, including disabled and failed instances, without exposing raw configuration.",
       request: {
         path: update ? { type: "object", required: ["id"], additionalProperties: false, properties: { id: { type: "string", minLength: 1 } } } : empty,
         query: empty, headers: { type: "object" },
         body: update ? { kind: "json", maxBytes: 2048, schema: { type: "object", required: ["expectedRevision"], minProperties: 2, additionalProperties: false,
-          properties: { expectedRevision: { type: "string", pattern: "^[a-f0-9]{64}$" }, enabled: { type: "boolean" }, followPackageMigrations: { const: true },
+          properties: { expectedRevision: revision,
+            installedSource: { type: "object", additionalProperties: false,
+              properties: { target: { enum: ["bundled", "restore"] }, expectedPinned: { type: "boolean" },
+                expectedVersion: { type: "string", minLength: 1, maxLength: 80 }, releaseId: { type: "string", minLength: 1, maxLength: 96 },
+                payloadSha256: revision, runningPackageHash: revision, targetPackageHash: revision },
+              required: ["target", "expectedVersion", "expectedPinned", "releaseId", "payloadSha256", "runningPackageHash", "targetPackageHash"] },
+            enabled: { type: "boolean" }, followPackageMigrations: { const: true },
             version: { type: "string", pattern: "^[0-9A-Za-z][0-9A-Za-z.+_-]{0,79}$" } } } } : { kind: "none" }
       },
       responses: {
@@ -27,7 +35,10 @@ export function createPluginManagementOperations(context: PluginCatalogApiContex
             revision: { type: "string" }, removedInstances: { type: "array", items: { type: "object", required: ["instanceId", "pluginId", "version"], properties: {
               instanceId: { type: "string" }, pluginId: { type: "string" }, version: { type: "string" }
             } } }, instances: { type: "array", items: { type: "object", required: ["instanceId", "pluginId", "version", "enabled", "status"], properties: {
-              instanceId: { type: "string" }, pluginId: { type: "string" }, version: { type: "string" }, runningVersion: { type: "string" }, enabled: { type: "boolean" }, status: { type: "string" }
+              instanceId: { type: "string" }, pluginId: { type: "string" }, version: { type: "string" }, runningVersion: { type: "string" },
+              pinned: { type: "boolean" }, packagePreference: { enum: ["default", "bundled", "managed"] }, approvedPackageHash: revision,
+              runningPackageHash: revision,
+              enabled: { type: "boolean" }, status: { type: "string" }
             } } }
           } }
         } } },
@@ -36,7 +47,7 @@ export function createPluginManagementOperations(context: PluginCatalogApiContex
           help: { type: "object", required: ["method", "path"], properties: { method: { const: "GET" }, path: { type: "string" } }, additionalProperties: false } }, additionalProperties: true } }
       },
       effects: { mode: update ? "native-plugin-settings" : "read", description: update
-        ? "Persist only this instance's override, preserving immutable package defaults and other instance settings; original Kernel ownership tracks initialization and retirement."
+        ? "Persist the instance override or its explicit local source selection, preserving package bytes, other instances and existing grants. The native kernel tracks initialization and retirement."
         : "Read original profile settings and actual native activation state. Do not start plugins or disclose credentials." },
       recovery: { strategy: update ? "native-settings-readback-no-replay" : "repeatable-read", description: update
         ? "After an uncertain result reread GET /api/plugins/instances; never replay an old revision or report an enabled setting as active execution."
@@ -46,13 +57,13 @@ export function createPluginManagementOperations(context: PluginCatalogApiContex
     const prepare = (input: Omit<ApiOperationInput, "body">) => {
       const bound = owner.prepare(input.request, action, input.signal);
       return (parsed: ApiOperationInput) => {
-        const body = parsed.body as { expectedRevision?: string; enabled?: boolean; version?: string; followPackageMigrations?: true } | undefined;
+        const body = parsed.body as { expectedRevision?: string; enabled?: boolean; installedSource?: InstalledSourceChoice; version?: string; followPackageMigrations?: true } | undefined;
         return bound.execute({ ...body, id: parsed.path.id });
       };
     };
     return { contract, discovery: {
       title: update ? '修改插件实例状态或切换版本' : '查看插件实例运行状态',
-      summary: update ? '按当前 revision 修改启用状态、选择固定版本，或恢复跟随发行版声明的包迁移，再读取实际 runningVersion 和状态。' : '读取插件实例、可恢复的卸载实例、实际运行版本及当前 revision。',
+      summary: update ? '按当前 revision 修改启用状态、选择固定版本，或恢复跟随发行版。仅本机可按摘要切换同版已安装来源，核对 runningPackageHash 和状态。' : '读取插件实例、可恢复的卸载实例、实际运行版本及当前 revision。',
       category: { id: 'runtime', title: '插件与运行' }, keywords: ['插件', '查看插件', 'plugin instances', update ? '启用插件' : 'plugin status'],
       ...(update ? { inputSources: [
         { field: 'path.id', operationId: 'manager.plugins.instances.read', resultPath: '/data/instances', valuePath: '/instanceId' },
@@ -61,7 +72,6 @@ export function createPluginManagementOperations(context: PluginCatalogApiContex
       ] } : {}), relatedOperations: ['manager.plugins.packages.list', 'manager.plugins.instances.read']
     }, prepare, handler: input => prepare(input)(input) };
   });
-  const revision = { type: "string", pattern: "^[a-f0-9]{64}$" };
   const symbol = { type: "string", minLength: 1 };
   const additions: { action: PluginCatalogAction; method: "GET" | "POST" | "DELETE"; path: string; description: string; body?: Record<string, unknown> }[] = [
     { action: "packages.list", method: "GET", path: "/api/plugins/packages", description: "List installed package versions available for plugin installation without executing them." },

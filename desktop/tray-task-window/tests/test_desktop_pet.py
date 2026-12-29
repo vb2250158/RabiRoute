@@ -66,42 +66,38 @@ class DesktopPetCatalogTest(unittest.TestCase):
         self.assertEqual(events[1][0], "work_ended")
         self.assertEqual(events[1][1]["personaId"], "YeYu")
 
-    def test_event_stream_treats_close_during_blocking_read_as_clean_stop(self) -> None:
+    def test_event_stream_only_closes_the_response_on_the_reader_thread(self) -> None:
         entered_read = threading.Event()
-        closed = threading.Event()
-        uncaught: list[BaseException] = []
+        interrupted = threading.Event()
+        closed_by = []
+        stream = DesktopPetEventStream("http://127.0.0.1:1")
+        connection = MagicMock()
+        connection.dup.return_value.shutdown.side_effect = lambda _how: interrupted.set()
 
         class ClosingResponse:
             def __enter__(self):
+                stream._watch_socket(connection)
                 return self
 
             def __exit__(self, *_args) -> None:
-                return None
+                closed_by.append(threading.current_thread())
 
             def readline(self) -> bytes:
                 entered_read.set()
-                closed.wait(timeout=2.0)
-                raise AttributeError("closed response has no readline")
+                interrupted.wait(timeout=2.0)
+                return b""
 
-            def close(self) -> None:
-                closed.set()
-
-        original_hook = threading.excepthook
-        threading.excepthook = lambda args: uncaught.append(args.exc_value)
-        try:
-            stream = DesktopPetEventStream("http://127.0.0.1:1")
-            with patch("rabiroute_tray.desktop_pet_events.urlopen", return_value=ClosingResponse()):
-                stream.start()
+        with patch.object(stream, "_open_subscription", return_value=ClosingResponse()):
+            stream.start()
+            try:
                 self.assertTrue(entered_read.wait(timeout=1.0))
                 thread = stream._thread
+            finally:
                 stream.stop()
-                self.assertIsNotNone(thread)
-                thread.join(timeout=1.0)
-                self.assertFalse(thread.is_alive())
-        finally:
-            threading.excepthook = original_hook
-
-        self.assertEqual(uncaught, [])
+        self.assertTrue(interrupted.is_set())
+        self.assertEqual(closed_by, [thread])
+        self.assertFalse(thread.is_alive())
+        connection.dup.return_value.close.assert_called_once()
 
     def test_binding_parser_keeps_persona_scoped_presentation_settings(self) -> None:
         client = DesktopPetClient("http://127.0.0.1:8790", "YeYu")
@@ -851,7 +847,7 @@ class DesktopPetManagerTest(unittest.TestCase):
                 stream = manager._events
                 stream._connected = True
                 payload = io.BytesIO(b'event: route_catalog_startup_changed\ndata: {}\n\n')
-                with patch("rabiroute_tray.desktop_pet_events.urlopen", return_value=payload):
+                with patch.object(stream, "_open_subscription", return_value=payload):
                     stream.catalog_changed.connect(lambda _: stream._stop.set())
                     stream._run()
                 self.assertEqual(start_task.call_count, 2)

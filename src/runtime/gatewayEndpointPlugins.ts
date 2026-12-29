@@ -57,7 +57,7 @@ export type GatewayEndpointPluginRuntime = {
 /** A shared profile controls individual package activations; a broken endpoint cannot dispose the Gateway. */
 export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options: GatewayEndpointPluginOptions): Promise<GatewayEndpointPluginRuntime> {
   const settings = new PluginProfileSettings({ profilePath: options.profilePath, settingsRoot: options.settingsRoot, migrationsPath: options.migrationsPath });
-  const catalog = new PluginPackageCatalog(options.packageRoots, { release: await settings.catalogRelease() });
+  const catalog = new PluginPackageCatalog(options.packageRoots, { release: settings.catalogRoots });
   const basePorts = options.hostPorts ?? await createMessageEndpointHostPorts();
   const stateRoot = options.stateRoot ?? applicationRuntimeLayout().stateRoot;
   const resourceCache = new ResourceCache(path.join(stateRoot, "data"));
@@ -156,7 +156,7 @@ export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options:
     const before = kernel.current();
     const route = update?.definition ?? appliedRoute;
     const activeTypes = new Set(route ? gatewayRuntimeAdapterTypes(route, config.rabiLinkRelayEnabled) : options.adapterTypes);
-    const snapshot = await settings.snapshot();
+    const snapshot = await settings.snapshotForCatalog(catalog);
     // Start observing newly selected versions before staging them. A second edit
     // can arrive between copying the source and publishing the activation.
     // Disabled and missing packages still own observable catalog metadata.

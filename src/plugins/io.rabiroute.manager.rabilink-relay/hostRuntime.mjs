@@ -13,7 +13,7 @@ export function createOwnedRuntime(ports) {
                     generation: ports.managerHostIdentity?.applicationGenerationId ?? ports.managerInstanceId, instanceId: ports.managerInstanceId }),
                 token: () => ports.rabiLinkRelayConfigForMeta().token,
                 enabled: () => ports.rabiLinkRelayConfigForMeta().enabled,
-                peers: () => ports.discoverRabiPeers(ports.peerRelayConfig()), relay: () => ports.peerRelayConfig(),
+                peers: signal => ports.discoverRabiPeers(ports.peerRelayConfig(), signal), relay: () => ports.peerRelayConfig(),
                 readJson: ports.readJsonBody, json: ports.jsonResponse,
                 onResult: event => ports.publishManagerEvent("peer_rpc_completed", event)
             },

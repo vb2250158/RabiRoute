@@ -10,7 +10,7 @@ import type { ApiOperationDefinition, ApiOperationResult } from "./apiOperationC
 export function createRabiPeerRuntime(options: {
   identity(): PeerIdentity; token(): string; enabled(): boolean;
   tunnelOffer?(input: unknown): Promise<unknown>;
-  peers(): Promise<RabiPeer[]>;
+  peers(signal?: AbortSignal): Promise<RabiPeer[]>;
   relay(): { url: string; token: string };
   readJson(request: IncomingMessage, maxBytes: number): Promise<unknown>;
   json(response: ServerResponse, status: number, body: unknown): void;
@@ -94,7 +94,7 @@ export function createRabiPeerRuntime(options: {
       try { peerDiscoveryPage([], input.url.searchParams); }
       catch { return reply(400, { error: "Use deviceKind and online=true|false filters." }); }
       try {
-        const peers = await options.peers();
+        const peers = await options.peers(input.signal);
         input.signal?.throwIfAborted();
         if (!active) return reply(503, { error: "Peer runtime is stopping." });
         if (!authorized()) return reply(403, { error: "Peer control access denied." });

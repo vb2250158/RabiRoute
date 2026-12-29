@@ -45,7 +45,7 @@ export type SourcePatchBundleRequest = Readonly<{
   managerInstanceId: string;
   pluginGenerationId: string;
 }>;
-type ModuleState = { recoverable?: true; worker: HotPatchProcess; pointer: Pointer; dependencyHash: string; uncertainOperation?: string };
+type ModuleState = { readOnly?: ReadOnlyBaseline; recoverable?: true; worker: HotPatchProcess; pointer: Pointer; dependencyHash: string; uncertainOperation?: string };
 export type SourcePatchOperation = Readonly<{
   operationId: string;
   fingerprint: string;
@@ -79,6 +79,71 @@ export function createSourcePatchHostService(resolve: () => ManagerSourcePatchSe
   }) });
 }
 
+// The release baseline can serve one stateless GET without deciding a previous
+// publication. The durable pointer and its unresolved receipt still own writes.
+type CatalogCheck = Readonly<{
+  baselineRoot: string;
+  sha256: string;
+  dependencies?: Readonly<Record<string, unknown>>;
+} & ({ phase: "preflight" } | { phase: "startup"; symbol: string; current: () => Pick<SourcePatchRequest, "applicationGenerationId" | "managerInstanceId"> })>;
+type ReadOnlyBaseline = Readonly<{ operationId: string; previous: Pointer; evidence: string; owner?: string }>;
+
+function catalogOwner(current: Pick<SourcePatchRequest, "applicationGenerationId" | "managerInstanceId">): string | undefined {
+  if (process.env.RABIROUTE_HOSTED !== "1" || process.env.RABIROUTE_APPLICATION_GENERATION_ID !== current.applicationGenerationId) return;
+  return current.applicationGenerationId + "/" + current.managerInstanceId;
+}
+
+function workerExited(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
+  try { process.kill(pid, 0); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+  return false;
+}
+
+async function checkCatalogRead(
+  stateRoot: string, moduleId: string, pointer: Pointer, contract: Readonly<Record<string, unknown>>,
+  pending: string, check: CatalogCheck,
+): Promise<ReadOnlyBaseline> {
+  const invalid = () => new Error("Pending source patch lacks proof for read-only catalog recovery.");
+  const latch = JSON.parse(pending), operationId = latch.operationId;
+  const sha = (value: string) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  const uuid = (value: string) => typeof value === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
+  const routes = contract?.routes;
+  const symbol = "renderPluginCatalog";
+  if (moduleId !== "manager.plugin-catalog" || !sha(check.sha256) || check.sha256 === pointer.baselineSha256
+    || sourcePatchDependencyHash(check.dependencies) !== sourcePatchDependencyHash()
+    || contract.schemaVersion !== 1 || JSON.stringify(contract.resources) !== "{}"
+    || !Array.isArray(routes) || routes.length !== 1 || routes[0]?.method !== "GET" || routes[0]?.path !== "/api/plugins/catalog"
+    || Object.keys(pointer).length !== 2 || Object.keys(pointer.active).length !== 2
+    || typeof operationId !== "string" || !/^auto-[a-f0-9]{32}$/.test(operationId)
+    || Object.keys(latch).length !== 1) throw invalid();
+  const operation = JSON.parse(await fs.readFile(path.join(stateRoot, "operations", operationId + ".json"), "utf8")) as SourcePatchOperation;
+  const proof = operation.proof, before = proof?.before, snapshot = before?.snapshot;
+  if (operation.moduleId !== moduleId || operation.operationId !== operationId || !sha(operation.fingerprint)
+    || operation.state !== "indeterminate" || operation.commitState !== "unknown" || operation.error !== "worker_unavailable"
+    || operation.result !== undefined || !proof || proof.bundleModuleIds !== undefined || proof.bundleEntries !== undefined
+    || !/^[a-f0-9]{32}$/.test(proof.applicationGenerationId) || !uuid(proof.managerInstanceId)
+    || !before || !uuid(before.executionId) || before.state !== undefined || !snapshot || snapshot.moduleId !== moduleId
+    || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 || snapshot.stateVersion !== 0 || snapshot.closed !== false
+    || !sha(snapshot.sourceHash) || !Array.isArray(snapshot.symbols) || !snapshot.symbols.includes(symbol)
+    || proof.baselineSha256 !== pointer.baselineSha256 || JSON.stringify(proof.previous) !== JSON.stringify(pointer.active)
+    || !sha(proof.target?.sha256) || proof.target.sha256 === pointer.active.sha256
+    || JSON.stringify(proof.target.contract) !== JSON.stringify(contract) || JSON.stringify(snapshot.contract) !== JSON.stringify(contract)
+    || JSON.stringify(snapshot.resourceHashes) !== "{}" || !workerExited(before.pid)) throw invalid();
+  const compiled = await new HotPatchCandidateStore(check.baselineRoot).read(check.sha256);
+  if (compiled.sourceHash !== proof.targetSourceHash || compiled.dependencies.length
+    || Object.keys(compiled.resources ?? {}).length || compiled.exported.length !== 1 || compiled.exported[0] !== symbol || !Object.hasOwn(compiled.implementations, symbol)) throw invalid();
+  let owner: string | undefined;
+  if (check.phase === "startup") {
+    const current = check.current();
+    owner = catalogOwner(current);
+    if (!owner
+      || check.symbol !== symbol || !/^[a-f0-9]{32}$/.test(current.applicationGenerationId) || !uuid(current.managerInstanceId)
+      || current.applicationGenerationId === proof.applicationGenerationId || current.managerInstanceId === proof.managerInstanceId) throw invalid();
+  }
+  return { operationId, previous: pointer, evidence: JSON.stringify(operation), owner };
+}
+
 async function scanSourcePatchReceipts(
   stateRoot: string,
   mode: "restore" | "upgrade",
@@ -109,6 +174,13 @@ async function scanSourcePatchReceipts(
   }
 }
 
+function rememberCatalogIntent(operation: SourcePatchOperation, ids: Set<string>): void {
+  if (operation.moduleId !== "manager.plugin-catalog" || operation.proof?.bundleModuleIds) return;
+  if ((operation.state === "committed" && operation.commitState === "committed")
+    || (operation.state === "failed" && operation.commitState === "not_started")) return;
+  ids.add(operation.operationId);
+}
+
 export class ManagerSourcePatchService {
   private readonly modules = new Map<string, ModuleState>();
   private readonly moduleReady = new Map<string, Promise<ModuleState>>();
@@ -116,6 +188,7 @@ export class ManagerSourcePatchService {
   private readonly moduleErrorMessages = new Map<string, string>();
   private readonly dynamicBaselines = new Set<string>();
   private readonly bundleFences = new Map<string, string>();
+  private readonly catalogIntents = new Set<string>();
   private readonly candidates: HotPatchCandidateStore;
   private readonly developerOrigins: DeveloperCandidateProvenance;
   private readonly admissionAbort = new AbortController();
@@ -181,7 +254,9 @@ export class ManagerSourcePatchService {
     const modules = [...this.moduleReady.keys()].map(id => {
       const state = this.modules.get(id);
       const worker = state?.worker.status();
-      return state && worker ? { id, dependencyHash: state.dependencyHash, uncertainOperation: state.uncertainOperation, activeCandidateSha256: state.pointer.active.sha256, ...worker, state: this.moduleErrors.has(id) ? "failed" : worker.state, error: this.moduleErrorMessages.get(id) }
+      return state && worker ? { id, dependencyHash: state.dependencyHash, uncertainOperation: state.uncertainOperation, activeCandidateSha256: state.pointer.active.sha256,
+          ...(state.readOnly ? { readOnlyBaseline: true, persistedCandidateSha256: state.readOnly.previous.active.sha256 } : {}),
+          ...worker, state: this.moduleErrors.has(id) ? "failed" : worker.state, error: this.moduleErrorMessages.get(id) }
         : { id, moduleId: id, state: this.moduleErrors.has(id) ? "failed" : "starting", uncertainOperation: undefined, error: this.moduleErrorMessages.get(id) };
     });
     const degraded = modules.some(module => module.uncertainOperation || module.state === "failed");
@@ -194,7 +269,10 @@ export class ManagerSourcePatchService {
     await this.ready;
     const state = await this.module(moduleId);
     const recoverable = state.recoverable && this.options.recoverableRead?.symbol === symbol;
-    if (recoverable && !state.uncertainOperation && state.worker.hasExited) this.scheduleRecovery(moduleId, state.worker);
+    if (state.readOnly && (!recoverable || state.readOnly.owner !== catalogOwner(this.options.runtime.current()))) {
+      throw new SourcePatchError("Only the owning Host may serve the declared catalog read during recovery.", 409);
+    }
+    if (recoverable && (!state.uncertainOperation || state.readOnly) && state.worker.hasExited) this.scheduleRecovery(moduleId, state.worker);
     return state.worker.invoke<T>(symbol, arguments_, recoverable ? { requestId } : undefined);
   }
 
@@ -278,6 +356,11 @@ export class ManagerSourcePatchService {
         await fs.mkdir(path.dirname(this.operationPath(request.operationId)), { recursive: true });
         const journal = await fs.open(this.operationPath(request.operationId), "wx");
         try { await journal.writeFile(JSON.stringify(pending)); await journal.sync(); } finally { await journal.close(); }
+        this.audit(pending);
+        // The worker may exit while the durable intent is being written. Only this
+        // pre-dispatch check can prove no apply was attempted. Keep later failures fenced.
+        const status = state.worker.status();
+        if (status.state !== "ready" || status.admissionClosed) throw new SourcePatchError("Source patch worker stopped before dispatch.", 503);
       } catch {
         const rejected: SourcePatchOperation = { ...pending, state: "failed", commitState: "not_started", error: "publication_not_applied" };
         await this.writeJson(this.operationPath(request.operationId), rejected);
@@ -285,7 +368,6 @@ export class ManagerSourcePatchService {
         this.audit(rejected);
         return rejected;
       }
-      this.audit(pending);
       let operation: SourcePatchOperation;
       let applied = false;
       try {
@@ -402,6 +484,7 @@ export class ManagerSourcePatchService {
       if (original.state === "committed" || original.state === "failed") return original;
       const entries = original.proof?.bundleEntries;
       if (!entries || entries.length < 2 || original.proof.applicationGenerationId !== request.applicationGenerationId || original.proof.managerInstanceId !== request.managerInstanceId) return original;
+      if (entries.some(entry => this.modules.get(entry.moduleId)?.readOnly)) return original;
       const snapshots = await Promise.all(entries.map(async entry => ({ entry, snapshot: await (await this.module(entry.moduleId)).worker.snapshot() })));
       const allCommitted = snapshots.every(({ entry, snapshot }) => snapshot.snapshot.revision === entry.before.snapshot.revision + 1 && snapshot.snapshot.sourceHash === entry.targetSourceHash && JSON.stringify(snapshot.snapshot.contract) === JSON.stringify(entry.target.contract));
       const allUnchanged = snapshots.every(({ entry, snapshot }) => snapshot.snapshot.revision === entry.before.snapshot.revision && snapshot.snapshot.sourceHash === entry.before.snapshot.sourceHash);
@@ -451,6 +534,7 @@ export class ManagerSourcePatchService {
       await this.moduleReady.get(request.moduleId)?.catch(() => {});
       const original = await this.operation(request.operationId);
       if (!original || original.moduleId !== request.moduleId) throw new SourcePatchError("Source patch operation was not found for this module.", 404);
+      if (this.modules.get(request.moduleId)?.readOnly) return original;
       if (original.state === "committed" || original.state === "failed") {
         await this.clearPending(original);
         return original;
@@ -554,6 +638,7 @@ export class ManagerSourcePatchService {
 
   private async restoreBundleFences(): Promise<void> {
     await scanSourcePatchReceipts(this.options.stateRoot, "restore", operation => {
+      rememberCatalogIntent(operation, this.catalogIntents);
       if ((operation.state === "pending" || operation.state === "indeterminate") && operation.proof?.bundleModuleIds) {
         for (const moduleId of operation.proof.bundleModuleIds) {
           this.moduleId(moduleId);
@@ -568,18 +653,22 @@ export class ManagerSourcePatchService {
   private async loadModule(entry: { id: string; sha256: string; contract: Readonly<Record<string, unknown>>; dependencies?: Readonly<Record<string, unknown>> }, recoverable = false): Promise<ModuleState> {
       let pointer: Pointer = { baselineSha256: entry.sha256, active: { sha256: entry.sha256, contract: entry.contract } };
       let retiredPointer: Pointer | undefined;
+      let readOnly: ReadOnlyBaseline | undefined;
       const saved = await fs.readFile(this.pointerPath(entry.id), "utf8").catch(error => {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
         throw error;
       });
-      if (saved !== undefined) {
+      if (saved === undefined) await ManagerSourcePatchService.checkMissingCatalogPointer(this.options.stateRoot, entry.id, entry.sha256, () => this.assertStartupNeeded());
+      else {
         pointer = JSON.parse(saved) as Pointer;
-        if (pointer.baselineSha256 !== entry.sha256) {
-          await ManagerSourcePatchService.validateBaselineUpgrade(
+        if (pointer.baselineSha256 === entry.sha256) {
+          await ManagerSourcePatchService.checkCatalogLatch(this.options.stateRoot, entry.id, this.catalogIntents);
+        } else {
+          readOnly = await ManagerSourcePatchService.validateBaselineUpgrade(
             this.options.stateRoot, entry.id, pointer, entry.contract, this.bundleFences.has(entry.id),
-            () => this.assertStartupNeeded(),
+            () => this.assertStartupNeeded(), recoverable ? this.catalogCheck(entry.sha256, entry.dependencies) : undefined,
           );
-          retiredPointer = pointer;
+          if (!readOnly) retiredPointer = pointer;
           pointer = { baselineSha256: entry.sha256, active: { sha256: entry.sha256, contract: entry.contract } };
         }
       }
@@ -588,8 +677,14 @@ export class ManagerSourcePatchService {
       this.assertStartupNeeded();
       const dependencyHash = sourcePatchDependencyHash(entry.dependencies);
       const worker = this.startWorker(entry.id, compiled, pointer, entry.dependencies, recoverable);
-      const state: ModuleState = { worker, pointer, dependencyHash, ...(recoverable ? { recoverable: true } : {}), uncertainOperation: this.bundleFences.get(entry.id) };
+      const state: ModuleState = { worker, pointer, dependencyHash, ...(recoverable ? { recoverable: true } : {}), readOnly,
+        uncertainOperation: readOnly?.operationId ?? this.bundleFences.get(entry.id) };
       this.modules.set(entry.id, state);
+      if (readOnly) {
+        await worker.snapshot();
+        await this.assertReadOnlyFence(entry.id, state);
+        return state;
+      }
       try {
         const pending = JSON.parse(await fs.readFile(this.pendingPath(entry.id), "utf8")) as { operationId: string };
         this.operationId(pending.operationId);
@@ -605,6 +700,22 @@ export class ManagerSourcePatchService {
         await this.writeJson(this.pointerPath(entry.id), pointer);
       }
       return state;
+  }
+
+  private catalogCheck(sha256: string, dependencies?: Readonly<Record<string, unknown>>): CatalogCheck {
+    return { phase: "startup", sha256, dependencies, baselineRoot: this.options.baselineRoot,
+      symbol: this.options.recoverableRead!.symbol, current: () => this.options.runtime.current() };
+  }
+
+  private async assertReadOnlyFence(moduleId: string, state: ModuleState): Promise<void> {
+    const held = state.readOnly!;
+    const saved = JSON.parse(await fs.readFile(this.pointerPath(moduleId), "utf8")) as Pointer;
+    const confirmed = await ManagerSourcePatchService.validateBaselineUpgrade(
+      this.options.stateRoot, moduleId, saved, state.pointer.active.contract, this.bundleFences.has(moduleId),
+      () => this.assertStartupNeeded(), this.catalogCheck(state.pointer.active.sha256),
+    );
+    if (state.uncertainOperation !== held.operationId || confirmed?.evidence !== held.evidence || confirmed.owner !== held.owner
+      || JSON.stringify(saved) !== JSON.stringify(held.previous)) throw new Error("Read-only catalog recovery fence changed.");
   }
 
   private startWorker(
@@ -638,7 +749,11 @@ export class ManagerSourcePatchService {
 
   private async recoverWorker(moduleId: string, exited: HotPatchProcess): Promise<void> {
     const state = await this.moduleReady.get(moduleId);
-    if (!state?.recoverable || state.worker !== exited || !exited.hasExited || state.uncertainOperation) return;
+    if (!state?.recoverable || state.worker !== exited || !exited.hasExited) return;
+    const unavailable = () => this.closed || state.worker !== exited || state.uncertainOperation !== state.readOnly?.operationId
+      || (state.readOnly && state.readOnly.owner !== catalogOwner(this.options.runtime.current()));
+    if (unavailable()) return;
+    if (state.readOnly) await this.assertReadOnlyFence(moduleId, state);
     const last = exited.status().active;
     if (!last) return;
     const pointer = state.pointer;
@@ -648,14 +763,15 @@ export class ManagerSourcePatchService {
     }
     for (const retryDelayMs of [0, 500, 1_000]) {
       if (retryDelayMs) await delay(retryDelayMs, undefined, { signal: this.admissionAbort.signal });
-      if (this.closed || state.worker !== exited || state.uncertainOperation || state.pointer !== pointer) return;
+      if (unavailable() || state.pointer !== pointer) return;
       const generation = this.options.runtime.current().id;
       const replacement = this.startWorker(moduleId, compiled, pointer, undefined, true, last.snapshot.revision + 1);
       let adopted = false;
       try {
         await replacement.snapshot();
+        if (state.readOnly) await this.assertReadOnlyFence(moduleId, state);
         adopted = await this.options.runtime.publishSourcePatch(generation, async () => {
-          if (this.closed || state.worker !== exited || state.pointer !== pointer || state.uncertainOperation
+          if (unavailable() || state.pointer !== pointer
             || replacement.status().state !== "ready") return false;
           state.worker = replacement;
           return true;
@@ -674,10 +790,56 @@ export class ManagerSourcePatchService {
     throw new Error("Source patch worker recovery budget exhausted.");
   }
 
+  // Reuse the startup receipt scan. Preflight has no owner and scans the same evidence independently.
+  static async checkCatalogLatch(stateRoot: string, moduleId: string, restored?: ReadonlySet<string>): Promise<void> {
+    if (moduleId !== "manager.plugin-catalog") return;
+    let ids = restored;
+    if (!ids) {
+      const found = new Set<string>();
+      await scanSourcePatchReceipts(stateRoot, "upgrade", operation => rememberCatalogIntent(operation, found));
+      ids = found;
+    }
+    if (!ids.size) return;
+    const pending = await fs.readFile(path.join(stateRoot, "pending", moduleId + ".json"), "utf8").catch(error => {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    });
+    const id = pending === undefined ? undefined : JSON.parse(pending)?.operationId;
+    if (ids.size !== 1 || typeof id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id) || !ids.has(id)) {
+      throw new Error("Unresolved catalog receipt does not match its pending record.");
+    }
+  }
+
+  // A missing pointer is not proof of a fresh installation when an older
+  // catalog publication is still held. Keep the original same-baseline case.
+  static async checkMissingCatalogPointer(stateRoot: string, moduleId: string, sha256: string, beforeBatch?: () => void): Promise<void> {
+    if (moduleId !== "manager.plugin-catalog") return;
+    const pending = await fs.readFile(path.join(stateRoot, "pending", moduleId + ".json"), "utf8").catch(error => {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    });
+    if (pending === undefined) {
+      // A missing pointer and latch do not prove that the catalog has never been published.
+      await scanSourcePatchReceipts(stateRoot, "upgrade", operation => {
+        const applies = operation.moduleId === moduleId || operation.proof?.bundleModuleIds?.includes(moduleId)
+          || operation.proof?.bundleEntries?.some(entry => entry.moduleId === moduleId);
+        if (applies && !((operation.state === "committed" && operation.commitState === "committed")
+          || (operation.state === "failed" && operation.commitState === "not_started"))) {
+          throw new Error("An unresolved catalog receipt has no confirmed active pointer.");
+        }
+      }, beforeBatch);
+      return;
+    }
+    const { operationId } = JSON.parse(pending);
+    if (typeof operationId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(operationId)) throw new Error("Invalid catalog latch.");
+    const operation = JSON.parse(await fs.readFile(path.join(stateRoot, "operations", operationId + ".json"), "utf8")) as SourcePatchOperation;
+    if (operation.operationId !== operationId || operation.moduleId !== moduleId || operation.proof?.baselineSha256 !== sha256) {
+      throw new Error("Pending catalog upgrade has no confirmed active pointer.");
+    }
+  }
+
   static async validateBaselineUpgrade(
     stateRoot: string, moduleId: string, pointer: Pointer, contract: Readonly<Record<string, unknown>>,
-    unresolvedBundle = false, beforeBatch?: () => void,
-  ): Promise<void> {
+    unresolvedBundle = false, beforeBatch?: () => void, check?: CatalogCheck,
+  ): Promise<ReadOnlyBaseline | undefined> {
     if (!pointer || !/^[a-f0-9]{64}$/.test(pointer.baselineSha256)
       || pointer.active?.sha256 !== pointer.baselineSha256
       || JSON.stringify(pointer.active.contract) !== JSON.stringify(contract)
@@ -689,14 +851,24 @@ export class ManagerSourcePatchService {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
     });
-    if (pending !== undefined) throw new Error("Source patch baseline changed with a pending operation; reconcile it before upgrading.");
+    if (pending !== undefined && !check) throw new Error("Source patch baseline changed with a pending operation; reconcile it before upgrading.");
+    const readOnly = pending !== undefined && check ? await checkCatalogRead(stateRoot, moduleId, pointer, contract, pending, check) : undefined;
+    let seen = false;
     // Re-read here. A receipt may have changed after initial bundle recovery.
     await scanSourcePatchReceipts(stateRoot, "upgrade", operation => {
-      if ((operation.moduleId === moduleId || operation.proof?.bundleModuleIds?.includes(moduleId)) && !((operation.state === "committed" && operation.commitState === "committed")
+      if (readOnly && operation.operationId === readOnly.operationId) {
+        if (seen || JSON.stringify(operation) !== readOnly.evidence) throw new Error("Conflicting pending catalog receipts.");
+        seen = true;
+        return;
+      }
+      if ((operation.moduleId === moduleId || operation.proof?.bundleModuleIds?.includes(moduleId)
+        || (readOnly && operation.proof?.bundleEntries?.some(entry => entry.moduleId === moduleId))) && !((operation.state === "committed" && operation.commitState === "committed")
         || (operation.state === "failed" && operation.commitState === "not_started"))) {
         throw new Error("Source patch baseline changed with an unresolved receipt; reconcile it before upgrading.");
       }
     }, beforeBatch);
+    if (readOnly && !seen) throw new Error("Pending catalog receipt disappeared.");
+    return readOnly;
   }
 
   private async registerDynamicModule(moduleId: string, candidateSha256: string, contract: Readonly<Record<string, unknown>>, dependencies: Readonly<Record<string, unknown>>): Promise<ModuleState> {

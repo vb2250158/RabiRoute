@@ -17,6 +17,7 @@ import { personaMessagesLocation } from "../../src/plugins/io.rabiroute.manager.
 import LocaleSwitcher from "./components/LocaleSwitcher.vue";
 import DiagnosticsTabs from "./components/DiagnosticsTabs.vue";
 import PluginPageHost from "./components/PluginPageHost.vue";
+import RouteLoadingPage from "./components/RouteLoadingPage.vue";
 import QuickSetupDialog from "./components/QuickSetupDialog.vue";
 import RoleSourcePicker from "./components/RoleSourcePicker.vue";
 import RoleManagementActions from "./components/RoleManagementActions.vue";
@@ -25,8 +26,8 @@ import { useI18n } from "./i18n/index";
 import { routeScopedPageFromPath, routeScopedPathForCurrentPage, routeKeyFromWebguiHash, showsRouteSwitcher } from "./routeScopedNavigation";
 import { isRoleServicesChatPath, roleServicesChatPath } from "./roleServicesNavigation";
 import { pluginCatalogStore } from "./pluginCatalogStore";
+import { resolveNavigationPath } from "./resolveNavigationPath";
 import { buildWebNavigation, roleServicesTabs, roleServicesTitle } from "./pluginNavigation";
-import { gatewayPersonaDisplayName } from "./personaPresentation";
 import { useGatewayStore } from "./stores/gatewayStore";
 import { configNameFor } from "./utils/gatewayHelpers";
 import { pageSaveAction, pageSaveFailure } from "./pageSaveAction";
@@ -41,13 +42,13 @@ import {
   resolveWebThemeResource,
   type WebThemeId
 } from "./pluginThemes";
-import { isWebPageRouteActive, resolveRegisteredWebPagePath, webPageDataRequirements, webPageRenderer } from "./pluginPages";
+import { isWebPageRouteActive, webPageDataRequirements, webPageRenderer } from "./pluginPages";
 import { PLUGIN_RECOVERY_ROUTE_NAME } from "./router";
 import { managerEventSource } from "./managerApi";
 import { requestPageRefresh } from "./pageRefreshEvent";
 import { API_REFERENCE_CHANGED } from "./docs/apiReferenceClient";
 import { disposeWebPluginModules } from "./pluginModules";
-import { refreshWebPluginCatalog, webPluginPageLoading } from "./pluginModuleBootstrap";
+import { catalogRecovery, refreshWebPluginCatalog, webPluginPageLoading } from "./pluginModuleBootstrap";
 import { webBrandIconUrl } from "./webRelease";
 import { monitorSummary, refreshSummary, summary as updateSummary, updateLocation } from "./updates/client";
 import {
@@ -225,6 +226,13 @@ const pluginCatalogDiagnosticLabels = computed(() => pluginCatalogStore.diagnost
 const navigationGroups = computed(() => buildWebNavigation(pluginCatalogStore.contributions.value, selectedRouteKey.value, roles.selectedRoleId));
 const navItems = computed(() => navigationGroups.value.routePrimary.map(item => ({ ...item, title: t(item.title), to: item.to.startsWith("/roles/") ? { path: item.to, query: roleSourceQuery.value } : item.to })));
 const activePluginRouteId = computed(() => String(route.meta.pluginRouteId ?? ""));
+// Old overview and chat bookmarks stay usable after the referenced gateway is removed.
+const missingPageRoute = computed(() => store.routeSelectionMissing && !showRoleSwitcher.value
+  && !!activePluginRouteId.value && activePluginRouteId.value !== "route.overview");
+// These URLs carry a gateway ID. Resolve it before mounting any role editor.
+const legacyRoleLink = computed(() => route.path.match(/^\/routes\/([^/]+)\/(persona(?:\/document)?|knowledge|plan\/([^/]+))\/?$/)
+  || route.path.match(/^\/persona\/([^/]+)\/?$/));
+const legacyRoleIssue = ref<{ message: string; settings?: string }>();
 const showDiagnosticsHistoryTabs = computed(() => activePluginRouteId.value === "role.message-history"
   && route.path.endsWith("/message-history")
   && isWebPageRouteActive(pluginCatalogStore.pages.value, "route.runtime"));
@@ -233,7 +241,7 @@ const roleServicesTabLinks = computed(() => roleServicesTabs
   .filter(tab => isWebPageRouteActive(pluginCatalogStore.pages.value, tab.routeId))
   .filter(tab => tab.id !== "chat" || webPageRenderer(tab.routeId)?.paths.some(entry => isRoleServicesChatPath(entry.path)))
   .map(tab => {
-    const path = resolveRegisteredWebPagePath(tab.routeId, selectedRouteKey.value, roles.selectedRoleId);
+    const path = resolveNavigationPath(tab.routeId, selectedRouteKey.value, roles.selectedRoleId);
     const value = tab.id === "chat" ? roleServicesChatPath(path) : path;
     return { ...tab, to: isRolePage(value) ? { path: value, query: roleSourceQuery.value } : value };
   }));
@@ -313,6 +321,13 @@ const roleServicesCommands = computed(() => roleServicesActive.value && activeRo
   : []);
 const sidebarCommands = computed(() => webCommandsInSlot(pluginCatalogStore.commands.value, "sidebar-footer"));
 const managerConnected = computed(() => bootstrapManagerConnected.value);
+const showStaleCatalog = computed(() => route.name !== PLUGIN_RECOVERY_ROUTE_NAME && !!pluginCatalogStore.lastRefreshError.value);
+const connectionLabel = computed(() => {
+  if (!managerConnected.value) return "离线";
+  if (catalogRecovery.recovering.value) return "正在重连";
+  if (pluginCatalogStore.status.value === "unavailable" || pluginCatalogStore.lastRefreshError.value || catalogRecovery.denied.value) return "目录不可用";
+  return "已连接";
+});
 const activePageSaveAction = computed(() => pageSaveAction.value);
 const hasUnsavedChanges = computed(() => store.dirty || roles.dirty || activePageSaveAction.value?.dirty.value === true);
 const pageCommands = computed(() => webCommandsInSlot(pluginCatalogStore.commands.value, "topbar-primary", route.path)
@@ -358,7 +373,7 @@ async function executeCommand(command: WebCommandContribution): Promise<void> {
   }
 }
 
-const pageNeedsRouteConfig = computed(() => Boolean(routeScopedPageFromPath(route.path))
+const pageNeedsRouteConfig = computed(() => Boolean(legacyRoleLink.value || routeScopedPageFromPath(route.path))
   || route.path === "/rabilink" || route.path === "/settings"
   || /^\/roles\/[^/]+\/config$/.test(route.path));
 
@@ -378,13 +393,12 @@ async function loadGatewayEditorInBackground(force = false): Promise<void> {
   const path = route.path;
   await (force ? store.load() : store.ensureRouteConfig());
   if (route.path !== path) return;
-  if (store.gateways.length === 0 && route.path.startsWith("/routes")) {
-    const createRole = webCommandForHandler(pluginCatalogStore.commands.value, "web.create-role");
-    if (createRole) await executeCommand(createRole);
-  } else if (!showRoleSwitcher.value && selectedRouteKey.value && !routeKeyFromWebguiHash(`#${route.fullPath}`)) {
+  if ((path === "/routes" || path === "/runtime" || path === "/speech")
+    && selectedRouteKey.value && !routeKeyFromWebguiHash(`#${route.fullPath}`)) {
     const scopedPath = routeScopedPathForCurrentPage(selectedRouteKey.value, route.path);
     if (scopedPath && scopedPath !== route.path) await router.replace({ path: scopedPath, query: route.query, hash: route.hash });
   }
+  if (force && legacyRoleLink.value && !store.error) await syncRolePage();
   if (!force) void ensurePageDiagnostics();
 }
 
@@ -419,6 +433,12 @@ function persistRoleSelection(roleId: string, sourceDeviceId: string): void {
   });
   void roleSelectionWrite.catch(error => { roles.error = `角色选择保存失败：${userFacingError(error)}`; });
 }
+function legacyRoleQuery() {
+  // The original binding owns the source, including a local binding with no source key.
+  const { source: _source, ...query } = route.query;
+  return query;
+}
+
 async function syncRolePage(): Promise<void> {
   const version = ++roleNavigationVersion;
   if (route.path === "/routes" || /^\/routes\/[^/]+(?:\/adapters)?$/.test(route.path)) {
@@ -428,20 +448,34 @@ async function syncRolePage(): Promise<void> {
     const original = key ? store.gateways.find(item => item.id === key || configNameFor(item) === key) : store.selectedGateway;
     if (original?.agentRoleId) {
       const destination = personaMessagesLocation(original);
-      await router.replace({ ...destination, query: { ...route.query, ...destination.query } });
+      await router.replace({ ...destination, query: { ...legacyRoleQuery(), ...destination.query }, hash: route.hash });
     }
     return;
   }
-  const legacy = route.path.match(/^\/routes\/([^/]+)\/(persona(?:\/document)?|knowledge|plan\/(.+))$/)
-    || route.path.match(/^\/persona\/([^/]+)$/);
+  const legacy = legacyRoleLink.value;
   if (legacy) {
-    await store.ensureRouteConfig();
-    if (version !== roleNavigationVersion) return;
-    const key = decodeURIComponent(legacy[1]);
-    const original = store.gateways.find(item => item.id === key || configNameFor(item) === key);
-    if (!original?.agentRoleId) { roles.error = original ? "当前路由未绑定角色，请在路由配置中选择。" : "未找到原链接对应的路由。"; return; }
-    const suffix = legacy[2] === "knowledge" ? "knowledge" : legacy[2]?.startsWith("plan/") ? `plan/${legacy[3]}` : legacy[2]?.endsWith("document") ? "document" : "config";
-    await router.replace({ path: `/roles/${encodeURIComponent(original.agentRoleId)}/${suffix}`, query: { ...route.query, ...(original.agentRoleDeviceId ? { source: original.agentRoleDeviceId } : {}) } });
+    legacyRoleIssue.value = undefined;
+    try {
+      await store.ensureRouteConfig();
+      if (version !== roleNavigationVersion) return;
+      const key = decodeURIComponent(legacy[1]);
+      const original = store.gateways.find(item => item.id === key || configNameFor(item) === key);
+      if (!original?.agentRoleId) {
+        legacyRoleIssue.value = original
+          ? { message: t("未绑定角色"), settings: routeScopedPathForCurrentPage(configNameFor(original), "/routes") }
+          : { message: store.error || t("未找到当前路由") };
+        return;
+      }
+      const suffix = legacy[2] === "knowledge" ? "knowledge" : legacy[2]?.startsWith("plan/") ? `plan/${legacy[3]}` : legacy[2]?.endsWith("document") ? "document" : "config";
+      const failure = await router.replace({
+        path: `/roles/${encodeURIComponent(original.agentRoleId)}/${suffix}`,
+        query: { ...legacyRoleQuery(), ...(original.agentRoleDeviceId ? { source: original.agentRoleDeviceId } : {}) },
+        hash: route.hash
+      });
+      if (failure && version === roleNavigationVersion) legacyRoleIssue.value = { message: t("页面加载失败") };
+    } catch (error) {
+      if (version === roleNavigationVersion) legacyRoleIssue.value = { message: userFacingError(error) };
+    }
     return;
   }
   if (route.path === "/persona" || route.path === "/knowledge") {
@@ -477,7 +511,6 @@ async function syncRolePage(): Promise<void> {
 }
 watch([() => route.path, () => route.query.source], () => {
   void syncRolePage().catch(error => { roles.error = userFacingError(error); });
-  if (!showRoleSwitcher.value && !roles.selectedRoleId) void restoreSidebarRole();
 }, { immediate: true });
 function agentServiceQuery() {
   if (!isAgentServices.value) return {};
@@ -502,6 +535,7 @@ const releaseRoleGuard = router.beforeEach(async to => {
 
 let stopUpdateSummary: (() => void) | undefined;
 onMounted(() => {
+  catalogRecovery.start(() => { void handlePluginCatalogChanged(); });
   window.addEventListener("keydown", onWorkspaceKey);
   sidebarDesktop.addEventListener("change", syncDrawerSize);
   void loadInterfaceTheme();
@@ -529,8 +563,10 @@ onMounted(() => {
     // Subscribe before rereading so recovery between page boot and SSE readiness is visible.
     if (pluginCatalogStore.status.value === "loading" || pluginCatalogStore.status.value === "idle") {
       await refreshWebPluginCatalog();
+      return;
     }
-    if (pluginCatalogStore.status.value === "unavailable" || pluginCatalogStore.lastRefreshError.value) {
+    if (!catalogRecovery.recovering.value && !catalogRecovery.denied.value
+      && pluginCatalogStore.lastReadFailure()?.temporary) {
       await handlePluginCatalogChanged();
     }
   });
@@ -547,6 +583,10 @@ onMounted(() => {
   });
   managerEvents.addEventListener("plugin_catalog_changed", () => { void handlePluginCatalogChanged(); });
   managerEvents.addEventListener("role_catalog_changed", raw => {
+    if (!showRoleSwitcher.value && !roleServicesActive.value) {
+      roles.invalidateCatalog("");
+      return;
+    }
     if (!roles.sourceDeviceId || routeScopedPageFromPath(route.path) === "overview") void roles.loadCatalog("").catch(() => {});
     if (roles.sourceDeviceId) return;
     try {
@@ -597,6 +637,7 @@ watch(drawer, value => {
 });
 
 onBeforeUnmount(() => {
+  catalogRecovery.stop();
   stopUpdateSummary?.();
   pageHeaderObserver.disconnect();
   dataUpgradeController.dispose();
@@ -610,20 +651,6 @@ onBeforeUnmount(() => {
   managerEvents = null;
   void disposeWebPluginModules();
 });
-
-/** Show the last chosen role on non-role pages without loading its editable configuration. */
-async function restoreSidebarRole(): Promise<void> {
-  try {
-    const saved = roles.selectedRoleId ? null : (await desktopSettingsClient.read()).lastRoleSelection;
-    if (saved?.roleId && !roles.selectedRoleId && !showRoleSwitcher.value) {
-      roles.sourceDeviceId = saved.sourceDeviceId || "";
-      roles.selectedRoleId = saved.roleId;
-    }
-    if (routeScopedPageFromPath(route.path) !== "overview") await roles.ensureCatalog();
-  } catch {
-    // The switcher keeps its neutral label; role pages report their own read failures.
-  }
-}
 
 const refreshing = ref(false);
 watch(router.currentRoute, () => { refreshing.value = false; }, { flush: "sync" });
@@ -719,7 +746,7 @@ async function selectGateway(id: string): Promise<void> {
         <kbd class="text-no-wrap">Ctrl K</kbd>
       </button>
       <div v-if="!isAgentServices && (showRoleSwitcher || showRouteSwitcher)" class="sidebar-context">
-        <RoleSourcePicker @select="selectRole" />
+        <RoleSourcePicker v-if="showRoleSwitcher" @select="selectRole" />
         <v-autocomplete
           v-if="showRouteSwitcher && !showRoleSwitcher"
           class="context-route-picker mt-2"
@@ -762,9 +789,9 @@ async function selectGateway(id: string): Promise<void> {
         </div>
         <div class="sidebar-dock">
           <div class="sidebar-status" role="status" :title='t(managerConnected ? "服务已连接" : "服务未连接")'>
-            <span class="connection-dot" :class="{ 'is-online': managerConnected }" aria-hidden="true" />
+            <span class="connection-dot" :class="{ 'is-online': connectionLabel === '已连接', 'bg-warning': managerConnected && connectionLabel !== '已连接' }" aria-hidden="true" />
             <Transition name="sidebar-status" mode="out-in">
-              <span :key="managerConnected ? 'online' : 'offline'" class="sidebar-status-text" :class="{ 'is-offline': !managerConnected }">{{ t(managerConnected ? "已连接" : "离线") }}</span>
+              <span :key="connectionLabel" class="sidebar-status-text" :class="{ 'is-offline': !managerConnected }">{{ t(connectionLabel) }}</span>
             </Transition>
             <div class="sidebar-tools">
               <LocaleSwitcher compact />
@@ -891,18 +918,24 @@ async function selectGateway(id: string): Promise<void> {
       </div>
     </header>
     </div>
-      <v-alert v-if="pluginCatalogStore.lastRefreshError.value || pluginCatalogStore.partial.value" type="warning" variant="tonal" class="ma-4" role="status">
-        <div v-if="pluginCatalogStore.lastRefreshError.value">{{ t(pluginCatalogStore.lastRefreshError.value) }}</div>
+      <v-alert v-if="showStaleCatalog || pluginCatalogStore.partial.value" type="warning" variant="tonal" class="ma-4" role="status">
+        <div v-if="showStaleCatalog">{{ t(pluginCatalogStore.lastRefreshError.value) }}</div>
         <div v-if="pluginCatalogStore.partial.value">{{ t("部分插件目录项暂不可用，其余功能可继续使用。") }}</div>
         <details v-if="pluginCatalogDiagnosticLabels.length">
           <summary>{{ t("查看详情") }}</summary>
           <div v-for="(label, index) in pluginCatalogDiagnosticLabels" :key="index" data-no-i18n>{{ label }}</div>
         </details>
       </v-alert>
-      <v-alert v-if="store.routeSelectionMissing && !showRoleSwitcher" type="error" variant="tonal" class="ma-4">
+      <v-alert v-if="missingPageRoute" type="error" variant="tonal" class="ma-4">
         {{ t("未找到当前路由") }}：<span data-no-i18n>{{ store.requestedRouteKey }}</span>
       </v-alert>
-      <router-view v-if="!store.routeSelectionMissing || showRoleSwitcher" v-slot="{ Component, route: activeRoute }">
+      <v-alert v-else-if="legacyRoleLink && legacyRoleIssue" type="warning" variant="tonal" class="ma-4">
+        {{ legacyRoleIssue.message }}
+        <v-btn v-if="legacyRoleIssue.settings && isWebPageRouteActive(pluginCatalogStore.pages.value, 'route.adapters')"
+          variant="text" :to="legacyRoleIssue.settings">{{ t("打开路由配置") }}</v-btn>
+      </v-alert>
+      <RouteLoadingPage v-else-if="legacyRoleLink" />
+      <router-view v-if="!missingPageRoute && !legacyRoleLink" v-slot="{ Component, route: activeRoute }">
         <KeepAlive>
           <PluginPageHost
             restore-view

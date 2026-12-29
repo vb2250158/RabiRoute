@@ -37,7 +37,7 @@ export function webPatchPath(value: string): string {
  */
 const maximumWalkFiles = 32768;
 
-async function walk(root: string, prefix = "", excluded: string[] = [], signal?: AbortSignal): Promise<string[]> {
+async function walk(root: string, prefix = "", excluded: string[] = [], signal?: AbortSignal, webPrefix?: string): Promise<string[]> {
   signal?.throwIfAborted();
   const result: string[] = [];
   for (const entry of await fs.readdir(path.join(root, prefix), { withFileTypes: true })) {
@@ -45,7 +45,9 @@ async function walk(root: string, prefix = "", excluded: string[] = [], signal?:
     if (entry.isSymbolicLink()) throw new Error("Web patch inputs cannot contain symbolic links.");
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (excluded.some(name => relative === name || relative.startsWith(name + "/"))) continue;
-    if (entry.isDirectory()) result.push(...await walk(root, relative, excluded, signal));
+    // Both asset roots publish to web/assets. Prune the local cache before descending.
+    if (webPrefix && `${webPrefix}/${relative}`.toLowerCase() === "web/assets/reference-cache") continue;
+    if (entry.isDirectory()) result.push(...await walk(root, relative, excluded, signal, webPrefix));
     else if (entry.isFile()) result.push(relative);
     if (result.length > maximumWalkFiles) throw new Error(`Web patch input has too many files (walked more than ${maximumWalkFiles}).`);
   }
@@ -220,7 +222,7 @@ export async function buildWebPatch(packageRoot: string, outputRoot: string, sig
     const inputs: { origin: string; record: WebPatchFile }[] = [];
     const names = new Set<string>();
     for (const [source, destination] of [["ribiwebgui/dist", "web"], ["assets", "web/assets"], ["docs", "docs"]]) {
-      for (const relative of await walk(path.join(packageRoot, source!), "", [], signal)) {
+      for (const relative of await walk(path.join(packageRoot, source!), "", [], signal, destination)) {
         signal?.throwIfAborted();
         const name = webPatchPath(`${destination}/${relative}`);
         if (names.has(name)) continue;

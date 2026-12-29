@@ -6,8 +6,13 @@ export const webPatchInputs = ["ribiwebgui", "assets", "docs", "src/shared", "sr
   "packages/autodl-workflows/catalog.json", "packages/autodl-workflows/validate.mjs", "packages/autodl-workflows/validate.d.mts",
   "scripts/sync-plugin-web-bundles.mjs"];
 
+export function isWebReferenceCache(relative) {
+  return /^(?:ribiwebgui\/dist\/)?assets\/reference-cache(?:\/|$)/i.test(relative);
+}
+
 export function isWebPatchInput(relative) {
   const normalized = relative.replaceAll("\\", "/");
+  if (isWebReferenceCache(normalized)) return false;
   if (normalized.split("/").some(part => ["dist", "node_modules", ".git", ".web-patch-build.lock"].includes(part))) return false;
   // Native plugin UI is source input. Backend implementations and external
   // integrations may contain local runtimes/data and are not Vite dependencies.

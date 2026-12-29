@@ -42,12 +42,14 @@ context.publication.add(publication, label?);
 4. 某个 `publish` 或后续暂存 `retire` 的注册抛错时，内核按逆序对所有已尝试回调调用 `rollback`，包括抛错的 `publish` 自身。失败组件、共享 Web 实现组及真实依赖者被撤回，无关候选仍可发布。已确认的旧 owner 可以继续服务；回滚未确认时撤回相关入口并保留清理围栏。全局发布围栏失败才取消整个发布尝试。已暂存的 `retire` 保持无效，不会误执行。`rollback` 只撤销本次变更，必须能处理部分写入；恢复失败以聚合错误报告，不声称成功恢复。
 5. 所有 activation 的可失败注册都准备成功后，内核用不调用插件代码的同步 finalizer 一起确认发布，再切换活跃图并通知宿主。直到整批确认前，先准备成功的 activation 仍可 rollback。此后 `retire` 才具备执行资格，不再调用 `rollback`。
 6. 内核开始旧 scope 退役并调用新 activation 的 `afterPublish`。独占 worker 必须先 `await previousRetirement`，再检查 `signal`，然后启动新 worker。无需独占资源的启动可与旧请求 drain 并行。未变化的 activation 不重复调用 publication 回调。
-7. 旧 scope 先 abort，再按 effect 逆序清理。超时或清理错误会使 `previousRetirement` reject；超时不是 join 成功。插件必须实际 await 自有 worker/请求的结束，不能只发送 abort 就报告退役。
+7. 旧 scope 先 abort，再按 effect 逆序清理。单项清理超时会留下诊断。如果本轮清理结束时旧实例的所有操作和资源都已成功退出，内核会标记 `lateConfirmed`，并在核对该实例没有待退出的 owner 后允许接管。仍未确认退出或清理失败时，`previousRetirement` 会 reject。插件须等待 worker 和请求实际结束。
 8. `afterPublish` 的 Promise 由内核等待和观察；失败进入 `runtime_failed`，撤下该 activation 及其必需依赖消费者，触发宿主 `onRuntimeFailure` 并清理新资源。已经发生的持久写入或外部动作不会回滚，也不会恢复已开始退役的旧图。`switch()` 返回当前失败后的 generation。
 
 失败候选从未注册 `retire`；在候选准备阶段已取得的私有资源应使用 `effects.adopt` 收回。正常发布后的替换、关闭或 runtime failure 都通过同一 effects scope 调用 `retire`，先触发 `lifecycle.signal`。重复 dispose 等待同一清理 Promise，不提前声称已完成。
 
 退役超时后，内核仍保留未确认结束的旧 owner。即使失败的新 activation 已被撤下，后续重试的 `previousRetirement` 也不能绕过它。原 disposer 后续真实完成且成功后，新的重试才可通过屏障；原 disposer 抛错且无法证明完成时，屏障继续拒绝，不能仅因耗时已过而恢复独占启动。
+
+Manager 对同一进程内的心跳调度器（`io.rabiroute.endpoint.heartbeat`，`endpoint.heartbeat@1`）提供一次自动接管。只有依赖切换使同版本、同内容的调度器重建，且启动失败直接来自旧实例的退役屏障，才会监听原始清理结果。旧实例与失败实例都确认退出后，Manager 在原协调队列重新读取选版和权限。只有代次、配置修订和候选图仍一致，且只需重建该调度器，才能发布。清理未确认、清理失败、人工协调请求、其他插件和再次启动失败均不触发自动重试。已受理或结果未明的任务只按原编号核对回执。
 
 运行时关闭也检查这些已移出活跃图的未确认 owner；活跃实例为空不代表关闭完成。仍有未确认清理时，`GenerationRuntime.dispose()` 返回带 `shutdown` 诊断的失败；若关闭前已真实清理成功，则不再阻塞关闭。重复关闭调用返回同一个 Promise，保留首次关闭的失败结果，不因已设置关闭标记而改报成功。
 

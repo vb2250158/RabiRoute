@@ -164,7 +164,7 @@ export class PeerTunnelRuntime {
     if (account) return createHash("sha256").update(JSON.stringify([account.url, account.accountId, account.token])).digest("hex");
     if (!this.applicationConnectionAllowed()) return;
     return this.bootstrapScope();
-  }, (deviceId, signal) => this.modelCatalogReader(deviceId, signal));
+  }, (deviceId, signal) => this.modelCatalogReader(deviceId, signal), this.observations.signal);
   private track<T>(work: Promise<T>): Promise<T> {
     this.pending.add(work);
     void work.then(() => this.pending.delete(work), () => this.pending.delete(work));
@@ -337,6 +337,16 @@ export class PeerTunnelRuntime {
   // On replacement the control registry drains before stop(). Release only
   // observers here. Accepted selections and bootstraps still own their waits.
   stopObservations() { this.observations.abort(); }
+  private observationSignal(caller?: AbortSignal) {
+    return caller ? AbortSignal.any([this.observations.signal, caller]) : this.observations.signal;
+  }
+  // The separate registration list uses the application Relay, even when the
+  // server directory is account-scoped. Cancel its read, never a shared dial.
+  async observeDiscovery<T>(read: (signal: AbortSignal) => Promise<T>, caller?: AbortSignal): Promise<T> {
+    const signal = this.observationSignal(caller);
+    signal.throwIfAborted();
+    return waitForPeer(read(signal), signal);
+  }
   async directory(force = false, mode?: "observation") {
     const observer = mode === "observation" ? this.observations.signal : undefined;
     observer?.throwIfAborted();
@@ -422,7 +432,7 @@ export class PeerTunnelRuntime {
     if (this.sessionScopes.get(session) !== this.bootstrapScope()) { session.close(); throw new TunnelDenied("peer_service_denied"); }
   }
   async probe(ids: string[], assertCurrent?: () => void, caller?: AbortSignal) {
-    const signal = caller ? AbortSignal.any([this.observations.signal, caller]) : this.observations.signal;
+    const signal = this.observationSignal(caller);
     const check = () => { signal.throwIfAborted(); assertCurrent?.(); };
     check();
     if (ids.length > PEER_EVENT_LIMITS.ids) throw new Error("At most ten visible peers may be probed.");

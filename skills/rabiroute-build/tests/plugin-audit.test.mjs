@@ -4,9 +4,51 @@ import { mkdtemp, mkdir, writeFile, unlink, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { compareSnapshots, compareReleaseSnapshots, captureSnapshot, versionPlan, planSnapshots, candidateDiscovery, checkIndependentTarget } from '../scripts/plugin-audit.mjs'
+import { pageIssues } from '../scripts/local-html-assets.mjs'
 
 const identity = { applicationGenerationId: 'gen-live', managerInstanceId: 'mgr-live' }
 const revision = 'a'.repeat(64)
+
+const checkPage = (html, ...files) => pageIssues(path.resolve('fixture'), path.join('native', 'page.html'),
+  html, new Set(files.map(file => path.normalize(file))))
+
+test('local HTML checks actual script and stylesheet files with a relative base', () => {
+  const html = '<base href="../assets/"><SCRIPT defer data-x=">" src="paint%20board.js?cache=1#main"></SCRIPT>' +
+    "<link href='theme.css' rel='alternate stylesheet'>"
+  assert.deepEqual(checkPage(html), [
+    { page: 'native/page.html', reason: 'missing-html-asset', resource: 'assets/paint board.js' },
+    { page: 'native/page.html', reason: 'missing-html-asset', resource: 'assets/theme.css' },
+  ])
+  assert.deepEqual(checkPage(html, 'assets/paint board.js', 'assets/theme.css'), [])
+})
+
+test('local HTML checks unquoted and module references without inspecting inline text or contacting other origins', () => {
+  const html = '<!-- <script src="comment.js"></script> --><script>let html = "<link rel=stylesheet href=fake.css>"</script>' +
+    '<div data-src="ignore.js"></div><link rel=canonical href="index.html">' +
+    '<script src="https://example.invalid/remote.js"></script><script src="data:,inline"></script>' +
+    '<script type=module src=./start.mjs></script><link rel=modulepreload href="./chunk.mjs">'
+  assert.deepEqual(checkPage(html, 'native/chunk.mjs'), [
+    { page: 'native/page.html', reason: 'missing-html-asset', resource: 'native/start.mjs' },
+  ])
+})
+
+test('local HTML reports escapes and malformed paths without copying URLs into results', () => {
+  for (const source of ['../../outside.js', '%2e%2e/%2e%2e/private', 'file:///absolute.js', 'bad%2Fpath.js']) {
+    const issues = checkPage('<script src="' + source + '?secret=redacted"></script>')
+    assert.deepEqual(issues, [{ page: 'native/page.html', reason: 'unsafe-html-reference' }])
+  }
+})
+
+test('release comparison keeps the page and missing file visible on both snapshots', () => {
+  const state = snapshot()
+  const issue = { instanceId: 'manager:core', page: 'panel.html', reason: 'missing-html-asset', resource: 'main.js' }
+  const plan = { changes: [], ambiguous: [], independent: [], different: [], disabled: [],
+    unavailable: [issue.instanceId], htmlIssues: [issue], matching: 0 }
+  const result = compareSnapshots(state, state, state, undefined, { releasePlans: [plan, plan] })
+  assert.equal(result.ok, false)
+  assert.equal(result.verified, 1)
+  assert.deepEqual(result.releaseCoverage.htmlIssues, [{ ...issue, stage: 'target' }, { ...issue, stage: 'after' }])
+})
 
 function snapshot(version = '0.1.2') {
   const hash = (version === '0.1.2' ? 'b' : 'd').repeat(64)

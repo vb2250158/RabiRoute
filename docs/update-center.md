@@ -62,6 +62,18 @@ Windows x64 用户打开 **插件 → 更新**，或从首页、托盘进入更�
 
 如果本机同版本包和签名记录不同，更新中心会在切换前显示「核对本地包」。确认后，新宿主使用随附构建，保留原包和配置。恢复旧宿主时会沿用原来的选版。固定且无法确认兼容的本地包会保留并暂缓宿主更新。
 
+## 在同一台电脑上切换同版本包
+
+当本机托管包与当前 Windows 发行版的随附包版本相同、内容不同时，可通过本机插件管理接口单独切换。此操作只适用于当前已安装发行版的默认插件配置。先确认目标实例处于活动且空闲状态，版本、权限和运行清单一致。多个实例共用同一包和版本时，接口会拒绝单独切换。停用状态、固定的版本、配置和权限都保持原样。
+
+1. 通过本机回环地址读取 `GET /api/plugins/instances`，记录 `revision`、实例的 `version`、`pinned` 和 `runningPackageHash`。从当前安装清单核对 `releaseId` 和 `payloadSha256`，用 `hashPluginPackage` 核对该版本的随附包。
+2. 向 `PATCH /api/plugins/instances/{instanceId}` 发送 `expectedRevision` 和 `installedSource`。后者只包含 `target`（选用随附包填 `bundled`）、`expectedVersion`、`expectedPinned`、`releaseId`、`payloadSha256`、`runningPackageHash` 和 `targetPackageHash`。保留原请求回执和两份包摘要。
+3. 回读 `packagePreference`、已批准的 `approvedPackageHash`、实际 `runningPackageHash`、`runningVersion`、`status` 及相关网关和页面。超时先查原操作。恢复时使用最新修订值，填 `target: "restore"`，将当前运行包及原托管包的摘要分别填入最后两个字段。
+
+系统先保存更新回执，再切换已核验的本机包。已安装文件、发行清单和已有对应签名目录必须一致。选用随附包和恢复原托管包都会绑定指定目录及摘要，修订值随操作变化。目录缺失或文件被替换时，加载器拒绝使用其他来源。
+
+如果切换被关闭过程打断，下一次启动会按原回执先恢复选包，再核对运行状态。若曾成功选用的随附包冷启动失活，且没有在途操作，可在恢复请求的 `runningPackageHash` 中填该实例的 `approvedPackageHash`，目标仍须是原托管摘要。通过 `GET /api/updates/summary` 和 `GET /api/updates/history` 核对原操作，切勿重复发送未确认的请求。
+
 ## 发布和验证
 
 Windows 正式版发布会触发 [签名工作流](../.github/workflows/publish-updates.yml)。它核对标签所属提交、发行资产摘要与上一份签名目录，从便携包提取实际插件文件，上传按提交区分的安装包，再发布并回读 `updates-stable/catalog.json`。失败后可对同一发行标签手动重跑。单独发布插件时，在主分支手动运行签名工作流，留空 `tag`，在 `plugins` 中用逗号分隔插件 ID。`plugin_channel` 默认发到预览版，选 `stable` 可单独发布正式插件，无需重发宿主。插件必须声明兼容范围。

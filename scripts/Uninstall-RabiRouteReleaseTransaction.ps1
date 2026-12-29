@@ -6,12 +6,18 @@ param(
     [switch]$PreflightOnly,
     [string]$TestLegacyTaskStorePath,
     [int]$TestFailDeleteAt = 0,
-    [ValidateSet("", "manifest", "pointer", "bootstrap", "cleanup", "cleanup-after-root")][string]$TestFailStage = ""
+    [ValidateSet("", "manifest", "pointer", "bootstrap", "cleanup", "cleanup-after-root")][string]$TestFailStage = "",
+    [switch]$RespectPowerShellExecutionPolicy
 )
 
 $ErrorActionPreference = "Stop"
 $AppId = "io.rabiroute.windows"
 . (Join-Path $PSScriptRoot "windows-release-component-selection.ps1")
+
+$helperPowerShell = @("-NoProfile", "-NonInteractive")
+if (-not $RespectPowerShellExecutionPolicy) { $helperPowerShell += @("-ExecutionPolicy", "Bypass") }
+$helperPowerShell += "-File"
+
 function Full([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\') }
 function Is-Under([string]$Child,[string]$Parent) { ((Full $Child)+'\').StartsWith(((Full $Parent)+'\'),[StringComparison]::OrdinalIgnoreCase) }
 function Get-Sha256File([string]$Path) {
@@ -48,14 +54,15 @@ function Assert-NoReparse([string]$Root) {
     if ($bad.Count) { throw "Active release contains a reparse point: $($bad[0].FullName)" }
 }
 function Invoke-LegacyTaskMigration([string]$Mode, [string]$BackupRoot = "") {
-    $arguments = @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$LegacyTaskMigrationScript,"-Mode",$Mode)
+    $arguments = $helperPowerShell + @($LegacyTaskMigrationScript,"-Mode",$Mode)
+    if ($RespectPowerShellExecutionPolicy) { $arguments += "-RespectPowerShellExecutionPolicy" }
     if ($BackupRoot) { $arguments += @("-BackupRoot",$BackupRoot) }
     if ($TestLegacyTaskStorePath) { $arguments += @("-TaskStorePath",$TestLegacyTaskStorePath) }
     & powershell.exe @arguments | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Legacy wearable task $Mode failed with ExitCode=$LASTEXITCODE." }
 }
 function Invoke-Autostart([string]$Mode) {
-    $arguments = @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$AutostartScript,"-InstallRoot",$install,"-Enabled","false")
+    $arguments = $helperPowerShell + @($AutostartScript,"-InstallRoot",$install,"-Enabled","false")
     if ($Mode -eq "Preflight") { $arguments += "-PreflightOnly" }
     elseif ($Mode -eq "Remove") { $arguments += "-RemoveOwnedStartup" }
     else { throw "Unknown autostart transaction mode: $Mode" }
@@ -277,6 +284,12 @@ $journal = $null
 $release = $null
 if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
     $journal = Read-ValidatedJournal
+    # The XML is saved before its metadata. Check interrupted backups before stopping Host.
+    if ($RespectPowerShellExecutionPolicy -and [string]$journal.taskState -ne "removed" -and (
+        (Test-Path -LiteralPath (Join-Path $journal.taskBackupRoot "task-backup.json") -PathType Leaf) -or
+        (Test-Path -LiteralPath (Join-Path $journal.taskBackupRoot "task.xml") -PathType Leaf))) {
+        Invoke-LegacyTaskMigration "Inspect" $journal.taskBackupRoot
+    }
 } elseif (Test-Path -LiteralPath $pointerPath -PathType Leaf) {
     $release = Read-ValidatedOwnedRelease $install
 } else {
@@ -290,7 +303,8 @@ if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
     exit 0
 }
 
-& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $StopHostScript -InstallRoot $install -WorkingRoot (Join-Path $stagingRoot "uninstall")
+$stopArguments = $helperPowerShell + @($StopHostScript,"-InstallRoot",$install,"-WorkingRoot",(Join-Path $stagingRoot "uninstall"))
+& powershell.exe @stopArguments
 if ($LASTEXITCODE -ne 0) { throw "Fenced Host stop failed; uninstall is blocked." }
 if ($PreflightOnly) {
     [pscustomobject]@{ ok=$true; state=$(if ($journal) { "resumable" } else { "validated" }); releaseId=$(if ($journal) { $journal.releaseId } else { $release.pointer.releaseId }) } | ConvertTo-Json -Compress

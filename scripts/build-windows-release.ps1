@@ -14,7 +14,8 @@ param(
     [switch]$IncludeSpeech,
     [switch]$SkipInstaller,
     [switch]$SkipSmokeTest,
-    [switch]$DistributionOnly
+    [switch]$DistributionOnly,
+    [switch]$RespectPowerShellExecutionPolicy
 )
 
 $ErrorActionPreference = "Stop"
@@ -80,8 +81,14 @@ $desktopRuntime = Assert-BuildOutputBoundary -OutputRoot $DesktopRuntimeRoot -Re
     -InputPaths @($HostRuntimeRoot, $ReuseInstalledHostRoot)
 $hostRuntime = Assert-BuildOutputBoundary -OutputRoot $HostRuntimeRoot -RepositoryRoot $repo `
     -InputPaths @($DesktopRuntimeRoot, $ReuseInstalledHostRoot)
+$installerBase = "RabiRoute-$Version-windows-x64-setup"
+$setupDefines = @()
+if ($RespectPowerShellExecutionPolicy) {
+    $installerBase = "RabiRoute-$Version-windows-x64-managed-setup"
+    $setupDefines = @('/DRespectPowerShellExecutionPolicy=1')
+}
 $releaseLeaves = @('version-payload', 'distribution', 'components', 'build-backups',
-    "RabiRoute-$Version-windows-x64-portable.zip", "RabiRoute-$Version-windows-x64-setup.exe", 'SHA256SUMS.txt')
+    "RabiRoute-$Version-windows-x64-portable.zip", "$installerBase.exe", 'SHA256SUMS.txt')
 $OutputRoot = Assert-BuildOutputBoundary -OutputRoot $OutputRoot -RepositoryRoot $repo `
     -InputPaths @($desktopRuntime, $hostRuntime, $ReuseInstalledHostRoot, $TrackedFilesManifest) -OwnedLeaves $releaseLeaves
 if ($DistributionOnly -and (Test-Path -LiteralPath $OutputRoot) -and (Get-ChildItem -LiteralPath $OutputRoot -Force | Select-Object -First 1)) {
@@ -447,6 +454,8 @@ foreach ($relative in @(
     "LICENSE",
     "README.md",
     "README_zh.md",
+    "INSTALL.md",
+    "INSTALL_en.md",
     ($versionLogBaseName + ".md"),
     ($versionLogBaseName + "_en.md")
 )) {
@@ -742,9 +751,8 @@ $installerPath = $null
 if (-not $SkipInstaller) {
     $iscc = Resolve-Iscc
     if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) was not found." }
-    $installerBase = "RabiRoute-$Version-windows-x64-setup"
     Write-Step "Compiling $installerBase.exe"
-    & $iscc "/DAppVersion=$Version" "/DComponentDefinitions=$componentDefinesPath" "/DReleaseId=$([string]$releaseManifest.releaseId)" "/DOutputDir=$OutputRoot" "/DOutputBaseFilename=$installerBase" (Join-Path $repo "installer\RabiRoute.iss")
+    & $iscc "/DAppVersion=$Version" "/DComponentDefinitions=$componentDefinesPath" "/DReleaseId=$([string]$releaseManifest.releaseId)" "/DOutputDir=$OutputRoot" "/DOutputBaseFilename=$installerBase" @setupDefines (Join-Path $repo "installer\RabiRoute.iss")
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
     $installerPath = Join-Path $OutputRoot "$installerBase.exe"
     if (-not (Test-Path -LiteralPath $installerPath)) { throw "Installer output was not found: $installerPath" }

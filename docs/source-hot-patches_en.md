@@ -110,6 +110,10 @@ When a read-only catalog request reaches its deadline, the Manager ends that wai
 
 Recovery assigns a higher source revision within the same Manager so stale publication requests fail their revision check. An unconfirmed publication still requires reconciliation under its original receipt. Recovery keeps prior requests under their original execution. A successful probe or replacement emits a catalog refresh event so the WebGUI can resume a page that is still waiting. The `source_patch_worker` log group records the first failure, request ID, IPC deadline, timer delay, and process exit status.
 
+After persisting publication intent, the Manager records that the change never started if it finds the worker closed before calling apply. Once dispatched, a missing response leaves the original operation unresolved and blocks further publication for that module.
+
+During an upgrade, a single-module catalog publication with an automatic operation ID, `indeterminate` state and a `worker_unavailable` error may qualify for read-only recovery. Preflight checks the previous worker has exited and verifies the original pointer, pending record, receipt, catalog source and release contract. A result of `read_only_pending_new_owner` requires a new Host generation and Manager to repeat the checks before serving the catalog from the new release. `GET /api/source-patches` reports `readOnlyBaseline`. Overall health stays `degraded`. The original receipt remains intact, and publication and rollback stay blocked. If evidence is missing or identities disagree, retain the files and check the original operation ID.
+
 ## Remaining acceptance scope
 
 - Private fields, inheritance, accessors, existing closure transformations, and a cross-process iteration protocol; unsupported module declarations currently reject explicitly.

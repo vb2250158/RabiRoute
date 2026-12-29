@@ -4,17 +4,27 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { acquireFileLockSync, atomicWriteFile } from "../shared/filePersistence.js";
 import { applicationRuntimeLayout } from "../shared/runtimeLayout.js";
-import { parsePluginProfile, migratePluginProfile, type PluginProfile, type PluginProfileDiagnostic, type PluginProfileEntry } from "../plugin-kernel/profile.js";
+import { parsePluginProfile, migratePluginProfile, type PluginProfile, type PluginProfileDiagnostic, type PluginProfileEntry, type PluginPackageCatalog } from "../plugin-kernel/profile.js";
 
 type Override = { enabled?: boolean; config?: Record<string, unknown> };
 export type PluginSelection = Pick<PluginProfileEntry, "id" | "package" | "version" | "enabled" | "grants">;
-export type ReleaseSelections = { schemaVersion: 1; instances: PluginSelection[]; excluded: string[]; bundled?: string[] };
+export type ReleaseSelections = { schemaVersion: 1; instances: PluginSelection[]; excluded: string[]; bundled?: string[];
+  /** Both immutable hashes for an explicit, release-local source change. */
+  managedRecovery?: Record<string, { instanceId: string; owner: string; managed: string; bundled: string }> };
+function approved(selection: ReleaseSelections) {
+  if (!selection.managedRecovery) return;
+  const bundled = new Set(selection.bundled);
+  return Object.fromEntries(Object.entries(selection.managedRecovery).map(([key, pair]) =>
+    [key, bundled.has(key) ? pair.bundled : pair.managed]));
+}
 export type PluginProfileSettingsSnapshot = Readonly<{
   revision: string;
   profile: PluginProfile;
   /** Removed membership retains its original settings and storage identity for reinstall. */
   removedInstances: readonly PluginProfileEntry[];
   pinnedInstances?: readonly string[];
+  bundledPackages?: readonly string[];
+  approvedPackages?: Readonly<Record<string, string>>;
   diagnostics: readonly Readonly<{ instanceId?: string; message: string; rowIndex?: number; source?: PluginProfileDiagnostic["source"] }>[];
 }>;
 export type PluginInstanceSettingsUpdate = Override & { expectedRevision: string; version?: string; followPackageMigrations?: true };
@@ -30,7 +40,7 @@ export class PluginProfileSettings {
   private omittedBundledPackages?: Promise<ReadonlySet<string>>;
 
   constructor(readonly options: Readonly<{ profilePath: string; settingsRoot: string; migrationsPath?: string;
-    bundledComponentRoot?: string; onSlowFs?: SlowFsReporter }>) {}
+    bundledComponentRoot?: string; packageRoots?: readonly string[]; onSlowFs?: SlowFsReporter }>) {}
 
   bundledPackageOmissions(): Promise<ReadonlySet<string>> {
     if (!this.options.bundledComponentRoot) return Promise.resolve(new Set());
@@ -67,11 +77,39 @@ export class PluginProfileSettings {
     return path.join(this.options.settingsRoot, "selections", key + ".json");
   }
 
+  /** Only Host-supplied roots can identify an installed package. A custom
+   * profile is data and never grants its parent directory execution trust. */
+  get catalogRoots() {
+    const profiles = this.options.bundledComponentRoot
+      ? path.join(this.options.bundledComponentRoot, "dist", "plugins", "profiles")
+      : path.dirname(this.migrationsPath());
+    const root = !this.options.bundledComponentRoot && !this.options.migrationsPath && this.options.packageRoots?.[1]
+      || path.resolve(profiles, "../packages");
+    return { root, managedRoot: path.resolve(this.options.settingsRoot, "../packages") };
+  }
+
+  /** Refresh the package choice before resolving descriptors or reusing candidates. */
+  async snapshotForCatalog(catalog: Pick<PluginPackageCatalog, "selectBundled">) {
+    const snapshot = await this.snapshot();
+    catalog.selectBundled(snapshot.bundledPackages ?? [], snapshot.approvedPackages);
+    return snapshot;
+  }
+
+  /** Compare the prepared handoff under the settings CAS. Never hold the lock across plugin calls. */
+  async assertRevision(expectedRevision: string): Promise<void> {
+    const unlock = acquireFileLockSync(path.join(this.options.settingsRoot, "profile-settings.lock"), { timeoutMs: 1 });
+    try {
+      if ((await this.snapshot()).revision !== expectedRevision) throw new PluginSettingsConflict();
+    } finally {
+      unlock();
+    }
+  }
+
   /** Every loader must resolve the same release, including the Gateway and storage checks. */
   async catalogRelease() {
-    const { bundled } = await this.selections();
-    if (!bundled?.length) return undefined;
-    return { root: path.resolve(path.dirname(this.options.profilePath), "../packages"), bundled };
+    const selection = await this.selections(), { bundled } = selection;
+    if (!bundled?.length && !selection.managedRecovery) return undefined;
+    return { ...this.catalogRoots, bundled, approvedPackages: approved(selection) };
   }
 
   affectsProfile(name: string | null) {
@@ -90,6 +128,10 @@ export class PluginProfileSettings {
     const row = JSON.parse(source) as ReleaseSelections;
     if (row?.schemaVersion !== 1 || !Array.isArray(row.instances) || !Array.isArray(row.excluded) ||
       (row.bundled !== undefined && (!Array.isArray(row.bundled) || !row.bundled.every(x => typeof x === "string"))) ||
+      (row.managedRecovery !== undefined && (!row.managedRecovery || typeof row.managedRecovery !== "object" ||
+        Array.isArray(row.managedRecovery) || Object.entries(row.managedRecovery).some(([key, pair]) =>
+          !key || !pair || !pair.instanceId || !/^[a-f0-9-]{36}$/.test(pair.owner) ||
+          ![pair.managed, pair.bundled].every(hash => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash))))) ||
       !row.excluded.every(x => typeof x === "string")) throw new Error("Invalid update selection file.");
     return row;
   }
@@ -132,7 +174,7 @@ export class PluginProfileSettings {
     const excluded = new Set(selections.excluded);
     const definitions = new Map(base.instances.filter(instance => !excluded.has(instance.id) && !omittedPackages.has(instance.package)).map(instance => [instance.id, instance]));
     const selected = new Map(selections.instances.map(p => [p.id, p]));
-    if (selected.size || excluded.size || selections.bundled?.length) hash.update(JSON.stringify(selections));
+    if (selected.size || excluded.size || selections.bundled?.length || selections.managedRecovery) hash.update(JSON.stringify(selections));
     for (const [id, row] of selected) {
       const prior = definitions.get(id);
       if (prior && prior.package !== row.package) throw new Error("Selected package does not match this instance.");
@@ -216,7 +258,9 @@ export class PluginProfileSettings {
       new Set(rows.filter(row => row.pinned || selected.has(row.instance.id)).map(row => row.instance.id))));
     diagnostics.unshift(...(profile.diagnostics ?? []));
     hash.update(JSON.stringify(profile));
-    return { revision: hash.digest("hex"), profile, pinnedInstances: rows.filter(row => row.pinned).map(row => row.instance.id),
+    return { revision: hash.digest("hex"), profile,
+      ...((selections.bundled?.length || selections.managedRecovery) && { bundledPackages: selections.bundled, approvedPackages: approved(selections) }),
+      pinnedInstances: rows.filter(row => row.pinned).map(row => row.instance.id),
       removedInstances: rows.filter(row => row.removed).map(row => row.instance), diagnostics };
   }
 

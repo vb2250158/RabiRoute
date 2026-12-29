@@ -163,7 +163,35 @@ const homeAssistantRuntimeFiles = [
   'scripts/windows/home-assistant/Install-HomeAssistantOs.ps1',
   'scripts/windows/home-assistant/HomeAssistantOsAuthorization.ps1'
 ];
-const developerMaintenanceFiles = ['scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/restore-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1', 'scripts/automatic-update-worker.mjs', 'scripts/new-rabiroute-developer-candidate.mjs', 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'scripts/lib/rabilink-relay-runtime-paths.json', 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', ...homeAssistantRuntimeFiles];
+const windowsSetupFiles = [
+  'scripts/Install-RabiRouteReleaseTransaction.ps1',
+  'scripts/windows-release-components.json',
+  'scripts/windows-release-component-selection.ps1',
+  'scripts/Uninstall-RabiRouteReleaseTransaction.ps1',
+  'scripts/Stop-RabiRouteHostFenced.ps1',
+  'scripts/Stop-LegacyRabiRouteRuntime.ps1',
+  'scripts/Migrate-LegacyWearableHealthTask.ps1',
+  'scripts/Configure-WindowsAutostart.ps1',
+];
+const developerToolingFiles = [
+  'scripts/build-windows-release.ps1',
+  'scripts/create-windows-release-manifest.mjs',
+  'scripts/create-windows-release-manifest.test.mjs',
+  'scripts/build-packaged-web-release.mjs',
+  'scripts/build-packaged-web-release.test.mjs',
+  'scripts/audit-rabi-mobile-endpoint.mjs',
+  'scripts/bump-plugin-version.mjs',
+  'scripts/developer-channel.test.mjs',
+  'scripts/windows-desktop-contract.test.mjs',
+  'scripts/windows-release-transaction.test.mjs',
+  'scripts/audit-rabi-mobile-endpoint.test.mjs',
+  'scripts/plugin-source-release.test.mjs',
+  'scripts/rabilink-relay-outbox-retention.test.mjs',
+  'scripts/runtime-package-closure.test.mjs',
+  'scripts/rabilink-relay-agent-workspaces.test.mjs',
+  'scripts/source-patch-fences.test.mjs',
+];
+const developerMaintenanceFiles = [...windowsSetupFiles, ...developerToolingFiles, 'scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/restore-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1', 'scripts/automatic-update-worker.mjs', 'scripts/new-rabiroute-developer-candidate.mjs', 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'scripts/lib/rabilink-relay-runtime-paths.json', 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', ...homeAssistantRuntimeFiles];
 function writeKnowledgeRuntime(build) {
   for (const relative of developerMaintenanceFiles) {
     write(build, relative, fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8'));
@@ -180,7 +208,7 @@ function writeKnowledgeRuntime(build) {
   }
 }
 
-test("developer candidate overlays only built runtime layers and leaves the immutable base unchanged", t => {
+test("developer candidate overlays only built runtime layers and leaves the immutable base unchanged", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-developer-candidate-"));
   const base = path.join(root, "base");
   const build = path.join(root, "build");
@@ -229,7 +257,7 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     write(base, 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'obsolete activation budget\n');
     write(base, 'scripts/automatic-update-worker.mjs', 'obsolete compiler worker\n');
     write(base, 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', 'obsolete publisher budget\n');
-    for (const relative of homeAssistantRuntimeFiles) {
+    for (const relative of [...windowsSetupFiles, ...developerToolingFiles, ...homeAssistantRuntimeFiles]) {
       write(base, relative, 'obsolete Windows Host resource\n');
     }
     const wsSource = new URL('../node_modules/ws', import.meta.url);
@@ -243,15 +271,18 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     write(build, "dist/plugins/packages/example.runtime/1/rabi.plugin.json", JSON.stringify({ id: "example.runtime", version: "1", entries: { manager: { module: "./manager.mjs" } } }));
     write(build, "dist/plugins/packages/example.runtime/1/manager.mjs", "export {};\n");
     write(build, "ribiwebgui/dist/index.html", "new web\n");
+    write(build, "dist/web-patches/latest.json", "source checkout only\n");
     write(build, "assets/default-persona-plan-workflow.json", "new workflow\n");
     write(build, "docs/rabi-agent-interfaces.md", "new contract\n");
     write(build, "plugins/builtin/test/manager.mjs", "new plugin\n");
     write(build, "skills/rabi-knowledge-search/SKILL.md", "new knowledge search contract\n");
     write(build, "skills/source-hot-patch-development/SKILL.md", "new source patch contract\n");
     write(build, "source-patches/modules.json", '{"modules":[]}\n');
-    for (const name of ["README.md", "README_zh.md", "版本更新日志.md", "版本更新日志_en.md"]) {
+    const installGuides = ["INSTALL.md", "INSTALL_en.md"];
+    const releaseGuides = ["README.md", "README_zh.md", ...installGuides, "版本更新日志.md", "版本更新日志_en.md"];
+    for (const name of releaseGuides) {
       write(base, name, "old release guide\n");
-      write(build, name, "current release guide\n");
+      write(build, name, "current " + name + "\n");
     }
     write(tray, "main.py", "new tray\n");
     write(tray, "rabiroute_tray/tray_app.py", "new tray module\n");
@@ -300,6 +331,17 @@ test("developer candidate overlays only built runtime layers and leaves the immu
       packageVersion: "0.2.2-dev.20260901T120000Z"
     });
     walk.mock.restore();
+    assert.equal(fs.existsSync(path.join(result.packageRoot, "dist/web-patches/latest.json")), false);
+    assert.ok(fs.existsSync(path.join(build, "dist/web-patches/latest.json")));
+    const staleArchive = path.join(base, "ribiwebgui/web-release.zip");
+    fs.writeFileSync(staleArchive, "previous web");
+    try {
+      assert.throws(() => createDeveloperCandidate({
+        baseRoot: base, buildRoot: build, traySourceRoot: tray, hostCoreRoot: host, versionsRoot: versions, trackedManifest,
+        packageVersion: "0.2.2-dev.missing-catalog",
+      }), /webPatchCatalog\.js/);
+      assert.equal(fs.readFileSync(staleArchive, "utf8"), "previous web");
+    } finally { fs.unlinkSync(staleArchive); }
     assert.ok(visited.has(path.join(base, "apps/rabi-agent-tools/keep.txt")));
     assert.equal(fs.readFileSync(path.join(result.packageRoot, "apps/rabi-agent-tools/keep.txt"), "utf8"), "keep\n");
     for (const tree of replaced) assert.ok(!visited.has(path.join(base, tree, "obsolete.bin")), tree);
@@ -363,9 +405,31 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     fs.cpSync(base, baseWithoutMcp, { recursive: true });
     fs.rmSync(path.join(baseWithoutMcp, "apps/rabi-mcp"), { recursive: true });
     fs.rmSync(path.join(baseWithoutMcp, "packages/rabi-knowledge-contract"), { recursive: true });
+    for (const relative of [...windowsSetupFiles, ...installGuides]) fs.unlinkSync(path.join(baseWithoutMcp, relative));
     for (const relative of agentRootFiles) write(build, relative, "current " + relative + "\r\n");
-    const addedRuntime = createDeveloperCandidate({ baseRoot: baseWithoutMcp, buildRoot: build, traySourceRoot: tray, hostCoreRoot: host, versionsRoot: versions, packageVersion: "0.2.2-dev.base-without-mcp" });
-    for (const relative of agentRootFiles) {
+    const preflight = "scripts/check-source-patch-upgrade.mjs";
+    const service = "dist/manager/sourcePatchService.js", catalog = "dist/source-patches/catalog.json";
+    const patchInputs = [preflight, service, catalog];
+    assert.ok(!result.manifest.files.some(entry => patchInputs.includes(entry.path)), "legacy inputs can omit source patches");
+    for (const file of patchInputs) write(baseWithoutMcp, file, "obsolete preflight");
+    write(build, preflight, fs.readFileSync(new URL("../" + preflight, import.meta.url)));
+    write(build, service, "exports.ManagerSourcePatchService = class { static checkMissingCatalogPointer() {} };");
+    const moduleId = "manager.plugin-catalog";
+    write(build, catalog, JSON.stringify({ schemaVersion: 1, modules: [{ id: moduleId, sha256: "a".repeat(64), contract: {} }] }));
+    const overlay = { baseRoot: baseWithoutMcp, buildRoot: build, traySourceRoot: tray, hostCoreRoot: host, versionsRoot: versions, packageVersion: "0.2.2-dev.base-without-mcp" };
+    for (const file of patchInputs) {
+      const input = path.join(build, file), bytes = fs.readFileSync(input);
+      fs.unlinkSync(input);
+      try {
+        assert.throws(() => createDeveloperCandidate(overlay), { message: "Developer candidate input is missing: " + file });
+      } finally { fs.writeFileSync(input, bytes); }
+      assert.equal(fs.readFileSync(path.join(baseWithoutMcp, file), "utf8"), "obsolete preflight");
+    }
+    const addedRuntime = createDeveloperCandidate(overlay);
+    const { checkSourcePatchUpgrade } = await import(pathToFileURL(path.join(addedRuntime.packageRoot, preflight)).href);
+    assert.deepEqual(await checkSourcePatchUpgrade(addedRuntime.packageRoot, path.join(root, "synthetic-state")),
+      [{ moduleId, state: "fresh" }]);
+    for (const relative of [...agentRootFiles, ...windowsSetupFiles, ...installGuides, ...patchInputs]) {
       const bytes = fs.readFileSync(path.join(build, relative));
       assert.deepEqual(fs.readFileSync(path.join(addedRuntime.packageRoot, relative)), bytes);
       assert.equal(addedRuntime.manifest.files.find(entry => entry.path === relative)?.sha256, createHash("sha256").update(bytes).digest("hex"));
@@ -404,6 +468,14 @@ test("developer candidate overlays only built runtime layers and leaves the immu
       assert.deepEqual(fs.readdirSync(versions).sort(), beforeInvalid, 'invalid selected-package bytes cannot publish a partial candidate');
     }
     fs.rmSync(path.join(build, selfRoot), { recursive: true });
+    const setupHelper = path.join(build, 'scripts/Migrate-LegacyWearableHealthTask.ps1');
+    const helperBytes = fs.readFileSync(setupHelper);
+    fs.unlinkSync(setupHelper);
+    try {
+      assert.throws(() => createDeveloperCandidate({ ...frozen, trackedManifest: undefined }), /Migrate-LegacyWearableHealthTask\.ps1/);
+    } finally {
+      fs.writeFileSync(setupHelper, helperBytes);
+    }
     const receiptFile = path.join(build, "packages/rabi-knowledge-contract/receipt.mjs");
     const receiptSource = fs.readFileSync(receiptFile);
     fs.unlinkSync(receiptFile);
@@ -450,8 +522,8 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     assert.equal(fs.existsSync(path.join(result.packageRoot, "source-patches/retired.json")), false);
     assert.equal(fs.readFileSync(path.join(result.packageRoot, "skills/source-hot-patch-development/SKILL.md"), "utf8"), "new source patch contract\n");
     assert.equal(fs.readFileSync(path.join(result.packageRoot, "source-patches/modules.json"), "utf8"), '{"modules":[]}\n');
-    for (const name of ["README.md", "README_zh.md", "版本更新日志.md", "版本更新日志_en.md"]) {
-      assert.equal(fs.readFileSync(path.join(result.packageRoot, name), "utf8"), "current release guide\n");
+    for (const name of releaseGuides) {
+      assert.equal(fs.readFileSync(path.join(result.packageRoot, name), "utf8"), "current " + name + "\n");
       assert.equal(fs.readFileSync(path.join(base, name), "utf8"), "old release guide\n");
     }
     assert.equal(fs.readFileSync(path.join(result.packageRoot, "skills/rabi-knowledge-search/SKILL.md"), "utf8"), "new knowledge search contract\n");

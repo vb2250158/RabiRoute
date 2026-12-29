@@ -19,6 +19,15 @@
 #endif
 #include ComponentDefinitions
 
+; Compile the same policy into Setup and its uninstaller.
+#ifdef RespectPowerShellExecutionPolicy
+  #define ShellPolicyArgs ""
+  #define TransactionPolicyArgs " -RespectPowerShellExecutionPolicy"
+#else
+  #define ShellPolicyArgs " -ExecutionPolicy Bypass"
+  #define TransactionPolicyArgs ""
+#endif
+
 [Setup]
 AppId={{8AA50E6D-E598-4A16-AEE5-9117EC9D3756}
 AppName={#AppName}
@@ -381,13 +390,13 @@ begin
   ResultCode := -1;
   Result := ExecAndLogOutput(
     ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
-      PsQuote(ExpandConstant('{tmp}\' + ScriptName)) + ' ' + Arguments,
+    '-NoProfile -NonInteractive{#ShellPolicyArgs} -File ' +
+      PsQuote(ExpandConstant('{tmp}\' + ScriptName)) + ' ' + Arguments + '{#TransactionPolicyArgs}',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode, nil) and (ResultCode = 0);
   if not Result then Log(Format('%s failed closed (ResultCode=%d).', [ScriptName, ResultCode]));
 end;
 
-function InstallTransaction: Boolean;
+function InstallTransaction(var FailureMessage: String): Boolean;
 var
   AutostartArguments, Arguments: String;
   ResultCode: Integer;
@@ -411,6 +420,9 @@ begin
     AutostartArguments;
   if WizardSilent and (ExpandConstant('{param:RABIUPDATE|}') = '1') then
     Arguments := Arguments + ' -ReuseVerifiedRelease';
+#ifdef RespectPowerShellExecutionPolicy
+  FailureMessage := '受管安装未完成。请查看安装日志，核对 Windows PowerShell 执行策略和原事务状态。';
+#endif
   Result := RunPowerShell('Install-RabiRouteReleaseTransaction.ps1', Arguments, ResultCode);
 end;
 
@@ -423,7 +435,7 @@ begin
       SelectInstalledComponents;
       ExpandComponentDependencies;
       if not AcquireSelectedComponents then exit;
-      if InstallTransaction then Result := '';
+      if InstallTransaction(Result) then Result := '';
     except
       Log('Installation stopped: ' + GetExceptionMessage);
     end;

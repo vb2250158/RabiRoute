@@ -1,25 +1,23 @@
-import { createRoleEditorActions } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/roleEditorActions";
+import { ROLE_CONFIGURATION_KEYS } from "@shared/roleConfiguration";
 import { defineStore } from "pinia";
 import { confirmDialog } from "../components/ui/confirmDialog";
 import { computed, ref } from "vue";
-import type { AgentAdapterType, AgentDeliveryTestResult, GatewayDefinition, GatewayPayload, MessageAdapterType, MetaPayload, NetworkOptions, NotificationRule, PersonaAutomationRuleDefinition, RouteCatalogVersion, RuntimeStatus } from "../types";
+import type { AgentAdapterType, AgentDeliveryTestResult, GatewayDefinition, GatewayPayload, MessageAdapterType, MetaPayload, NetworkOptions, RouteCatalogVersion, RuntimeStatus } from "../types";
 import {
   applyAdapterDefaults,
-  automationRulesForGateway,
   adaptersNeedGatewayRuntime,
   configNameFor,
   createDefaultGateway,
-  ensureActiveRoleRules,
   gatewayAdapterTypes,
   isQuickSetupNeeded,
-  normalizeRule,
   sanitizeConfigName,
-  saveActiveRoleRules,
-  syncAutomationRuleProjection,
   setGatewayAdapters
 } from "../utils/gatewayHelpers";
 import { routeKeyFromWebguiHash } from "../routeScopedNavigation";
-import { agentAdapterValues } from "@shared/gatewayConfigModel";
+import {
+  agentAdapterValues, defaultMessageAdapterNotificationRules, ensureMessageAdapterAutomationRules,
+  notificationRulesFromPersonaAutomations, personaAutomationRulesFromNotificationRules
+} from "@shared/gatewayConfigModel";
 import { readGatewayRuntimeState, type GatewayRuntimeState } from "@shared/gatewayRuntimeState";
 import { cloneGatewayValue, mergeGatewayDraft, sameGatewayValue } from "../gatewayDraft";
 import { routeActivationFollowUpPending, routeActivationSaveMessage, type RouteActivationFeedback } from "../routeActivationFeedback";
@@ -80,6 +78,51 @@ function isAgentAdapterType(value: unknown): value is AgentAdapterType {
 
 function normalizeAgentAdapterType(value: unknown): AgentAdapterType | null {
   return isAgentAdapterType(value) ? value : null;
+}
+
+// Only older catalogs can interpret the prefix of a literal account name as a role.
+function needsExactAccountName(item?: GatewayDefinition): boolean {
+  return !!item && !!(item.messageServiceConnection || item.roleConnection)
+    && (item.id.includes("__") || configNameFor(item).includes("__"));
+}
+
+function checkConnectorSave(current: GatewayDefinition | undefined, next: GatewayDefinition, catalog?: RouteCatalogVersion): void {
+  if (catalog?.connectorIdentityVersion === 2) return;
+  if (needsExactAccountName(next) || needsExactAccountName(current)) {
+    throw new Error("当前管理端可能把账号名中的双下划线当作分隔符。为避免误改其他账号，请更新管理端后重试。");
+  }
+  // Older writers drop standalone rules. A normal settings edit is safe when the
+  // current Manager returns only the generated defaults, or no projection at all.
+  if (!current?.messageServiceConnection || current.agentRoleId || current.agentRoleDeviceId
+    || (!Array.isArray(current.automationRules) && !Array.isArray(current.notificationRules))) return;
+  const adapters = gatewayAdapterTypes(current);
+  const defaults = ensureMessageAdapterAutomationRules(personaAutomationRulesFromNotificationRules(
+    defaultMessageAdapterNotificationRules(adapters), current.heartbeatIntervalSeconds
+  ), adapters, { includeRolePanel: false });
+  const projected = Array.isArray(current.automationRules) ? defaults : notificationRulesFromPersonaAutomations(defaults);
+  if (!sameGatewayValue(current.automationRules ?? current.notificationRules, projected)) {
+    throw new Error("当前管理端保存连接时可能覆盖已有的自动化规则。已保留草稿，请更新管理端后重试。");
+  }
+}
+
+/** Never round-trip an old role's settings through an endpoint save. */
+function clearRoleProjections(gateway: GatewayDefinition, persisted?: GatewayDefinition): void {
+  const standalone = !gateway.agentRoleId && !gateway.agentRoleDeviceId && !gateway.roleConnection;
+  const existing = standalone && persisted && !persisted.agentRoleId && !persisted.agentRoleDeviceId && !persisted.roleConnection
+    ? persisted as unknown as Record<string, unknown> : undefined;
+  const settings = gateway as unknown as Record<string, unknown>;
+  for (const key of ROLE_CONFIGURATION_KEYS) {
+    if (key === "codexHooks" && standalone && (!persisted || existing)) continue;
+    // Older Managers persist these three fields on independent accounts. Only
+    // retain the latest server values while the same account remains unbound.
+    if (existing && Object.hasOwn(existing, key) && (key === "automationScheduleSchemaVersion"
+      || key === "automationDeliveryTemplates" || key === "defaultMessageDeliveryTemplate")) {
+      settings[key] = existing[key];
+    } else delete settings[key];
+  }
+  delete gateway.routeProfiles;
+  delete gateway.roleNotificationRules;
+  delete gateway.roleRouteNames;
 }
 
 export const useGatewayStore = defineStore("gateway", () => {
@@ -265,28 +308,15 @@ export const useGatewayStore = defineStore("gateway", () => {
 
   function normalizeGateways(items = gateways.value): void {
     items.forEach(gateway => {
-      // The Route enable switch is gone: routes stay enabled, and legacy disabled
-      // values are normalized here so loading or saving a route clears the restriction.
-      gateway.enabled = true;
+      // Only legacy Routes used the retired enable switch. An independent
+      // account or a role-owned connector retains its own activation state.
+      gateway.enabled = gateway.messageServiceConnection || gateway.roleConnection ? gateway.enabled !== false : true;
       const agentAdapters = (Array.isArray(gateway.agentAdapters) ? gateway.agentAdapters : [])
         .map(normalizeAgentAdapterType)
         .filter((item): item is AgentAdapterType => Boolean(item));
       gateway.agentAdapters = [...new Set(agentAdapters)];
       applyRouteAgentDraft(gateway);
-      if (Array.isArray(gateway.notificationRules)) {
-        gateway.notificationRules = gateway.notificationRules.map((rule, index) => normalizeRule(rule, index));
-      }
-      if (!gateway.agentRoleDeviceId) automationRulesForGateway(gateway);
-      if (gateway.roleNotificationRules && typeof gateway.roleNotificationRules === "object" && !Array.isArray(gateway.roleNotificationRules)) {
-        Object.keys(gateway.roleNotificationRules).forEach(roleId => {
-          const rules = gateway.roleNotificationRules?.[roleId];
-          if (Array.isArray(rules)) {
-            gateway.roleNotificationRules![roleId] = rules.map((rule, index) => normalizeRule(rule, index));
-          }
-        });
-      }
       applyAdapterDefaults(gateway);
-      if (!gateway.agentRoleDeviceId) ensureActiveRoleRules(gateway);
     });
   }
 
@@ -614,7 +644,12 @@ export const useGatewayStore = defineStore("gateway", () => {
         throw new Error("配置冲突：该角色已经有连接配置，请重新加载后编辑。");
       }
       const roleConnection = emptyRoleConnections.has(id) && merged.agentRoleId && !merged.agentRoleDeviceId;
-      const definition = roleConnection ? { ...merged, roleConnection: true } : merged;
+      const definition = { ...merged, ...(roleConnection ? { roleConnection: true } : {}) };
+      if ((definition.messageServiceConnection || definition.roleConnection) && !definition.configName) {
+        definition.configName = configNameFor(definition);
+      }
+      checkConnectorSave(current, definition, latest.routeCatalog);
+      clearRoleProjections(definition, current);
       // Freeze before any await: signature, body and acknowledgement describe the same request.
       submitted = draft;
       applyRouteCatalogVersion(latest.routeCatalog);
@@ -926,6 +961,16 @@ export const useGatewayStore = defineStore("gateway", () => {
         ? gateways.value.find(gateway => gateway.id !== localId)?.id || ""
         : selectedGatewayId.value;
       const mutationLifecycleKey = await loadMeta(true);
+      if (needsExactAccountName(target) || needsExactAccountName(savedGateways.value.find(row => row.id === id))) {
+        const response = await boundedRouteCatalogMutationFetch(`${apiBase}/gateways?summary=1`, {});
+        const status = await response.json() as GatewayPayload;
+        if (!response.ok || status.code !== 0 || status.routeCatalog?.connectorIdentityVersion !== 2) {
+          throw new Error("当前管理端可能把账号名中的双下划线当作分隔符。为避免误改其他账号，请更新管理端后重试。");
+        }
+        if (await loadMeta(true) !== mutationLifecycleKey || status.routeCatalog.routeConfigHash !== routeCatalogRevisionHash.value) {
+          throw new Error("当前路由已变化，请重新选择后删除。");
+        }
+      }
       const pendingMutation = await routeCatalogMutationLedger.retain(
         "delete",
         { id },
@@ -977,15 +1022,11 @@ export const useGatewayStore = defineStore("gateway", () => {
   function updateGatewayField<K extends keyof GatewayDefinition>(field: K, value: GatewayDefinition[K]): void {
     const gateway = selectedGateway.value;
     if (!gateway) return;
+    if ((field === "agentRoleId" || field === "agentRoleDeviceId") && gateway[field] !== value) {
+      clearRoleProjections(gateway);
+    }
     gateway[field] = value;
     if (field === "id") selectedGatewayId.value = String(value || "");
-    if (field === "agentRoleId") {
-      if (!String(value || "").trim()) {
-        gateway.automationRules = [];
-        gateway.notificationRules = [];
-      }
-      ensureActiveRoleRules(gateway);
-    }
     touch();
   }
 
@@ -996,40 +1037,6 @@ export const useGatewayStore = defineStore("gateway", () => {
     applyAdapterDefaults(gateway);
     touch();
   }
-
-  function addRule(): void {
-    const gateway = selectedGateway.value;
-    if (!gateway) return;
-    const automations = automationRulesForGateway(gateway);
-    const messageRules = automations.filter(rule => rule.trigger.type === "message" && rule.action.type === "deliver_agent");
-    const next = messageRules.length + 1;
-    automations.push({
-      id: `rule-${Date.now().toString(36)}-${next}`,
-      name: `规则 ${next}`,
-      enabled: true,
-      trigger: { type: "message", routeKinds: [], targetGroupId: "", allowedSpeakerNames: [], regex: "" },
-      action: { type: "deliver_agent", target: { kind: "recipient", recipientId: "primary" }, template: "" }
-    });
-    syncAutomationRuleProjection(gateway);
-    saveActiveRoleRules(gateway);
-    touch();
-  }
-
-  function removeRule(ruleIndex: number): void {
-    const gateway = selectedGateway.value;
-    if (!gateway) return;
-    const automations = automationRulesForGateway(gateway);
-    const entry = automations
-      .map((rule, index) => ({ rule, index }))
-      .filter(({ rule }) => rule.trigger.type === "message" && rule.action.type === "deliver_agent")[ruleIndex];
-    if (!entry) return;
-    automations.splice(entry.index, 1);
-    syncAutomationRuleProjection(gateway);
-    saveActiveRoleRules(gateway);
-    touch();
-  }
-
-  const { updateRule, addAutomation, updateAutomation, removeAutomation } = createRoleEditorActions(() => selectedGateway.value, touch, saveActiveRoleRules);
 
   function applyQuickSetup(values: {
     agentRoleId: string;
@@ -1087,11 +1094,8 @@ export const useGatewayStore = defineStore("gateway", () => {
       setGatewayAdapters(gateway, values.adapters);
     }
     gateway.messageInputsDisabled = values.messageInputsDisabled === true;
+    if (gateway.agentRoleId !== values.agentRoleId) clearRoleProjections(gateway);
     gateway.agentRoleId = values.agentRoleId;
-    if (!gateway.agentRoleId) {
-      gateway.automationRules = [];
-      gateway.notificationRules = [];
-    }
     gateway.agentModel = values.agentModel?.trim() || "";
     gateway.codexCwd = values.codexCwd;
     gateway.agentAdapters = values.agentAdapters?.length ? values.agentAdapters : gateway.agentAdapters;
@@ -1248,12 +1252,6 @@ export const useGatewayStore = defineStore("gateway", () => {
     deleteGateway,
     updateGatewayField,
     updateAdapters,
-    addRule,
-    removeRule,
-    updateRule,
-    addAutomation,
-    updateAutomation,
-    removeAutomation,
     applyQuickSetup,
     gatewayAdapterTypes,
     configNameFor

@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { atomicWriteFileSync } from "../../shared/filePersistence.js";
+import type { InstalledSourceChoice } from "./installedSource.js";
 import type { ReleaseSelections } from "../../plugin-runtime-host/profileSettings.js";
 import { verifyCatalog } from "./catalog.js";
 import { fetchCatalog } from "./download.js";
@@ -13,6 +15,7 @@ export const strategies = ["manual", "notify", "plugins", "all"] as const;
 type ExpectedInstance = { id: string; version: string; enabled: boolean; revision?: string; gateways?: string[] };
 export type Receipt = UpdateJob & {
   generation: string;
+  installedSource?: { choice: InstalledSourceChoice; priorInactive: boolean };
   previousComponents?: string[]; groupBefore?: ReleaseSelections; groupRevision?: string;
   before?: ReleaseSelections; beforeRevision: string; afterRevision?: string;
   expected?: ExpectedInstance[];
@@ -21,7 +24,7 @@ export type Receipt = UpdateJob & {
   worker?: { pid: number; started: number };
 };
 export function presentation(job: Receipt): UpdateJob {
-  const { before, beforeRevision, afterRevision, generation, expected, worker, original, groupBefore, groupRevision, ...result } = job;
+  const { before, beforeRevision, afterRevision, generation, expected, worker, original, groupBefore, groupRevision, installedSource, ...result } = job;
   return result;
 }
 type Cache = { raw: string; etag?: string; checked: number };
@@ -51,7 +54,11 @@ export class UpdateStore {
   readonly directory: string;
   readonly cache: string;
   private feeds = new Map<Channel, Feed>();
-  constructor(readonly root: string, readonly request: typeof fetch = updateRequest, readonly keys?: Readonly<Record<string, string>>) {
+  private readonly sourcePointer: string;
+  constructor(readonly root: string, readonly request: typeof fetch = updateRequest, readonly keys?: Readonly<Record<string, string>>,
+    packageRoot: string = root) {
+    const release = createHash("sha256").update(path.resolve(packageRoot).toLowerCase()).digest("hex");
+    this.sourcePointer = "installed-source-" + release + ".json";
     this.directory = path.join(root, "data", "updates");
     this.cache = path.join(this.directory, "packages");
   }
@@ -101,14 +108,25 @@ export class UpdateStore {
     return path.join(this.directory, "jobs", id + ".json");
   }
   async job(id: string) { return readJson<Receipt | undefined>(this.jobPath(id), undefined); }
+  /** Keep the normal installer receipt and its rollback reference intact.
+   * A pending source switch participates in the same exclusive update slot. */
+  async pendingSource() {
+    const id = await readJson<string | undefined>(path.join(this.directory, this.sourcePointer), undefined);
+    if (!id) return;
+    const job = await this.job(id);
+    if (!job?.installedSource || job.id !== id) throw new Error("插件来源切换回执缺失");
+    return finished(job.phase) ? undefined : job;
+  }
   async current() {
+    const source = await this.pendingSource();
+    if (source) return source;
     const id = await readJson<string | undefined>(path.join(this.directory, "current.json"), undefined);
     return id ? this.job(id) : undefined;
   }
   record(job: Receipt, start = false) {
     job.updated = Date.now();
     saveJson(this.jobPath(job.id), job);
-    if (start) saveJson(path.join(this.directory, "current.json"), job.id);
+    if (start) saveJson(path.join(this.directory, job.installedSource ? this.sourcePointer : "current.json"), job.id);
   }
   async history() {
     const dir = path.join(this.directory, "jobs");

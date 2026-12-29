@@ -35,7 +35,7 @@ export async function mountAgentPluginRuntime(options: AgentPluginRuntimeOptions
 }> {
     const settings = new PluginProfileSettings({ profilePath: options.profilePath, settingsRoot: options.settingsRoot, migrationsPath: options.migrationsPath });
     const stateRoot = options.stateRoot ?? options.hostPorts.environment?.RABIROUTE_STATE_ROOT ?? applicationRuntimeLayout().stateRoot;
-    const catalog = new PluginPackageCatalog(options.packageRoots, { release: await settings.catalogRelease() });
+    const catalog = new PluginPackageCatalog(options.packageRoots, { release: settings.catalogRoots });
     const kernel = new GenerationRuntime({ host: options.host, hostServices: [{ capability: "host.agent-adapters@1", value: options.hostPorts }] });
     const publication = new PluginProfilePublication();
     let declaredManifests: AgentAdapterManifest[] = [];
@@ -57,7 +57,7 @@ export async function mountAgentPluginRuntime(options: AgentPluginRuntimeOptions
         const selectedProviders = providerScope && new Set(providerScope);
         const pending = tail.then(async () => {
             assertCurrent();
-            const snapshot = await settings.snapshot();
+            const snapshot = await settings.snapshotForCatalog(catalog);
             assertCurrent();
             const metadata = await loadInstalledAgentManagerDescriptors(snapshot.profile, catalog);
             assertCurrent();

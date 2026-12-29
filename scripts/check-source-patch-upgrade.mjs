@@ -13,11 +13,22 @@ export async function checkSourcePatchUpgrade(candidateRoot, stateRoot) {
       if (error.code === "ENOENT") return undefined;
       throw error;
     });
-    if (raw === undefined) { result.push({ moduleId: entry.id, state: "fresh" }); continue; }
+    if (raw === undefined) {
+      await ManagerSourcePatchService.checkMissingCatalogPointer(stateRoot, entry.id, entry.sha256);
+      result.push({ moduleId: entry.id, state: "fresh" });
+      continue;
+    }
     const pointer = JSON.parse(raw);
-    if (pointer.baselineSha256 === entry.sha256) { result.push({ moduleId: entry.id, state: "unchanged" }); continue; }
-    await ManagerSourcePatchService.validateBaselineUpgrade(stateRoot, entry.id, pointer, entry.contract);
-    result.push({ moduleId: entry.id, state: "clean_baseline_upgrade", previous: pointer.baselineSha256, next: entry.sha256 });
+    if (pointer.baselineSha256 === entry.sha256) {
+      await ManagerSourcePatchService.checkCatalogLatch(stateRoot, entry.id);
+      result.push({ moduleId: entry.id, state: "unchanged" });
+      continue;
+    }
+    const held = await ManagerSourcePatchService.validateBaselineUpgrade(stateRoot, entry.id, pointer, entry.contract, false, undefined, {
+      phase: "preflight", baselineRoot: path.join(candidateRoot, "dist/source-patches"), sha256: entry.sha256, dependencies: entry.dependencies,
+    });
+    result.push({ moduleId: entry.id, previous: pointer.baselineSha256, next: entry.sha256,
+      ...(held ? { state: "read_only_pending_new_owner", operationId: held.operationId } : { state: "clean_baseline_upgrade" }) });
   }
   return result;
 }

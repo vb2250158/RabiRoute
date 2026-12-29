@@ -24,18 +24,20 @@ export function peerDiscoveryPage<T extends { deviceKind?: string; online: boole
   for (const peer of selected) byDeviceKind[peer.deviceKind] = (byDeviceKind[peer.deviceKind] ?? 0) + 1;
   return { peers: selected, summary: { total: selected.length, online: selected.filter(peer => peer.online).length, byDeviceKind } };
 }
-export async function discoverRabiPeers(relay: { url: string; token: string; deviceId: string; deviceGuid: string }): Promise<DiscoveredRabiPeer[]> {
+export async function discoverRabiPeers(relay: { url: string; token: string; deviceId: string; deviceGuid: string }, caller?: AbortSignal): Promise<DiscoveredRabiPeer[]> {
   if (!relay.url.trim() || !relay.token.trim()) throw new Error("RabiLink Relay is not configured.");
   // This is a capability directory: the connected local PC is eligible too.
   // Transport requests still name their destination explicitly.
   const params = new URLSearchParams();
   const timeout = getTimeoutMs("backend.rabiPeerDiscovery.discoverRabiPeers.AbortSignal.timeout.request", 5_000);
   const controller = new AbortController();
+  const signal = caller ? AbortSignal.any([controller.signal, caller]) : controller.signal;
   const read = async () => {
+    signal.throwIfAborted();
     const response = await fetch(`${relay.url.replace(/\/+$/, "")}/api/rabilink/peers?${params}`, {
-      headers: { "x-rabilink-token": relay.token }, redirect: "error", signal: controller.signal
+      headers: { "x-rabilink-token": relay.token }, redirect: "error", signal
     });
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
       throw new Error("RabiLink device discovery failed.");
@@ -53,6 +55,7 @@ export async function discoverRabiPeers(relay: { url: string; token: string; dev
     }, timeout);
   });
   const body = await Promise.race([read(), deadline]).finally(() => clearTimeout(timer));
+  signal.throwIfAborted();
   if (!Array.isArray(body?.peers)) throw new Error("RabiLink device discovery failed.");
   const peers: DiscoveredRabiPeer[] = [];
   const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];

@@ -1,4 +1,5 @@
 import { isPluginCapabilityReference } from "../../src/plugin-kernel/capabilityReference.js";
+import { parseRetryAfter } from "./planCatalogRetry";
 import { getTimeoutMs } from "./timeoutSettingsClient";
 
 export type WebPluginCatalogRevision = Readonly<{
@@ -33,7 +34,16 @@ export type WebPluginCatalog = Readonly<{
 
 /** Only an actual HTTP authentication response invalidates an existing display snapshot. */
 export class WebPluginCatalogRequestError extends Error {
-  constructor(readonly status: number, message: string) { super(message); this.name = "WebPluginCatalogRequestError"; }
+  constructor(readonly status: number, message: string, readonly retryAfterMs?: number) {
+    super(message);
+    this.name = "WebPluginCatalogRequestError";
+  }
+
+  get denied(): boolean { return this.status === 401 || this.status === 403; }
+
+  get temporary(): boolean {
+    return [0, 408, 429, 500, 502, 503, 504].includes(this.status);
+  }
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -164,25 +174,39 @@ export function parseWebPluginCatalogResponse(value: unknown): WebPluginCatalog 
   };
 }
 
-async function readWebPluginCatalog(): Promise<WebPluginCatalog> {
-  const response = await fetch("/api/plugins/catalog?host=web", {
-    method: "GET",
-    signal: AbortSignal.timeout(getTimeoutMs("webgui.plugins.read", 15000)),
-    headers: { accept: "application/json" }
-  });
-
-  let body: unknown;
+/** Classify transport failures at the read boundary. A rejected payload or a cancelled owner is final. */
+export async function readWebPluginJson(url: string, init: RequestInit): Promise<unknown> {
+  const deadline = AbortSignal.timeout(getTimeoutMs("webgui.plugins.read", 15000));
+  const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
+  let response: Response | undefined;
   try {
-    body = await response.json();
-  } catch {
-    throw new WebPluginCatalogRequestError(response.status, `Plugin catalog request failed: HTTP ${response.status}`);
+    response = await fetch(url, { ...init, signal });
+    if (!response.ok) {
+      const delay = parseRetryAfter(response.headers?.get("retry-after") ?? null);
+      const body: unknown = await response.json().catch(() => undefined);
+      throw new WebPluginCatalogRequestError(response.status,
+        responseMessage(body) || `Plugin catalog request failed: HTTP ${response.status}`, delay);
+    }
+    return await response.json();
+  } catch (error) {
+    if (error instanceof WebPluginCatalogRequestError || init.signal?.aborted) throw error;
+    if (deadline.aborted || error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
+      throw new WebPluginCatalogRequestError(0, "Plugin catalog connection interrupted.");
+    }
+    if (response) throw new WebPluginCatalogRequestError(response.status, "Invalid plugin catalog response.");
+    throw error;
   }
-  if (!response.ok) {
-    throw new WebPluginCatalogRequestError(response.status, responseMessage(body) || `Plugin catalog request failed: HTTP ${response.status}`);
-  }
+}
+
+async function readWebPluginCatalog(): Promise<WebPluginCatalog> {
+  const body = await readWebPluginJson("/api/plugins/catalog?host=web", {
+    method: "GET", cache: "no-store", headers: { accept: "application/json" }
+  });
   return parseWebPluginCatalogResponse(body);
 }
 
 export const pluginCatalogClient = {
-  readWeb: readWebPluginCatalog
+  readWeb: readWebPluginCatalog,
+  // A held page can release its lease after the main catalog refresh has finished.
+  onDeferredAccessDenied: undefined as ((failure: WebPluginCatalogRequestError) => void) | undefined
 };

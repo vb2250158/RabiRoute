@@ -4,6 +4,7 @@ import { readFile, writeFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { inspectLocalHtml } from './local-html-assets.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -219,6 +220,8 @@ export function compareSnapshots(before, target, after, profile, { allowAdd = []
   const ready = [target, after].every(s => s.live === true && s.requiredReady === true);
   const releaseCoverage = releasePlans ? {
     matching: releasePlans[1].matching,
+    htmlIssues: releasePlans.flatMap((report, i) =>
+      (report.htmlIssues ?? []).map(issue => ({ ...issue, stage: i === 0 ? 'target' : 'after' }))),
     disabled: releasePlans[1].disabled.map(p => p.instanceId),
     independent: releasePlans[1].independent.map(p => p.instanceId)
   } : null;
@@ -250,7 +253,7 @@ async function inspectPackages(snapshot, profile, root, hashPackage, seen) {
   const plan = versionPlan(snapshot, profile);
   const wanted = new Map(plan.changes.map(row => [row.instanceId, row]));
   const skip = new Set([...plan.ambiguous, ...plan.independent].map(v => v.instanceId));
-  const different = [], unavailable = [], disabled = [];
+  const different = [], unavailable = [], disabled = [], htmlIssues = [];
   let matching = 0;
   for (const row of snapshot.instances) {
     if (skip.has(row.instanceId)) continue;
@@ -266,12 +269,17 @@ async function inspectPackages(snapshot, profile, root, hashPackage, seen) {
         requireValue(await realpath(file) === file, 'Manifest redirected.');
         const manifest = await json(file);
         requireValue(manifest.id === row.pluginId && manifest.version === parts[1], 'Package identity mismatch.');
-        const hash = await hashPackage(folder);
-        requireValue(digest(hash), 'Invalid package hash.');
-        seen.set(folder, hash);
+        const issues = await inspectLocalHtml(folder);
+        if (issues.length) seen.set(folder, { issues });
+        else {
+          const hash = await hashPackage(folder);
+          requireValue(digest(hash), 'Invalid package hash.');
+          seen.set(folder, { hash });
+        }
       } catch { seen.set(folder, null); }
     }
-    const candidate = seen.get(folder);
+    const { hash: candidate, issues = [] } = seen.get(folder) ?? {};
+    for (const issue of issues) htmlIssues.push({ instanceId: row.instanceId, ...issue });
     if (!candidate) unavailable.push(row.instanceId);
     else if (change) change.candidate = candidate;
     else if (!row.enabled) disabled.push({ instanceId: row.instanceId, candidate });
@@ -279,7 +287,7 @@ async function inspectPackages(snapshot, profile, root, hashPackage, seen) {
       different.push({ instanceId: row.instanceId, pinned: row.pinned, candidate, running: row.runningPackageHash });
     else matching++;
   }
-  return { ...plan, matching, different, unavailable, disabled };
+  return { ...plan, matching, different, unavailable, disabled, htmlIssues };
 }
 
 // Cache only for one invocation against the same immutable release.
@@ -320,6 +328,7 @@ async function main() {
       const snapshots = await Promise.all(values.before.map(json));
       const results = await planSnapshots(snapshots, profile, packages, loader?.hashPluginPackage);
       console.log(JSON.stringify(results.length === 1 ? results[0] : results, null, 2));
+      if (results.some(result => result.htmlIssues?.length)) process.exitCode = 1;
       return;
     }
     const paths = [values.before, values.target, values.after];

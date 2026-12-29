@@ -125,6 +125,8 @@ test("release manifest rejects retired Manager semantics from built runtime and 
     ["scripts/managerEndpoint.ps1", "$fallback = 8791"],
     ["ribiwebgui/dist/reports/speech.html", "<td>Manager 8790 回环接口</td>"],
     ["docs/current.md", "Open Manager at http://127.0.0.1:8790 after startup."],
+    ["INSTALL.md", "Open Manager at http://127.0.0.1:8790 after startup."],
+    ["INSTALL_en.md", "Open Manager at http://127.0.0.1:8790 after startup."],
     ["dist/plugins/packages/io.rabiroute.manager.wearable-companion/1.0.0/worker.ps1", "$managerUrl = 'http://127.0.0.1:8790'"],
     ["dist/plugins/packages/io.rabiroute.manager.wearable-companion/1.0.0/manager.mjs", "spawn('schtasks.exe', ['/Create']);"],
     ["dist/plugins/packages/io.rabiroute.manager.wearable-companion/1.0.0/start.ps1", "Start-Process schtasks.exe -ArgumentList '/Create'"],

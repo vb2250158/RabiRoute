@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { buildPackagedWebRelease, verifyPackagedWebRelease } from './build-packaged-web-release.mjs';
+import { buildDeveloperWebRelease, buildPackagedWebRelease, verifyPackagedWebRelease } from './build-packaged-web-release.mjs';
 import { verifyWebPatch, webPatchBackend } from '../dist/manager/webPatchCatalog.js';
 
 test('the shipped Web manifest binds the final runtime and remains stable outside the source cache', async t => {
@@ -38,4 +38,31 @@ test('the shipped Web manifest binds the final runtime and remains stable outsid
   const next = await buildPackagedWebRelease(root);
   assert.notEqual(next.backend, rebound.backend);
   assert.notEqual(next.revision, rebound.revision);
+});
+
+test('developer Web archive matches the staged runtime even with stale source revisions', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rabi-developer-web-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const web = path.join(root, 'ribiwebgui');
+  for (const name of ['dist/plugins/packages', 'ribiwebgui/dist/assets', 'docs', 'assets']) {
+    await fs.mkdir(path.join(root, name), { recursive: true });
+  }
+  await fs.writeFile(path.join(root, 'package.json'), '{"version":"1.0.0"}');
+  await fs.writeFile(path.join(root, 'dist/runtime.js'), 'export const version = 1;');
+  await fs.writeFile(path.join(web, 'dist/index.html'), '<!doctype html><title>Shell</title>');
+  await fs.writeFile(path.join(web, 'dist/assets/app.js'), 'export const app = 1;');
+  await fs.writeFile(path.join(root, 'docs/说明.md'), '# Manual');
+  const prior = await buildPackagedWebRelease(root);
+  await fs.writeFile(path.join(root, 'dist/runtime.js'), 'export const version = 2;');
+  const fresh = await buildDeveloperWebRelease(root);
+  assert.notEqual(prior.backend, fresh.backend);
+  assert.notEqual(prior.revision, fresh.revision);
+  assert.equal(fresh.files, 3);
+  assert.equal((await verifyPackagedWebRelease(root)).revision, fresh.revision);
+  assert.deepEqual(await fs.readdir(path.join(root, 'dist/web-patches')), [prior.revision]);
+  assert.ok(!(await fs.readdir(root)).some(name => name.startsWith('.web-snapshot-')));
+  assert.equal((await buildPackagedWebRelease(root)).revision, fresh.revision);
+  const archive = path.join(web, 'web-release.zip');
+  await fs.appendFile(archive, 'tamper');
+  await assert.rejects(verifyPackagedWebRelease(root), /Web archive changed/);
 });

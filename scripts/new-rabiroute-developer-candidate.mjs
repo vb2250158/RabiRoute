@@ -37,7 +37,43 @@ const relayManifestPath = 'scripts/rabilink-relay-runtime-files.json';
 const relayRuntimePathRules = JSON.parse(fs.readFileSync(new URL('./lib/rabilink-relay-runtime-paths.json', import.meta.url), 'utf8'));
 const relayRuntimePath = new RegExp(relayRuntimePathRules.runtime, 'i');
 const retiredRelayFiles = Object.freeze(['scripts/rabilink-knowledge-grant.mjs', 'scripts/rabilink-knowledge-grant-ui.mjs']);
+const windowsSetupFiles = [
+  'scripts/Install-RabiRouteReleaseTransaction.ps1',
+  'scripts/windows-release-components.json',
+  'scripts/windows-release-component-selection.ps1',
+  'scripts/Uninstall-RabiRouteReleaseTransaction.ps1',
+  'scripts/Stop-RabiRouteHostFenced.ps1',
+  'scripts/Stop-LegacyRabiRouteRuntime.ps1',
+  'scripts/Migrate-LegacyWearableHealthTask.ps1',
+  'scripts/Configure-WindowsAutostart.ps1',
+];
+
+// Keep the installer transaction and its helpers on one build. A runtime-only
+// input can omit the developer tools and regression fixtures.
+const developerToolingFiles = [
+  'scripts/build-windows-release.ps1',
+  'scripts/create-windows-release-manifest.mjs',
+  'scripts/create-windows-release-manifest.test.mjs',
+  'scripts/build-packaged-web-release.mjs',
+  'scripts/build-packaged-web-release.test.mjs',
+  'scripts/audit-rabi-mobile-endpoint.mjs',
+  'scripts/bump-plugin-version.mjs',
+  'scripts/developer-channel.test.mjs',
+  'scripts/windows-desktop-contract.test.mjs',
+  'scripts/windows-release-transaction.test.mjs',
+  'scripts/audit-rabi-mobile-endpoint.test.mjs',
+  'scripts/plugin-source-release.test.mjs',
+  'scripts/rabilink-relay-outbox-retention.test.mjs',
+  'scripts/runtime-package-closure.test.mjs',
+  'scripts/rabilink-relay-agent-workspaces.test.mjs',
+  'scripts/source-patch-fences.test.mjs',
+];
+
+const sourcePatchPreflight = "scripts/check-source-patch-upgrade.mjs";
+const sourcePatchInputs = [sourcePatchPreflight, "dist/manager/sourcePatchService.js", "dist/source-patches/catalog.json"];
+
 const developerMaintenanceFiles = Object.freeze([
+  ...windowsSetupFiles,
   'scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/restore-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1', 'scripts/automatic-update-worker.mjs',
   'scripts/new-rabiroute-developer-candidate.mjs',
   'scripts/lib/rabilink-relay-runtime-paths.ps1',
@@ -209,8 +245,22 @@ function createDeveloperCandidate(options) {
   requireFile(buildRoot, "packages/rabi-companion/scene-rules.json");
   const relayRuntimeFiles = readRelayRuntimeFiles(buildRoot);
   for (const relative of developerMaintenanceFiles) requireFile(buildRoot, relative);
+  // A legacy pair can predate source patches. Otherwise ship the preflight
+  // together with the service it imports and the catalog it reads.
+  const hasSourcePatches = sourcePatchInputs.some(name =>
+    fs.existsSync(path.join(buildRoot, name)) || fs.existsSync(path.join(baseRoot, name)));
+  if (hasSourcePatches) for (const name of sourcePatchInputs) requireFile(buildRoot, name);
   assertWebPluginEntries(buildRoot);
   const pluginSources = pluginSourceList(buildRoot, options.trackedManifest);
+  const webArtifacts = ["web-release.json", "web-release-info.json", "web-release.zip"]
+    .map(name => path.join(baseRoot, "ribiwebgui", name));
+  // Legacy runtime-only inputs may predate both the catalog and the Web archive.
+  const catalog = "dist/manager/webPatchCatalog.js";
+  const rebuildWeb = fs.existsSync(path.join(buildRoot, catalog)) || webArtifacts.some(name => fs.existsSync(name));
+  if (rebuildWeb) {
+    requireFile(buildRoot, catalog);
+    requireFile(buildRoot, "scripts/build-packaged-web-release.mjs");
+  }
 
   fs.mkdirSync(versionsRoot, { recursive: true });
   const stagingRoot = path.join(versionsRoot, `.developer-staging-${randomUUID()}`);
@@ -219,6 +269,8 @@ function createDeveloperCandidate(options) {
     const runtimeTrees = ["dist", "ribiwebgui/dist", "assets", "packages/rabi-companion"];
     const contextTrees = ["docs", "plugins", "skills", "source-patches"];
     const replaced = new Set([...runtimeTrees, ...contextTrees, "desktop-runtime"].map(name => path.join(baseRoot, name)));
+    for (const artifact of webArtifacts) replaced.add(artifact);
+    if (hasSourcePatches) replaced.add(path.join(baseRoot, sourcePatchPreflight));
     if (pluginSources) replaced.add(path.join(baseRoot, "src", "plugins"));
     const agentSource = path.join(buildRoot, "apps", "rabi-agent");
     const agent = fs.lstatSync(agentSource, { throwIfNoEntry: false });
@@ -231,7 +283,9 @@ function createDeveloperCandidate(options) {
       fs.copyFileSync(path.join(buildRoot, name), path.join(stagingRoot, name));
     }
     for (const name of runtimeTrees) {
-      replaceDirectory(path.join(buildRoot, name), path.join(stagingRoot, name));
+      const source = path.join(buildRoot, name);
+      replaceDirectory(source, path.join(stagingRoot, name), name === "dist"
+        ? input => input !== path.join(source, "web-patches") : undefined);
     }
     // Keep the embedded MCP server, card, package metadata and shared contracts on one build.
     for (const relative of sharedRuntimeFiles) {
@@ -283,11 +337,14 @@ function createDeveloperCandidate(options) {
     for (const name of contextTrees) {
       replaceDirectory(path.join(buildRoot, name), path.join(stagingRoot, name));
     }
-    for (const name of ["README.md", "README_zh.md", "版本更新日志.md", "版本更新日志_en.md"]) {
+    for (const name of ["README.md", "README_zh.md", "INSTALL.md", "INSTALL_en.md", "版本更新日志.md", "版本更新日志_en.md"]) {
       fs.copyFileSync(requireFile(buildRoot, name), path.join(stagingRoot, name));
     }
     // Runtime launchers must match this build; keep unrelated maintenance scripts intact.
-    for (const relative of [...relayRuntimeFiles, relayManifestPath, ...developerMaintenanceFiles]) {
+    const suppliedTools = developerToolingFiles.filter(relative =>
+      fs.existsSync(path.join(buildRoot, relative)));
+    if (hasSourcePatches) suppliedTools.push(sourcePatchPreflight);
+    for (const relative of [...relayRuntimeFiles, relayManifestPath, ...developerMaintenanceFiles, ...suppliedTools]) {
       const destination = path.join(stagingRoot, ...relative.split('/'));
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(requireFile(buildRoot, relative), destination);
@@ -305,6 +362,12 @@ function createDeveloperCandidate(options) {
     }
     // Validate the copied snapshot, not the mutable source tree, before sealing it.
     assertWebPluginEntries(stagingRoot, buildRoot);
+    if (rebuildWeb) {
+      execFileSync(process.execPath, [
+        path.join(buildRoot, "scripts/build-packaged-web-release.mjs"), "--package-root", stagingRoot, "--archive",
+      ], { cwd: buildRoot, windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
+      for (const name of webArtifacts) requireFile(stagingRoot, "ribiwebgui/" + path.basename(name));
+    }
     const manifest = writeManifest(stagingRoot, packageVersion);
     const packageRoot = path.join(versionsRoot, manifest.releaseId);
     if (fs.existsSync(packageRoot)) {

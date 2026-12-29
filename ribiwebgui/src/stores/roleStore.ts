@@ -100,6 +100,12 @@ export const useRoleStore = defineStore("roles", () => {
     const items = read<RoleSummary[]>(catalogPreviewKey(source));
     if (Array.isArray(items)) catalogs.set(source, { ...emptyCatalog, items: sortRolesByLastActive(items.map(role => roleForDisplay(role))), cached: true });
   }
+  function invalidateCatalog(source: string): void {
+    catalogReads.get(source)?.controller.abort();
+    catalogReads.delete(source);
+    const previous = catalogs.get(source);
+    if (previous) catalogs.set(source, { ...previous, loaded: false });
+  }
   function forgetCatalogPreview(source: string): void {
     catalogReads.get(source)?.controller.abort();
     catalogReads.delete(source);
@@ -285,6 +291,6 @@ export const useRoleStore = defineStore("roles", () => {
     }
     await routes.openConfigFile(type, "", roleId);
   }
-  return { catalog, catalogPartial, catalogError, catalogFor, restoreCatalogPreview, forgetCatalogPreview, catalogRefreshRevision, requestCatalogRefresh, selectedRoleId, sourceDeviceId, detail, draft, dirty, archived, ready, loading, saving, error,
+  return { catalog, catalogPartial, catalogError, catalogFor, restoreCatalogPreview, forgetCatalogPreview, invalidateCatalog, catalogRefreshRevision, requestCatalogRefresh, selectedRoleId, sourceDeviceId, detail, draft, dirty, archived, ready, loading, saving, error,
     selectedGateway, selectedRuntime, gateways, meta, loadCatalog, ensureCatalog, load, select, refreshLinkedRoutes, submitConfig, flushConfig, touch, openConfigFile, ...actions };
 });

@@ -244,6 +244,7 @@ export class ManagerWatchBroker {
     | "debounceMs"
   >> & ManagerWatchBrokerOptions;
   private readonly watchers = new Map<string, ArmedWatcher>();
+  private configBaseline?: ReadonlyMap<string, string>;
   private currentStatus = initialStatus();
   private attemptStartedAt = 0;
   private attemptReason = "startup";
@@ -373,7 +374,7 @@ export class ManagerWatchBroker {
         attempts: this.currentStatus.attempts + 1,
         activeWorkerPid: attempt.pid
       });
-      const result = await Promise.race([
+      const observed = await Promise.race([
         attempt.result,
         new Promise<ManagerWatchSnapshotResult>((_resolve, reject) => {
           timer = setTimeout(
@@ -385,9 +386,27 @@ export class ManagerWatchBroker {
       ]);
       resultReceived = true;
       if (this.closedFlag) return;
+      // Full paths identify individual files. Keep only the inconclusive entries from the
+      // last accepted scan. Absence, denial and other files' changes retain their normal meaning.
+      let result = observed;
+      let next: Map<string, string> | undefined;
+      if (request.kind !== "plugin_tree" && observed.configStamps) {
+        const stamps = new Map<string, string>();
+        for (const [file, stamp] of observed.configStamps) {
+          const value = stamp ?? this.configBaseline?.get(file);
+          if (value !== undefined) stamps.set(file, value);
+        }
+        next = stamps;
+        if (observed.configStamps.some(([, stamp]) => stamp === null)) {
+          const files = [...stamps.keys()].sort((a, b) => a.localeCompare(b));
+          const snapshot = files.map(file => `${file}|${stamps.get(file)}`).join("\n");
+          result = { ...observed, files, snapshot };
+        }
+      }
       const localErrors = this.armLocalWatchers(request, result.files);
       await this.options.onSnapshot(result, reason);
       if (this.closedFlag) return;
+      this.configBaseline = next;
       const errors = [...result.errors, ...localErrors];
       this.consecutiveFailures = result.partial || errors.length > 0 ? this.consecutiveFailures + 1 : 0;
       this.publish({

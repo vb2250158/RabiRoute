@@ -26,6 +26,7 @@ async function fixture(initialRows: any[] = [{ id: "a", configName: "a", enabled
   let beforeCatalogReply: (() => void) | undefined;
   let generation = "test-generation";
   let revision = "a".repeat(64);
+  let connectorIdentityVersion: number | undefined;
   let activation: RouteActivationFeedback | undefined;
   let activationAfterRecovery: RouteActivationFeedback | undefined;
   let beforeActivationRead: (() => Promise<void>) | undefined;
@@ -36,7 +37,7 @@ async function fixture(initialRows: any[] = [{ id: "a", configName: "a", enabled
   const runtimeActions: string[] = [];
   const catalogUrls: string[] = [];
   const committed = new Set<string>();
-  const payload = () => ({ code: 0, data: { config: { gateways: rows }, manager: managerRows }, routeCatalog: { routeConfigHash: revision }, ...(activation ? { activation } : {}) });
+  const payload = () => ({ code: 0, data: { config: { gateways: rows }, manager: managerRows }, routeCatalog: { routeConfigHash: revision, connectorIdentityVersion }, ...(activation ? { activation } : {}) });
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     if (url.endsWith("/meta")) return Response.json({ applicationGenerationId: generation, managerInstanceId: "test-manager" });
     if (url.endsWith("/network-options")) return Response.json({ code: 0, data: {} });
@@ -93,6 +94,7 @@ async function fixture(initialRows: any[] = [{ id: "a", configName: "a", enabled
     beforeCatalogReply(action: () => void) { beforeCatalogReply = action; },
     changeGeneration() { generation = "next-generation"; },
     changeRevision() { revision = "b".repeat(64); },
+    accountContract(version: number) { connectorIdentityVersion = version; },
     activation(value: RouteActivationFeedback) { activation = value; },
     get resolvedActivationReads() { return resolvedActivationReads; },
     receiptReads,
@@ -621,4 +623,115 @@ test("a committed but unconfirmed new route is retained until receipt recovery, 
   assert.deepEqual(f.rows, []);
   assert.deepEqual(f.store.gateways, []);
   assert.equal(f.store.dirty, false);
+});
+
+test("connection drafts leave automation to its owner and do not interpret retired projections", async () => {
+  const f = await fixture([{
+    id: "inbox", configName: "inbox", messageServiceConnection: true, agentRoleId: "Sample",
+    automationRules: [], notificationRules: [{ id: "obsolete", agentTarget: { kind: "obsolete" } }],
+    roleNotificationRules: { inbox: [{ id: "old" }] }, automationScheduleSchemaVersion: 1,
+    automationDeliveryTemplates: [{ id: "custom" }], defaultMessageDeliveryTemplate: "Example",
+    routeProfiles: [{ id: "inbox", agentRoleId: "Sample", notificationRules: [] }]
+  }]);
+  assert.equal(f.store.gateways.length, 1);
+  for (const action of ["addRule", "removeRule", "updateRule", "addAutomation", "updateAutomation", "removeAutomation"]) {
+    assert.equal(Object.hasOwn(f.store, action), false, action);
+  }
+  f.store.updateGatewayField("agentRoleId", "Other");
+  await f.store.save("inbox");
+  const result = f.rows[0];
+  assert.equal(result.agentRoleId, "Other");
+  assert.equal(result.messageServiceConnection, true);
+  for (const key of ["automationRules", "notificationRules", "roleNotificationRules", "routeProfiles",
+    "defaultMessageDeliveryTemplate", "automationDeliveryTemplates", "automationScheduleSchemaVersion"]) {
+    assert.equal(Object.hasOwn(result, key), false, key);
+  }
+});
+
+test("a standalone account can edit its connector without synthesizing an automation draft", async () => {
+  const f = await fixture([{ id: "inbox", configName: "inbox", messageServiceConnection: true, messageAdapters: ["wecom"] }]);
+  const account = f.store.gateways[0];
+  assert.equal(account.automationRules, undefined);
+  f.store.updateAdapters(["wecom", "webhook"]);
+  assert.equal(account.automationRules, undefined);
+  await f.store.save("inbox");
+  assert.equal(f.rows[0].automationRules, undefined);
+  assert.equal(f.rows[0].notificationRules, undefined);
+  assert.equal(f.rows[0].agentRoleId || "", "");
+});
+
+test("an independent account keeps saved templates through a connector edit without accepting a role draft", async () => {
+  const item = {
+    id: "account", messageServiceConnection: true, enabled: false, messageAdapters: ["wecom"],
+    automationScheduleSchemaVersion: 1, defaultMessageDeliveryTemplate: "Original",
+    automationDeliveryTemplates: [{ id: "example", template: "Original" }]
+  };
+  const f = await fixture([item, { id: "inbox", configName: "inbox", enabled: true }]);
+  const current = f.store.gateways[0]!;
+  assert.equal(f.store.configNameFor(current), item.id);
+  assert.equal(f.store.renameGatewayConfig("inbox", item.id).ok, false);
+  assert.equal(current.enabled, false);
+  f.store.updateGatewayField("name", "Updated");
+  f.rows[0].defaultMessageDeliveryTemplate = "Latest on server";
+  await f.store.save(item.id);
+  assert.equal(f.rows[0].name, "Updated");
+  assert.equal(f.rows[0].enabled, false);
+  assert.equal(f.rows[0].configName, item.id);
+  assert.equal(f.rows[0].defaultMessageDeliveryTemplate, "Latest on server");
+  assert.deepEqual(f.rows[0].automationDeliveryTemplates, item.automationDeliveryTemplates);
+  assert.equal(f.rows[0].automationScheduleSchemaVersion, 1);
+  assert.equal(f.rows[0].automationRules, undefined);
+  assert.equal(f.rows[1].id, "inbox");
+});
+
+test("changing a role reference never copies its templates to an unbound connector", async () => {
+  const f = await fixture([{
+    id: "local", configName: "local", agentRoleId: "Example", messageServiceConnection: true,
+    automationDeliveryTemplates: [{ id: "example" }], defaultMessageDeliveryTemplate: "from-role",
+    automationScheduleSchemaVersion: 1, codexHooks: { enabled: true }
+  }]);
+  f.store.updateGatewayField("agentRoleId", "");
+  await f.store.save("local");
+  for (const key of ["automationDeliveryTemplates", "defaultMessageDeliveryTemplate", "automationScheduleSchemaVersion", "codexHooks"]) {
+    assert.equal(Object.hasOwn(f.rows[0], key), false, key);
+  }
+});
+
+test("legacy Route migration does not switch on a disabled account or an owned connection", async () => {
+  const f = await fixture([
+    { id: "Example__legacy", enabled: false },
+    { id: "Account__main", messageServiceConnection: true, enabled: false },
+    { id: "Example__owned", roleConnection: true, agentRoleId: "Example", enabled: false }
+  ]);
+  assert.deepEqual(f.store.gateways.map(row => f.store.configNameFor(row)), ["legacy", "Account__main", "Example__owned"]);
+  assert.deepEqual(f.store.gateways.map(row => row.enabled), [true, false, false]);
+});
+
+test("literal account IDs cannot target a different account through a legacy save or delete", async () => {
+  const f = await fixture([{ id: "Team__inbox", messageServiceConnection: true }, { id: "inbox" }]);
+  f.store.updateGatewayField("name", "New title");
+  await assert.rejects(f.store.save("Team__inbox"), /双下划线/);
+  await assert.rejects(f.store.deleteGateway("Team__inbox"), /双下划线/);
+  assert.equal(f.writes, 0); assert.deepEqual(f.deleteIds, []);
+  assert.equal(f.store.gateways[0]?.name, "New title");
+  f.accountContract(2);
+  await f.store.save("Team__inbox");
+  assert.equal(f.rows[0].configName, "Team__inbox");
+  await f.store.deleteGateway("Team__inbox");
+  assert.deepEqual(f.deleteIds, ["Team__inbox"]);
+  assert.equal(f.rows[0].id, "inbox");
+});
+
+test("a connector edit cannot reset an explicitly muted independent account to generated rules", async () => {
+  const f = await fixture([{ id: "inbox", configName: "inbox", messageServiceConnection: true,
+    messageAdapters: ["wecom"], automationRules: [], notificationRules: [] }]);
+  f.store.updateGatewayField("name", "Kept draft");
+  await assert.rejects(f.store.save("inbox"), /自动化规则/);
+  assert.equal(f.writes, 0);
+  assert.equal(f.store.gateways[0]?.name, "Kept draft");
+  f.accountContract(2);
+  await f.store.save("inbox");
+  assert.equal(f.writes, 1);
+  assert.equal(f.rows[0].name, "Kept draft");
+  assert.equal(f.rows[0].automationRules, undefined);
 });

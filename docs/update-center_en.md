@@ -62,6 +62,18 @@ Without an explicit range, a standalone package supports only the Host releases 
 
 If your local files differ from a signed build of the same version, use **Review local packages** to check the list before you approve the switch. The new Host uses its bundled build and preserves your files and settings. Restoring the previous Host restores its package selections. A pinned local build with unconfirmed compatibility postpones the Host upgrade.
 
+## Switch between installed builds of the same version
+
+When a managed plugin and the current Windows release contain different builds of the same version, use the local plugin management API to choose one. This action requires the installed release’s default profile and an active, idle instance. Its version, permissions and runtime manifest must match. The operation rejects packages shared by several instances of the same version. Disabled instances, version pins, settings and grants stay unchanged.
+
+1. Over loopback, read `GET /api/plugins/instances`. Record `revision` and the instance's `version`, `pinned` and `runningPackageHash`. Check `releaseId` and `payloadSha256` in the running release manifest. Use `hashPluginPackage` to verify the bundled package.
+2. Send `expectedRevision` and `installedSource` to `PATCH /api/plugins/instances/{instanceId}`. The latter contains only `target` (use `bundled`), `expectedVersion`, `expectedPinned`, `releaseId`, `payloadSha256`, `runningPackageHash` and `targetPackageHash`. Retain the receipt and both digests.
+3. Check `packagePreference`, `approvedPackageHash`, `runningPackageHash`, `runningVersion`, `status`, active Gateways and Web resources. On timeout check the original operation. To restore the managed package, use the latest revision, set `target` to `restore` and supply the current and previous hashes in that order.
+
+The update service records a receipt before writing the selection. It checks installed files against the release manifest and any matching signed catalog entry. Both selection and restoration bind the exact directory and digest and advance the revision. If files change or disappear, the loader rejects other sources.
+
+After an interrupted shutdown, the next start recovers the original selection before verifying activation. If a previously confirmed bundle fails a cold start and no operation remains pending, use its `approvedPackageHash` as `runningPackageHash` for restoration only. The target must match the original managed digest. Check `GET /api/updates/summary` and `GET /api/updates/history` before any further action. Never replay an unconfirmed change.
+
 ## Publishing and verification
 
 A stable Windows release starts the [signing workflow](../.github/workflows/publish-updates.yml). It checks the source commit, release digests and previous signed catalog, packs the actual plugins from the portable archive, uploads immutable packages for that commit, then publishes and reads back `updates-stable/catalog.json`. To recover from a failure, rerun with the same release tag. To publish plugins independently from main, leave `tag` blank and enter comma-separated plugin IDs in `plugins`. The `plugin_channel` input defaults to preview. Choose `stable` to release official plugins without republishing the Host. Explicit Host ranges are required.

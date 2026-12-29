@@ -3,10 +3,7 @@ import { RECORDING_CAPTURE_TYPES } from "@shared/personaEventTypes";
 import type { AgentAdapterType, GatewayDefinition, MessageAdapterPolicy, MessageAdapterType, MessageEndpointType, NotificationRule, NotificationScheduleDefinition, PersonaAutomationRuleDefinition, RuntimeStatus } from "../types";
 import {
   defaultRolePanelNotificationRule,
-  defaultMessageAdapterNotificationRules,
-  ensureDefaultPersonaRules,
   ensureMessageAdapterAutomationRules,
-  ensureMessageAdapterNotificationRules,
   gatewayAdapterTypes as sharedGatewayAdapterTypes,
   isBuiltinRolePanelNotificationRule,
   messageAdapterPolicyFor as sharedMessageAdapterPolicyFor,
@@ -209,7 +206,6 @@ export function isMessageInputsDisabled(gateway: GatewayDefinition): boolean {
 
 export function setGatewayAdapters(gateway: GatewayDefinition, adapters: MessageAdapterType[]): void {
   sharedSetGatewayAdapters(gateway, adapters);
-  automationRulesForGateway(gateway);
 }
 
 export function messageAdapterPolicyFor(gateway: GatewayDefinition, type: MessageAdapterType): ReturnType<typeof sharedMessageAdapterPolicyFor> {
@@ -325,7 +321,6 @@ export function applyAdapterDefaults(gateway: GatewayDefinition): void {
     gateway.heartbeatIntervalSeconds = Number(gateway.heartbeatIntervalSeconds || 900);
     gateway.heartbeatMessage = gateway.heartbeatMessage || defaultHeartbeatMessage();
     gateway.heartbeatSkipWhenAgentBusy = gateway.heartbeatSkipWhenAgentBusy === true;
-    migrateLegacyHeartbeatSchedules(gateway);
   }
   if (adapters.includes("speech")) {
     gateway.routeVariables = applySpeechRouteVariableDefaults(gateway.routeVariables, gateway.agentRoleId || "Rabi");
@@ -378,6 +373,7 @@ export function applyAdapterDefaults(gateway: GatewayDefinition): void {
 
 export function configNameFor(gateway: GatewayDefinition): string {
   if (gateway.configName) return gateway.configName;
+  if (gateway.messageServiceConnection || gateway.roleConnection) return gateway.id || "default";
   const parts = String(gateway.id || "").split("__");
   return parts.length > 1 ? parts.slice(1).join("__") : gateway.id || "default";
 }
@@ -401,6 +397,8 @@ export function ensureRouteVariables(gateway: GatewayDefinition): Record<string,
   return gateway.routeVariables;
 }
 
+// rabi-web-runtime/1 exports these helpers to independently installed bundles.
+// Only the role editor owns automation drafts. Retire these names at the next ABI boundary.
 export function activeRoleKey(gateway: GatewayDefinition): string {
   return gateway.agentRoleId || "";
 }

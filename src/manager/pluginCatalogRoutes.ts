@@ -1,3 +1,4 @@
+import type { InstalledSourceChoice } from "./updates/installedSource.js";
 import type { GenerationRuntime, PluginGeneration } from "../plugin-kernel/index.js";
 import type { HotPatchInvocation } from "../plugin-kernel/hotPatchProcess.js";
 import type { PluginCatalogInput } from "./pluginCatalogPresentation.js";
@@ -18,7 +19,7 @@ export type PluginCatalogApiContext = {
   root?: () => string;
   management?: {
     list(invocation: PluginCatalogInvocation): Promise<unknown>;
-    update(instanceId: string, input: { expectedRevision: string; enabled?: boolean; version?: string; followPackageMigrations?: true }, invocation: PluginCatalogInvocation): Promise<unknown>;
+    update(instanceId: string, input: { expectedRevision: string; enabled?: boolean; version?: string; followPackageMigrations?: true; installedSource?: InstalledSourceChoice }, invocation: PluginCatalogInvocation): Promise<unknown>;
     packages?(invocation: PluginCatalogInvocation): Promise<unknown>;
     importPackage?(sourceDirectory: string, invocation: PluginCatalogInvocation): Promise<unknown>;
     inspectUrl?(url: string, invocation: PluginCatalogInvocation, subdirectory?: string): Promise<unknown>;

@@ -48,7 +48,7 @@ from .system_selection import SelectionDeliveryTarget
 from .screenshot_composer import ScreenshotComposer
 from .theme import application_theme_definition, apply_menu_theme_for_application
 from .theme_colors import mix, on_accent, readable
-from .windows_app_identity import sync_startup_shortcut
+from .windows_app_identity import StartupShortcutConflict, sync_startup_shortcut
 
 
 DEFAULT_SCREENSHOT_SHORTCUT = "Ctrl+Shift+S"
@@ -2944,6 +2944,7 @@ class SystemScreenshotController(QObject):
         self._started = False
         self._settings_refresh_scheduled = False
         self._settings_retry_scheduled = False
+        self._startup_failure: tuple[bool, bool] | None = None
         self._settings_retry_delay_ms = _SETTINGS_RETRY_DELAY_MS
         self._settings_watcher = QFileSystemWatcher(self)
         self._settings_watcher.fileChanged.connect(self._settings_changed)
@@ -3127,16 +3128,34 @@ class SystemScreenshotController(QObject):
                 self._discard_prepared_overlay()
             self._schedule_prepare()
             if result.autostart_configured:
-                try:
-                    sync_startup_shortcut(self._project_root, result.autostart, self._host_executable)
-                except (OSError, RuntimeError, ValueError) as error:
-                    self._notify("RabiRoute 登录启动", str(error), True)
+                self._sync_login_startup(result.autostart)
+            else:
+                self._startup_failure = None
 
         self._settings_task = start_qt_task(
             self._manager.desktop_settings,
             completed,
             on_error=lambda error: error,
         )
+
+    def _sync_login_startup(self, enabled: bool) -> None:
+        try:
+            sync_startup_shortcut(self._project_root, enabled, self._host_executable)
+        except (OSError, RuntimeError, ValueError) as error:
+            conflict = isinstance(error, StartupShortcutConflict)
+            failure = (enabled, conflict)
+            if failure == self._startup_failure:
+                return
+            self._startup_failure = failure
+            print(f"[RabiRoute] Windows login startup: {error}", file=sys.stderr)
+            message = (
+                "已保留原快捷方式。请在 Windows 启动文件夹中检查 RabiRoute.lnk。"
+                if conflict
+                else "无法更新登录启动快捷方式。请检查磁盘空间和启动文件夹的写入权限。"
+            )
+            self._notify("RabiRoute 登录启动", message, True)
+        else:
+            self._startup_failure = None
 
     def _schedule_prepare(self) -> None:
         if self._started and self._settings.enabled and self._prepared_overlay is None:

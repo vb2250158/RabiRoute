@@ -24,7 +24,8 @@ type Context = {
   busy: (instances: string[] | undefined) => string | undefined;
   starting?: () => boolean;
   gateways?: () => ReadonlyMap<string, readonly GatewayEndpointPluginInstance[]>;
-  hosted: boolean; configuredProfile: boolean; trustManaged: boolean;
+  hosted: boolean; configuredProfile: boolean; trustManaged: boolean; trustBundled?: boolean;
+  unobservedGateway?: () => boolean;
 };
 export function findRelease(catalog: Catalog, c: Change) {
   const p = catalog.plugins.find(item => item.manifest.id === c.pluginId && item.manifest.version === c.to);
@@ -155,6 +156,7 @@ export class InstalledRuntime {
     }
     const prefer = release ? bundled?.map(b => b.pluginId + "@" + b.version) : saved.bundled;
     return profile.selectVersions({ schemaVersion: 1, instances: [...selections.values()], excluded: [...excluded],
+      ...(!release && saved.managedRecovery && { managedRecovery: saved.managedRecovery }),
       ...(prefer?.length && { bundled: prefer }) }, revision, check, release?.releaseId);
   }
   async restore(before: ReleaseSelections, revision: string, check: () => void) {
