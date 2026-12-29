@@ -115,6 +115,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 ## 0.15.269 - 2026-12-30
 
 - Windows Host builds now keep NuGet intermediates beside the selected output directory. This fixes restore failures when the default build cache is a directory junction to another drive.
+- Updated the transitive dependencies Axios to 1.23.0 and Hono to 4.13.28 to address two npm audit findings.
+- Updated the WeCom plugin (`io.rabiroute.endpoint.wecom`) to 0.1.13. Its receive and send modules now use the updated Axios dependency.
 
 ## 0.15.268 - 2026-12-29
 
