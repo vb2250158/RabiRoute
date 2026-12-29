@@ -466,6 +466,11 @@
 .has-role-services-tabs .rabi-voice-assistant .assistant-page-heading > h1 {
   display: none;
 }
+.shell-main:has(.agent-services-page--sessions) .page-bar,
+.shell-main .page-shell.agent-services-page--sessions {
+  max-width: none;
+}
+
 /* ---------- Main content ---------- */
 .v-main .page-shell {
   padding-top: 12px;

@@ -69,6 +69,7 @@ const router = useRouter();
 const roles = useRoleStore();
 const roleCreation = ref<InstanceType<typeof RoleManagementActions> | null>(null);
 const showRoleSwitcher = computed(() => isRolePage(route.path) && !route.path.endsWith("/message-services"));
+const isAgentServices = computed(() => route.path.endsWith("/agent-sessions"));
 const roleSourceQuery = computed(() => roles.sourceDeviceId ? { source: roles.sourceDeviceId } : {});
 const embeddedPlanView = computed(() => Boolean(route.params.planId) && window.self !== window.top);
 const bootstrapManagerConnected = ref(false);
@@ -479,7 +480,7 @@ watch([() => route.path, () => route.query.source], () => {
   if (!showRoleSwitcher.value && !roles.selectedRoleId) void restoreSidebarRole();
 }, { immediate: true });
 function agentServiceQuery() {
-  if (!route.path.endsWith('/agent-sessions')) return {};
+  if (!isAgentServices.value) return {};
   return { tab: route.query.tab, agent: route.query.agent, sessionSource: route.query.sessionSource, thread: route.query.thread };
 }
 function selectRole(id: string, source = roles.sourceDeviceId): void {
@@ -717,7 +718,7 @@ async function selectGateway(id: string): Promise<void> {
         <span class="text-truncate" :title="t('全局搜索')">{{ t("全局搜索") }}</span>
         <kbd class="text-no-wrap">Ctrl K</kbd>
       </button>
-      <div v-if="showRoleSwitcher || showRouteSwitcher" class="sidebar-context">
+      <div v-if="!isAgentServices && (showRoleSwitcher || showRouteSwitcher)" class="sidebar-context">
         <RoleSourcePicker @select="selectRole" />
         <v-autocomplete
           v-if="showRouteSwitcher && !showRoleSwitcher"
@@ -811,7 +812,7 @@ async function selectGateway(id: string): Promise<void> {
       <v-btn v-if="!drawer || viewportWidth < 960" class="page-bar-navigation" icon="mdi-menu" variant="text"
         :aria-label="t('导航')" v-rr-tip="t('导航')" :aria-expanded="drawer" @click="drawer = !drawer" />
       <div class="page-bar-heading">
-        <div v-if="pageContext" class="page-bar-context" data-no-i18n>{{ pageContext }}</div>
+        <div v-if="!isAgentServices && pageContext" class="page-bar-context" data-no-i18n>{{ pageContext }}</div>
         <Transition name="page-bar-title" mode="out-in">
           <h1 :key="pageTitle" class="page-bar-title">{{ pageTitle }}</h1>
         </Transition>
