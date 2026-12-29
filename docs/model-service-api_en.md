@@ -28,6 +28,8 @@ In the local account quota list, choose **Remove account** under the account nam
 
 In **Model services → Services → Codex API**, open account quotas. **Signed in** identifies the local Codex account. Saved notes stay visible under each account name in the quota list and when you select accounts for a batch pelican test. Notes are stored as plain text on this PC. Keep passwords and two-factor secrets out of them.
 
+**Loading note…** means the service has yet to return the note. Choose **Reload** on that row after 15 seconds or if the read fails. Switching stays disabled until Rabi can verify the desktop sign-in. A timeout or temporary connection failure on the first check triggers one automatic retry. Choose **Check again** if necessary. These checks never repeat a save or an account switch.
+
 Sign in to the same RabiLink account on both computers. Open **Sync accounts** on each local console. Select the other computer and choose **Allow this sync**. Within five minutes, select the first computer on the other console and choose **Start two-way sync**. You can cancel unused permission. Choose only a trusted computer because both sides share full notes. Use localhost on each computer to start a sync. On the same computer, you can also view and edit notes by opening its own LAN IPv4 address directly. Other devices and forwarded connections cannot read notes.
 
 With Voice Assistant 1.1.134 or later on both computers, sync combines both account lists, up to 128 accounts. Accounts saved on just one computer appear on the other with their notes, tested models and pelican results. An account removed on only one computer will return on the next sync if the other computer still has it.

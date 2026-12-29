@@ -43,7 +43,7 @@ const windowName = (minutes: number | null) => quotaWindowName(minutes, label);
 </script>
 
 <template>
-  <div class="quota-readings" :inert="!!removing" :class="{ 'quota-detail': detailed, 'quota-with-desktop': desktop?.supported || desktop?.currentId }">
+  <div class="quota-readings" :inert="!!removing" :class="{ 'quota-detail': detailed, 'quota-with-desktop': !!desktop }">
     <CodexDesktopNotice :desktop="desktop" @refresh-desktop="emit('refreshDesktop')" @signin="emit('signin', $event)" />
     <section v-for="account in orderedAccounts" :key="account.id ?? account.number" class="model-quota-account">
       <QuotaAccountNote v-if="codex && canManage && account.id" :account-id="account.id" :account="account" :name="accountName(account)">
@@ -99,7 +99,7 @@ const windowName = (minutes: number | null) => quotaWindowName(minutes, label);
           </p>
         </div>
       </div>
-      <div v-if="desktop && account.id && (desktop.supported || account.id === desktop.currentId)" class="quota-desktop-action">
+      <div v-if="desktop && account.id" class="quota-desktop-action">
         <CodexDesktopAction :desktop="desktop" :account="account" @switch="emit('switch', $event)" />
       </div>
     </section>

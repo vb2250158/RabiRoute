@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core plugin `io.rabiroute.manager.core` 0.1.241 keeps Codex account actions visible while sign-in checks are pending and shows when notes are still loading. You can reload individual notes. Transient failures on the initial sign-in check trigger one retry. Switching accounts still requires confirmation.
+
 - Fixed a tray crash that could occur when a background task returned a result as its window closed.
 - Fixed a persistent page outage when the plugin catalog worker exits before publication. During an upgrade, a verified catalog can resume read-only access while the original publication remains unresolved.
 - WebGUI prioritizes resources for the requested plugin page and retries temporary catalog or module-list outages. Recovery keeps the original link. Access denial removes the previous pages and commands.

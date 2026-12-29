@@ -69,8 +69,22 @@ function connectionStatus(check: Verification, timedOut: boolean, label: Label) 
   return parts.join(" · ");
 }
 
+function readFailure(cause: unknown) {
+  const { status, name, message } = (cause ?? {}) as { status?: number; name?: string; message?: string };
+  if (status === 401 || status === 403 || message === "MODEL_SERVICE_ACCESS_DENIED") return "MODEL_SERVICE_ACCESS_DENIED";
+  if (status === 404) return "desktopMissing";
+  if (message === "MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE" || message === "MODEL_SERVICE_MANAGER_CHANGED") return message;
+  if (name === "TimeoutError" || status === 408 || status === 504) return "desktopTimeout";
+  if (name === "TypeError" || status === 502 || status === 503) return "desktopUnreachable";
+  return "desktopReadFailed";
+}
+
 function failure(code: string, label: Label) {
   const messages: Record<string, string> = {
+    desktopMissing: label("当前账号服务不支持读取 Codex 桌面登录状态，请更新服务。", "Update the account service to check the Codex desktop sign-in."),
+    desktopTimeout: label("读取 Codex 桌面登录状态超时，暂时无法切换。", "Checking the Codex desktop sign-in timed out. Switching is temporarily unavailable."),
+    desktopUnreachable: label("暂时无法连接账号服务，无法切换 Codex 账号。", "Cannot reach the account service to switch Codex accounts."),
+    desktopReadFailed: label("未能读取 Codex 桌面登录状态，暂时无法切换。", "Could not check the Codex desktop sign-in. Switching is temporarily unavailable."),
     [signIn]: label("请重新登录目标账号后再切换。", "Sign in to the selected account again before switching."),
     MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND: label("该账号已移除，请刷新列表。", "This account was removed. Refresh the list."),
     MODEL_SERVICE_ACCESS_DENIED: label("当前连接没有管理账号的权限。", "This connection cannot manage accounts."),
@@ -119,13 +133,15 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, acco
         : label("正在切换账号并重启 Codex…", "Switching accounts and restarting Codex…");
     } else if (error.value) {
       message = (retryLogin.value ? targetName.value + " · " : "") + failure(error.value, label);
-    } else if (current && !supported) {
+    } else if (!current) {
+      message = label("正在读取 Codex 桌面登录状态…", "Checking the Codex desktop sign-in…");
+    } else if (!supported) {
       warning = true;
       message = current.supported ? label("请更新账号服务后再切换。", "Update the account service before switching.")
         : label("本机暂不支持切换 Codex 桌面账号。", "Codex desktop account switching is unavailable on this computer.");
-    } else if (current?.currentId === null) {
+    } else if (current.currentId === null) {
       message = label("当前登录未匹配到 RabiRoute 中的账号。", "The current login does not match a saved RabiRoute account.");
-    } else if (current) {
+    } else {
       if (recovered.value) message = label(`已核对本地登录 ${targetName.value}。`, `Local login verified for ${targetName.value}. `);
       else if (targetName.value) message = label(`已切换到 ${targetName.value}。`, `Switched to ${targetName.value}. `);
       if (check) {
@@ -179,10 +195,20 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, acco
     }
     try {
       const timeout = observing ? Math.max(1, Math.min(5000, deadline - Date.now())) : 15_000;
-      const result = await requestApiModel<DesktopAccount>(path, {
+      const read = () => requestApiModel<DesktopAccount>(path, {
         cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]),
       });
+      // Only the initial status GET may retry. Receipt and verification reads have their own schedule.
+      const result = await read().catch(async cause => {
+        const issue = readFailure(cause);
+        if (controller.signal.aborted || keepError || state.value || checking.value ||
+          (issue !== "desktopTimeout" && issue !== "desktopUnreachable")) throw cause;
+        await new Promise<void>(resolve => setTimeout(resolve, 750));
+        controller.signal.throwIfAborted();
+        return read();
+      });
       if (controller.signal.aborted) return;
+      if (!result) throw Error("EMPTY_DESKTOP_STATE");
       if (observing && state.value && (state.value.currentId !== result.currentId ||
         state.value.currentRevision !== result.currentRevision || !sameService(state.value, result) || result.busy)) {
         targetName.value = "";
@@ -202,11 +228,11 @@ export function useCodexDesktopAccount(enabled: Ref<boolean>, label: Label, acco
         targetName.value = "";
       }
       scheduleRead();
-    } catch {
+    } catch (cause) {
       if (controller.signal.aborted) return;
       if (observing) { scheduleRead(); return; }
       state.value = undefined;
-      error.value ||= "MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE";
+      error.value ||= readFailure(cause);
     }
   }
 

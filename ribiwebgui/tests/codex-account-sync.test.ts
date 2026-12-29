@@ -25,15 +25,18 @@ function setup(t: TestContext, respond: () => unknown, note = false) {
   const posts: Array<{ path: string; init: RequestInit }> = [];
   const cleanups: Array<() => void> = [];
   const scope = vue.effectScope();
+  const window = new EventTarget();
+  let mount: () => void;
   vm.runInNewContext(transformSync(source.content, { loader: "ts", format: "cjs" }).code, {
-    module, exports: module.exports, Error, AbortController, setTimeout, clearTimeout,
-    window: new EventTarget(),
-    fetch: async (url: string) => {
+    module, exports: module.exports, Error, AbortController, setTimeout, clearTimeout, window, Event,
+    fetch: async (url: string, init: RequestInit) => {
       events.push(url);
-      return note ? new Response(null, { status: 403 }) : Response.json(identity);
+      if (!note) return Response.json(identity);
+      posts.push({ path: url, init });
+      return respond();
     },
     require: (name: string) => {
-      if (name === "vue") return { ...vue, useModel: () => vue.ref(true), onMounted() {},
+      if (name === "vue") return { ...vue, useModel: () => vue.ref(true), onMounted(fn: () => void) { mount = fn; },
         onBeforeUnmount(callback: () => void) { cleanups.push(callback); } };
       if (name.endsWith("i18n/index")) return { useI18n: () => ({ isEnglish: vue.ref(false) }) };
       if (name.endsWith("pelicanHistory")) return { syncPelicanHistory: async (names: Map<string, string>) => {
@@ -48,8 +51,9 @@ function setup(t: TestContext, respond: () => unknown, note = false) {
   const ui = scope.run(() => module.exports.default.setup({
     accounts: [account], accountId: account.id, refresh: async () => { events.push("refresh"); return true; },
   }, { expose() {} }));
-  t.after(() => { cleanups.forEach(fn => fn()); scope.stop(); });
-  return { ui, events, posts };
+  const stop = () => { cleanups.splice(0).forEach(fn => fn()); scope.stop(); };
+  t.after(stop);
+  return { ui, events, posts, mount: () => mount(), stop, window };
 }
 
 test("one confirmed sync sends only the peer ID with Manager identity and refreshes local records", async t => {
@@ -211,13 +215,137 @@ test("missing permission and uncertain writes are distinct, without an automatic
 });
 
 test("403 on private notes stops editing without locking other actions", async t => {
-  const { ui, events } = setup(t, () => {}, true);
+  const { ui, events } = setup(t, () => new Response(null, { status: 403 }), true);
   await ui.edit();
   await ui.edit();
   assert.equal(events.length, 1);
   assert.equal(ui.denied.value, true);
   assert.match(ui.localOnly.value, /localhost/);
   assert.equal(ui.busy.value || ui.editing.value, false);
+});
+
+const noteResponse = (markdown: string) => Response.json({ code: 0, data: { identity, markdown, revision: "v1" } });
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test("slow notes wait 600 ms before showing progress, let edit join and ignore stale responses", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stale = Promise.withResolvers<Response>();
+  const latest = Promise.withResolvers<Response>();
+  const replies = [stale.promise, latest.promise];
+  const { ui, posts: requests, mount } = setup(t, () => replies.shift(), true);
+  mount();
+  t.mock.timers.tick(599);
+  assert.equal(ui.readStatus.value, undefined);
+  t.mock.timers.tick(1);
+  assert.equal(ui.readStatus.value, "loading");
+  ui.edit();
+  ui.edit();
+  ui.retryRead();
+  assert.equal(requests.length, 1);
+  assert.equal(ui.editing.value, false);
+  t.mock.timers.tick(14_400);
+  assert.equal(ui.readStatus.value, "slow");
+  const retry = ui.retryRead();
+  ui.retryRead();
+  assert.equal(requests.length, 2);
+  assert.ok(requests[0].init.signal?.aborted);
+  stale.resolve(noteResponse("old"));
+  await settle();
+  assert.equal(ui.note.value, "");
+  assert.equal(ui.editing.value, false);
+  latest.resolve(noteResponse("latest"));
+  await retry;
+  assert.equal(ui.editing.value, true);
+  assert.equal(ui.draft.value, "latest");
+  assert.equal(ui.busy.value, false);
+  t.mock.timers.tick(90_000);
+  assert.equal(ui.readStatus.value, undefined);
+  assert.ok(requests.every(({ init }) => !init.method && init.cache === "no-store"));
+});
+
+test("note read failure and timeout allow a manual retry, but revocation hides the note", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stale = Promise.withResolvers<Response>();
+  const replies = [noteResponse("saved"), new Response(null, { status: 503 }), stale.promise,
+    noteResponse("fresh"), new Response(null, { status: 403 })];
+  const { ui, posts: requests, mount, window } = setup(t, () => replies.shift(), true);
+  mount();
+  await settle();
+  assert.equal(ui.note.value, "saved");
+  window.dispatchEvent(new Event("rabi:codex-notes-synced"));
+  await settle();
+  assert.equal(ui.readStatus.value, "failed");
+  assert.equal(ui.note.value, "saved");
+  const late = ui.edit();
+  t.mock.timers.tick(60_000);
+  assert.ok(requests[2].init.signal?.aborted);
+  assert.equal(ui.readStatus.value, "failed");
+  assert.equal(ui.busy.value, false);
+  assert.equal(ui.note.value, "saved");
+  await ui.retryRead();
+  stale.resolve(noteResponse("stale"));
+  await late;
+  assert.equal(ui.note.value, "fresh");
+  assert.equal(ui.readStatus.value, undefined);
+  assert.equal(ui.editing.value, false);
+  await ui.edit();
+  assert.equal(ui.denied.value, true);
+  assert.equal(ui.note.value, "");
+  ui.retryRead();
+  assert.equal(requests.length, 5);
+});
+
+test("unmount cancels a pending editor and discards late note data and timers", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = Promise.withResolvers<Response>();
+  const { ui, mount, stop, window, posts: requests } = setup(t, () => pending.promise, true);
+  mount();
+  ui.edit();
+  stop();
+  assert.ok(requests[0].init.signal?.aborted);
+  window.dispatchEvent(new Event("rabi:codex-notes-synced"));
+  pending.resolve(noteResponse("stale"));
+  t.mock.timers.tick(90_000);
+  await settle();
+  assert.equal(requests.length, 1);
+  assert.equal(ui.readStatus.value, undefined);
+  assert.equal(ui.editing.value, false);
+  assert.equal(ui.note.value, "");
+});
+
+test("a failed note save never repeats the write and keeps the editor draft", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const replies = [noteResponse("old"), new Response(null, { status: 503 })];
+  const { ui, posts: requests } = setup(t, () => replies.shift(), true);
+  await ui.edit();
+  ui.draft.value = "changed";
+  await Promise.all([ui.save(), ui.save()]);
+  t.mock.timers.tick(90_000);
+  ui.retryRead();
+  assert.equal(ui.editing.value, true);
+  assert.equal(ui.saveFailed.value, true);
+  assert.equal(ui.draft.value, "changed");
+  assert.equal(ui.note.value, "old");
+  assert.deepEqual(requests.map(({ init }) => init.method ?? "GET"), ["GET", "PUT"]);
+});
+
+test("sync keeps a draft intact and reloads the latest note after closing the editor", async t => {
+  const replies = [noteResponse("initial"), noteResponse("synced")];
+  const { ui, posts: requests, mount, window } = setup(t, () => replies.shift(), true);
+  mount();
+  ui.edit();
+  await settle();
+  ui.draft.value = "draft";
+  window.dispatchEvent(new Event("rabi:codex-notes-synced"));
+  await ui.save();
+  assert.equal(ui.conflict.value, true);
+  assert.equal(ui.draft.value, "draft");
+  assert.equal(requests.length, 1);
+  ui.editing.value = false;
+  await settle();
+  assert.equal(ui.note.value, "synced");
+  assert.equal(ui.draft.value, "");
+  assert.deepEqual(requests.map(({ init }) => init.method ?? "GET"), ["GET", "GET"]);
 });
 
 test("an API-only account retains its quota but cannot be an automatic desktop switch target", t => {

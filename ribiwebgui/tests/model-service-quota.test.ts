@@ -7,15 +7,44 @@ import { renderToString } from "vue/server-renderer";
 import { accountStatus, codexProxyMessage, codexQuotaMessage, codexQuotaWindows, groupQuotaAccounts, quotaTone, quotaWindowName, type QuotaAccount } from "../src/components/modelQuotaPresentation";
 import { apiModelLibraryRows } from "../src/components/modelLibraryPresentation";
 
+test("Codex switch stays visible but disabled during a failed status check, then restores account-specific actions", async () => {
+  const file = new URL("../src/components/CodexDesktopAction.vue", import.meta.url);
+  const action = {
+    template: parse(await readFile(file, "utf8")).descriptor.template!.content,
+    props: ["desktop", "account", "login"],
+    setup: () => ({ accountStatus, label: (zh: string) => zh }),
+    components: {
+      RrStatusBadge: { props: ["label"], template: "<span>{{ label }}</span>" },
+      VBtn: { template: "<button><slot /></button>" },
+    },
+  };
+  const account = { id: "a", number: 1, buckets: [] };
+  const pending = { supported: false, busy: false, message: "正在读取" };
+  const available = { supported: true, busy: false, currentId: "b" };
+  const reading = await renderToString(h(action, { desktop: pending, account }));
+  assert.match(reading, /<button[^>]*disabled[^>]*>.*>切换</);
+  const error = await renderToString(h(action, { desktop: { ...pending, message: "读取超时" }, account, login: true }));
+  assert.match(error, /<button[^>]*disabled[^>]*>.*>登录此账号</);
+  const ready = await renderToString(h(action, { desktop: available, account }));
+  assert.match(ready, />切换</);
+  assert.doesNotMatch(ready, /disabled/);
+  const auth = await renderToString(h(action, { desktop: available, account: { ...account, desktopLoginRequired: true } }));
+  assert.match(auth, /授权并切换/);
+  const active = await renderToString(h(action, { desktop: { ...available, currentId: "a" }, account }));
+  assert.match(active, /当前登录/);
+  assert.doesNotMatch(active, /<button/);
+  assert.doesNotMatch(await renderToString(h(action, { account })), /<button/);
+});
+
 test("a saved Codex note appears inline without a reveal action and an empty note takes no space", async () => {
   const file = new URL("../src/components/QuotaAccountNote.vue", import.meta.url);
   const template = parse(await readFile(file, "utf8")).descriptor.template!.content;
   const row = {
     template,
-    props: ["note", "readonly", "denied"],
+    props: ["note", "readonly", "denied", "readStatus"],
     setup: () => ({
-      name: "demo", account: {}, busy: false, editing: false, failed: false,
-      localOnly: "Use localhost", edit() {}, label: (zh: string) => zh,
+      name: "demo", account: {}, busy: false, editing: false, editRequested: false, saveFailed: false,
+      localOnly: "Use localhost", edit() {}, retryRead() {}, label: (zh: string) => zh,
     }),
     components: {
       CodexPlan: () => null, VDialog: () => null, VCard: () => null, VCardText: () => null,
@@ -31,13 +60,20 @@ test("a saved Codex note appears inline without a reveal action and an empty not
   assert.match(renewal, /demo[\s\S]*Project A/);
   assert.doesNotMatch(renewal, /编辑|button/);
   assert.doesNotMatch(await renderToString(h(row, { note: "" })), /quota-note/);
+  const loading = await renderToString(h(row, { readStatus: "loading" }));
+  assert.match(loading, /正在读取备注/);
+  assert.doesNotMatch(loading, /重新读取/);
+  const slow = await renderToString(h(row, { readStatus: "slow", readonly: true }));
+  assert.match(slow, /正在读取备注.*重新读取备注/);
+  const failure = await renderToString(h(row, { readStatus: "failed", note: "Project A" }));
+  assert.match(failure, /Project A.*无法读取备注.*重新读取备注/);
   const restricted = await renderToString(h(row, { denied: true }, {
     actions: ({ busy }: { busy: boolean }) => h("button", { disabled: busy }, "Remove account")
   }));
   assert.match(restricted, /Use localhost/);
   assert.match(restricted, /<button(?=[^>]*disabled)(?=[^>]*aria-label="编辑备注)[^>]*>/);
   assert.match(restricted, /<button>Remove account<\/button>/);
-  assert.doesNotMatch(restricted, /model-quota-account-name/);
+  assert.doesNotMatch(restricted, /model-quota-account-name|重新读取/);
 });
 
 const sample = (number: number, ...percentages: number[]): QuotaAccount => ({

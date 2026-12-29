@@ -19,10 +19,11 @@ const label = (zh: string, en: string) => isEnglish.value ? en : zh;
       @click="emit('switch', account)">
       {{ label("授权并切换", "Authorize and switch") }}
     </v-btn>
-    <v-btn v-else-if="desktop.supported && account.id !== desktop.retryLogin"
+    <v-btn v-else-if="account.id !== desktop.retryLogin"
       size="small" :color="accountStatus(account, true) === 'empty' ? 'warning' : 'secondary'" variant="tonal" :prepend-icon="login ? undefined : 'mdi-swap-horizontal'"
       :aria-label="(login ? label('登录此账号', 'Sign in') : label('切换到', 'Switch to')) + ' · ' + (account.username || '#' + account.number)"
-      :disabled="desktop.busy" :loading="desktop.pending === account.id" @click="emit('switch', account)">
+      :disabled="!desktop.supported || desktop.busy" :title="!desktop.supported ? desktop.message : undefined"
+      :loading="desktop.pending === account.id" @click="emit('switch', account)">
       {{ login ? label("登录此账号", "Sign in") : label("切换", "Switch") }}
     </v-btn>
   </template>

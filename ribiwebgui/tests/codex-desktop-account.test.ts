@@ -38,6 +38,103 @@ async function setup(t: TestContext, respond: (request: RequestInit) => Response
   return { ...controller, enabled, calls, accounts };
 }
 
+test("the first desktop read recovers from a timeout without enabling a switch before the reply", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reply = Promise.withResolvers<Response>();
+  let initial = true;
+  const { desktop, requestSwitch, calls, authorization } = await setup(t, () => {
+    if (!initial) return reply.promise;
+    initial = false;
+    throw new DOMException("timeout", "TimeoutError");
+  }, [target]);
+  assert.match(desktop.value!.message, /正在读取/);
+  assert.ok(!desktop.value?.supported);
+  assert.equal(calls.length, 1);
+  t.mock.timers.tick(750);
+  await settle();
+  await requestSwitch(target);
+  requestSwitch({ ...target, desktopLoginRequired: true });
+  assert.equal(authorization.value, undefined);
+  assert.equal(confirmDialogState.open, false);
+  reply.resolve(state(first));
+  await settle();
+  assert.equal(desktop.value?.supported, true);
+  assert.equal(desktop.value?.currentId, first);
+  assert.equal(desktop.value?.error, false);
+  assert.deepEqual(calls.map(c => c.method ?? "GET"), ["GET", "GET"]);
+});
+
+test("transient failures retry once and manual recheck restores the action", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let recovered = false;
+  const { desktop, calls, refreshDesktop } = await setup(t, () => {
+    if (recovered) return state(first);
+    throw new TypeError("network offline");
+  });
+  t.mock.timers.tick(750);
+  await settle();
+  t.mock.timers.tick(60_000);
+  await settle();
+  assert.equal(calls.length, 2);
+  assert.equal(desktop.value?.error, true);
+  assert.ok(!desktop.value?.supported);
+  assert.match(desktop.value!.message, /无法连接账号服务/);
+  assert.doesNotMatch(desktop.value!.message, /登录文件/);
+  recovered = true;
+  await refreshDesktop();
+  assert.equal(desktop.value?.supported, true);
+  assert.equal(desktop.value?.error, false);
+  assert.deepEqual(calls.map(c => c.method ?? "GET"), ["GET", "GET", "GET"]);
+});
+
+test("desktop read diagnoses admission, version and local capability failures without retry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let response = state(first);
+  const { desktop, enabled, calls } = await setup(t, () => response);
+  for (const [next, expected] of [
+    [new Response(null, { status: 403 }), /权限/],
+    [new Response(null, { status: 404 }), /更新服务/],
+    [state(null, { supported: false }), /不支持切换/],
+    [Response.json({ code: -1, message: "MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE" }, { status: 503 }), /登录文件/],
+    [Response.json({ code: 0 }), /未能读取/],
+  ] as const) {
+    enabled.value = false;
+    await nextTick();
+    const count = calls.length;
+    response = next;
+    enabled.value = true;
+    await settle();
+    t.mock.timers.tick(10_000);
+    await settle();
+    assert.equal(calls.length, count + 1);
+    assert.match(desktop.value!.message, expected);
+    assert.equal(desktop.value!.error, true);
+    assert.ok(!desktop.value!.supported);
+  }
+});
+
+test("leaving or refreshing the view supersedes queued and in-flight desktop retries", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stale = Promise.withResolvers<Response>();
+  const replies = [new Response(null, { status: 503 }), new Response(null, { status: 504 }), stale.promise, state(first)];
+  const { desktop, enabled, calls, refreshDesktop } = await setup(t, () => replies.shift()!);
+  enabled.value = false;
+  await nextTick();
+  enabled.value = true;
+  await settle();
+  t.mock.timers.tick(750);
+  await settle();
+  assert.equal(calls.length, 3);
+  assert.ok(calls[0].signal?.aborted);
+  await refreshDesktop();
+  assert.ok(calls[2].signal?.aborted);
+  stale.resolve(state(target.id));
+  await settle();
+  assert.equal(desktop.value?.currentId, first);
+  assert.equal(desktop.value?.error, false);
+  assert.deepEqual(calls.map(c => c.method ?? "GET"), ["GET", "GET", "GET", "GET"]);
+});
+
 test("desktop switch is explicitly confirmed, bound to the displayed account and applied only once", async t => {
   const write = Promise.withResolvers<Response>();
   const { desktop, switchDesktop, calls } = await setup(t, request => request.method ? write.promise : state(first));
