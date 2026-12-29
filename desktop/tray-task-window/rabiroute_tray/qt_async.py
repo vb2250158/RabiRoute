@@ -1,27 +1,98 @@
 from __future__ import annotations
 
-from .timeout_settings import get_timeout_ms
-
+import sys
 from collections.abc import Callable
+from functools import cache
+from threading import Lock
 from time import monotonic
 from typing import Any
 from weakref import ref
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QRunnable, QThreadPool, Slot
 from shiboken6 import isValid
 
+from .timeout_settings import get_timeout_ms
 
-_ACTIVE_QT_TASKS: set[QRunnable] = set()
+
+_ACTIVE_QT_TASKS: set[QtAsyncTask] = set()
+_NO_RESULT = object()
 
 
-class _QtTaskSignals(QObject):
-    finished = Signal(object)
+class _TaskResult(QEvent):
+    TYPE = QEvent.Type(QEvent.registerEventType())
 
+    def __init__(self, task: QtAsyncTask, result: Any) -> None:
+        super().__init__(self.TYPE)
+        self.task = task
+        self.result = result
+
+
+class _ResultQueue(QObject):
+    """One parentless UI target outlives the workers, including late returns at exit."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._lock = Lock()
+        self.closed = False
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.close)
+            app.destroyed.connect(self.close)
+
+    def post(self, task: QtAsyncTask, result: Any) -> None:
+        # Do not emit from the disposable receiver. The UI can retire it before
+        # the publishing worker has returned from the native signal call.
+        with self._lock:
+            task._worker_done = True
+            if task._receiver_done:
+                _ACTIVE_QT_TASKS.discard(task)
+            elif not self.closed:
+                QCoreApplication.postEvent(self, _TaskResult(task, result))
+
+    def retire(self, task: QtAsyncTask) -> None:
+        # autoDelete is off. Even an unstarted runnable still belongs to the
+        # pool when its UI receiver is destroyed during shutdown.
+        with self._lock:
+            task._receiver_done = True
+            if task._worker_done:
+                _ACTIVE_QT_TASKS.discard(task)
+
+    def customEvent(self, event: QEvent) -> None:
+        if not isinstance(event, _TaskResult):
+            return super().customEvent(event)
+        receiver = event.task.signals
+        if not self.closed and isValid(receiver):
+            try:
+                if event.result is _NO_RESULT:
+                    receiver.dispose()
+                else:
+                    receiver._dispatch(event.result)
+            except Exception:
+                # Preserve the Qt slot exception hook without aborting the next delivery.
+                sys.excepthook(*sys.exc_info())
+
+    @Slot()
+    def close(self) -> None:
+        with self._lock:
+            if self.closed:
+                return
+            self.closed = True
+        QCoreApplication.removePostedEvents(self, _TaskResult.TYPE)
+        for task in tuple(_ACTIVE_QT_TASKS):
+            if task._queue is self:
+                task.signals.dispose()
+
+
+@cache
+def _result_queue() -> _ResultQueue:
+    return _ResultQueue()
+
+
+class _TaskReceiver(QObject):
     def __init__(self) -> None:
         super().__init__()
         self._task: QtAsyncTask | None = None
         self._completed_callback: Callable[[QtAsyncTask, Any], None] | None = None
-        self.finished.connect(self._dispatch, Qt.QueuedConnection)
 
     def bind(self, task: "QtAsyncTask", completed_callback: Callable[["QtAsyncTask", Any], None]) -> None:
         self._task = task
@@ -38,21 +109,10 @@ class _QtTaskSignals(QObject):
 
     def _release(self) -> None:
         if self._task is not None:
-            _ACTIVE_QT_TASKS.discard(self._task)
+            self._task._queue.retire(self._task)
         self._task = None
         self._completed_callback = None
 
-    def publish(self, result: Any) -> None:
-        if not isValid(self):
-            return
-        try:
-            self.finished.emit(result)
-        except RuntimeError:
-            # Destruction may race the validity check on the worker thread.
-            if isValid(self):
-                raise
-
-    @Slot(object)
     def _dispatch(self, result: Any) -> None:
         task = self._task
         completed_callback = self._completed_callback
@@ -61,9 +121,12 @@ class _QtTaskSignals(QObject):
         try:
             completed_callback(task, result)
         finally:
-            self._release()
-            if isValid(self):
-                self.deleteLater()
+            self.dispose()
+
+    def dispose(self) -> None:
+        self._release()
+        if isValid(self):
+            self.deleteLater()
 
 
 class QtAsyncTask(QRunnable):
@@ -78,15 +141,22 @@ class QtAsyncTask(QRunnable):
         self.setAutoDelete(False)
         self.operation = operation
         self.on_error = on_error
-        self.signals = _QtTaskSignals()
+        self._queue = _result_queue()
+        self._worker_done = False
+        self._receiver_done = False
+        # Keep the existing task.signals lifetime handle for UI callers.
+        self.signals = _TaskReceiver()
 
     @Slot()
     def run(self) -> None:
+        result = _NO_RESULT
         try:
-            result = self.operation()
-        except Exception as error:
-            result = self.on_error(error) if self.on_error is not None else error
-        self.signals.publish(result)
+            try:
+                result = self.operation()
+            except Exception as error:
+                result = self.on_error(error) if self.on_error is not None else error
+        finally:
+            self._queue.post(self, result)
 
 
 def start_qt_task(
@@ -99,10 +169,17 @@ def start_qt_task(
 ) -> QtAsyncTask:
     task = QtAsyncTask(operation, on_error)
     task.signals.bind(task, completed_callback)
-    if started_callback is not None:
-        started_callback(task)
     _ACTIVE_QT_TASKS.add(task)
-    (pool if pool is not None else QThreadPool.globalInstance()).start(task)
+    try:
+        if started_callback is not None:
+            started_callback(task)
+        if task._queue.closed:
+            task.signals.dispose()
+        (pool if pool is not None else QThreadPool.globalInstance()).start(task)
+    except BaseException:
+        task.signals.dispose()
+        _ACTIVE_QT_TASKS.discard(task)
+        raise
     return task
 
 
