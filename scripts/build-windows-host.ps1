@@ -27,7 +27,10 @@ function Assert-LocalDirectory([string]$PathValue) {
 Assert-LocalDirectory $OutputRoot
 . (Join-Path $scriptDir 'lib/build-output-boundary.ps1')
 $OutputRoot = Assert-BuildOutputBoundary -OutputRoot $OutputRoot -RepositoryRoot $repo
-$artifacts = Join-Path $env:LOCALAPPDATA ("RabiRoute\build\windows-host-artifacts-" + [guid]::NewGuid().ToString("N"))
+# Keep NuGet off a redirected default cache when the caller chose a local output.
+# Publishing recreates OutputRoot, so the intermediate files must be its sibling.
+$artifacts = Join-Path ([IO.Path]::GetDirectoryName($OutputRoot)) ("windows-host-artifacts-" + [guid]::NewGuid().ToString("N"))
+$artifacts = Assert-BuildOutputBoundary -OutputRoot $artifacts -RepositoryRoot $repo
 $coreProject = Join-Path $repo "desktop\windows-host\RabiRouteHost.csproj"
 $tests = Join-Path $repo "desktop\windows-host\RabiRouteHost.Tests\RabiRouteHost.Tests.csproj"
 $bootstrapProject = Join-Path $repo "desktop\windows-bootstrap\RabiRouteBootstrap.csproj"

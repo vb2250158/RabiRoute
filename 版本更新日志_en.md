@@ -112,6 +112,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona (io.rabiroute.manager.persona 0.1.207) moves the Agent Services tabs into the page header and shows the destination and status alongside the conversation title. Tighter spacing fits more messages, conversations and subagents on screen. You can also preview, zoom and download images in Codex conversations and progress updates.
 
+## 0.15.269 - 2026-12-30
+
+- Windows Host builds now keep NuGet intermediates beside the selected output directory. This fixes restore failures when the default build cache is a directory junction to another drive.
+
 ## 0.15.268 - 2026-12-29
 
 - Configuration monitoring reports a timed-out file check and keeps the last confirmed state for that file. Other edits still take effect while the check recovers.

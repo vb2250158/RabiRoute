@@ -83,6 +83,32 @@ test('owned release leaves preserve independent nested runtimes and reject paylo
   rejected(f, validate(f, output, `-OwnedLeaves @('version-payload','distribution') -InputPaths @(${quote(path.join(output, 'version-payload/runtime'))})`));
 });
 
+test('Host build keeps NuGet artifacts beside an explicit output when the default cache is a junction', windowsOnly, t => {
+  const f = fixture(t);
+  const target = path.join(f.root, 'cache-target');
+  const link = path.join(f.local, 'RabiRoute', 'build');
+  const output = path.join(f.root, 'build area', 'host');
+  fs.mkdirSync(target);
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, 'junction');
+  const result = run(f, `
+    function dotnet {
+      $art = $args[[array]::IndexOf($args, '--artifacts-path') + 1]
+      [IO.Directory]::CreateDirectory($art) | Out-Null
+      Write-Output $art
+      throw 'stop after inspecting restore arguments'
+    }
+    try { & ${quote(path.join(f.repo, 'scripts/build-windows-host.ps1'))} -OutputRoot ${quote(output)} }
+    catch { if ($_.Exception.Message -ne 'stop after inspecting restore arguments') { throw } }
+    exit 0
+  `);
+  assert.equal(result.status, 0, result.stderr);
+  const artifacts = result.stdout.trim().split(/\r?\n/).at(-1);
+  assert.equal(path.dirname(artifacts), path.dirname(output));
+  assert.equal(fs.existsSync(artifacts), false);
+  assert.deepEqual(fs.readdirSync(target), []);
+});
+
 test('reparse ancestors and descendants are rejected without following links', windowsOnly, t => {
   const f = fixture(t);
   const target = path.join(f.root, 'target');
