@@ -6,7 +6,7 @@ Role cards show a single line of plain text from the latest message. In role cha
 
 Switch roles within the chat page and return to continue editing unsent text and attachments. Roles with the same name on different computers keep separate drafts. Drafts live in memory for the current page. Leaving or reloading the page, changing accounts or removing a role clears the affected drafts.
 
-Long attachment names appear with an ellipsis in the composer. Each file keeps its full name when sent. Scroll the attachment list to review or remove files while the message field and Send button stay in view.
+The composer shortens long filenames for display and sends each file with its full name. The paperclip shows the file count when you attach several files. On a short screen, scroll the attachment strip sideways to review or remove files.
 
 Press Enter for a new line and Ctrl+Enter or Command+Enter to send. While an input method is composing text, it keeps control of Enter. Chat shows a placeholder while loading and offers a retry if the page fails to load.
 

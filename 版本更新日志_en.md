@@ -19,6 +19,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Plugin update checks report missing scripts and styles referenced by local HTML files before installation.
 - The update audit compares plugin versions, running files and pinning policies across computers. It reports different files under the same version and preserves disabled plugins and optional component choices.
 - The Windows submission check reads Git paths and files as UTF-8, preventing false reports for Chinese manifests and checking new and staged files with Chinese names.
+- Voice Assistant 1.1.139 keeps existing Codex accounts and notes when a DSH profile changes hands. Adding a different member creates a separate account. The native voice canvas now includes its missing script.
+- Core 0.1.240 gives role chat messages and multiline drafts more room. On short screens the back button shares a row with the role name, and attachments scroll horizontally.
+- Voice Assistant 1.1.138 keeps existing model access if a desktop switch fails or rolls back. If a computer returns incomplete sync counts, the page asks you to check the results.
 - Voice Assistant 1.1.137 shares one asynchronous Windows proxy lookup across concurrent requests, with a three-second timeout. Cancelling a request leaves other accounts unaffected.
 - Core 0.1.239 and Voice Assistant 1.1.136 add **Include desktop sign-ins**. Select it on both computers to fill missing or invalid sign-ins while keeping independent sessions and current accounts.
 - Core 0.1.238 groups pelican results into 100-second bands and shows accounts with more quota first within each band. Choose **Authorize and switch** to sign in locally and confirm the desktop restart.

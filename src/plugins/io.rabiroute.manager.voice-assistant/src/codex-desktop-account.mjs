@@ -236,7 +236,9 @@ export function createCodexDesktopAccount({
         if (confirmRestart !== true || !snapshotFile || !assertWritable() || !service?.restartForAccountSwitch) throw unavailable();
         const { accounts } = await readAccounts(true);
         const original = await readLogin().catch(() => { throw unavailable(); });
-        let target = desktopTarget(accounts.get(id));
+        const stored = accounts.get(id);
+        let target = desktopTarget(stored);
+        const pending = target !== stored;
         if (!target) throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND');
         const currentId = identify(accounts, original.active);
         const currentRevision = revision(original.active);
@@ -254,7 +256,7 @@ export function createCodexDesktopAccount({
         const issue = failure(target);
         if (issue) throw renewalError(issue);
         if (!usable(target)) {
-          if (!target.refreshToken) throw signIn();
+          if (target.receivedDesktop || !target.refreshToken) throw signIn();
           await save();
           authorize();
           const refreshed = await refresh(target, accounts).catch(error => { throw renewalError(codexIssue(error)); });
@@ -264,8 +266,14 @@ export function createCodexDesktopAccount({
           if (!usable(target)) throw signIn();
         }
         const replacement = prepareLogin(target, original, matches);
-        accounts.set(id, { ...target, desktopGrant: true });
-        await save();
+        const commitDesktop = async () => {
+          accounts.set(id, { ...target, desktopGrant: true });
+          await save();
+        };
+        // Local refresh grants must be protected before Desktop takes ownership.
+        // A pending peer login is already sealed. Keep the service slot intact
+        // until Desktop has actually adopted that login.
+        if (!pending) await commitDesktop();
         const verifyOriginal = async () => {
           if (await settings() !== workspace || (await readLogin()).bytes !== original.bytes) throw changed();
           authorize();
@@ -286,6 +294,7 @@ export function createCodexDesktopAccount({
         const { active } = await readLogin().catch(() => { throw uncertain(); });
         if (!active || !matches(target, active) || (text(target.loginOwnerId) && active.loginOwnerId !== target.loginOwnerId))
           throw uncertain();
+        if (pending) await commitDesktop().catch(() => { throw uncertain(); });
         lastSwitch = { id, revision: revision(active) };
         return result(service, id, lastSwitch.revision, true, false);
       });

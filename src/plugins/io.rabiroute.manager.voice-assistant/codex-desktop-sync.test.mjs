@@ -228,3 +228,59 @@ test('background renewal never consumes a synced desktop login before the user s
     assert.deepEqual(to.calls, { restart: 0, refresh: 0 });
   } finally { clock.mock.restore(); }
 });
+
+for (const failure of ['UNAVAILABLE', 'ROLLED_BACK']) {
+  test('failed desktop handoff preserves service access and the pending grant: ' + failure, async t => {
+    const from = await machine(t), to = await machine(t);
+    const accessOnly = grant('member', -90), pending = grant('member', -600), signedIn = grant('other');
+    const id = await from.save(accessOnly);
+    await to.source.mergeAccounts(await from.source.syncAccounts([id], permit), permit);
+    await from.save(pending);
+    const [full] = await offer(from.source, id);
+    assert.equal((await accept(to.source, [{ ...full, depleted: true }])).desktop, 1);
+    await to.save(signedIn);
+    await writeFile(to.path, JSON.stringify({ tokens: nativeTokens(signedIn) }));
+
+    const check = async () => {
+      const source = to.open();
+      const service = (await source.catalogAccounts()).find(row => row.id === id);
+      const desktop = (await source.quotaAccounts(true, true)).find(row => row.id === id);
+      assert.ok(service?.accessToken === accessOnly.accessToken, 'service access changed');
+      assert.ok(desktop?.accessToken === pending.accessToken, 'pending desktop login lost');
+      assert.deepEqual((await to.desktop()).tokens, nativeTokens(signedIn));
+    };
+    await check();
+    const prior = await to.snapshot();
+    const blocked = to.open({ codexDesktop: () => ({
+      async restartForAccountSwitch(steps) {
+        if (failure === 'ROLLED_BACK') {
+          await steps.beforeExit();
+          await steps.whileStopped();
+          assert.deepEqual((await to.desktop()).tokens, nativeTokens(pending));
+          await steps.rollback();
+        }
+        throw Error('MODEL_SERVICE_CODEX_DESKTOP_' + failure);
+      },
+    }) });
+    await assert.rejects(switchTo(blocked, id), { message: 'MODEL_SERVICE_CODEX_DESKTOP_' + failure });
+    await check();
+    assert.equal(await to.snapshot(), prior);
+    assert.equal((await switchTo(to.open(), id)).currentId, id);
+    assert.deepEqual((await to.desktop()).tokens, nativeTokens(pending));
+    assert.deepEqual(to.calls, { restart: 1, refresh: 0 });
+  });
+}
+
+test('a failed final save reports an unconfirmed handoff without replaying the desktop change', async t => {
+  const from = await machine(t), to = await machine(t);
+  const pending = grant('member');
+  const id = await from.save(pending);
+  await accept(to.source, await offer(from.source, id));
+  const before = await to.snapshot();
+  const source = to.open({ protect() { throw Error('fixture storage unavailable'); } });
+  await assert.rejects(switchTo(source, id), /DESKTOP_UNCONFIRMED/);
+  assert.deepEqual((await to.desktop()).tokens, nativeTokens(pending));
+  assert.equal((await to.open().desktop.status()).currentId, id);
+  assert.equal(await to.snapshot(), before);
+  assert.deepEqual(to.calls, { restart: 1, refresh: 0 });
+});

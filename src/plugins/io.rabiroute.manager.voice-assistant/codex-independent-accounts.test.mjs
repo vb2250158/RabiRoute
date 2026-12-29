@@ -171,3 +171,156 @@ test('reject malformed, read-only, cancelled and late logins without overwriting
   await assert.rejects(read.saveLogin(grant('bob'), permit), /SNAPSHOT_INVALID/);
   assert.equal(await readFile(snapshotFile, 'utf8'), damaged);
 });
+
+function memberGrant(member, { issued = -60, remaining = 900, accountId = 'workspace', name = member } = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { iat: now + issued, exp: now + remaining,
+    'https://api.openai.com/auth': { chatgpt_account_id: accountId, chatgpt_user_id: member } };
+  return grant(name, { accountId, emailAddress: name + '@example.test',
+    accessToken: 'test.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.test',
+    refreshToken: 'test-' + member + '-' + issued, expiresAt: claims.exp * 1000 });
+}
+
+async function importedMember(t, first) {
+  const { open, dsh, snapshotFile } = await machine(t);
+  await mkdir(dsh, { recursive: true });
+  const write = accounts => writeFile(join(dsh, 'auth.json'), JSON.stringify({ codex: { accounts } }));
+  // Seed an existing encrypted DSH entry under the historical workspace + slot ID.
+  const { createHash } = await import('node:crypto');
+  const id = createHash('sha256').update(first.accountId + '\0shared').digest('hex');
+  const source = open();
+  assert.equal(await source.importAccounts([{ ...first, provider: 'codex', id,
+    models: [{ id: 'original', name: 'Original' }] }], permit), 1);
+  return { open, source, write, id, snapshot: () => readFile(snapshotFile, 'utf8') };
+}
+
+test('adding a new member in a reused DSH slot cannot overwrite a direct login with the same display name', async t => {
+  const first = memberGrant('first');
+  const other = memberGrant('other', { name: 'first' });
+  const { open, source, write, id, snapshot } = await importedMember(t, first);
+  await source.saveLogin(first, permit, id);
+  await write({ shared: other });
+  const original = await snapshot();
+  await assert.rejects(source.saveLogin(other, permit, id), /ACCOUNT_MISMATCH/);
+  assert.equal(await snapshot(), original);
+  const added = await source.saveLogin(other, permit);
+  assert.notEqual(added.id, id);
+  const [a, b] = await open()();
+  assert.deepEqual([a.id, a.accessToken, a.refreshToken, a.models[0].id], [id, first.accessToken, first.refreshToken, 'original']);
+  assert.deepEqual([b.id, b.accessToken, b.refreshToken, b.models], [added.id, other.accessToken, other.refreshToken, []]);
+  assert.equal((await open().saveLogin(other, permit)).id, added.id);
+  assert.equal((await open().roster()).available.length, 0);
+});
+
+for (const remaining of [300, 1800]) {
+  test('DSH slot reuse preserves the imported grant and label until a separate add, lifetime ' + remaining, async t => {
+    const first = memberGrant('first'), other = memberGrant('other', { remaining });
+    const { source, open, write, id, snapshot } = await importedMember(t, first);
+    const original = await snapshot();
+    await write({ shared: other });
+    const [kept] = await source();
+    assert.deepEqual([kept.id, kept.username, kept.accessToken, kept.models[0]?.id],
+      [id, first.username, first.accessToken, 'original']);
+    assert.equal(await snapshot(), original);
+    const { accounts, available } = await source.roster();
+    assert.deepEqual(accounts.map(row => row.id), [id]);
+    assert.equal(available.length, 1);
+    assert.equal(available[0].username, other.username);
+    const separate = available[0].id;
+    assert.notEqual(separate, id);
+    await source.update('add', separate, permit);
+    await open().update('add', separate, permit);
+    assert.deepEqual((await open()()).map(a => [a.id, a.accessToken]), [[id, first.accessToken], [separate, other.accessToken]]);
+    assert.equal((await open().saveLogin(other, permit)).id, separate);
+  });
+}
+
+test('DSH aliases keep the saved member ID and choose the newest usable login in that workspace', async t => {
+  const first = memberGrant('first', { issued: -300, remaining: 1600 });
+  const newer = memberGrant('first', { name: 'renamed', issued: -20, remaining: 800 });
+  const expired = memberGrant('first', { issued: -10, remaining: -1 });
+  const separate = memberGrant('first', { accountId: 'second' });
+  const { source, open, write, id } = await importedMember(t, first);
+  await write({ alias: newer, laterExpiry: first, expired, separate });
+  const [kept] = await source();
+  assert.deepEqual([kept.id, kept.username, kept.accessToken], [id, newer.username, newer.accessToken]);
+  const { available } = await open().roster();
+  assert.equal(available.length, 1);
+  assert.notEqual(available[0].id, id);
+  await write({ shared: first, anotherAlias: newer });
+  assert.equal((await open()())[0].accessToken, newer.accessToken);
+  assert.equal((await open().saveLogin(newer, permit)).id, id);
+});
+
+test('a display name cannot substitute for a missing stable member or bind a stale DSH add', async t => {
+  const first = memberGrant('first'), opaque = grant('first');
+  const { source, open, write, id, snapshot } = await importedMember(t, first);
+  const original = await snapshot();
+  await assert.rejects(source.saveLogin(opaque, permit, id), /ACCOUNT_MISMATCH/);
+  await write({ shared: { ...opaque, emailAddress: first.username, expiresAt: first.expiresAt + 60_000 } });
+  assert.equal((await source())[0].accessToken, first.accessToken);
+  await write({ other: memberGrant('second') });
+  const [option] = (await source.roster()).available;
+  await write({ other: memberGrant('third') });
+  await assert.rejects(open().update('add', option.id, permit), /ACCOUNT_NOT_FOUND/);
+  assert.equal(await snapshot(), original);
+});
+
+test('first discovery deduplicates aliases and uses the same ID as an independent direct login', async t => {
+  const { dsh, open } = await machine(t);
+  const { open: direct } = await machine(t);
+  await mkdir(dsh, { recursive: true });
+  const first = memberGrant('first'), other = memberGrant('other', { name: 'first' });
+  const id = (await direct().saveLogin(first, permit)).id;
+  await writeFile(join(dsh, 'auth.json'), JSON.stringify({ codex: { accounts: { first, alias: first, other } } }));
+  const rows = await open()();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].id, id);
+  assert.notEqual(rows[1].id, id);
+  assert.equal((await open().saveLogin(other, permit)).id, rows[1].id);
+});
+
+test('a contradictory workspace or opaque DSH replacement cannot change an existing member or its metadata', async t => {
+  const first = memberGrant('first', { issued: -200 });
+  const { source, write, id, snapshot } = await importedMember(t, first);
+  const original = await snapshot();
+  const foreign = memberGrant('first', { accountId: 'foreign', issued: -20, remaining: 1800 });
+  await write({ shared: { ...foreign, accountId: first.accountId } });
+  assert.equal((await source())[0].accessToken, first.accessToken);
+  assert.deepEqual((await source.roster()).available, []);
+  assert.equal(await snapshot(), original);
+  await write({ shared: { ...grant('first'), emailAddress: first.username } });
+  assert.equal((await source())[0].id, id);
+  assert.equal(await snapshot(), original);
+});
+
+test('legacy opaque DSH grants require explicit renewal when only their display names match', async t => {
+  const first = grant('legacy');
+  const { source, open, write, id, snapshot } = await importedMember(t, first);
+  const old = await snapshot();
+  const newer = grant('legacy', {
+    emailAddress: first.username, accessToken: grant('rotated').accessToken, expiresAt: first.expiresAt + 60_000,
+  });
+  assert.notEqual(newer.accessToken, first.accessToken);
+  assert.equal(newer.refreshToken, first.refreshToken);
+  await write({ shared: newer });
+  assert.equal((await source())[0].accessToken, first.accessToken);
+  assert.equal(await snapshot(), old);
+  assert.equal((await source.saveLogin(newer, permit, id)).id, id);
+  assert.equal((await open()())[0].accessToken, newer.accessToken);
+});
+
+test('untargeted login cannot replace a different opaque login on display name alone', async t => {
+  const { open } = await machine(t);
+  const source = open();
+  const first = grant('legacy');
+  const other = grant('new-session', { username: first.username });
+  assert.notEqual(other.accessToken, first.accessToken);
+  assert.notEqual(other.refreshToken, first.refreshToken);
+  const a = await source.saveLogin(first, permit);
+  const b = await source.saveLogin(other, permit);
+  assert.notEqual(a.id, b.id);
+  assert.equal((await open().saveLogin(other, permit)).id, b.id);
+  assert.deepEqual((await open()()).map(row => [row.id, row.accessToken]),
+    [[a.id, first.accessToken], [b.id, other.accessToken]]);
+});

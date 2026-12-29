@@ -14,9 +14,8 @@ const text = value => typeof value === 'string' && value.trim() && !/[\0\r\n]/.t
 
 // Codex accountId identifies a workspace, which may have multiple members.
 // Compare the user in already-authorized grants, never accept a browser-supplied identity.
-function codexUser(account) {
+function codexUser(account, claims = subscriptionClaims(account.accessToken)) {
   if (account.rosterOnly) return account.rosterMember;
-  const claims = subscriptionClaims(account.accessToken);
   const auth = claims?.['https://api.openai.com/auth'];
   return [auth?.chatgpt_user_id, auth?.user_id, claims?.sub].find(text);
 }
@@ -30,13 +29,56 @@ function renewalDue(account) {
 
 const codexUsername = account => account.username?.trim() || subscriptionTokenUsername(account.accessToken);
 
-function sameCodexLogin(a, b) {
+function sameCodexLogin(a, b, allowLegacyName = true) {
   if (!a || a.accountId !== b.accountId) return false;
   const left = codexUser(a), right = codexUser(b);
-  if (left && right) return left === right;
+  if (left || right) return left === right;
+  // Legacy opaque logins can still be renewed explicitly. An unverified
+  // roster label alone must never be upgraded to a grant.
+  if (a.rosterOnly || b.rosterOnly) return false;
+  if (!allowLegacyName) return a.accessToken === b.accessToken ||
+    (text(a.refreshToken) && a.refreshToken === b.refreshToken);
   const name = codexUsername(a), other = codexUsername(b);
   if (name && other) return name.toLowerCase() === other.toLowerCase();
   return Boolean(a.accessToken) && a.accessToken === b.accessToken;
+}
+
+const codexLoginId = (workspace, member) => digest('codex-login\0' + workspace + '\0' + member);
+
+function newerCodexGrant(candidate, current) {
+  const usable = live(candidate);
+  if (usable !== live(current)) return usable;
+  if (!usable && !candidate.refreshToken && current.refreshToken) return false;
+  const issued = subscriptionClaims(candidate.accessToken)?.iat;
+  const previous = subscriptionClaims(current.accessToken)?.iat;
+  if (Number.isSafeInteger(issued) && Number.isSafeInteger(previous) && issued !== previous) return issued > previous;
+  return candidate.expiresAt > current.expiresAt;
+}
+
+// A DSH key can be reused by another member. Preserve existing IDs (including
+// notes and test history), and use the normal login ID for new members.
+function codexDiscoveries(discovered, accounts) {
+  const saved = new Map();
+  for (const account of accounts.values()) {
+    const member = codexUser(account);
+    if (member) saved.set(codexLoginId(account.accountId, member), account.id);
+  }
+  const choices = new Map();
+  for (const account of discovered) {
+    const claims = subscriptionClaims(account.accessToken);
+    const workspace = claims?.['https://api.openai.com/auth']?.chatgpt_account_id;
+    if (workspace && workspace !== account.accountId) continue;
+    const member = codexUser(account, claims);
+    const key = member && codexLoginId(account.accountId, member);
+    const id = key ? saved.get(key) ?? key : account.id;
+    const owner = accounts.get(id);
+    // An opaque replacement has no member claim. Email alone cannot authorize
+    // an automatic update to a saved slot.
+    if (owner && (member ? !sameCodexLogin(owner, account) : owner.accessToken !== account.accessToken)) continue;
+    const other = choices.get(id);
+    if (!other || newerCodexGrant(account, other)) choices.set(id, { ...account, id });
+  }
+  return [...choices.values()];
 }
 
 function catalogModels(models) {
@@ -268,12 +310,16 @@ export function createDshSubscriptionAccountSource({
       try { discovered = providerAccounts(provider, auth, catalog); }
       catch (error) { if (!snapshot.accounts.length && !manage) throw error; }
     }
+    if (provider === 'codex' && discovered.length) discovered = codexDiscoveries(discovered, accounts);
     for (const sourceAccount of discovered) {
       const owned=accounts.get(sourceAccount.id);
       // A direct sign-in takes ownership of this slot even when DSH has a later expiry.
-      if (owned?.directLogin || (manage && snapshot.exists && !owned) ||
-          (owned?.rosterOnly && !sameCodexLogin(owned, sourceAccount))) continue;
-      const current=owned && owned.expiresAt>=sourceAccount.expiresAt ? {
+      if (owned?.directLogin || (manage && snapshot.exists && !owned)) continue;
+      if (provider === 'codex' && owned && !newerCodexGrant(sourceAccount, owned)) {
+        if (proxyUrl) owned.proxyUrl = proxyUrl;
+        continue;
+      }
+      const current = provider === 'grok' && owned && owned.expiresAt >= sourceAccount.expiresAt ? {
         ...sourceAccount, ...owned,
         username: sourceAccount.username ?? owned.username,
         models: sourceAccount.models.length ? sourceAccount.models : owned.models,
@@ -412,16 +458,20 @@ export function createDshSubscriptionAccountSource({
           throw Error('MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED');
         }
         const { accounts, discovered } = await readAccounts(true);
-        const matches = account => sameCodexLogin(account, grant);
+        // Only an explicit renewal can use legacy display-name compatibility.
+        const matches = account => sameCodexLogin(account, grant, expectedId !== undefined);
         const previous = expectedId === undefined
-          ? [...accounts.values()].find(matches) ?? discovered.find(matches)
+          ? [...accounts.values()].find(matches) ?? discovered.find(account => !accounts.has(account.id) && matches(account))
           : accounts.get(expectedId);
         if (expectedId !== undefined && !matches(previous)) {
           throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH');
         }
         const username = codexUsername(grant) || previous?.username;
-        const member = codexUser(grant) || username?.toLowerCase() || randomUUID();
-        const id = previous?.id ?? digest('codex-login\0' + grant.accountId + '\0' + member);
+        const member = codexUser(grant);
+        let id = previous?.id ?? codexLoginId(grant.accountId, member || username?.toLowerCase() || randomUUID());
+        // Keep the old deterministic ID for an unoccupied legacy login, but
+        // never let the same label claim an unrelated opaque grant.
+        if (!previous && !member && accounts.has(id)) id = codexLoginId(grant.accountId, randomUUID());
         if (!previous && accounts.has(id)) throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH');
         accounts.set(id, {
           id, accountId: grant.accountId, directLogin: true, username,

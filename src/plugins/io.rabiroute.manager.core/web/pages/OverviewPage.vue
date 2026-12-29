@@ -579,9 +579,13 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
 
 .role-chat-page {
   grid-template-rows: minmax(0, 1fr);
-  height: calc(var(--rr-content-height, 100dvh - 88px) - 48px);
+  /* The shell measures the entire header, including the page tabs. */
+  height: var(--rr-content-height, calc(100dvh - 88px));
   min-height: 0;
-  padding-bottom: 16px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+@media (max-height: 620px) {
+  .role-chat-page { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 }
 
 .route-card-head,

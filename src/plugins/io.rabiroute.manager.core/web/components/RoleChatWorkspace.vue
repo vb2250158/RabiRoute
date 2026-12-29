@@ -76,6 +76,13 @@ function select(role: ChatRole) {
 .role-alerts :deep(.v-alert) { padding:8px 10px; font-size:13px; overflow-wrap:anywhere; }
 .role-alerts :deep(.v-alert__prepend) { margin-inline-end:6px; }
 :deep(.history-scroll-content) { height:100%; }
+@media (max-width: 760px) and (max-height: 620px) {
+  /* Only a mounted conversation reserves room for the shared back button. */
+  :deep(.history-detail:has(.role-chat)) { position:relative; }
+  :deep(.history-detail:has(.role-chat) .history-mobile-actions) {
+    position:absolute; inset-block-start:0; inset-inline-start:0; width:48px; z-index:2; background:transparent;
+  }
+}
 .role-chat-row.v-list-item { min-height:44px; height:44px; padding-inline:10px; }
 .role-chat-row.v-list-item--active { background:var(--rr-accent-surface); color:var(--rr-accent-text); }
 .role-chat-row.v-list-item--active::before {

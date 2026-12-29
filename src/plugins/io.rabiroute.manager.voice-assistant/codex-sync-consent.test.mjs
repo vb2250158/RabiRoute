@@ -158,3 +158,40 @@ test('ordinary sync keeps the old contract and ignores unsolicited desktop field
     assert.ok([...item.rows,...item.profiles].every(row => !('desktop' in row)));
   }
 });
+
+for (const [field,value] of [
+  ['desktop',undefined], ['desktop',-1], ['desktop','2'], ['desktop',0.5],
+  ['desktop',Number.MAX_SAFE_INTEGER+1], ['updated',undefined], ['unavailable',null],
+]) {
+  test('a damaged apply receipt is uncertain after both merges: '+field+'='+value,async () => {
+    const {a,b,log} = pair();
+    const scope = field === 'desktop' ? desktop : {};
+    await a.local('allow',scope);
+    log.intercept = async (action,body,receive) => {
+      const reply = await receive();
+      if (action === 'apply') reply.body.data[field] = value;
+      return reply;
+    };
+    const result = await b.local('run',scope);
+    assert.deepEqual(log.wire.map(entry => entry.action),['begin','claim','offer','apply','finish']);
+    assert.equal(log.imports.length,2);
+    assert.equal(result.status,409);
+    assert.deepEqual(result.body,{code:-1,message:'MODEL_SERVICE_SYNC_UNCERTAIN'});
+    assert.equal((await a.receive('apply',log.wire[3].body,'b')).status,409);
+    assert.equal(log.imports.length,2);
+  });
+}
+
+test('a real zero is preserved and private peer fields stay out of the receipt',async () => {
+  const {a,b,log} = pair();
+  await a.local('allow',desktop);
+  log.intercept = async (action,body,receive) => {
+    const reply = await receive();
+    if (action === 'apply') Object.assign(reply.body.data,{desktop:0,extra:sample});
+    return reply;
+  };
+  const result = await b.local('run',desktop);
+  assert.equal(result.status,200);
+  assert.equal(result.body.data.remote.desktop,0);
+  assert.doesNotMatch(JSON.stringify(result),/private-fixture|extra/);
+});

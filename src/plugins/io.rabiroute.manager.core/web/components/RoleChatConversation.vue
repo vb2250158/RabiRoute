@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
 .role-progress-switch { flex:none; font-weight:var(--rr-weight-regular); }
 .role-progress-switch :deep(.v-label) { font-size:var(--rr-text-sm); color:var(--rr-heading); opacity:1; white-space:nowrap; }
 .role-progress-note { font-size:var(--rr-text-sm); font-weight:var(--rr-weight-regular); color:var(--rr-muted); }
-.role-chat-current { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+.role-chat-current { container: role-current / size; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
 .role-chat-archive { min-height: 0; overflow-y: auto; }
 .role-chat-original-link { display: flex; justify-content: flex-end; padding: 4px 12px; }
 .role-chat-messages { min-height:0; overflow:auto; padding:18px clamp(12px, 3cqi, 22px) 0; background:var(--rr-canvas); }
@@ -366,4 +366,12 @@ onBeforeUnmount(() => {
 }
 .role-chat-messages :deep(.rr-chat-row:not(.next)) { padding-bottom:16px; }
 .role-chat, .role-chat-current { grid-template-columns:minmax(0,1fr); }
+@media (max-height: 620px) {
+  .role-chat-header { gap:2px 6px; padding:3px 8px; }
+  .role-chat-messages { padding-top:6px; }
+  .role-chat-messages :deep(.rr-chat-row:last-child) { padding-bottom:4px; }
+}
+@media (max-width: 760px) and (max-height: 620px) {
+  .role-chat-name { margin-inline-start:40px; }
+}
 </style>

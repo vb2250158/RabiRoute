@@ -73,10 +73,17 @@ export function codexHistoryOperations(owner, run, identity, allowed) {
 
 // Never forward a peer object to the browser. Access grants and private notes
 // travel only in request bodies over the native same-owner account tunnel.
-function summary(input, includeDesktop) {
+function summary(input, includeDesktop, { receipt = false } = {}) {
   const keys = ['live','unavailable','invalid','empty','added','updated','skipped','notes','results','confirmed','conflicts'];
   if (includeDesktop) keys.push('desktop');
-  return Object.fromEntries(keys.map(k => [k,Number.isSafeInteger(input?.[k]) && input[k] >= 0 ? input[k] : 0]));
+  return Object.fromEntries(keys.map(key => {
+    const count = input?.[key];
+    if (Number.isSafeInteger(count) && count >= 0) return [key,count];
+    // Local owners contribute partial counts. The peer sends the entire summary
+    // after both merges, so a missing count cannot be reported as a known zero.
+    if (receipt) throw Error(uncertain);
+    return [key,0];
+  }));
 }
 
 export function codexSyncOperations(owner, run, identity, ports, allowed) {
@@ -144,7 +151,8 @@ export function codexSyncOperations(owner, run, identity, ports, allowed) {
           grants:snapshot.grants,depleted:snapshot.depleted,profiles:snapshot.profiles,keys:accepted.keys ?? snapshot.keys,rows,
         }});
         check('done');
-        const here = summary(task.counts,task.includeDesktop), there = summary(remote,task.includeDesktop);
+        const here = summary(task.counts,task.includeDesktop);
+        const there = summary(remote,task.includeDesktop,{receipt:true});
         return {local:here, remote:there, unverified:here.unavailable+there.unavailable,...scope};
       } catch (error) {
         if (['merging','finish','saving','done'].includes(task.phase)) throw Error(uncertain);
