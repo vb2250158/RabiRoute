@@ -817,6 +817,19 @@ async function selectGateway(id: string): Promise<void> {
           <h1 :key="pageTitle" class="page-bar-title">{{ pageTitle }}</h1>
         </Transition>
       </div>
+      <div class="page-tabs-slot">
+        <div v-if="showRoleServicesTabs" class="role-services-tabs">
+          <v-tabs :model-value="activeRoleServicesTab" :aria-label="t(roleServicesTitle)" color="primary" show-arrows>
+            <v-tab v-for="tab in roleServicesTabLinks" :key="tab.id" :id="`role-services-tab-${tab.id}`"
+              :value="tab.id" :to="tab.to" :prepend-icon="tab.icon" aria-controls="role-services-panel">
+              {{ t(tab.title) }}
+            </v-tab>
+          </v-tabs>
+        </div>
+        <div v-if="showDiagnosticsHistoryTabs" class="diagnostics-history-tabs">
+          <DiagnosticsTabs active-tab="messages" />
+        </div>
+      </div>
       <div id="page-topbar-controls" class="topbar-page-controls" />
       <div class="page-bar-actions">
         <v-btn v-if="pageSaveFailure" variant="text" color="error" prepend-icon="mdi-alert-circle-outline"
@@ -877,17 +890,6 @@ async function selectGateway(id: string): Promise<void> {
           :aria-label="t('全局搜索')" v-rr-tip="t('全局搜索')" @click="workspacePanel = 'search'" />
       </div>
     </header>
-    <div v-if="showRoleServicesTabs" class="role-services-tabs">
-      <v-tabs :model-value="activeRoleServicesTab" :aria-label="t(roleServicesTitle)" color="primary" show-arrows>
-        <v-tab v-for="tab in roleServicesTabLinks" :key="tab.id" :id="`role-services-tab-${tab.id}`"
-          :value="tab.id" :to="tab.to" :prepend-icon="tab.icon" aria-controls="role-services-panel">
-          {{ t(tab.title) }}
-        </v-tab>
-      </v-tabs>
-    </div>
-    <div v-if="showDiagnosticsHistoryTabs" class="diagnostics-history-tabs">
-      <DiagnosticsTabs active-tab="messages" />
-    </div>
     </div>
       <v-alert v-if="pluginCatalogStore.lastRefreshError.value || pluginCatalogStore.partial.value" type="warning" variant="tonal" class="ma-4" role="status">
         <div v-if="pluginCatalogStore.lastRefreshError.value">{{ t(pluginCatalogStore.lastRefreshError.value) }}</div>

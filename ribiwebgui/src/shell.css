@@ -451,15 +451,13 @@
 
 .mobile-action { display: none !important; }
 
-.role-services-tabs,
-.diagnostics-history-tabs,
 .shell-main.has-role-services-tabs .rabi-voice-assistant {
   box-sizing: border-box;
   max-width: 1480px;
   margin-inline: auto;
   padding-inline: var(--rr-page-gutter);
 }
-.role-services-tabs, .diagnostics-history-tabs { padding-top: 12px; }
+
 .has-role-services-tabs .rabi-voice-assistant .assistant-page-heading {
   justify-content: flex-end;
 }
@@ -649,4 +647,83 @@
   }
   .desktop-action { display: none !important; }
   .mobile-action { display: inline-grid !important; }
+}
+/* The shell owns the title row. Keep plugin navigation in its original Vue
+   tree so cached pages retain their bindings, focus and scroll state. */
+.page-bar .page-tabs-slot {
+  display: none;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+  height: 42px;
+}
+.page-bar .page-tabs-slot:has(> *) { display: flex; }
+.page-bar:has(.page-tabs-slot > *) { padding-block: 6px; row-gap: 2px; }
+.page-tabs-slot > * { width: 100%; min-width: 0; }
+
+@supports (anchor-name: --rr-page-tabs) and (top: anchor(center)) {
+  .shell-main:not(.is-embedded, .is-home):has(
+    .rabilink-page > .rabilink-tab-bar,
+    .settings-page > .settings-groups,
+    .model-management-page > .v-tabs,
+    .user-guide-page > .v-tabs,
+    .runtime-page > .runtime-tabs,
+    .project-home > .workbench-project-heading,
+    .plugins-page > .plugins-toolbar > .plugin-tabs,
+    .message-services-shell > .message-services-heading > .v-tabs
+  ) {
+    & .page-bar { padding-block: 6px; row-gap: 2px; }
+    @media (min-width: 1181px) {
+      & .page-bar-heading { margin-inline-end: 10px; }
+    }
+    & .page-tabs-slot:empty {
+      display: flex;
+      anchor-name: --rr-page-tabs;
+    }
+    & :is(
+      .rabilink-page > .rabilink-tab-bar,
+      .settings-page > .settings-groups,
+      .model-management-page > .v-tabs,
+      .user-guide-page > .v-tabs,
+      .runtime-page > .runtime-tabs,
+      .project-home > .workbench-project-heading,
+      .plugins-page > .plugins-toolbar > .plugin-tabs,
+      .message-services-shell > .message-services-heading > .v-tabs
+    ) {
+      position: var(--rr-page-tabs-position, absolute);
+      position-anchor: --rr-page-tabs;
+      inset: auto;
+      top: anchor(center);
+      left: anchor(left);
+      width: anchor-size(width);
+      translate: 0 -50%;
+      z-index: 5;
+      margin: 0;
+      border: 0;
+      background: transparent;
+      flex-wrap: nowrap;
+    }
+    /* The project list scrolls inside a positioned, clipping canvas. */
+    & .project-home > .workbench-project-heading { --rr-page-tabs-position: fixed; }
+    & .workbench-project-heading > .v-tabs { flex: 1; }
+    @media (min-width: 1181px) {
+      & .topbar-page-controls:not(:has(.device-workspace-actions)) { flex: 0 1 auto; }
+    }
+    & .project-heading-actions { flex-shrink: 0; }
+  }
+}
+@media (min-width: 1181px) {
+  .page-bar:has(.page-tabs-slot > *) .topbar-page-controls { flex: 0 1 auto; }
+  /* The device toolbar has inline-size containment, so it needs an explicit basis. */
+  .page-bar .topbar-page-controls:has(> .device-workspace-actions) {
+    flex: 0 0 224px;
+  }
+}
+@media (min-width: 1480px) {
+  .page-bar .topbar-page-controls:has(> .device-workspace-actions) {
+    flex-basis: 390px;
+  }
+}
+@media (max-width: 1180px) {
+  .page-bar .page-tabs-slot { order: 2; flex-basis: 100%; }
 }
