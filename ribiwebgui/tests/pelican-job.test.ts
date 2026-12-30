@@ -11,6 +11,20 @@ const row = (): PelicanResult => ({
   name: "demo", account: "a", service: "test", start: 5, phase: "waiting", text: "", html: "", tools: [],
 });
 
+test("only completed CSS animations count as previews, with their original duration and source", () => {
+  const text = "<html><style>@keyframes roll{}.wheel{animation:roll 1s infinite}</style><body><div class=wheel></div></body></html>";
+  for (const state of ["complete", "stopped", "error"]) {
+    const item = row();
+    applyPelicanFrame(item, { index: 0, state: "output", text }, String, t);
+    assert.equal(item.html, "");
+    applyPelicanFrame(item, { index: 0, state, code: "TIMEOUT", end: 63705 }, String, t);
+    assert.equal(item.text, text);
+    assert.equal(item.phase, state === "complete" ? "css" : state);
+    assert.equal(!!item.html, state === "complete");
+    if (item.html) assert.ok(comparePelicanDuration(item, { ...row(), phase: "ready", end: 80005 }) < 0);
+  }
+});
+
 test("last results rank by generation duration, then failures and stops, then untested accounts", () => {
   const attempts = [
     { state: "error", end: 6, code: "HTTP_502" },

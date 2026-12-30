@@ -140,6 +140,7 @@ function status(r: Result) {
     case "waiting": return t("等待首字","Waiting for output");
     case "output": return r.tools?.some(tool => tool.state === 'started') ? t("工具调用中","Calling tool") : r.text ? t("正在输出","Streaming") : t("等待正文","Waiting for text");
     case "ready": return t("可预览","Ready");
+    case "css": return t("CSS 动画","CSS animation");
     case "recovered": return t("已恢复预览","Recovered preview");
     case "stopped": return t("已停止等待","Stopped waiting");
     default: return r.reason || t("请求失败","Failed");
@@ -321,7 +322,8 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
                   <span><b :class="{'text-success':a.last.html,'text-error':a.last.phase==='error'}">{{ status(a.last) }}</b> · {{ elapsed(a.last) }} ↗</span>
                 </span>
                 <span v-if="a.last.html" class="last-preview">
-                  <iframe sandbox="allow-scripts" tabindex="-1" loading="lazy" referrerpolicy="no-referrer" :srcdoc="a.last.html" :title="a.name" />
+                  <iframe :sandbox="a.last.phase === 'css' ? '' : 'allow-scripts'" :class="{ 'css-scene': a.last.phase === 'css' }"
+                    tabindex="-1" loading="lazy" referrerpolicy="no-referrer" :srcdoc="a.last.html" :title="a.name" />
                 </span>
               </button>
               <span v-else class="last-result empty">{{ t("未测试","Not tested") }}</span>
@@ -352,7 +354,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
                 <div class="line tile-quota"><CodexQuotaSummary :account="byId.get(r.account)" /><time>{{ elapsed(r) }}</time></div>
               </div>
               <div class="tile-media">
-                <iframe v-if="r.html" sandbox="allow-scripts" tabindex="-1" loading="lazy"
+                <iframe v-if="r.html" :sandbox="r.phase === 'css' ? '' : 'allow-scripts'" :class="{ 'css-scene': r.phase === 'css' }" tabindex="-1" loading="lazy"
                   referrerpolicy="no-referrer" :srcdoc="r.html" :title="r.name" />
                 <pre v-else-if="r.text" dir="ltr">{{ r.text.slice(-600) }}</pre>
                 <template v-else>
@@ -396,8 +398,10 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
                 <span v-for="tool in result.tools" :key="tool.index">{{ tool.name }} · {{ toolStatus(tool.state) }}</span>
               </div>
               <p v-if="result.phase==='recovered'" class="hint">{{ t("未收到完成确认，已用收到的源码恢复预览。","Completion unconfirmed. Preview restored from received source.") }}</p>
-              <iframe v-if="result.html" :key="result.service" sandbox="allow-scripts" referrerpolicy="no-referrer"
-                :srcdoc="result.html" :title="result.name" />
+              <div v-if="result.html" :class="{ 'css-detail': result.phase === 'css' }">
+                <iframe :key="result.service" :sandbox="result.phase === 'css' ? '' : 'allow-scripts'" referrerpolicy="no-referrer"
+                  :srcdoc="result.html" :title="result.name" />
+              </div>
               <div v-else-if="result.text" class="live">
                 <div class="line"><strong>{{ result.end ? status(result) : t("实时输出","Live output") }}</strong>{{ result.text.length }} {{ t("字","chars") }}</div>
                 <pre ref="source" :key="result.service">{{ result.text }}</pre>
@@ -471,6 +475,11 @@ small { white-space:nowrap; }
 .tile-head time,.tile-info,.tile-media { color:var(--rr-muted); }
 .tile-media { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:rgba(var(--v-theme-primary),.04); height:clamp(170px,22vh,270px); text-align:center; overflow-wrap:anywhere; }
 .tile-media iframe { width:100%; height:100%; border:0; pointer-events:none; }
+/* CSS drawings often position the rider in fixed pixels. Give the scene a
+   larger viewport and scale the whole composition into the grid cell. */
+.last-preview .css-scene { width:500%; height:500%; transform:scale(.2); }
+.tile-media { position:relative; overflow:hidden; }
+.tile-media .css-scene { position:absolute; inset:0; width:250%; height:250%; transform-origin:top left; transform:scale(.4); }
 .tile-media pre { width:100%; display:flex; flex-direction:column; justify-content:flex-end; white-space:pre-wrap; overflow:hidden; text-align:start; padding:12px; font:12px/1.5 monospace; color:var(--rr-text); }
 .tile-info { margin-top:auto; }
 .tile-actions { display:flex; margin-inline-start:auto; align-items:center; gap:10px; }
@@ -494,6 +503,10 @@ small { white-space:nowrap; }
 .queue button:hover { background:rgba(var(--v-theme-primary),.06); }
 .queue button[aria-pressed=true] { color:rgb(var(--v-theme-primary)); background:rgba(var(--v-theme-primary),.13); }
 .stage iframe { width:100%; height:min(52vh,460px); border:1px solid var(--rr-border); }
+@media(max-width:900px),(max-height:880px) {
+  .css-detail { height:clamp(230px,min(66vw,52vh),350px); overflow:hidden; }
+  .css-detail iframe { width:200%; height:200%; transform-origin:top left; transform:scale(.5); }
+}
 .stage pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:220px; overflow:auto; }
 .stage summary { cursor:pointer; }
 @media(max-width:680px){.review{grid-template-columns:minmax(0,1fr)}.queue{max-height:20vh}}

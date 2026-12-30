@@ -1,11 +1,10 @@
 import { computed, onScopeDispose, ref, shallowRef, type ComputedRef } from "vue";
 import { requestApiModel } from "./apiModelCatalog";
-import { type PelicanResult, type PelicanTool, savePelicanHistory } from "./pelicanHistory";
-import { pelicanPrompt, pelicanServiceId, previewDocument } from "./pelicanTest";
+import { type PelicanResult, type PelicanTool, restoreCssPreview, savePelicanHistory } from "./pelicanHistory";
+import { noSvg, pelicanPrompt, pelicanServiceId, previewDocument } from "./pelicanTest";
 
 const api = "/api/model-services/codex-batch";
 const viewedKey = "rabiroute.codex.pelican.viewed.v1";
-const noSvg = ["未找到 SVG", "No SVG found"] as const;
 type Label = (zh: string, en: string) => string;
 type Selection = { ids: string[]; trials: string[]; model: string; reasoningEffort: string };
 export type PelicanJob = Omit<Selection, "trials"> & { id: string; start: number; running: boolean };
@@ -14,7 +13,7 @@ type Frame = { index: number; state: string; text?: string; offset?: number; too
 // A complete non-SVG response still has a generation time. Saved results
 // identify it by the same localized reason that the live job records.
 function generated(row: PelicanResult): row is PelicanResult & { end: number } {
-  return row.end !== undefined && (row.phase === "ready" || row.phase === "recovered" ||
+  return row.end !== undefined && (row.phase === "ready" || row.phase === "recovered" || row.phase === "css" ||
     (row.phase === "error" && !!row.text && noSvg.some(reason => reason === row.reason)));
 }
 
@@ -65,6 +64,7 @@ export function applyPelicanFrame(row: PelicanResult, data: Frame, reason: (code
   if (complete || /INCOMPLETE|TIMEOUT/.test(data.code ?? "")) row.html = previewDocument(row.text, !complete);
   row.phase = row.html ? (complete ? "ready" : "recovered") : "error";
   if (!row.html) row.reason = complete ? t(...noSvg) : reason(data.code || "");
+  if (complete) restoreCssPreview(row);
 }
 
 // The Manager owns generation. Only the event subscription belongs to the dialog.

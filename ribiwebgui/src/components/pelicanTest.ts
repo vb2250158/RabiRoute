@@ -38,6 +38,25 @@ export async function pelicanTargets(ids: string[], services: Service[], candida
   return targets;
 }
 
+// Manager's history contract reserves ready/recovered for SVG documents.
+export const noSvg = ["未找到 SVG", "No SVG found"] as const;
+
+// A completed response can draw the scene entirely with CSS. Keep this path
+// scriptless and separate from SVG, including when replaying a historical row.
+export function cssAnimationDocument(text: string) {
+  const source = text.replace(/<!--[\s\S]*?-->/g, "");
+  const start = source.search(/<html(?:\s|>)/i);
+  const end = source.search(/<\/html\s*>/i);
+  if (start < 0 || end <= start) return "";
+  const html = source.slice(start, end).replace(/<meta\b[^>]*>/gi, "") + "</html>";
+  const body = /<body\b[^>]*>([\s\S]*?)<\/body\s*>/i.exec(html)?.[1];
+  if (!body || !/<(?:div|span|main|figure|section|i|b)\b/i.test(body) ||
+      /<(?:script|iframe|frame|object|embed|base|link|meta|form|a|svg|canvas)\b/i.test(html)) return "";
+  const css = Array.from(html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi), m => m[1]).join("\n");
+  if (!/@keyframes\s/i.test(css) || !/\banimation(?:-name)?\s*:/i.test(css)) return "";
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'none'; base-uri 'none'; form-action 'none'"><style>body{margin:0}</style>` + html;
+}
+
 export function previewDocument(text: string, requireClosed = false) {
   const block = /\x60{3}(?:html|svg|xml)?\s*([\s\S]*?)\x60{3}/gi;
   const code = Array.from(text.matchAll(block), m => m[1]).find(s => /<svg\b/i.test(s)) ?? text;

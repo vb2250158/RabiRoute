@@ -103,6 +103,30 @@ function response(rows: unknown[], clearedThrough = {}, target = identity) {
   return Response.json({ code: 0, data: { rows, identity: target, clearedThrough } });
 }
 
+test("old and synced CSS results use the original non-SVG wire format without rewriting history", async t => {
+  const { records } = storage(t);
+  const text = "<html><style>@keyframes bob{}.wing{animation:bob 1s}</style><body><div class=wing></div></body></html>";
+  const old = { ...stored(first, 10), text, phase: "error", reason: "未找到 SVG" };
+  records.set(first, old);
+  const remote = { ...stored(second, 20), text, phase: "error", reason: "No SVG found" };
+  t.mock.method(globalThis, "fetch", async (_path: string, init: RequestInit) => {
+    assert.equal(init.method, undefined);
+    return response([old, remote]);
+  });
+  const results = await syncPelicanHistory(names);
+  for (const id of [first, second]) {
+    assert.equal(results.get(id)?.phase, "css");
+    assert.match(results.get(id)!.html, /script-src 'none'/);
+  }
+  await savePelicanHistory([{ ...results.get(first)!, end: 60 }], "old", "medium");
+  assert.deepEqual(records.get(first), {
+    account: first, service: old.service, start: 10, end: 60, phase: "error", reason: old.reason,
+    model: "old", effort: "medium", text, prompt: pelicanPrompt, tools: [],
+  });
+  records.set(second, { ...remote, reason: "Unauthorized" });
+  assert.equal((await readPelicanHistory(names)).get(second)?.html, "");
+});
+
 test("imports only newer roster results by end, pulls new results and never sends cached markup or names", async t => {
   const { records } = storage(t);
   records.set(first, { ...stored(first, 1), end: 31 });

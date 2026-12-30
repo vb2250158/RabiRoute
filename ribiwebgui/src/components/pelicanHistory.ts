@@ -1,5 +1,5 @@
 import { requestApiModel } from "./apiModelCatalog";
-import { pelicanPrompt, pelicanServiceId, previewDocument } from "./pelicanTest";
+import { cssAnimationDocument, noSvg, pelicanPrompt, pelicanServiceId, previewDocument } from "./pelicanTest";
 
 export type PelicanTool = { index: number; name: string; state: string };
 export type PelicanResult = {
@@ -16,12 +16,21 @@ type Identity = { applicationGenerationId: string; managerInstanceId: string };
 type Report = (issue: "browser" | "manager") => void;
 type History = Map<string, Stored>;
 
+// Only reclassify completed non-SVG responses, never service errors or stops.
+export function restoreCssPreview(row: PelicanResult) {
+  if (row.phase !== "error" || !noSvg.some(reason => reason === row.reason)) return;
+  row.html = cssAnimationDocument(row.text);
+  if (row.html) row.phase = "css";
+}
+
 // Only retain the latest terminal result per account. Names come from the live
 // roster and the sandbox document is always rebuilt from the original output.
 function snapshot(row: Partial<PelicanResult> | null, model: string, effort: string): Stored | undefined {
   if (!row || typeof model !== "string" || !/^[a-zA-Z0-9._:/-]{1,128}$/.test(model) ||
       !["low", "medium", "high", "xhigh"].includes(effort)) return;
-  const { account, service, start, end, phase, text, reason, tools = [] } = row;
+  const { account, service, start, end, text, reason, tools = [] } = row;
+  // CSS is a display state. Preserve the original reason and wire format.
+  const phase = row.phase === "css" ? "error" : row.phase;
   if (typeof account !== "string" || !/^[a-f0-9]{64}$/.test(account) ||
       service !== pelicanServiceId(account, model) ||
       start === undefined || !Number.isSafeInteger(start) || start < 0 ||
@@ -116,7 +125,9 @@ function present(rows: History, names: Roster) {
   for (const [account, { prompt, ...row }] of rows) {
     const preview = row.phase === "ready" || row.phase === "recovered";
     const html = preview ? previewDocument(row.text, row.phase === "recovered") : "";
-    history.set(account, { ...row, html, name: names.get(account)! });
+    const record = { ...row, html, name: names.get(account)! };
+    restoreCssPreview(record);
+    history.set(account, record);
   }
   return history;
 }

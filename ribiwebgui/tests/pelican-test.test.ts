@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { pelicanLoginAccount, pelicanTargets, previewDocument, pelicanPrompt } from "../src/components/pelicanTest";
+import { cssAnimationDocument, pelicanLoginAccount, pelicanTargets, previewDocument, pelicanPrompt } from "../src/components/pelicanTest";
 import { chatMarkdown } from "../src/chatMarkdown";
 
 test("only finished results resolve to a current desktop account by stable ID", () => {
@@ -34,6 +34,23 @@ test("preview extracts a fenced SVG document and omits redirects", () => {
   assert.match(doc, /<svg>/);
   assert.doesNotMatch(doc, /refresh|end/);
 });
+test("complete CSS drawings get a scriptless document, without surrounding prose or redirects", () => {
+  const drawing = '<html lang="en"><head><meta http-equiv="refresh" content="0"><style>' +
+    '@keyframes ride{to{left:100%}}.bike{animation:ride 2s infinite}</style></head>' +
+    '<body><main><div class="bike"></div></main></body></html>';
+  const doc = cssAnimationDocument("intro\n```html\n" + drawing + "\n```\noutro");
+  assert.match(doc, /default-src 'none'/);
+  assert.match(doc, /script-src 'none'/);
+  assert.match(doc, /class="bike"/);
+  assert.doesNotMatch(doc, /refresh|intro|outro|```|allow-scripts/);
+  assert.equal(previewDocument(drawing), "");
+  for (const invalid of [drawing.slice(0, -7), "<html><body><div>failed</div></body></html>",
+    drawing.replace("@keyframes", "missing"), drawing.replace("<main>", "<script></script>"),
+    drawing.replace("<main>", "<iframe></iframe>"), "<!--" + drawing + "-->"]) {
+    assert.equal(cssAnimationDocument(invalid), "");
+  }
+});
+
 test("account note links open separately and reject active markup", () => {
   const html = chatMarkdown("**A** [B](https://example.org) https://example.net\n<script>alert(1)</script> [x](javascript:alert(1))");
   assert.equal(html.match(/target="_blank" rel="noopener noreferrer"/g)?.length, 2);
