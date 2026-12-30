@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { AgentRequestStore } from "../../../../agentRequests/store.js";
-import { executeEndpointAgentDelivery } from "../../../../agentRequests/endpointDelivery.js";
+import { executeEndpointAgentDelivery, type PreparedEndpointDelivery } from "../../../../agentRequests/endpointDelivery.js";
 import { agentReplyRequest } from "../../../../agentRequests/replyParameters.js";
 import { agentThreadRequestFailureData, type AgentThreadRequest } from "../../../../agentThreads.js";
 import { createAgentEndpointDelivery, type AgentEndpointDeliveryContext } from "../../../../manager/agentEndpointDelivery.js";
@@ -16,12 +16,18 @@ import { createAgentThreadControlOperations } from "./agentThreadControlOperatio
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "../../../../manager/connectionRequestAccess.js";
 import type { RabiLinkAgentPrincipal } from "../../../../manager/rabiLinkAgentDevices.js";
-import { rabiLinkAgentTaskSource } from "../../../../manager/rabiLinkAgentDeviceConnection.js";
+import { rabiLinkAgentDevicePrincipal, rabiLinkAgentTaskSource, rabiLinkConnectionScope, rabiLinkPreparedAccountSource } from "../../../../manager/rabiLinkAgentDeviceConnection.js";
+import { issueInternalManagerHopHeaders } from "../../../../shared/internalManagerHop.js";
 
-test("registered HTTP prepared operations preserve one intent through lost acceptance, formal reply and caller lookup", async t => {
+for (const route of ["legacy", "account"] as const) test(route + " HTTP prepared operations preserve one intent through lost acceptance, formal reply and caller lookup", async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "peer-agent-http-"));
   const principals = new WeakMap<http.IncomingMessage, RabiLinkAgentPrincipal>();
-  const scope = () => "fixture-application";
+  const relay = (deviceId: string, token: string) => ({ enabled: true, url: "https://relay.example", token, deviceId });
+  const scope = () => rabiLinkConnectionScope(relay("pc-a", "legacy"));
+  const prepared = "/api/agent/prepared-deliveries";
+  type Frame = { ledgerOwnerDeviceId: string; delivery: PreparedEndpointDelivery };
+  const frames: Frame[] = [];
+  const observed: { path: string; status: number; source: string }[] = [];
   const stores = new Map<string, AgentRequestStore>();
   const bridges = new Map<string, PeerAgentEndpointBridge>();
   const owners = new Map<string, ReturnType<typeof createAgentEndpointDelivery>>();
@@ -38,8 +44,13 @@ test("registered HTTP prepared operations preserve one intent through lost accep
     const instanceId = `instance-${deviceId}`, store = new AgentRequestStore(path.join(directory, deviceId + ".json"));
     stores.set(deviceId, store); await store.ready();
     const requestResult = async (target: string, method: "GET" | "POST", pathname: string, body?: unknown) => {
-      const response = await fetch(servers.get(target)!.base + pathname, { method, headers: { "content-type": "application/json", "x-fixture-source-pc": deviceId },
+      const isPrepared = pathname === prepared || pathname === prepared + "/reconcile";
+      if (pathname === prepared) frames.push(structuredClone(body as Frame));
+      const identity = isPrepared ? issueInternalManagerHopHeaders({ kind: "peer", generation: "fixture-generation",
+        scope: rabiLinkConnectionScope(relay(target, route)), deviceId, method, target: pathname }) : { "x-fixture-source-pc": deviceId };
+      const response = await fetch(servers.get(target)!.base + pathname, { method, headers: { "content-type": "application/json", ...identity },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      if (isPrepared) observed.push({ path: pathname, status: response.status, source: (body as { delivery: { source: { kind: string } } }).delivery.source.kind });
       return { status: response.status, body: await response.json() as Record<string, unknown> };
     };
     const request: PeerAgentRequest = async (target, method, pathname, body) => {
@@ -50,7 +61,9 @@ test("registered HTTP prepared operations preserve one intent through lost accep
     };
     const bridge = createPeerAgentEndpointBridge({ managerInstanceId: instanceId, localDeviceId: () => deviceId, scope, store, request, requestResult,
       receiptDirectory: path.join(directory, deviceId + "-receipts"), readLocal,
-      localOptions: () => ({ allowedWorkspaces: [directory] }), principal: request => principals.get(request),
+      localOptions: () => ({ allowedWorkspaces: [directory] }),
+      principal: request => principals.get(request) ?? rabiLinkAgentDevicePrincipal(request, relay(deviceId, "legacy"), "fixture-generation") ?? undefined,
+      preparedAccountPrincipal: request => rabiLinkPreparedAccountSource(request, relay(deviceId, "account"), deviceId, "fixture-generation"),
       executeOwner: async delivery => { bSends++; return { threadId: delivery.target.sessionId, action: "started", transport: "test-native-owner" }; },
       recoverOwner: async () => undefined,
       completeOriginalChat: async (sourceDeviceId, proof, guard) => {
@@ -110,6 +123,10 @@ test("registered HTTP prepared operations preserve one intent through lost accep
   assert.equal((await call("pc-a", "/api/agent/threads", request)).body.status, "delivery_unconfirmed");
   const confirmed = await call("pc-a", "/api/agent/threads", request);
   assert.equal(confirmed.body.status, "delivered"); assert.equal(bSends, 1);
+  assert.deepEqual(observed, [
+    { path: prepared, status: 200, source: "local" },
+    { path: prepared + "/reconcile", status: 200, source: "local" }
+  ]);
   const delivery = stores.get("pc-a")!.getEndpointDelivery(confirmed.body.delivery.deliveryId)!;
   assert.equal(stores.get("pc-b")!.get(delivery.preparation.requestId!), undefined);
   const completion = {
@@ -145,5 +162,35 @@ test("registered HTTP prepared operations preserve one intent through lost accep
   const webChatReceipt = await call('pc-a', '/api/agent/deliveries/caller/webchat-peer-fixture');
   assert.equal(webChatReceipt.body.data.state, 'committed');
   assert.equal(webChatReceipt.body.data.receipt.endpoint.sessionId, 'target-b');
+  assert.deepEqual(observed.at(-1), { path: prepared, status: 200, source: "connection" });
+  if (route === "account") {
+    const receiver = bridges.get("pc-b")!, generation = "fixture-generation";
+    const hop = (url: string, deviceId = "pc-a") => {
+      const headers = issueInternalManagerHopHeaders({ kind: "peer", generation, scope: rabiLinkConnectionScope(relay("pc-b", route)),
+        deviceId, method: "POST", target: url });
+      const request = { headers, method: "POST", url, socket: { remoteAddress: "127.0.0.1" } } as unknown as http.IncomingMessage;
+      markAuthenticatedConnectionRequest(request);
+      return request;
+    };
+    assert.throws(() => receiver.prepareOriginalChatCompletion(hop(peerOriginalChatCompletionPath)), /authenticated peer/);
+    const [native, connection] = frames;
+    for (const frame of [native, connection]) {
+      const check = receiver.prepareExecution(hop(prepared + "/reconcile"));
+      assert.ok(await check(frame, true));
+      await assert.rejects(receiver.prepareExecution(hop(prepared, "pc-c"))(frame, false), /authenticated owner/);
+      await assert.rejects(check({ ...frame, ledgerOwnerDeviceId: "pc-c" }, true), /authenticated owner/);
+      const changed = structuredClone(frame);
+      (changed.delivery.preparation.source.endpoint ?? changed.delivery.preparation.source.connection)!.ledgerOwnerDeviceId = "pc-c";
+      await assert.rejects(check(changed, true), /authenticated owner/);
+      const revoked = hop(prepared);
+      const execute = receiver.prepareExecution(revoked);
+      markAuthenticatedConnectionRequest(revoked, () => { throw new Error("Revoked during request"); });
+      await assert.rejects(execute(frame, false), /Revoked|changed/);
+    }
+    const indirect = structuredClone(connection);
+    assert.equal(indirect.delivery.source.kind, "connection");
+    indirect.delivery.source.transport = "service";
+    await assert.rejects(receiver.prepareExecution(hop(prepared))(indirect, false), /authenticated owner/);
+  }
   assert.equal(bSends, 2);
 });

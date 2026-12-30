@@ -56,7 +56,7 @@ import { createDeviceAgentPeerAuthority } from "./deviceAgentPeerAuthority.js";
 import { createRabiLinkMobileOwner } from "../plugins/io.rabiroute.endpoint.rabilink/src/manager/rabiLinkMobileOwner.js";
 import { createRabiLinkMobileOperations } from "../plugins/io.rabiroute.endpoint.rabilink/src/manager/rabiLinkMobileOperations.js";
 import { RabiLinkDeviceConnections } from "./rabiLinkDeviceConnections.js";
-import { encodeComputerPeerSource, rabiLinkAgentDevicePrincipal, rabiLinkAgentTaskSource, rabiLinkConnectionScope, rabiLinkPeerComputerSource, rabiLinkTrustedTransport, rabiLinkTransportAssertionPresent } from "./rabiLinkAgentDeviceConnection.js";
+import { encodeComputerPeerSource, rabiLinkAgentDevicePrincipal, rabiLinkAgentTaskSource, rabiLinkConnectionScope, rabiLinkPeerComputerSource, rabiLinkPreparedAccountSource, rabiLinkTrustedTransport, rabiLinkTransportAssertionPresent } from "./rabiLinkAgentDeviceConnection.js";
 import { recordingManifestHash } from "./recordingArchiveContract.js";
 import { createAllDayRecording } from "./allDayRecordingRoutes.js";
 import { ALL_DAY_MESSAGE_INGRESS, handleAllDayMessageIngress } from "./allDayMessageIngress.js";
@@ -8902,6 +8902,8 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     readLocal: (provider, sessionId) => readAgentEndpointSummary(provider, sessionId, agentThreadRequestOptions({ agentAdapter: provider, threadId: sessionId })),
     localOptions: request => agentThreadRequestOptions(request),
     principal: request => rabiLinkAgentDevicePrincipal(request, rabiLinkRelayConfigForMeta(), managerHostIdentity?.applicationGenerationId ?? managerInstanceId) ?? undefined,
+    preparedAccountPrincipal: request => rabiLinkPreparedAccountSource(request, rabiLinkHostAccount.relay(),
+      rabiLinkRelayConfigForMeta().deviceId, managerHostIdentity?.applicationGenerationId ?? managerInstanceId),
     recordOriginalChat: (sourceDeviceId, delivery) => {
       if (managerReadOnly) return;
       try { savePeerOriginalChatAdmission(originalChatRoot, sourceDeviceId, delivery); }

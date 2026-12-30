@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { IncomingMessage } from 'node:http';
 import { markAuthenticatedConnectionRequest } from './connectionRequestAccess.js';
 import { issueInternalManagerHopHeaders } from '../shared/internalManagerHop.js';
-import { encodeComputerPeerSource, rabiLinkAgentDevicePrincipal, rabiLinkAgentTaskSource, rabiLinkConnectionScope, rabiLinkPeerComputerSource } from './rabiLinkAgentDeviceConnection.js';
+import { encodeComputerPeerSource, rabiLinkAgentDevicePrincipal, rabiLinkAgentTaskSource, rabiLinkConnectionScope, rabiLinkPeerComputerSource, rabiLinkPreparedAccountSource } from './rabiLinkAgentDeviceConnection.js';
 import { COMPUTER_PEER_SOURCE_HEADER } from '../shared/peerTunnelContract.js';
 
 test('only the current loopback transport may assert device receipt ownership; app management remains separate', () => {
@@ -43,6 +43,25 @@ test('signed native identity rechecks the original ingress authority before rece
   assert.equal(rabiLinkAgentDevicePrincipal(request, config, 'generation-one')?.deviceOwner, true);
   active = false;
   assert.equal(rabiLinkAgentDevicePrincipal(request, config, 'generation-one'), null);
+});
+
+test('prepared account sources require an admitted, current device hop for this Manager', () => {
+  const account = { enabled: true, url: 'https://relay.example', token: 'fixture-account', deviceId: 'pc-b' };
+  const method = 'POST', url = '/api/agent/prepared-deliveries', generation = 'current';
+  const request = (deviceId: string) => ({ method, url, socket: { remoteAddress: '127.0.0.1' },
+    headers: issueInternalManagerHopHeaders({ kind: 'relay', generation, scope: rabiLinkConnectionScope(account), deviceId, method, target: url })
+  }) as unknown as IncomingMessage;
+  const peer = request('pc-a'), app = request('$application');
+  assert.equal(rabiLinkPreparedAccountSource(peer, account, 'pc-b', generation), undefined);
+  markAuthenticatedConnectionRequest(peer);
+  markAuthenticatedConnectionRequest(app);
+  assert.equal(rabiLinkPreparedAccountSource(app, account, 'pc-b', generation), undefined);
+  assert.equal(rabiLinkPreparedAccountSource(peer, undefined, 'pc-b', generation), undefined);
+  assert.equal(rabiLinkPreparedAccountSource(peer, account, 'pc-c', generation), undefined);
+  assert.equal(rabiLinkPreparedAccountSource(peer, account, 'pc-b', 'old'), undefined);
+  assert.equal(rabiLinkPreparedAccountSource(peer, account, 'pc-b', generation)?.sourceDeviceId, 'pc-a');
+  assert.equal(rabiLinkPreparedAccountSource(peer, { ...account, token: 'rotated' }, 'pc-b', generation), undefined);
+  assert.equal(rabiLinkPreparedAccountSource(peer, { ...account, enabled: false }, 'pc-b', generation), undefined);
 });
 
 test('computer sources stay scoped to their attested device, including named and legacy calls', () => {
