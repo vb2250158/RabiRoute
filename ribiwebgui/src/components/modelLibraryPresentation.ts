@@ -41,11 +41,34 @@ export type ApiModelLibraryRow = ModelLibraryRow & {
 type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string; kind?: string; catalogReference?: boolean; catalogProvider?: string;
   connectionId?: string; connectionName?: string; modelLabel?: string; providerAccountId?: string; providerAccountName?: string };
 
+function volcengineSummary(group: readonly ApiModelLibraryEntry[], english: boolean) {
+  const connected = new Map<string, ModelLibraryCapability>();
+  const references = new Set<string>();
+  for (const row of group) {
+    const ability = row.abilities[0];
+    if (row.catalogReference) {
+      if (ability) references.add(ability.label);
+    } else if (ability) {
+      if (ability.id === "embedding" || ability.id === "multimodal-embedding") {
+        connected.set("embedding", { ...ability, id: "embedding", label: english ? "Embeddings" : "向量模型",
+          description: english ? "Convert supported inputs into embeddings." : "将模型支持的输入转换为向量。" });
+      } else connected.set(ability.id, ability);
+    }
+  }
+  if (references.size) connected.set("ark-reference", {
+    id: "ark-reference", label: english ? "Reference only" : "仅供查看", icon: "mdi-book-open-outline",
+    description: english ? "These models are listed by Ark but cannot be called here." : "这些方舟目录中的模型暂不支持调用。",
+    detail: [...references].join(english ? ", " : "、")
+  });
+  return [...connected.values()];
+}
+
 export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], search: string, isEnglish: boolean, ark: readonly VolcengineCatalog[] = []): ApiModelLibraryRow[] {
   const query = search.trim().toLocaleLowerCase();
   const matches = (value: string) => value.toLocaleLowerCase().includes(query);
   const matchesEntry = (entry: ApiModelLibraryEntry) => [entry.name, entry.modelId, entry.runtime, entry.modelLabel ?? "", entry.connectionName ?? "",
-    ...(entry.provider === "volcengine" ? ["火山引擎", "Volcengine", entry.kind ?? "", entry.catalogProvider === "compatible" ? "火山方舟 Ark" : "豆包语音"] : [])].some(matches)
+    ...(entry.provider === "volcengine" ? ["火山引擎", "Volcengine", entry.kind ?? "", entry.catalogProvider === "compatible" ? "火山方舟 Ark" : "豆包语音",
+      entry.catalogReference ? "仅供查看 Reference only" : ""] : [])].some(matches)
     || entry.abilities.some(ability => matches(ability.label));
   const groups = new Map<string, ApiModelLibraryEntry[]>();
   const rows: ApiModelLibraryRow[] = [];
@@ -98,7 +121,8 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
     const modelKey = (model: ApiCatalogModel) => JSON.stringify([model.kind, model.id]);
     const count = new Set(allModels.map(modelKey)).size;
     const matchingIds = new Set(matching.map(row => row.id));
-    const summary = [...new Map(group.flatMap(row => account ? row.abilities.slice(0, 1) : row.abilities).map(ability => [ability.id, ability])).values()];
+    const summary = account ? volcengineSummary(group, isEnglish)
+      : [...new Map(group.flatMap(row => row.abilities).map(ability => [ability.id, ability])).values()];
     grouped.push({
       id,
       name,

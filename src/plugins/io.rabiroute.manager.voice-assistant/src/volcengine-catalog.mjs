@@ -1,5 +1,6 @@
 import {discoverArkModels} from '../../../../packages/desktop-voice-service/src/ark-models.mjs';
 import {compatibleChildOf,compatibleModelRows} from './compatible-model-catalog.mjs';
+import {supportsArkSpecialized} from '../../../../packages/desktop-voice-service/src/ark-specialized.mjs';
 
 function failed(error) {
   switch (error?.message) {
@@ -39,7 +40,7 @@ export function createVolcengineCatalog({signal,now=Date.now,fetcher=fetch}={}) 
     const valid = () => cache.get(id)===entry && services.credentialRevision(id)===revision &&
       services.get(id,'llm')?.providerAccountId===connection.providerAccountId;
     if (entry.expires<=now()) {
-      entry.pending ??= discoverArkModels({signal,fetcher,resolveCredential:async()=>{
+      entry.pending ??= discoverArkModels({signal,fetcher,supportsOperation:supportsArkSpecialized,resolveCredential:async()=>{
         const key = await services.resolve(id);
         if (!valid()) throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
         return key;

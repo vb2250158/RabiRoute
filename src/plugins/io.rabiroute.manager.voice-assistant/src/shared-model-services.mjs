@@ -1,4 +1,5 @@
 import workflows from '../../../../packages/autodl-workflows/catalog.json' with {type:'json'};
+import {isDedicatedArkModel} from '../../../../packages/desktop-voice-service/src/ark-specialized.mjs';
 
 const videoWorkflows = new Map(workflows.filter(row => row.outputType === 'video')
   .map(({ id, name, uuid, outputType, input_rules }) => [id, { id, name, uuid, outputType, input_rules }]));
@@ -25,6 +26,12 @@ export function modelServiceInvocation(kind, provider) {
 }
 
 export function withModelServiceInvocation(row) {
+  if (row.provider === 'volcengine' && row.arkOperation) {
+    return { ...row, invocation: row.configured && !row.catalogReference ? 'invoke-ark' : null };
+  }
+  if (row.provider === 'volcengine' && row.kind === 'llm' && (!row.model || isDedicatedArkModel(row.model))) {
+    return { ...row, invocation: null };
+  }
   // The connection owns a chat endpoint. A catalog entry is not a speech or media endpoint.
   if (row.catalogProvider === 'compatible' && (row.kind !== 'llm' || !row.configured || row.catalogReference)) {
     return { ...row, invocation: null };
@@ -41,6 +48,9 @@ export function sharedApiModelRows(services, kind, allowed) {
     const { id, kind: category, name, provider, model, configured, catalogProvider, connectionId, connectionName, modelLabel } = service;
     if (!id || provider === 'model-native' || category !== kind || !allowed(kind, 'api:' + id)) continue;
     if (catalogProvider === 'compatible' && connectionId && connectionId !== id && !allowed(kind, 'api:' + connectionId)) continue;
+    // The generic sharing protocol has no task receipts, media or vector schema.
+    // Do not offer a dedicated model as a shortcut to a different operation.
+    if (service.arkOperation) continue;
     const { invocation, workflow } = withModelServiceInvocation(service);
     rows.push({ id, kind, name, provider, model, configured: configured === true,
       ...(catalogProvider ? { catalogProvider, connectionId, connectionName, modelLabel } : {}),

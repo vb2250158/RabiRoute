@@ -26,6 +26,29 @@ After saving, Ark uses the primary key by default to read the [model catalog](ht
 
 Submit `kind=provider`, `provider=volcengine` and `name` to the local `POST /api/model-services/api-models` endpoint. For an update, set `id` to the existing `providerAccountId`. The primary `apiKey` and optional `arkApiKey` are write-only. Leave them blank to keep saved keys. Pass `useSharedArkKey=true` to remove the separate Ark key. Omit endpoint and credential references. Read `view=configured` and `view=subscriptions` from the same path and combine records by `providerAccountId`. The `volcengineCatalogs` array reports each account’s catalog status and count. Select a model by its own `id` and check `invocation` for module support.
 
+#### Use a specialized Ark model
+
+Find the model under its account. Regular text, transcription and streaming speech use `generate-text`, `transcribe` and `synthesize` respectively. Only rows with `invocation=invoke-ark` use the local `POST /api/model-services/invoke-ark` operation. Remote chat permissions do not grant access to these specialized operations.
+
+| `arkOperation` | Contents of `parameters` | Result |
+|---|---|---|
+| `translation` | `text`, `translation_options.target_language` and an optional source language | Translated text |
+| `embedding` | A string or array of strings in `input` | Vectors |
+| `multimodal-embedding` | Content items in `input` | Multimodal vector |
+| `image` | `prompt` and model-specific image options | Images |
+| `audio` | Content items in `content` | Ark audio. Use `synthesize` for speech. |
+| `video`, `3d` | Content items in `content` | Task and status receipt |
+
+For a translation, replace `<id>` with the service ID from the selected catalog row. The optional `operation` must appear in the row's `arkOperations` and defaults to `arkOperation`.
+
+```json
+{"id":"<id>","parameters":{"text":"早上好","translation_options":{"target_language":"en"}}}
+```
+
+Read the result from `data.result`. For video and 3D tasks, retain `data.taskReceipt`. To check status, submit `{"id":"<id>","taskReceipt":"<receipt>"}` to the same endpoint without `parameters`. A receipt is bound to its account, model and Ark key revision. If submission is uncertain, check the Ark console before trying again to avoid duplicate charges.
+
+Specialized requests have a 32 MiB limit. Supply inline media only. Model, address and authentication are fixed by the service. New requests can incur charges. Catalog visibility and adapter availability describe what Rabi can submit. The provider determines permissions, quota and valid model options.
+
 ## Manage Codex accounts from account quotas
 
 Both Codex API subscription paths require an HTTP or HTTPS proxy on the model host. This covers Pelican tests, catalogs, quota checks, search, text generation and server-side renewal. Check the account proxy, then the process settings `HTTPS_PROXY` and `HTTP_PROXY`, then Windows user settings. A system tunnel alone does not provide a proxy address.

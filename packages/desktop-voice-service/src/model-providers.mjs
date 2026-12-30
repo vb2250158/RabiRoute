@@ -32,6 +32,21 @@ export function updateModelProfiles(previous,patch) {
   validateModelEndpoint(current.endpoint,next);profiles[next]=current;
   return {...previous,...patch,llmProvider:next,llmEndpoint:current.endpoint,llmModel:current.model,llmProfiles:profiles};
 }
+export function isArkChatModel(row) {
+  return row.kind==='llm' && !row.arkOperation && !row.catalogReference &&
+    (row.invocation===undefined || row.invocation==='generate-text') && ['chat','responses'].includes(row.arkProtocol);
+}
+
+export async function listArkChatCatalog({endpoint,resolveCredential,fetcher=fetch,signal}) {
+  validateModelEndpoint(endpoint,'volcengine');
+  const catalog=await discoverArkModels({fetcher,resolveCredential,signal});
+  const rows=catalog.filter(isArkChatModel).map(row=>({id:row.model,label:row.modelLabel,arkProtocol:row.arkProtocol}));
+  // Keep known non-chat IDs distinct from private endpoints entered by hand.
+  const protocols=new Map(catalog.map(row=>[row.model,null]));
+  for(const row of rows)protocols.set(row.id,row.arkProtocol);
+  return {rows,protocols};
+}
+
 /** OpenAI-compatible catalog, also used by the existing DSH WorkBuddy gateway. */
 export async function listProviderModels({kind,provider,endpoint,resolveCredential,fetcher=fetch,workbuddyCli,signal}) {
   if(!['llm','asr','tts'].includes(kind))throw Error('MODEL_CATALOG_KIND_INVALID');
@@ -41,9 +56,8 @@ export async function listProviderModels({kind,provider,endpoint,resolveCredenti
   }
   if(provider==='native')throw Error('MODEL_CATALOG_UNAVAILABLE');
   if (kind !== 'llm' && provider !== 'compatible') throw Error('MODEL_CATALOG_UNAVAILABLE');
+  if(provider==='volcengine')return (await listArkChatCatalog({endpoint,fetcher,resolveCredential,signal})).rows;
   const url=new URL(kind==='llm'?validateModelEndpoint(endpoint,provider):validateProviderEndpoint(endpoint,provider));
-  if(provider==='volcengine')return (await discoverArkModels({fetcher,resolveCredential,signal}))
-    .filter(row=>row.kind==='llm'&&!row.catalogReference).map(row=>({id:row.model,label:row.modelLabel,arkProtocol:row.arkProtocol}));
   if(url.username||url.password||url.search||url.hash)throw Error('MODEL_CATALOG_ENDPOINT_INVALID');
   const path=url.pathname.replace(/\/(chat\/completions|audio\/(transcriptions|speech))\/?$/,'/models');
   if(path===url.pathname)throw Error('MODEL_CATALOG_UNAVAILABLE');

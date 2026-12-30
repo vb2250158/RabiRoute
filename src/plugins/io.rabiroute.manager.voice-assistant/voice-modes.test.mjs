@@ -240,7 +240,8 @@ test('Agent verifies the catalog, destination and account revision before releas
   const f=await arkAgent(t), [row]=f.rows;
   await f.mode('agent');
   for(const patch of [{endpoint:'https://fixture.invalid/v1/chat/completions'},{configured:false},
-    {connectionId:f.account.id},{providerAccountId:'other-account'},{arkProtocol:'unknown'}]){
+    {connectionId:f.account.id},{providerAccountId:'other-account'},{arkProtocol:'unknown'},
+    {arkOperation:'translation'},{invocation:'invoke-ark'},{invocation:null}]){
     f.source.list=async()=>[{...row,...patch}];
     await assert.rejects(f.set({serviceId:row.id}),/MODEL_SERVICE_NOT_FOUND/);
   }
@@ -251,6 +252,8 @@ test('Agent verifies the catalog, destination and account revision before releas
   await assert.rejects(resolveCredential('https://fixture.invalid/v1/chat/completions'),/CONNECTION_CHANGED/);
   f.source.list=async()=>[{...row,model:'unexpected'}];
   await assert.rejects(resolveCredential(row.endpoint),/CONNECTION_CHANGED/);
+  f.source.list=async()=>[{...row,arkOperation:'translation',invocation:'invoke-ark'}];
+  await assert.rejects(resolveCredential(row.endpoint),/MODEL_SERVICE_NOT_FOUND/);
   f.source.list=async()=>[];
   await assert.rejects(resolveCredential(row.endpoint),/MODEL_SERVICE_NOT_FOUND/);
   f.source.list=async()=>{

@@ -1,7 +1,7 @@
 import {readFile,writeFile,rename,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {modelProviders} from '@rabilink/desktop-voice-service/model-providers';
+import {isArkChatModel,modelProviders} from '@rabilink/desktop-voice-service/model-providers';
 import {openConversationStore} from './conversation-store.mjs';
 
 const modes = ['delivery','agent','duplex'];
@@ -65,8 +65,7 @@ export async function openVoiceModes({directory,settings,deliveryStore,createCon
     return row;
   }
   function usableArk(row) {
-    if(!catalogChild(row?.id)||row.provider!=='volcengine'||row.kind!=='llm'||row.configured!==true||
-       row.catalogReference||!['chat','responses'].includes(row.arkProtocol)||row.endpoint!==arkEndpoint||
+    if(!catalogChild(row?.id)||row.provider!=='volcengine'||!isArkChatModel(row)||row.configured!==true||row.endpoint!==arkEndpoint||
        typeof row.connectionId!=='string'||!row.connectionId||typeof row.model!=='string'||!row.model.trim())return false;
     const connection=settings.modelServices?.get(row.connectionId,'llm');
     return connection?.provider==='volcengine'&&connection.endpoint===arkEndpoint&&

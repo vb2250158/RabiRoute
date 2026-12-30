@@ -30,6 +30,7 @@ import {readableWave,runAutodlSpeech} from './autodl-speech.mjs';
 import {createVideoModelService} from './video-model-service.mjs';
 import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-assistant/src/cli-model-services.mjs';
 import {createVolcengineCatalog} from './volcengine-catalog.mjs';
+import {arkRequest} from './ark-request.mjs';
 import {arkReasoningLevels,createChatModel} from '../../../../packages/desktop-voice-service/src/chat-model.mjs';
 import {createCodexCliModel} from './codex-cli-model.mjs';
 import {discoverLocalCli} from '../../io.rabiroute.manager.video/workbenchCli.mjs';
@@ -218,7 +219,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   }
   async function selectedModelService(settings,id,kind){
     const saved=(kind==='llm'?cliModelService(id):undefined)||settings.modelServices.get(id,kind);
-    if(saved?.provider==='volcengine' && saved.kind==='llm' && !saved.model)return undefined;
+    if(saved?.provider==='volcengine' && saved.kind==='llm' && withModelServiceInvocation(saved).invocation!=='generate-text')return undefined;
     if(saved||kind!=='llm')return saved;
     if(id.startsWith('oc-go-'))return (await listOpenCodeGoModels(settings.modelServices)).find(row=>row.id===id);
     if(id.startsWith('cm-')){
@@ -1047,7 +1048,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const settings=await connectionSettings();
       assertCurrent();
       apiModels=(await catalogModelRows(settings.modelServices,kind))
-        .filter(row=>row.catalogProvider!=='compatible'||row.id===row.connectionId||withModelServiceInvocation(row).invocation)
+        .filter(row=>row.catalogProvider!=='compatible'||row.id===row.connectionId||withModelServiceInvocation(row).invocation==='generate-text')
         .map(row=>({value:row.id,title:row.name,subtitle:row.model}));
       if(kind==='llm'&&group==='host/'){
         const inventory=await call('manager.video.workbench.cli-list').catch(()=>undefined);
@@ -1413,7 +1414,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     async modelUsage({kind,id,deviceId}){
       assertCurrent();
       if(deviceId===undefined){
-        const row=await selectedModelService(await connectionSettings(),id,kind);
+        const settings=await connectionSettings();
+        const row=await selectedModelService(settings,id,kind) ?? (id.startsWith('cm-')
+          ? (await volcengineCatalog.list(settings.modelServices,id)).find(v=>v.id===id&&v.kind===kind&&v.arkOperation)
+          : undefined);
         if(!row)throw Error('MODEL_SERVICE_NOT_FOUND');
         assertCurrent();
         return {...modelUsageStore.read(row),source:'observed-calls',credits:row.provider==='workbuddy-cli'};
@@ -1443,7 +1447,14 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const {modelServices,row,connectionId}=await registeredChatModel(id,trialModel);
       return hash(JSON.stringify([row,modelServices?.credentialRevision(connectionId)]));
     },
-    async generateModelServiceText({id,revision,input,parts=[],onPreview,callContext,reasoningEffort,onTool,generationTimeoutMs,batchStream,trialModel}, requestSignal, authorize=()=>{}){
+    async invokeArkModel(body,requestSignal,authorize){
+      const abort=AbortSignal.any([signal,requestSignal,AbortSignal.timeout(150_000)].filter(Boolean));
+      const guard=()=>{abort.throwIfAborted();assertWritable();authorize()};
+      guard();
+      const {modelServices}=await connectionSettings();
+      return arkRequest({body,modelServices,catalog:volcengineCatalog,signal:abort,guard,record:recordUsage});
+    },
+    async generateModelServiceText({id,revision,input,parts=[],onPreview,callContext,reasoningEffort,onTool,generationTimeoutMs=150_000,batchStream,trialModel}, requestSignal, authorize=()=>{}){
       authorize();
       // 2026-12-06：48000 字上限挡住早报的上下文包（任务书 + 全部原料 264 KB）。
       // 1M 上下文时代的模型吃得下，瓶颈只是这个随手写的常量。放到 500000。
@@ -1481,7 +1492,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         if(modelServices.credentialRevision(connectionId)!==credentialRevision || JSON.stringify(modelServices.get(connectionId,'llm'))!==connectionFingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
       };
       guard();
-      const model=createTrackedChatModel(createModel||createChatModel,withOpenCodeGoSession({provider:row.provider,endpoint:row.endpoint,model:row.model,signal:abort,
+      const model=createTrackedChatModel(createModel||createChatModel,withOpenCodeGoSession({provider:row.provider,endpoint:row.endpoint,model:row.model,signal:abort,timeoutMs:generationTimeoutMs,
         ...(row.provider==='volcengine'?{arkProtocol:row.arkProtocol,reasoningEffort}:{}),
         async resolveCredential(endpoint){
           guard();

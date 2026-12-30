@@ -5,10 +5,11 @@ export type AutoDlWorkflow = { id:string; name:string; uuid:string; outputType:s
 type Provider = { workflows?: AutoDlWorkflow[]; id: string; label: string; credentialMode?: string; modes?: { id: string; label: string; endpoint: string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
 export type AdditionalApiModel = { kind: string; model: string; modelLabel?: string };
 type ApiModelGrouping = { catalogReference?: boolean; catalogProvider?: string; connectionId?: string; connectionName?: string; modelLabel?: string;
+  arkOperation?: string; arkOperations?: string[];
   providerAccountId?: string; providerAccountName?: string; arkCredential?: "shared" | "separate" };
 export type VolcengineCatalog = { providerAccountId: string; count: number;
   status: "ok" | "auth-failed" | "forbidden" | "unavailable" | "empty" | "unconfigured" | "pending" };
-export type ApiModelInvocation = "generate-text" | "synthesize" | "autodl-speech" | "transcribe" | "search" | "video-workflow";
+export type ApiModelInvocation = "generate-text" | "invoke-ark" | "synthesize" | "autodl-speech" | "transcribe" | "search" | "video-workflow";
 export type ApiModelService = ApiModelGrouping & { id?: string; models?: AdditionalApiModel[]; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string; invocation?: ApiModelInvocation | null; workflow?: AutoDlWorkflow };
 type ApiModelCatalogView = 'configured' | 'subscriptions';
 export type LoginProvider = "codex" | "workbuddy";

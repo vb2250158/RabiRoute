@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "../i18n/index";
+import { copyTextToClipboard } from "../clipboard";
 import { volcengineName } from "../modelApiFamilies";
 import { volcengineAccountRequest, type ApiModelService, type VolcengineCatalog } from "./apiModelCatalog";
 import type { ApiModelLibraryRow } from "./modelLibraryPresentation";
@@ -31,6 +32,17 @@ const separate = ref(savedSeparate.value);
 const arkKey = ref("");
 const query = ref("");
 const selected = ref(props.selectedId);
+const copyState = ref<"copied" | "failed">();
+watch(selected, () => { copyState.value = undefined; });
+async function copyId(id: string) {
+  const current = selected.value;
+  try {
+    await copyTextToClipboard(id);
+    if (selected.value === current) copyState.value = "copied";
+  } catch {
+    if (selected.value === current) copyState.value = "failed";
+  }
+}
 const selection = ref<HTMLElement[]>([]);
 onMounted(async () => {
   if (!props.selectedId) return;
@@ -75,8 +87,9 @@ const status = computed(() => {
 const models = computed(() => {
   const search = query.value?.trim().toLocaleLowerCase();
   const all = props.group.catalog?.allModels ?? [];
-  return search ? all.filter(model => [model.label, model.id, model.kind, ...model.abilities.map(item => item.label)]
-    .some(value => value?.toLocaleLowerCase().includes(search))) : all;
+  return all.filter(model => !search || [model.label, model.id, model.kind, model.catalogReference ? label("仅供查看", "Reference only") : "",
+    ...model.abilities.map(item => item.label)].some(value => value?.toLocaleLowerCase().includes(search)))
+    .map(model => ({ ...model, title: model.label.replace(/\s*·\s*/g, "-") === model.id ? model.id : model.label }));
 });
 </script>
 
@@ -115,16 +128,21 @@ const models = computed(() => {
         :label="label('搜索模型或能力', 'Search models or capabilities')" hide-details clearable />
       <v-list density="compact">
         <template v-for="model in models" :key="model.serviceId">
-          <v-list-item :title="model.label" :prepend-icon="model.abilities[0]?.icon" :active="selected === model.serviceId"
+          <v-list-item :title="model.title" :prepend-icon="model.abilities[0]?.icon" :active="selected === model.serviceId"
             :aria-expanded="selected === model.serviceId" @click="selected = selected === model.serviceId ? '' : model.serviceId">
             <template #subtitle>
               <span v-if="model.catalogReference">{{ label('仅供查看 · ', 'Reference only · ') }}</span>
-              {{ [model.abilities[0]?.label, model.label === model.id ? '' : model.id].filter(Boolean).join(' · ') }}
+              {{ model.abilities[0]?.label }}
             </template>
             <template #append><v-icon :icon="selected === model.serviceId ? 'mdi-chevron-up' : 'mdi-chevron-down'" /></template>
           </v-list-item>
           <section v-if="selected === model.serviceId" ref="selection" class="model-settings" :aria-label="model.label">
-            <code>{{ model.id }}</code>
+            <div class="model-identifier">
+              <code v-if="model.title !== model.id">{{ model.id }}</code>
+              <v-btn size="small" variant="text" :prepend-icon="copyState === 'copied' ? 'mdi-check' : 'mdi-content-copy'"
+                @click="copyId(model.id)">{{ copyState === 'copied' ? label("已复制", "Copied") : label("复制型号 ID", "Copy model ID") }}</v-btn>
+              <span v-if="copyState === 'failed'" role="status" class="text-caption">{{ label('请手动选择型号 ID 复制。', 'Select the model ID and copy it manually.') }}</span>
+            </div>
             <p v-if="model.abilities.length > 1" class="text-body-2">{{ model.abilities.slice(1).map(item => item.label).join(label('、', ', ')) }}</p>
             <p v-if="model.catalogReference" class="text-body-2">{{ label('该模型列在方舟目录中，当前暂不支持调用。', 'Listed by Ark. Calls are not supported for this model yet.') }}</p>
             <ModelUsage v-else :kind="model.kind || 'llm'" :model-id="model.serviceId" />
@@ -151,6 +169,10 @@ const models = computed(() => {
 
 <style scoped>
 .account-form { display: grid; gap: 12px; padding-block-start: 8px; grid-template-columns: minmax(0, 1fr); }
-.volcengine-card :deep(.v-card-title), .volcengine-card :deep(.v-list-item-title) { white-space: normal; overflow-wrap: anywhere; }
+.volcengine-card :deep(.v-card-title), .volcengine-card :deep(.v-list-item-title),
+.volcengine-card :deep(.v-list-item-subtitle) { white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: unset; }
+.volcengine-card :deep(.v-list-item-title), .model-identifier code { user-select: text; }
+.model-identifier { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.model-identifier code { min-width: 0; overflow-wrap: anywhere; }
 .model-settings { padding: 10px 16px; border-inline-start: 2px solid var(--rr-border); overflow-wrap: anywhere; }
 </style>

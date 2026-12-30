@@ -61,6 +61,22 @@ const modelRequest={socket:{remoteAddress:'127.0.0.1'},headers:{host:'127.0.0.1:
 const modelOperations=(owner,sharing)=>Object.fromEntries(createVoiceAssistantOperations(owner, execute=>execute(), {},sharing)
   .map(operation=>[operation.contract.operationId,operation]));
 
+test('Ark media requests are local only, require an access port and re-check it on completion',async()=>{
+  let calls=0, revoked=false;
+  const owner={async invokeArkModel(body,signal,guard){guard();calls++;revoked=true;return {model:'test'};}};
+  const run=policy=>modelOperations(owner,policy)['manager.model-services.invoke-ark'].handler({
+    request:modelRequest,body:{id:'selected',parameters:{prompt:'test'}},signal:new AbortController().signal,
+  });
+  assert.equal((await run(undefined)).status,503);
+  assert.equal((await run(()=>()=>true)).status,403);
+  assert.equal(calls,0);
+  assert.equal((await run(()=>revoked?()=>true:undefined)).status,403);
+  assert.equal(calls,1);
+  const result=await run(()=>undefined);
+  assert.equal(result.status,200);
+  assert.deepEqual(result.body.data,{model:'test'});
+});
+
 test('API model catalog callers can read configured and subscription rows independently',async()=>{
   const views=[];
   const operation=modelOperations({modelServices(view){views.push(view);return {services:[],providers:{}}}})['manager.model-services.api-models.read'];

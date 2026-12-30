@@ -26,6 +26,29 @@
 
 本机设置通过 `POST /api/model-services/api-models` 保存。供应商请求使用 `kind=provider`、`provider=volcengine`、`name`，修改时传 `id=providerAccountId`。主密钥 `apiKey` 和可选的 `arkApiKey` 只写入，留空保留。传 `useSharedArkKey=true` 可清除独立方舟密钥。不要指定调用地址或凭据引用。查询同一路径的 `view=configured` 和 `view=subscriptions`，按 `providerAccountId` 合并语音与方舟结果。`volcengineCatalogs` 返回各账号的目录状态和型号数。选择模型使用模型自身的 `id`，根据 `invocation` 判断对应模块能否调用。
 
+#### 使用方舟专用模型
+
+先在目录里找到账号下的具体型号。普通文本走 `generate-text`，语音识别走 `transcribe`，流式语音合成走 `synthesize`。这三类和方舟专用模型各有独立的请求格式。仅当目录行返回 `invocation=invoke-ark` 时，才在本机使用 `POST /api/model-services/invoke-ark`。远端共享聊天权限不包含专用模型调用。
+
+| `arkOperation` | `parameters` 内容 | 结果 |
+|---|---|---|
+| `translation` | `text` 和 `translation_options.target_language`，可指定源语言 | 译文 |
+| `embedding` | `input` 文本或文本数组 | 向量 |
+| `multimodal-embedding` | `input` 内容项数组 | 多模态向量 |
+| `image` | `prompt` 和型号支持的图片选项 | 图片 |
+| `audio` | `content` 内容项数组 | 方舟音频，普通语音合成请用 `synthesize` |
+| `video`、`3d` | `content` 内容项数组 | 任务及查询回执 |
+
+例如，选择翻译模型后，提交以下请求。把 `<id>` 换成目录行的服务 ID。可选的 `operation` 必须在该行的 `arkOperations` 中，省略时使用 `arkOperation`。
+
+```json
+{"id":"<id>","parameters":{"text":"早上好","translation_options":{"target_language":"en"}}}
+```
+
+响应的 `data.result` 包含结果。对于视频和三维任务，保存 `data.taskReceipt`，在同一接口提交 `{"id":"<id>","taskReceipt":"<回执>"}` 查询进度，不再带 `parameters`。换账号、换型号或更换方舟密钥后原回执失效。提交结果不明时先查方舟控制台，避免重复计费。
+
+专用请求上限为 32 MiB。媒体输入仅接受内嵌数据，调用方无法覆盖模型、地址或鉴权。新请求可能产生费用。目录和接口支持仅说明 Rabi 能构造该请求，最终权限、配额和可用参数以方舟响应为准。
+
 ## 在额度列表管理 Codex 账号
 
 Codex API 的两种订阅接入都要求模型服务电脑配置 HTTP 或 HTTPS 代理，包括鹈鹕测试、模型目录、额度查询、搜索、文本生成和服务端续期。先检查账号代理，再检查进程的 `HTTPS_PROXY`、`HTTP_PROXY` 和 Windows 用户代理。仅开启系统隧道不能替代代理地址。

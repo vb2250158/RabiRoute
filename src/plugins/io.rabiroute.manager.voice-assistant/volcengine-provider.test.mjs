@@ -181,10 +181,16 @@ test('one provider yields usable speech rows and correctly scoped Chat and Respo
   }
   await assert.rejects(f.owner.chatModelServiceRevision(chat.connectionId),/UNAVAILABLE/);
   const before=await f.owner.chatModelServiceRevision(chat.id);
+  const timeout=AbortSignal.timeout.bind(AbortSignal);
+  const deadlines=[];
+  t.mock.method(AbortSignal,'timeout',ms=>{deadlines.push(ms);return timeout(ms);});
   for (const [row,result,endpoint] of [[chat,'chat text','chat/completions'],[responses,'response text','responses']]) {
     const revision=await f.owner.chatModelServiceRevision(row.id);
     const auth=[];
+    deadlines.length=0;
     const data=await f.owner.generateModelServiceText({id:row.id,revision,input:'test',reasoningEffort:'high'},undefined,id=>auth.push(id));
+    assert.ok(deadlines.includes(150_000));
+    assert.ok(!deadlines.includes(60_000));
     assert.equal(data,result);
     assert.ok(auth.includes(row.connectionId));
     const [target,redirect,bearer,params]=calls.at(-1);
@@ -203,4 +209,71 @@ test('one provider yields usable speech rows and correctly scoped Chat and Respo
   assert.equal(calls.at(-1)[2],'Bearer '+newKey);
   const contents=JSON.stringify([raw,split,full,shared])+await readFile(join(f.stateRoot,'data','voice-assistant','connection','settings.json'),'utf8');
   for(const secret of [request.apiKey,newKey])assert.ok(!contents.includes(secret));
+});
+
+test('dedicated models cannot be shared as chat and async receipts are scoped across restart and key changes',
+    {skip:process.platform!=='win32'||process.arch!=='x64'}, async t=>{
+  const first='doubao-seedance-2-6-flash-261215';
+  const other='doubao-seedance-2-5-260628';
+  const task='cgt-20261230-test_01';
+  const data=[
+    ...[first,other].map(id=>({id,domain:'VideoGeneration'})),
+    {id:'doubao-seed-translation-250915',domain:'LLM'},
+    {id:'doubao-embedding-vision-250328',domain:'Embedding'},
+    {id:'doubao-seedream-5-5-261028',domain:'ImageGeneration',api_supported:{images_generations:false}},
+    upstream[0],
+  ];
+  const calls=[];
+  const key=randomUUID();
+  const f=await fixture(t,(url,init)=>{
+    if(url===base+'models')return Response.json({data});
+    calls.push([url,init.method]);
+    assert.equal(init.headers.Authorization,'Bearer '+key);
+    if(url===base+'contents/generations/tasks') {
+      assert.equal(JSON.parse(init.body).model,first);
+      return Response.json({id:task});
+    }
+    if(url===base+'contents/generations/tasks/'+task)return Response.json({id:task,model:first,status:'running'});
+    if(url===base+'embeddings')return Response.json({data:[{index:0,embedding:[0,0.5]}],usage:{prompt_tokens:2}});
+    assert.fail('Unexpected inference URL');
+  });
+  const saved=await f.owner.saveModelService({...request,arkApiKey:key},()=>{});
+  const rows=(await f.owner.modelServices()).services.filter(r=>r.providerAccountId===saved.id);
+  const row=model=>rows.find(item=>item.model===model);
+  const id=row(first).id;
+  const invoke=body=>f.owner.invokeArkModel(body,new AbortController().signal,()=>{});
+  assert.equal(rows.filter(item=>item.invocation==='invoke-ark').length,4);
+  assert.equal(row(data[4].id).invocation,null);
+  assert.equal(row(data[2].id).arkOperation,'translation');
+  await assert.rejects(f.owner.chatModelServiceRevision(row(data[2].id).id),/UNAVAILABLE/);
+  const shared=(await f.owner.sharedModelServices('llm',()=>true)).services;
+  assert.ok(!shared.some(item=>item.model===data[2].id));
+  const manual=await f.owner.saveModelService({provider:'volcengine',kind:'llm',name:'not chat',
+    model:first,endpoint:base+'chat/completions',apiKey:randomUUID()},()=>{});
+  await assert.rejects(f.owner.chatModelServiceRevision(manual.id),/UNAVAILABLE/);
+  const parameters={content:[{type:'text',text:'蓝天'}]};
+  await assert.rejects(invoke({id,operation:'image',parameters}),/MODEL_MISMATCH/);
+  await assert.rejects(invoke({id:row('seed-chat').id,parameters}),/MODEL_MISMATCH/);
+  await assert.rejects(invoke({id,parameters,taskReceipt:task}),/INPUT_INVALID/);
+  await assert.rejects(invoke({id,parameters,endpoint:base}),/INPUT_INVALID/);
+  assert.equal(calls.length,0);
+  const {taskReceipt,result}=await invoke({id,parameters});
+  assert.equal(result.id,task);
+  assert.ok(taskReceipt.startsWith(task+'.')&&!taskReceipt.includes(key));
+  await f.reopen();
+  await assert.rejects(invoke({id,taskReceipt:task}),/TASK_MISMATCH/);
+  await assert.rejects(invoke({id,taskReceipt:taskReceipt.replace('01.','02.')}),/TASK_MISMATCH/);
+  await assert.rejects(invoke({id:row(other).id,taskReceipt}),/TASK_MISMATCH/);
+  const follow=await invoke({id,taskReceipt});
+  assert.equal(follow.taskReceipt,taskReceipt);
+  assert.equal(follow.result.status,'running');
+  assert.deepEqual(calls.map(v=>v[1]),['POST','GET']);
+  const embed=row(data[3].id);
+  assert.deepEqual(embed.arkOperations,['multimodal-embedding','embedding']);
+  const vector=await invoke({id:embed.id,operation:'embedding',parameters:{input:['first']}});
+  assert.equal(vector.result.data[0].embedding[1],0.5);
+  assert.equal((await f.owner.modelUsage({id:embed.id,kind:embed.kind})).requests,1);
+  await f.owner.saveModelService({...request,id:saved.id,arkApiKey:randomUUID()},()=>{});
+  await assert.rejects(invoke({id,taskReceipt}),/TASK_MISMATCH/);
+  assert.equal(calls.length,3);
 });

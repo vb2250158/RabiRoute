@@ -8,7 +8,7 @@ import { createResidentHost } from '@rabilink/desktop-voice-service/host';
 import { openDesktopDevice } from '@rabilink/desktop-voice-service/node';
 import { boundedDictionary, createSpeechProviders } from '@rabilink/desktop-voice-service/speech-providers';
 import { speechProviders } from '@rabilink/desktop-voice-service/provider-profiles';
-import { modelProviders, listProviderModels } from '@rabilink/desktop-voice-service/model-providers';
+import { modelProviders, listProviderModels, listArkChatCatalog } from '@rabilink/desktop-voice-service/model-providers';
 import { createLocalRecognizer } from './local-asr.mjs';
 import { createAssistantDiagnostics } from './diagnostics.mjs';
 import {openConversationStore} from './conversation-store.mjs';
@@ -32,14 +32,15 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
   const standaloneArk = request => !capabilities.managedModelServices && request.provider==='volcengine';
   let arkProtocols;
   const listModels=request=>{
-    const pending=listProviderModels({...request,workbuddyCli:options.workbuddyCli});
     if(request.kind==='llm'&&standaloneArk(request)){
       // Keep the protocol from discovery, independent of the editable model ID in the UI.
-      const snapshot=pending.then(rows=>new Map(rows.map(row=>[row.id,row.arkProtocol])));
+      const pending=listArkChatCatalog(request);
+      const snapshot=pending.then(catalog=>catalog.protocols);
       arkProtocols=snapshot;
       snapshot.catch(()=>{if(arkProtocols===snapshot)arkProtocols=undefined});
+      return pending.then(catalog=>catalog.rows);
     }
-    return pending;
+    return listProviderModels({...request,workbuddyCli:options.workbuddyCli});
   };
   async function standaloneModel({provider,endpoint,model,resolveCredential,signal}){
     if(!standaloneArk({provider}))return {};
@@ -48,7 +49,9 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
     if(!arkProtocols)await listModels({kind:'llm',provider,endpoint,signal,resolveCredential:()=>resolveCredential(endpoint)});
     const snapshot=arkProtocols, protocols=await snapshot;
     if(!protocols||snapshot!==arkProtocols)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
-    return {arkProtocol:protocols.get(model)};
+    const arkProtocol=protocols.get(model.trim());
+    if(arkProtocol===null)throw Error('MODEL_SERVICE_NOT_FOUND');
+    return {arkProtocol};
   }
   const conversationStore=await openConversationStore(directory);
   let conversation, diagnostics, disposed = false, closing = false;

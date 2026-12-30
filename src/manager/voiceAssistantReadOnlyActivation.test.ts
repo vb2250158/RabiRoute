@@ -89,6 +89,7 @@ async function activateReadOnlyPackage(directory: string, packageRoot: string) {
       "manager.model-services.codex-sync.offer",
       "manager.model-services.codex-sync.run",
       "manager.model-services.generate-text",
+      "manager.model-services.invoke-ark",
       "manager.model-services.models.read",
       "manager.model-services.provider-quota.read",
       "manager.model-services.search",

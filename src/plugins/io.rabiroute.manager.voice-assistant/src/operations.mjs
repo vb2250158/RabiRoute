@@ -41,7 +41,8 @@ async function readBoundedAudio(body, signal) {
 }
 
 function modelReplyError(error, fallback) {
-  const message=/^(?:MODEL_SERVICE|ASSISTANT|SPEECH|WEB_SEARCH|ASR_SAMPLE)_[A-Z0-9_]{1,100}$/.test(error?.message) ? error.message : fallback;
+  const message=error?.name==='TimeoutError'?'MODEL_SERVICE_TIMEOUT'
+    : /^(?:MODEL_SERVICE|ASSISTANT|SPEECH|WEB_SEARCH|ASR_SAMPLE)_[A-Z0-9_]{1,100}$/.test(error?.message) ? error.message : fallback;
   const status=['MODEL_SERVICE_ACCESS_DENIED','MODEL_SERVICE_SHARING_DISABLED'].includes(message) ? 403
     : message==='MODEL_SERVICE_SHARING_UNAVAILABLE' || Object.hasOwn(codexProxyStatuses,message) ? 503 : message==='MODEL_SERVICE_ASR_AUDIO_TOO_LARGE' ? 413 : 409;
   return {status,headers:modelHeaders,body:{code:-1,message}};
@@ -214,6 +215,39 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
   const modelJson=(field,maxLength,extra={})=>({kind:'json',maxBytes:262144,schema:{...object,required:['id',field],properties:{id:modelId,...extra,[field]:{type:'string',minLength:1,maxLength}},additionalProperties:false}});
   operations.push(codexBatchOperation(owner,run,authorizeModel,modelReplyError));
   operations.push(...codexBatchJobOperations(owner,run,authorizeModel,modelReplyError,input=>accessPolicy(input,false),lifecycle));
+  operations.push({
+    discovery:{...modelDiscovery,title:'使用火山方舟专用模型'},
+    contract:{operationId:'manager.model-services.invoke-ark',contractVersion:'1.0.0',method:'POST',
+      pathTemplate:'/api/model-services/invoke-ark',exposure:'public',transport:'http',
+      description:'Invoke a cataloged Ark model on this Manager. Send parameters for inference or the original taskReceipt for a video or 3D status check.',
+      request:{path:object,query:noQuery,headers:object,deadlineMs:155000,body:{kind:'json',maxBytes:32*1024*1024,
+        schema:{...object,additionalProperties:false,required:['id'],properties:{
+          id:modelId,parameters:object,operation:{enum:['translation','embedding','multimodal-embedding','audio','image','video','3d']},
+          taskReceipt:{type:'string',minLength:45,maxLength:236}
+        }}}},
+      responses:{200:response,403:response,409:response,413:response,503:response},
+      effects:{mode:'model-service-inference',description:'Use the selected provider quota for a new request. Check an existing task without resubmitting it.'},
+      recovery:{strategy:'no-automatic-replay',description:'Never repeat an uncertain submission. Check video and 3D tasks by their original receipt.'},
+      validators:[{id:'model-ark-connection',description:'Validate this Manager scope, provider account, model protocol and task binding.'}]},
+    async handler(input) {
+      const authorize=()=>{
+        input.signal?.throwIfAborted();
+        if(!localModelSettingsRequestAllowed(input.request))throw Error('MODEL_SERVICE_ACCESS_DENIED');
+        if(!modelSharingForRequest)throw Error('MODEL_SERVICE_SHARING_UNAVAILABLE');
+        // There is no remote permission for raw media tasks. Do not turn
+        // permission to use a chat model into permission to create videos.
+        if(modelSharingForRequest(input.request))throw Error('MODEL_SERVICE_SHARING_DISABLED');
+      };
+      try {
+        return await run(async()=>{
+          authorize();
+          const data=await owner.invokeArkModel(input.body,input.signal,authorize);
+          authorize();
+          return {status:200,headers:modelHeaders,body:{code:0,data}};
+        });
+      } catch(error) { return modelReplyError(error,'MODEL_SERVICE_OPERATION_FAILED'); }
+    },
+  });
   const sharedInvocations=[
     {action:'generate-text',kind:'llm',title:'通过共享模型生成文字',description:'Generate text with a saved language model. Codex subscriptions and supported Volcengine Ark models accept reasoningEffort.',deadlineMs:155000,
       query:noQuery,body:modelJson('input',500000,{reasoningEffort:{enum:['none','minimal','low','medium','high','xhigh','max','ultra']}}),id:input=>input.body.id,
@@ -259,7 +293,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       pathTemplate:'/api/model-services/usage',exposure:'public',transport:'http',
       description:'Read count and available measurements for one configured connection or provider device and model.',
       request:{path:object,query:{...object,required:['kind','id'],properties:{
-        kind:{enum:['llm','search','asr','tts','speaker','image','video']},
+        kind:{enum:['llm','search','asr','tts','speaker','image','video','audio','3d','embedding']},
         id:{type:'string',minLength:1,maxLength:256},deviceId:{type:'string',maxLength:200}
       },additionalProperties:false},headers:object,body:{kind:'none'}},
       responses:{200:response,403:response,409:response},

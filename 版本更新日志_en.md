@@ -118,6 +118,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona (io.rabiroute.manager.persona 0.1.207) moves the Agent Services tabs into the page header and shows the destination and status alongside the conversation title. Tighter spacing fits more messages, conversations and subagents on screen. You can also preview, zoom and download images in Codex conversations and progress updates.
 
+## 0.15.272 - 2026-12-30
+
+- Volcengine accounts label each model by capability. A local API now supports Ark translation, embeddings, images, audio, video and 3D models. Use the original receipt to check video and 3D jobs. Chat and voice assistant pickers only offer models that support conversation.
+- Long text requests can now use the available generation window beyond 60 seconds. Core `io.rabiroute.manager.core` 0.1.244, voice assistant `io.rabiroute.manager.voice-assistant` 1.1.141 and standalone desktop assistant 0.2.14.
+
 ## 0.15.271 - 2026-12-30
 
 - Manage speech recognition, speech synthesis and Ark models under one Volcengine account. Keep existing speech settings and usage, with an optional separate Ark key if the speech key fails authentication. The assistant and workbench can select Ark text models by account. The catalog distinguishes models without an invocation adapter. This updates `io.rabiroute.manager.core` to 0.1.243, `io.rabiroute.manager.voice-assistant` to 1.1.140, `io.rabiroute.manager.video` to 0.2.237, the desktop assistant to 0.2.13 and the shared runtime to 0.15.271.

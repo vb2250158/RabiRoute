@@ -26,7 +26,8 @@ test("Volcengine joins Ark with its speech account while quota, search and setti
   assert.equal(first.connectionId, "saved-tts");
   assert.equal(second.connectionId, "other");
   assert.equal(first.catalog?.count, "4 个模型");
-  assert.deepEqual(first.abilities.map(item => item.label), ["语音识别", "语音合成", "文字对话", "三维模型"]);
+  assert.deepEqual(first.abilities.map(item => item.label), ["语音识别", "语音合成", "文字对话", "仅供查看"]);
+  assert.equal(first.abilities.at(-1)?.detail, "三维模型");
   assert.deepEqual(first.catalog?.allModels.filter(m => m.speechSettings).map(m => m.serviceId), ["saved-asr", "saved-tts"]);
   assert.deepEqual(first.catalog?.allModels.map(m => m.label), ["bigmodel", "seed-tts-2.0", "Doubao Pro", "3D"]);
   assert.equal(apiModelLibraryRows(entries, "整句出字", false)[0]?.catalog?.models[0]?.serviceId, "saved-asr");
@@ -44,6 +45,38 @@ test("Volcengine joins Ark with its speech account while quota, search and setti
   const legacy = apiModelLibraryRows(entries.slice(0, 3).map(item => ({ ...item, providerAccountId: undefined })), "", false);
   assert.deepEqual(legacy.map(item => item.id), ["saved-asr", "other", "saved-tts"]);
   assert.equal(legacy[2].connectionId, "saved-tts");
+});
+
+test("Volcengine lists each connected Ark operation once, with a separate group for catalog-only entries", () => {
+  const ark = (model: string, kind: string, arkOperation?: string, catalogReference = false) => {
+    const entry = { ...base, id: "api-" + model, name: "Ark", provider: "volcengine", providerAccountId: "owner",
+      catalogProvider: "compatible", model, modelId: model, kind, endpoint: "", arkOperation, catalogReference };
+    return { ...entry, ...apiModelLibraryCapabilities(entry, false) };
+  };
+  const entries = [
+    ark("chat", "llm"), ark("chat-2", "llm"),
+    ark("doubao-seed-translation-old", "llm", undefined, true),
+    ark("image-v1", "image", "image"), ark("image-v2", "image", "image"), ark("video", "video", "video"),
+    ark("audio", "audio", "audio"), ark("mesh", "3d", "3d"),
+    ark("text-vectors", "embedding", "embedding"), ark("image-vectors", "embedding", "multimodal-embedding"),
+    ark("translate", "llm", "translation"), ark("legacy", "llm", undefined, true), ark("future", "other", undefined, true)
+  ];
+  const [account] = apiModelLibraryRows(entries, "", false);
+  assert.deepEqual(account.abilities.map(item => item.label), [
+    "文字对话", "图片生成", "视频生成", "音频生成", "三维生成", "向量模型", "文本翻译", "仅供查看"
+  ]);
+  assert.equal(account.abilities.at(-1)?.detail, "文本翻译、文本模型、其他模型");
+  const matches = apiModelIndividualRows(entries, "文本翻译", false);
+  assert.deepEqual(matches.map(item => [item.modelId, item.catalogReference]), [["doubao-seed-translation-old", true], ["translate", false]]);
+  assert.equal(matches[0].abilities[0].icon, "mdi-book-open-outline");
+  assert.equal(matches[1].abilities[0].icon, "mdi-translate");
+  assert.equal(apiModelIndividualRows(entries, "多模态向量", false)[0].modelId, "image-vectors");
+  const references = apiModelIndividualRows(entries, "仅供查看", false);
+  assert.deepEqual(references.map(item => item.modelId), ["doubao-seed-translation-old", "legacy", "future"]);
+  const [readOnly] = apiModelLibraryRows(entries.filter(entry => entry.catalogReference), "", true);
+  assert.deepEqual(readOnly.abilities.map(item => item.label), ["Reference only"]);
+  assert.equal(apiModelLibraryCapabilities(entries[2], true).abilities[0].label, "Translation");
+  assert.equal(apiModelLibraryCapabilities(entries[9], true).abilities[0].label, "Multimodal embeddings");
 });
 
 test("Volcengine account writes omit untouched credentials and previews only persist safe grouping metadata", () => {

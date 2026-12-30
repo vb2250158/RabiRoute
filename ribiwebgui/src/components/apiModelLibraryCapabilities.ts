@@ -4,7 +4,7 @@ import type { AutoDlWorkflow } from "./apiModelCatalog";
 import type { ModelLibraryCapability } from "./modelLibraryPresentation";
 
 type Copy = readonly [zh: string, en: string];
-type Service = { kind: string; provider: string; model: string; endpoint: string; voice?: string; recognitionMode?: string; workflow?: AutoDlWorkflow; catalogReference?: boolean };
+type Service = { kind: string; provider: string; model: string; endpoint: string; voice?: string; recognitionMode?: string; workflow?: AutoDlWorkflow; catalogReference?: boolean; arkOperation?: string };
 const kinds: Record<string, readonly [Copy, Copy, string]> = {
   llm: [["文字对话", "Text conversation"], ["接收文字和对话上下文，生成回复。", "Generate replies from text and conversation history."], "mdi-chat-processing-outline"],
   search: [["联网搜索", "Web search"], ["搜索网页并返回相关来源。", "Find relevant pages and return sources."], "mdi-web"],
@@ -18,7 +18,17 @@ const volcanoTts = "https://docs.volcengine.com/docs/doubao-voice/bidirectional-
 const volcanoAsr = "https://docs.volcengine.com/docs/doubao-voice/bidirectional-streaming-automatic-speech-recognition-websocket?lang=zh";
 const ttsModels = new Set(volcanoVoices.map(voice => voice.model).concat(["seed-icl-1.0", "seed-icl-2.0"]));
 const arkKinds: Record<string, Copy> = {
-  embedding: ["向量模型", "Embeddings"], "3d": ["三维模型", "3D models"], audio: ["音频模型", "Audio models"], other: ["其他模型", "Other models"]
+  llm: ["文本模型", "Text models"], embedding: ["向量模型", "Embeddings"], "3d": ["三维模型", "3D models"],
+  audio: ["音频模型", "Audio models"], translation: ["文本翻译", "Translation"], other: ["其他模型", "Other models"]
+};
+const arkOperations: Record<string, readonly [Copy, Copy, string]> = {
+  image: [kinds.image[0], ["通过方舟生成图片。", "Generate images through Ark."], kinds.image[2]],
+  video: [kinds.video[0], ["通过方舟生成视频。", "Generate videos through Ark."], kinds.video[2]],
+  audio: [["音频生成", "Audio generation"], ["通过方舟生成音频。", "Generate audio through Ark."], "mdi-waveform"],
+  "3d": [["三维生成", "3D generation"], ["通过方舟生成三维模型。", "Generate 3D models through Ark."], "mdi-cube-outline"],
+  embedding: [arkKinds.embedding, ["将文本转换为向量。", "Convert text into embeddings."], "mdi-vector-polyline"],
+  "multimodal-embedding": [["多模态向量", "Multimodal embeddings"], ["将多模态输入转换为向量。", "Convert multimodal inputs into embeddings."], "mdi-vector-polyline"],
+  translation: [arkKinds.translation, ["将文本翻译成目标语言。", "Translate text into a target language."], "mdi-translate"]
 };
 
 function autoDlCapabilities(workflow: AutoDlWorkflow, english: boolean): ModelLibraryCapability[] {
@@ -83,11 +93,22 @@ export function apiModelLibraryCapabilities(service: Service, english: boolean):
   const add = (id: string, title: Copy, description: Copy, detail?: Copy) =>
     abilities.push({ id, label: title[lang], description: description[lang], ...(detail && { detail: detail[lang] }) });
   const kind = Object.hasOwn(kinds, service.kind) ? kinds[service.kind] : undefined;
-  if (service.provider === "volcengine" && service.catalogReference) {
-    const title = kind?.[0] ?? (Object.hasOwn(arkKinds, service.kind) ? arkKinds[service.kind] : arkKinds.other);
-    add("ark-reference:" + service.kind, title, ["方舟目录中的模型，当前仅可查看。", "Listed by Ark. This model is currently for reference only."]);
-    abilities[0]!.icon = "mdi-book-open-outline";
-    return { abilities };
+  if (service.provider === "volcengine") {
+    const operation = service.arkOperation;
+    const known = operation && Object.hasOwn(arkOperations, operation) ? arkOperations[operation] : undefined;
+    if (service.catalogReference) {
+      // Older catalogs put translation under llm without a dedicated operation.
+      const type = /^doubao-seed-translation(?:-|$)/i.test(service.model) ? "translation" : service.kind;
+      const title = known?.[0] ?? (Object.hasOwn(arkKinds, type) ? arkKinds[type] : kind?.[0] ?? arkKinds.other);
+      add("ark-reference:" + type, title, ["方舟目录中的模型，当前仅可查看。", "Listed by Ark. This model is currently for reference only."]);
+      abilities[0]!.icon = "mdi-book-open-outline";
+      return { abilities };
+    }
+    if (operation && known) {
+      add(operation, known[0], known[1]);
+      abilities[0]!.icon = known[2];
+      return { abilities };
+    }
   }
   if (kind) {
     add(service.kind, kind[0], kind[1]);

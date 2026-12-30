@@ -28,17 +28,36 @@ function modelKinds(item,id) {
   if (/^(doubao-seed(-|$)|doubao-1[.-]|deepseek-|glm-|kimi-|qwen-)/i.test(id)) return ['llm'];
   return ['other'];
 }
+const enabled = field => field === true || ['enabled','true','supported'].includes(normalized(field)) || field?.enabled === true;
 function protocol(item) {
+  if (/^doubao-seed-translation-/i.test(item.id)) return undefined;
   const entries = Object.entries(item.api_supported ?? {});
-  const enabled = field => field === true || ['enabled','true','supported'].includes(normalized(field)) || field?.enabled === true;
   const chat = entries.find(([key])=>['chat','chatcompletion','chatcompletions','apiv3chatcompletions'].includes(normalized(key)));
   const responses = entries.find(([key])=>['response','responses','apiv3responses'].includes(normalized(key)));
   if (responses && enabled(responses[1])) return 'responses';
   if (chat && enabled(chat[1])) return 'chat';
-  if (chat || responses || entries.length || /^doubao-seed-translation-/i.test(item.id)) return undefined;
+  if (chat || responses || entries.length) return undefined;
   return values(item.task_type).includes('responses') ? 'responses' : 'chat';
 }
-export function arkModels(payload) {
+// Only the Manager supplies the dedicated transports. A standalone chat
+// client can still display these entries without dispatching them as chat.
+const specializedRoutes = new Map([
+  ['image', [['image', 'imagesgenerations']]],
+  ['video', [['video', 'contentsgenerations']]],
+  ['3d', [['3d', 'contentsgenerations']]],
+  ['audio', [['audio', 'contentsgenerations']]],
+  ['embedding', [['multimodal-embedding','embeddingsmultimodal'], ['embedding','embeddings']]],
+  ['llm', [['translation', 'responses']]],
+]);
+function specialized(item,kind,id,supportsOperation) {
+  if (!supportsOperation) return [];
+  const flags = new Map(Object.entries(item.api_supported ?? {})
+    .map(([route,value])=>[normalized(route).replace(/^apiv3/,''),enabled(value)]));
+  return (specializedRoutes.get(kind) ?? [])
+    .filter(([name,route])=>supportsOperation(name,id) && (!flags.size || flags.get(route)))
+    .map(([name])=>name);
+}
+export function arkModels(payload, supportsOperation) {
   if (!Array.isArray(payload?.data)) throw Error('MODEL_CATALOG_INVALID');
   const result = new Map();
   for (const item of payload.data) {
@@ -53,15 +72,17 @@ export function arkModels(payload) {
       const key = kind+':'+id;
       if (result.has(key)) continue;
       const arkProtocol = kind === 'llm' && protocol(item);
+      const operations = arkProtocol ? [] : specialized(item,kind,id,supportsOperation);
       const levels = values(item.effort?.supported_levels);
       result.set(key,{kind,model:id,modelLabel:label,
-        ...(arkProtocol ? {arkProtocol,...(levels.length ? {reasoningLevels:[...new Set(levels)]} : {})} : {catalogReference:true})});
+        ...(arkProtocol ? {arkProtocol,...(levels.length ? {reasoningLevels:[...new Set(levels)]} : {})}
+          : operations.length ? {arkOperation:operations[0],arkOperations:operations} : {catalogReference:true})});
     }
   }
   return [...result.values()];
 }
 
-export async function discoverArkModels({resolveCredential, fetcher=fetch, signal}) {
+export async function discoverArkModels({resolveCredential, fetcher=fetch, signal, supportsOperation}) {
   const key = await resolveCredential();
   if (!key) throw Error('MODEL_CATALOG_KEY_REQUIRED');
   const url = new URL('https://ark.cn-beijing.volces.com/api/v3/models');
@@ -78,7 +99,7 @@ export async function discoverArkModels({resolveCredential, fetcher=fetch, signa
       if ((size+=value.length)>8*1024*1024) throw Error('MODEL_CATALOG_LIMIT');
       chunks.push(value);
     }
-    return arkModels(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    return arkModels(JSON.parse(Buffer.concat(chunks).toString('utf8')),supportsOperation);
   } finally {
     if (reader) { await reader.cancel().catch(()=>{}); reader.releaseLock(); }
   }

@@ -25,6 +25,9 @@ test('standalone picker and saved model route Responses, refresh on key change a
       return Response.json({data:[
         {id:'responses-only',domain:'LLM',api_supported:{chat_completions:false,responses:true}},
         {id:'chat',domain:'LLM'},{id:'image',domain:'ImageGeneration'},
+        {id:'doubao-seed-translation-fixture',domain:'LLM',api_supported:{translation:true}},
+        {id:'reference-only',domain:'LLM',api_supported:{responses:false,chat_completions:false}},
+        {id:'audio-only',domain:'Audio'},
       ]});
     }
     assert.ok(url===base+'responses'||url===target.endpoint);
@@ -87,4 +90,16 @@ test('standalone picker and saved model route Responses, refresh on key change a
   assert.equal(calls[3].url,target.endpoint);
   assert.ok(calls[3].body.messages);
   assert.deepEqual(catalogs,['Bearer fixture-first','Bearer fixture-first','Bearer fixture-first','Bearer fixture-second']);
+  for(const id of ['image','audio-only','reference-only','doubao-seed-translation-fixture']){
+    await command({action:'settings',patch:{llmModel:id}});
+    await send('manual-'+id,false);
+  }
+  assert.equal(calls.length,4);
+  await app.dispose();
+  app=await open();
+  await send('restored-specialist',false);
+  assert.equal(calls.length,4);
+  await command({action:'settings',patch:{llmModel:'ep-private-chat-fixture'}});
+  await send('private-chat');
+  assert.equal(calls[4].body.model,'ep-private-chat-fixture');
 });

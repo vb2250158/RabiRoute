@@ -192,7 +192,7 @@ export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolv
     return { accounts: [{ number: 1, ...value }] };
   }
 
-  async function generate(id, input, parts, signal, onPreview, onUsage) {
+  async function generate(id, input, parts, signal, onPreview, onUsage, _effort, _tool, generationTimeoutMs=120000) {
     const account = await resolveDesktopAuthorization?.();
     if (!account) throw Error('MODEL_SERVICE_WORKBUDDY_SIGNIN_REQUIRED');
     const row = (await listForAccount(account)).find(model => model.id === id);
@@ -204,7 +204,7 @@ export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolv
       endpoint: completionUrl,
       model: row.model,
       signal: AbortSignal.any([lifecycleSignal, signal].filter(Boolean)),
-      timeoutMs: 120000,
+      timeoutMs: generationTimeoutMs,
       onUsage,
       resolveCredential: async () => account.accessToken,
       initialPrompts: [{ role: 'system', content: 'You are a helpful assistant.' }],

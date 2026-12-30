@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initialAssistantSettings, patchAssistantSettings } from '../src/assistant-settings.mjs';
-import { modelCredentialRef, listProviderModels } from '../src/model-providers.mjs';
+import { isArkChatModel, modelCredentialRef, listProviderModels } from '../src/model-providers.mjs';
 import { createChatModel } from '../src/chat-model.mjs';
 
 test('WorkBuddy and compatible settings restore independently while speech changes survive', () => {
@@ -71,4 +71,24 @@ test('Volcengine Ark rejects a speech endpoint when used for text models', async
     listProviderModels({kind:'llm',provider:'volcengine',endpoint:'wss://openspeech.bytedance.com/api/v3/tts/bidirection',resolveCredential:async()=> 'must-not-read'}),
     /ASSISTANT_MODEL_ENDPOINT_INVALID/
   );
+});
+
+test('specialized Ark operations do not qualify as chat even with a text protocol hint',()=>{
+  const chat={kind:'llm',arkProtocol:'responses'};
+  assert.ok(isArkChatModel(chat));
+  assert.ok(isArkChatModel({...chat,invocation:'generate-text'}));
+  for(const arkOperation of ['image','video','3d','audio','embedding','multimodal-embedding','translation']){
+    assert.equal(isArkChatModel({...chat,arkOperation}),false);
+  }
+  for(const extra of [{catalogReference:true},{invocation:'invoke-ark'},{invocation:null},{kind:'audio'},{arkProtocol:undefined}]){
+    assert.equal(isArkChatModel({...chat,...extra}),false);
+  }
+});
+
+test('Ark audio and translation models cannot replace a streaming voice or recognizer',()=>{
+  const current=initialAssistantSettings();
+  for(const model of ['seed-audio-fixture','doubao-seed-translation-fixture']){
+    assert.throws(()=>patchAssistantSettings(current,{ttsProvider:'volcengine',ttsModel:model}),/SPEECH_MODEL_UNSUPPORTED/);
+    assert.throws(()=>patchAssistantSettings(current,{asrMode:'volcengine',asrModel:model}),/SPEECH_MODEL_UNSUPPORTED/);
+  }
 });
