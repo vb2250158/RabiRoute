@@ -36,6 +36,8 @@ export type PeerAgentEndpointOptions = {
   localOptions(request: AgentThreadRequest): AgentThreadRequestOptions;
   /** Original Manager ingress principal, never a source assertion from JSON. */
   principal(request: IncomingMessage): RabiLinkAgentPrincipal | undefined;
+  /** Revalidate the account hop only for prepared execution and receipt lookup. */
+  preparedAccountPrincipal?(request: IncomingMessage): RabiLinkAgentPrincipal | undefined;
   assertCurrent?(): void;
   executeOwner?: typeof executeEndpointOnOwner;
   recoverOwner?: typeof recoverEndpointOwnerReceipt;
@@ -52,6 +54,21 @@ const unwrap = (value: unknown): PeerAgentResponse => {
   if (result.code === -1 || result.ok === false) throw new Error(String(result.message || result.error?.message || "Peer Manager operation failed."));
   return result;
 };
+
+// Ledger routing metadata is deliberately absent from endpoint identity hashes.
+// Check both copies before an account peer can execute or look up a receipt.
+function matchesAccountOwner(delivery: PreparedEndpointDelivery, owner: string): boolean {
+  const party = delivery?.preparation?.source;
+  if (!party || (party.endpoint && party.connection)) return false;
+  const direct = (source?: PreparedEndpointDelivery["source"]) => {
+    if (!source || !source.managerInstanceId || source.managerInstanceId !== delivery.target?.managerInstanceId) return false;
+    if (source.kind === "connection") return source.transport === "local" && source.id === source.managerInstanceId
+      && source.ledgerOwnerDeviceId === owner;
+    return source.kind === "local" && source.ownerDeviceId === owner
+      && (source.ledgerOwnerDeviceId === undefined || source.ledgerOwnerDeviceId === owner);
+  };
+  return direct(delivery.source) && direct(party.endpoint ?? party.connection);
+}
 
 /** Existing application transport supplies trust; this bridge only locates exact execution owners. */
 export function createPeerAgentEndpointBridge(options: PeerAgentEndpointOptions) {
@@ -241,16 +258,20 @@ export function createPeerAgentEndpointBridge(options: PeerAgentEndpointOptions)
     const body = result as Record<string, unknown>;
     return { status: body.code === -1 ? body.errorCode === "DELIVERY_NOT_RESERVED" ? 404 : 409 : 200, body };
   }
-  function preparePeerRequest(request: IncomingMessage, signal?: AbortSignal) {
-    const current = fence(), principal = options.principal(request);
-    if (!principal?.deviceOwner || principal.scope !== options.scope()) throw new Error("An authenticated peer Manager connection is required.");
+  function preparePeerRequest(request: IncomingMessage, signal?: AbortSignal, accountSource?: PeerAgentEndpointOptions["preparedAccountPrincipal"]) {
+    const current = fence(), legacy = options.principal(request);
+    // Pin the verifier before reading the body. Never switch credentials mid-request.
+    const account = legacy ? undefined : accountSource;
+    const principal = account ? account(request) : legacy;
+    if (!principal?.deviceOwner || !principal.scope || (!account && principal.scope !== options.scope()))
+      throw new Error("An authenticated peer Manager connection is required.");
     const guard = () => {
       current(); signal?.throwIfAborted();
-      const now = options.principal(request);
+      const now = account ? account(request) : options.principal(request);
       if (!now?.deviceOwner || now.scope !== principal.scope || now.sourceDeviceId !== principal.sourceDeviceId) throw new Error("Original peer caller changed.");
     };
     guard();
-    return { principal, guard };
+    return { principal, guard, viaAccount: Boolean(account) };
   }
   function prepareOriginalChatCompletion(request: IncomingMessage, signal?: AbortSignal) {
     const { principal, guard } = preparePeerRequest(request, signal);
@@ -262,9 +283,11 @@ export function createPeerAgentEndpointBridge(options: PeerAgentEndpointOptions)
     };
   }
   function prepareExecution(request: IncomingMessage, signal?: AbortSignal) {
-    const { principal, guard } = preparePeerRequest(request, signal);
+    const { principal, guard, viaAccount } = preparePeerRequest(request, signal, options.preparedAccountPrincipal);
     return async (input: { ledgerOwnerDeviceId: string; delivery: PreparedEndpointDelivery }, reconcile: boolean) => {
       guard(); const delivery = input.delivery;
+      if (viaAccount && (input.ledgerOwnerDeviceId !== principal.sourceDeviceId || !matchesAccountOwner(delivery, principal.sourceDeviceId)))
+        throw new Error("Prepared account delivery does not match the authenticated owner.");
       if (!delivery?.target || delivery.target.ownerDeviceId !== options.localDeviceId()
         || !(delivery.target.kind === 'local' || delivery.target.kind === 'instance'
           && delivery.target.instanceId === options.managerInstanceId && delivery.target.nodeId === options.managerInstanceId))

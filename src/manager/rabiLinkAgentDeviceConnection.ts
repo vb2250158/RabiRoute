@@ -46,6 +46,13 @@ export function rabiLinkAgentTaskSource(request: IncomingMessage, config: RabiLi
   return principal?.deviceOwner ? principal : undefined;
 }
 
+/** Only the signed hop of this Manager's current account can own a prepared request. */
+export function rabiLinkPreparedAccountSource(request: IncomingMessage, account: RabiLinkConnectionConfig | undefined,
+  localDeviceId: string, generation: string): RabiLinkAgentPrincipal | undefined {
+  if (!account || account.deviceId !== localDeviceId || !hasAuthenticatedConnectionRequest(request)) return undefined;
+  return rabiLinkAgentTaskSource(request, account, generation);
+}
+
 /** Keep a stable origin-issued session key even when its display title changes. */
 export function encodeComputerPeerSource(sourceId: string, label?: string): string {
   const key = createHash('sha256').update(sourceId).digest('hex');
