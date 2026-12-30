@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +11,19 @@ import { createModelServiceTransfer } from './src/model-service-transfer.mjs';
 import { createVoiceAssistantOperations } from './src/operations.mjs';
 
 const allow = () => true;
+
+test('an independent Ark grant is never required or included when sharing an approved speech key', async t=>{
+  const {owner,models}=await pc(t);
+  const apiKey=randomUUID(), arkApiKey=randomUUID();
+  await models.save({kind:'provider',provider:'volcengine',name:'火山引擎',apiKey,arkApiKey});
+  const speech=kind=>kind==='asr'||kind==='tts';
+  const [item]=await owner.transferableServices('asr',speech);
+  assert.equal(item.provider,'volcengine');
+  const received=await owner.prepareModelTransfer('asr',item.id,speech);
+  assert.equal(received.service.apiKey,apiKey);
+  assert.equal(JSON.stringify(received).includes(arkApiKey),false);
+  await assert.rejects(owner.prepareModelTransfer('asr',item.id,kind=>kind==='asr'),/TRANSFER_CHANGED/);
+});
 const mobile = { mobile: true };
 const compatible = { kind: 'llm', provider: 'compatible' };
 const openCode = { ...compatible, name: 'OpenCode API', model: 'go-test',

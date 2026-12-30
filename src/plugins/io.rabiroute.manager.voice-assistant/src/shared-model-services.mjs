@@ -2,7 +2,7 @@ import workflows from '../../../../packages/autodl-workflows/catalog.json' with 
 
 const videoWorkflows = new Map(workflows.filter(row => row.outputType === 'video')
   .map(({ id, name, uuid, outputType, input_rules }) => [id, { id, name, uuid, outputType, input_rules }]));
-const savedTextProviders = new Set(['compatible', 'workbuddy-cn']);
+const savedTextProviders = new Set(['compatible', 'volcengine', 'workbuddy-cn']);
 
 export const supportsSavedTextProvider = provider => savedTextProviders.has(provider);
 
@@ -44,6 +44,8 @@ export function sharedApiModelRows(services, kind, allowed) {
     const { invocation, workflow } = withModelServiceInvocation(service);
     rows.push({ id, kind, name, provider, model, configured: configured === true,
       ...(catalogProvider ? { catalogProvider, connectionId, connectionName, modelLabel } : {}),
+      ...(service.providerAccountId ? { providerAccountId:service.providerAccountId,providerAccountName:service.providerAccountName } : {}),
+      ...(service.reasoningLevels ? {reasoningLevels:service.reasoningLevels} : {}),
       ...(service.catalogReference ? { catalogReference:true } : {}),
       ...(workflow ? { workflow } : {}),
       invocation, callable: invocation !== null });

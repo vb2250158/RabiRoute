@@ -1,6 +1,7 @@
 import type { SpeechManagedModel } from "@shared/speechModelManagement";
 import type { LocalCliProvider } from "../localCliCatalog";
 import { apiModelGroup } from "../modelApiFamilies";
+import type { VolcengineCatalog } from "./apiModelCatalog";
 import { speechModelDetails } from "./speechModelLibraryDetails";
 
 export type ModelLibraryCapability = { id: string; label: string; description: string; detail?: string; icon?: string; sourceUrl?: string };
@@ -18,15 +19,18 @@ export type ModelLibraryRow = {
 };
 
 type CliModelMatches = readonly { id: string; label: string }[];
-type ApiCatalogModel = { kind?: string; catalogReference?: boolean; id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string };
+type ApiCatalogModel = { kind?: string; catalogReference?: boolean; id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string; speechSettings?: boolean };
 export type ModelQuotaSource = "codex-subscription" | "grok-subscription" | "workbuddy-http" | "opencode-go" | "autodl-comfyui" | "volcengine";
 export const isMediaQuotaSource = (source?: ModelQuotaSource) => source === "autodl-comfyui" || source === "volcengine";
 const subscriptionQuotaSources = new Set<ModelQuotaSource>(["codex-subscription", "grok-subscription", "workbuddy-http"]);
 export type ApiModelLibraryRow = ModelLibraryRow & {
   catalogReference?: boolean;
+  providerAccountId?: string;
+  arkIssue?: string;
   modelId?: string;
   modelLabel?: string;
   serviceId?: string;
+  modelServiceId?: string;
   serviceName?: string;
   connectionId?: string;
   connectionName?: string;
@@ -35,12 +39,13 @@ export type ApiModelLibraryRow = ModelLibraryRow & {
   catalog?: { count: string; models: readonly ApiCatalogModel[]; allModels: readonly ApiCatalogModel[]; workflows?: boolean };
 };
 type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string; kind?: string; catalogReference?: boolean; catalogProvider?: string;
-  connectionId?: string; connectionName?: string; modelLabel?: string };
+  connectionId?: string; connectionName?: string; modelLabel?: string; providerAccountId?: string; providerAccountName?: string };
 
-export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], search: string, isEnglish: boolean): ApiModelLibraryRow[] {
+export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], search: string, isEnglish: boolean, ark: readonly VolcengineCatalog[] = []): ApiModelLibraryRow[] {
   const query = search.trim().toLocaleLowerCase();
   const matches = (value: string) => value.toLocaleLowerCase().includes(query);
-  const matchesEntry = (entry: ApiModelLibraryEntry) => [entry.name, entry.modelId, entry.runtime, entry.modelLabel ?? "", entry.connectionName ?? ""].some(matches)
+  const matchesEntry = (entry: ApiModelLibraryEntry) => [entry.name, entry.modelId, entry.runtime, entry.modelLabel ?? "", entry.connectionName ?? "",
+    ...(entry.provider === "volcengine" ? ["火山引擎", "Volcengine", entry.kind ?? "", entry.catalogProvider === "compatible" ? "火山方舟 Ark" : "豆包语音"] : [])].some(matches)
     || entry.abilities.some(ability => matches(ability.label));
   const groups = new Map<string, ApiModelLibraryEntry[]>();
   const rows: ApiModelLibraryRow[] = [];
@@ -58,29 +63,47 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
   }
 
   const grouped: ApiModelLibraryRow[] = [];
+  const arkStatus = new Map(ark.map(item => [item.providerAccountId, item.status]));
+  const accountsByName = new Map<string, string[]>();
+  for (const [id, [entry]] of groups) {
+    if (entry.provider !== "volcengine" || !entry.providerAccountId) continue;
+    const name = apiModelGroup(entry, isEnglish)!.label;
+    accountsByName.set(name, [...(accountsByName.get(name) ?? []), id]);
+  }
   for (const [id, group] of groups) {
-    const apiGroup = apiModelGroup(group[0]);
+    const apiGroup = apiModelGroup(group[0], isEnglish);
     const workflows = id === "api-family:autodl";
     const openCode = group[0].catalogProvider === "opencode-go" && group[0].connectionId ? group[0] : undefined;
-    const quotaSource = workflows ? "autodl-comfyui" : openCode ? "opencode-go"
+    const account = group[0].provider === "volcengine" && group[0].providerAccountId;
+    const status = account && arkStatus.get(account);
+    const arkIssue = status === "auth-failed" ? (isEnglish ? "Check Ark API key" : "请检查方舟密钥")
+      : status === "forbidden" ? (isEnglish ? "Check Ark access" : "请检查方舟权限")
+      : status === "unavailable" ? (isEnglish ? "Ark catalog unavailable" : "方舟目录暂不可用")
+      : status === "unconfigured" ? (isEnglish ? "Connect Ark" : "方舟尚未接入") : undefined;
+    const tts = account && group.find(row => row.kind === "tts" && row.catalogProvider !== "compatible");
+    const quotaSource = tts ? "volcengine" : workflows ? "autodl-comfyui" : openCode ? "opencode-go"
       : group.map(row => row.provider as ModelQuotaSource).find(provider => subscriptionQuotaSources.has(provider));
-    const name = apiGroup?.label ?? "AutoDL";
+    const title = apiGroup?.label ?? "AutoDL";
+    const sameName = account ? accountsByName.get(title) : undefined;
+    const name = sameName && sameName.length > 1 ? `${title} · ${sameName.indexOf(id) + 1}` : title;
     const family = apiGroup?.family ?? (workflows ? "AutoDL" : undefined);
-    const matching = matches(name) ? group : group.filter(matchesEntry);
+    const matching = matches(name) || (arkIssue && matches(arkIssue)) ? group : group.filter(matchesEntry);
     if (!matching.length) continue;
     const allModels = group.map(row => ({
       kind: row.kind, catalogReference: row.catalogReference,
-      id: row.modelId, label: row.modelLabel || (family && row.name.startsWith(family + " · ") ? row.name.slice(family.length + 3) : row.catalogProvider === "compatible" ? row.modelId : row.name),
+      id: row.modelId, label: row.modelLabel || (account ? row.modelId : family && row.name.startsWith(family + " · ") ? row.name.slice(family.length + 3) : row.catalogProvider === "compatible" ? row.modelId : row.name),
+      ...(account && row.catalogProvider !== "compatible" && (row.kind === "asr" || row.kind === "tts") ? { speechSettings: true } : {}),
       serviceId: row.id, abilities: row.abilities, sourceUrl: row.sourceUrl
     }));
     const modelKey = (model: ApiCatalogModel) => JSON.stringify([model.kind, model.id]);
     const count = new Set(allModels.map(modelKey)).size;
     const matchingIds = new Set(matching.map(row => row.id));
-    const summary = [...new Map(group.flatMap(row => row.abilities).map(ability => [ability.id, ability])).values()];
+    const summary = [...new Map(group.flatMap(row => account ? row.abilities.slice(0, 1) : row.abilities).map(ability => [ability.id, ability])).values()];
     grouped.push({
       id,
       name,
-      ...(group[0].catalogProvider === "compatible" ? { connectionId: group[0].connectionId } : {}),
+      ...(account ? { providerAccountId: account, arkIssue } : group[0].catalogProvider === "compatible" ? { connectionId: group[0].connectionId } : {}),
+      ...(tts ? { connectionId: tts.id, quotaUrl: "https://console.volcengine.com/speech/app" } : {}),
       ...(openCode ? { connectionId: openCode.connectionId, sourceUrl: "https://opencode.ai/docs/console/go/" } : {}),
       abilities: workflows ? summary.map(ability => ({
         ...ability, detail: isEnglish ? "See the workflow for supported inputs and settings." : "适用范围和参数见各工作流。",
@@ -116,10 +139,11 @@ export function apiModelIndividualRows(entries: readonly ApiModelLibraryEntry[],
       : [{ id: service.modelId, catalogReference: service.catalogReference, label: service.modelLabel, abilities: service.abilities, sourceUrl: service.sourceUrl }];
     for (const model of models) {
       if (!model.id) continue;
-      const id = JSON.stringify([service.id, model.id]);
+      const id = JSON.stringify(service.providerAccountId && "kind" in model ? [service.id, model.kind, model.id] : [service.id, model.id]);
       if (rows.has(id)) continue;
       rows.set(id, {
         id, name: model.label || model.id, modelId: model.id, catalogReference: model.catalogReference,
+        ...(service.providerAccountId && "serviceId" in model && { providerAccountId: service.providerAccountId, modelServiceId: model.serviceId }),
         serviceId: service.id, serviceName: service.connectionName || service.name,
         abilities: model.abilities, sourceUrl: model.sourceUrl,
         runtime: service.runtime, runtimeIcon: service.runtimeIcon, size: "—"

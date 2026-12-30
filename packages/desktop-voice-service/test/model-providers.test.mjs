@@ -49,3 +49,26 @@ test('catalog rejects unsupported services and insecure remote endpoints before 
   }
   assert.equal(calls,0);
 });
+
+test('Volcengine Ark is an OpenAI-compatible text provider and catalog uses its own endpoint', async()=>{
+  const endpoint='https://ark.cn-beijing.volces.com/api/v3/chat/completions';
+  let requestUrl, requestKey;
+  const models=await listProviderModels({kind:'llm',provider:'volcengine',endpoint,resolveCredential:async()=> 'fixture-volc-key',
+    fetcher:async(url,options)=>{
+      requestUrl=url.href;
+      requestKey=options.headers.Authorization;
+      return Response.json({data:[{id:'doubao-seed-2-2-turbo-261215',name:'Doubao Seed 2.2 Turbo'},{id:'doubao-seed-2-2-turbo-261215'},
+        {id:'responses-only',domain:'LLM',api_supported:{chat_completions:false,responses:true}}]});
+    }});
+  assert.equal(requestUrl,'https://ark.cn-beijing.volces.com/api/v3/models');
+  assert.equal(requestKey,'Bearer fixture-volc-key');
+  assert.deepEqual(models,[{id:'doubao-seed-2-2-turbo-261215',label:'Doubao Seed 2.2 Turbo',arkProtocol:'chat'},
+    {id:'responses-only',label:'responses-only',arkProtocol:'responses'}]);
+});
+
+test('Volcengine Ark rejects a speech endpoint when used for text models', async()=>{
+  await assert.rejects(
+    listProviderModels({kind:'llm',provider:'volcengine',endpoint:'wss://openspeech.bytedance.com/api/v3/tts/bidirection',resolveCredential:async()=> 'must-not-read'}),
+    /ASSISTANT_MODEL_ENDPOINT_INVALID/
+  );
+});

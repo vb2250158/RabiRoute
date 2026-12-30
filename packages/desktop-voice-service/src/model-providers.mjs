@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
 import { validateProviderEndpoint } from './provider-profiles.mjs';
 import { runWorkBuddyCli } from './workbuddy-cli.mjs';
+import { ARK_CHAT_ENDPOINT } from './ark-chat.mjs';
+import { discoverArkModels } from './ark-models.mjs';
 export const modelProviders = [
   { id:'compatible',label:'OpenAI / 兼容服务',endpoint:'https://api.openai.com/v1/chat/completions' },
+  { id:'volcengine',label:'火山引擎',endpoint:ARK_CHAT_ENDPOINT },
   { id:'workbuddy-cli',label:'WorkBuddy 国内版 · 官方登录',endpoint:'codebuddy://cn',credentialMode:'official-login',hint:'复用本机官方 CodeBuddy 的国内账号登录与额度。刷新模型后选择并保存。' },
   { id:'workbuddy-cn',label:'WorkBuddy 国内版',endpoint:'http://127.0.0.1:18088/v1/chat/completions',hint:'连接已登录国内账号的 WorkBuddy 网关。此处使用网关密钥，不是 CodeBuddy CLI 访问密钥。' },
 ];
@@ -17,6 +20,7 @@ export function validateModelEndpoint(endpoint,provider='compatible') {
   const local=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
   if(url.username||url.password||url.search||url.hash||!(url.protocol==='https:'||url.protocol==='http:'&&local))throw Error('ASSISTANT_MODEL_ENDPOINT_INVALID');
   if(provider==='workbuddy-cn'&&!local)throw Error('ASSISTANT_WORKBUDDY_LOCAL_GATEWAY_REQUIRED');
+  if(provider==='volcengine'&&endpoint!==ARK_CHAT_ENDPOINT)throw Error('ASSISTANT_MODEL_ENDPOINT_INVALID');
   return url.href;
 }
 export function modelCredentialRef(provider,endpoint) {return 'llm:'+provider+':'+createHash('sha256').update(validateModelEndpoint(endpoint,provider)).digest('hex')}
@@ -29,15 +33,17 @@ export function updateModelProfiles(previous,patch) {
   return {...previous,...patch,llmProvider:next,llmEndpoint:current.endpoint,llmModel:current.model,llmProfiles:profiles};
 }
 /** OpenAI-compatible catalog, also used by the existing DSH WorkBuddy gateway. */
-export async function listProviderModels({kind,provider,endpoint,resolveCredential,fetcher=fetch,workbuddyCli}) {
+export async function listProviderModels({kind,provider,endpoint,resolveCredential,fetcher=fetch,workbuddyCli,signal}) {
   if(!['llm','asr','tts'].includes(kind))throw Error('MODEL_CATALOG_KIND_INVALID');
   if(kind==='llm'&&provider==='workbuddy-cli') {
     validateModelEndpoint(endpoint,provider);
     return runWorkBuddyCli({timeoutMs:20000,cli:workbuddyCli});
   }
-  if(provider==='volcengine'||provider==='native')throw Error('MODEL_CATALOG_UNAVAILABLE');
+  if(provider==='native')throw Error('MODEL_CATALOG_UNAVAILABLE');
   if (kind !== 'llm' && provider !== 'compatible') throw Error('MODEL_CATALOG_UNAVAILABLE');
   const url=new URL(kind==='llm'?validateModelEndpoint(endpoint,provider):validateProviderEndpoint(endpoint,provider));
+  if(provider==='volcengine')return (await discoverArkModels({fetcher,resolveCredential,signal}))
+    .filter(row=>row.kind==='llm'&&!row.catalogReference).map(row=>({id:row.model,label:row.modelLabel,arkProtocol:row.arkProtocol}));
   if(url.username||url.password||url.search||url.hash)throw Error('MODEL_CATALOG_ENDPOINT_INVALID');
   const path=url.pathname.replace(/\/(chat\/completions|audio\/(transcriptions|speech))\/?$/,'/models');
   if(path===url.pathname)throw Error('MODEL_CATALOG_UNAVAILABLE');

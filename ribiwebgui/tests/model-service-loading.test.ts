@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
@@ -6,7 +7,9 @@ import { runInNewContext } from "node:vm";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import ts from "typescript";
 import * as vue from "vue";
+import { volcanoCatalog } from "../../packages/desktop-voice-service/src/speech-catalog.mjs";
 import * as catalog from "../src/components/apiModelCatalog";
+import type { ApiModelLibraryRow } from "../src/components/modelLibraryPresentation";
 import { filterPlatforms, platformList } from "../src/components/subscriptionPlatforms";
 import { requestPageRefresh } from "../src/pageRefreshEvent";
 
@@ -20,12 +23,15 @@ const configured = { view: "configured", services: [row("Studio", "compatible")]
 const subscriptions = { view: "subscriptions", services: [row("Codex · A", "codex-subscription"), row("WorkBuddy · B", "workbuddy-http")], providers: {} };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?: (kind: string) => Promise<unknown>) {
+type ServiceFixture = { configured(): Promise<unknown>; post(value: Record<string, unknown>): Promise<unknown> };
+async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?: (kind: string) => Promise<unknown>, fixture?: ServiceFixture,
+  focus?: { focusedService: string; focusedModelService: string }) {
   const window = new EventTarget();
   const document = Object.assign(new EventTarget(), { hidden: false });
   const module = { exports: {} };
   const scope = vue.effectScope();
   const previews = new Map<string, unknown>();
+  const events: string[] = [];
   let start: () => void, stop: () => void;
   const mocks: Record<string, unknown> = {
     vue: { ...vue, onMounted: (fn: typeof start) => { start = fn; }, onBeforeUnmount: (fn: typeof stop) => { stop = fn; } },
@@ -40,25 +46,295 @@ async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?:
       ...catalog, readSharedApiModels: (_device: string, kind: string) => shared!(kind),
       readApiModelCatalog: async (view: string, signal: AbortSignal) => {
         assert.ok(signal instanceof AbortSignal);
-        return view === "configured" ? configured : read();
+        return view === "configured" ? fixture ? fixture.configured() : configured : read();
+      },
+      requestApiModel: async (path: string, init: RequestInit) => {
+        assert.equal(path, "/api/model-services/api-models");
+        assert.equal(init.method, "POST");
+        const headers = new Headers(init.headers);
+        assert.equal(headers.get("x-rabiroute-expected-application-generation-id"), "generation");
+        assert.equal(headers.get("x-rabiroute-expected-manager-instance-id"), "manager");
+        return fixture!.post(JSON.parse(String(init.body)));
       }
     }
   };
   runInNewContext(outputText, {
     window, document, module, exports: module.exports, AbortController, AbortSignal, setTimeout: queueMicrotask,
+    fetch: async (url: string) => {
+      assert.equal(url, "/meta");
+      return { ok: true, json: async () => ({ applicationGenerationId: "generation", managerInstanceId: "manager" }) };
+    },
     require: (name: string) => name.endsWith(".vue") ? {} : mocks[name] ?? required(name)
   });
   const compiled = module.exports as { default: vue.ComponentOptions };
-  const props = vue.reactive({ kind: "all", search: "", deviceId: shared ? "peer" : "" });
-  const state = scope.run(() => compiled.default.setup!(props, { expose() {}, emit() {} } as vue.SetupContext)) as {
-    rows: vue.ComputedRef<{ name: string }[]>;
+  const props = vue.reactive({ kind: "all", search: "", deviceId: shared ? "peer" : "", ...focus });
+  const state = scope.run(() => compiled.default.setup!(props, { expose() {}, emit: (event: string) => events.push(event) } as vue.SetupContext)) as {
+    rows: vue.ComputedRef<ApiModelLibraryRow[]>;
+    detailId: vue.Ref<string>; catalogModelId: vue.Ref<string>;
     apiLoading: vue.ComputedRef<boolean>; apiFailed: vue.ComputedRef<boolean>; subscriptionsLoading: vue.ComputedRef<boolean>;
+    protocols: vue.ComputedRef<{value: string; title: string}[]>; key: vue.Ref<string>;
+    providerAccount: vue.ComputedRef<catalog.ApiModelService>; arkStatus: vue.ComputedRef<catalog.VolcengineCatalog>;
+    draft: vue.Ref<catalog.ApiModelService>; speechSettings: vue.ComputedRef<boolean>; saveNotice: vue.Ref<string>; accountError: vue.Ref<string>;
+    speechModelOptions: vue.ComputedRef<{ value: string }[]>; speechBilling: vue.ComputedRef<{ value: string }[]>;
+    speechVoices: vue.ComputedRef<typeof volcanoCatalog.tts.voices>; speechIssue: vue.ComputedRef<string>;
+    applySpeechModel(model: string): void; applyRecognitionMode(mode: string): void;
+    addApi(): void; chooseProtocol(protocol: string): void; save(): Promise<void>; editApiModel(id: string): void;
+    persist(request: Record<string, unknown>): Promise<void>; openService(id: string): void;
   };
   start!();
   t.after(() => { stop(); scope.stop(); });
   await settle();
-  return { state, window, document, refresh: () => requestPageRefresh(window), previews, names: () => Array.from(state.rows.value, r => r.name).sort() };
+  return { state, window, document, events, refresh: () => requestPageRefresh(window), previews, names: () => Array.from(state.rows.value, r => r.name).sort() };
 }
+
+const volcano = { id: "volcengine", label: "火山豆包", defaults: {} };
+const voiceOwner = { ...row("Voice", volcano.id), kind: "tts", id: "saved-tts", providerAccountId: "saved-tts",
+  providerAccountName: "火山引擎", arkCredential: "shared" as const, configured: true, model: "seed-tts-2.0", voice: "voice" };
+const voiceCatalog = {
+  view: "configured", services: [voiceOwner, { ...voiceOwner, kind: "asr", id: "saved-asr", model: "bigmodel" }],
+  providers: { llm: [{ id: "compatible", label: "Compatible", defaults: {} }, volcano], tts: [volcano], asr: [volcano] }
+};
+const arkCatalog = { view: "subscriptions", services: [], volcengineCatalogs: [{ providerAccountId: "saved-tts", status: "auth-failed", count: 0 }] };
+
+test("a local library link opens exactly the requested ASR service once without waiting for Ark", async t => {
+  const pending = Promise.withResolvers<typeof arkCatalog>();
+  const focus = { focusedService: "api-family:volcengine:saved-tts", focusedModelService: "saved-asr" };
+  const { state, events, refresh } = await mount(t, () => pending.promise, undefined,
+    { configured: async () => voiceCatalog, post: async () => assert.fail("navigation must not save") }, focus);
+  assert.equal(state.detailId.value, focus.focusedService);
+  assert.equal(state.catalogModelId.value, "saved-asr");
+  state.detailId.value = "";
+  pending.resolve(arkCatalog);
+  await settle();
+  await refresh();
+  assert.equal(state.detailId.value, "");
+  assert.deepEqual(events, ["modelFocusHandled"]);
+});
+
+test("Ark waits for a matching subscription and never substitutes the same model on another account", async t => {
+  const entry = { ...voiceOwner, kind: "llm", model: "matching-name", id: "ark-child", catalogProvider: "compatible" };
+  const other = { ...voiceOwner, id: "second", providerAccountId: "second" };
+  const models = { ...arkCatalog, services: [entry, { ...entry, id: "ark-other", providerAccountId: "second" }] };
+  const fixture = { configured: async () => ({ ...voiceCatalog, services: [...voiceCatalog.services, other] }),
+    post: async () => assert.fail("navigation must not save") };
+  for (const focusedModelService of ["ark-other", "ark-child"]) {
+    const pending = Promise.withResolvers<typeof models>();
+    const { state, events } = await mount(t, () => pending.promise, undefined, fixture,
+      { focusedService: "api-family:volcengine:saved-tts", focusedModelService });
+    assert.equal(state.detailId.value, "");
+    pending.resolve(models);
+    await settle();
+    assert.equal(state.catalogModelId.value, focusedModelService === "ark-child" ? "ark-child" : "");
+    assert.deepEqual(events, ["modelFocusHandled"]);
+  }
+});
+
+test("a shared computer never opens a local Volcengine account from a library link", async t => {
+  const { state, events } = await mount(t, async () => arkCatalog, async () => voiceCatalog, undefined,
+    { focusedService: "api-family:volcengine:saved-tts", focusedModelService: "saved-asr" });
+  assert.equal(state.detailId.value, "");
+  assert.deepEqual(events, []);
+});
+
+test("one Volcengine protocol creates an account with the key alone, only publishing after a matching readback", async t => {
+  const key = randomUUID();
+  let submitted = false;
+  const confirmation = Promise.withResolvers<typeof voiceCatalog>();
+  const { state, previews, events } = await mount(t, async () => arkCatalog, undefined, {
+    configured: async () => submitted ? confirmation.promise : { ...voiceCatalog, services: [] },
+    post: async body => {
+      const { apiKey, ...request } = body;
+      assert.ok(apiKey === key);
+      assert.deepEqual(request, { kind: "provider", provider: "volcengine", name: "火山引擎" });
+      submitted = true;
+      return voiceOwner;
+    }
+  });
+  state.addApi();
+  const options = state.protocols.value.filter(item => item.value.includes(volcano.id));
+  assert.equal(options.length, 1);
+  assert.equal(options[0].title, "火山引擎");
+  state.chooseProtocol(options[0].value);
+  state.key.value = key;
+  const saving = state.save();
+  await settle();
+  assert.equal(submitted, true);
+  assert.ok(!state.key.value);
+  assert.deepEqual(events, []);
+  assert.equal(state.rows.value.length, 0);
+  confirmation.resolve(voiceCatalog);
+  await saving;
+  assert.deepEqual(events, ["saved"]);
+  assert.equal(state.rows.value.length, 1);
+  assert.equal(state.rows.value[0].connectionId, "saved-tts");
+  assert.ok(!JSON.stringify([...previews.values()]).includes(key));
+});
+
+test("Ark authentication failure leaves the speech owner and per-model settings available without another credential", async t => {
+  let posted: Record<string, unknown> | undefined;
+  const { state, events } = await mount(t, async () => arkCatalog, undefined, {
+    configured: async () => voiceCatalog, post: async body => { posted = body; return voiceCatalog.services[1]; }
+  });
+  state.editApiModel(state.rows.value[0].id);
+  assert.equal(state.providerAccount.value.id, "saved-tts");
+  assert.equal(state.arkStatus.value.status, "auth-failed");
+  assert.equal(state.rows.value[0].arkIssue, "请检查方舟密钥");
+  state.openService("saved-asr");
+  assert.equal(state.speechSettings.value, true);
+  state.chooseProtocol("provider:volcengine");
+  assert.equal(state.draft.value.kind, "asr");
+  state.key.value = randomUUID();
+  await state.save();
+  assert.equal(posted?.id, "saved-asr");
+  assert.ok(posted && !("apiKey" in posted));
+  assert.deepEqual(events, ["saved"]);
+});
+
+async function speechEditor(t: test.TestContext, initial: catalog.ApiModelService) {
+  const writes: Record<string, unknown>[] = [];
+  const current = { ...initial };
+  const { state, events } = await mount(t, async () => arkCatalog, undefined, {
+    configured: async () => ({ ...voiceCatalog, services: voiceCatalog.services.map(row => row.id === initial.id ? { ...current } : row) }),
+    post: async body => { writes.push(body); Object.assign(current, body); return { ...current }; }
+  });
+  state.editApiModel(state.rows.value[0].id);
+  state.openService(initial.id!);
+  return { state, writes, events, draft: state.draft.value };
+}
+
+test("Volcengine switches public voice and resource together and rejects a conflicting preset before POST", async t => {
+  const v2 = "zh_female_tuanzi_uranus_bigtts";
+  const { state, writes, draft, events } = await speechEditor(t, { ...voiceOwner, resourceId: "seed-tts-2.0", voice: v2 });
+  state.applySpeechModel("seed-tts-1.0");
+  assert.equal(draft.resourceId, "seed-tts-1.0");
+  assert.ok(state.speechVoices.value.length);
+  assert.ok(state.speechVoices.value.every(v => v.bidirectional && v.id !== "---" && v.model === draft.model));
+  const preset = draft.voice;
+  assert.ok(state.speechVoices.value.some(v => v.id === preset));
+  draft.resourceId = "seed-tts-1.0-concurr";
+  for (const unavailable of [v2, "---", "th_female_cake_uranus_bigtts"]) {
+    draft.voice = unavailable;
+    assert.match(state.speechIssue.value, /音色/);
+    await state.save();
+  }
+  assert.equal(writes.length, 0);
+  draft.voice = preset;
+  await state.save();
+  assert.deepEqual(events, ["saved"]);
+  assert.equal(writes[0].model, "seed-tts-1.0");
+  assert.equal(writes[0].resourceId, "seed-tts-1.0-concurr");
+  assert.equal(writes[0].voice, preset);
+  assert.ok(!("apiKey" in writes[0]));
+});
+
+test("Volcengine retains private IDs, restricts billing by version and repairs mismatched stored resources in the draft", async t => {
+  const custom = "private-voice";
+  const initial = { ...voiceOwner, model: "seed-tts-1.0", resourceId: "seed-tts-2.0", voice: custom };
+  const { state, writes, draft } = await speechEditor(t, initial);
+  assert.equal(initial.resourceId, "seed-tts-2.0");
+  assert.equal(draft.resourceId, "seed-tts-1.0");
+  draft.resourceId = "seed-tts-1.0-concurr";
+  state.applySpeechModel("seed-icl-1.0");
+  assert.equal(draft.resourceId, "seed-icl-1.0-concurr");
+  assert.equal(state.speechVoices.value.length, 0);
+  assert.equal(draft.voice, custom);
+  state.applySpeechModel("seed-icl-2.0");
+  assert.equal(state.speechBilling.value.length, 1);
+  assert.equal(draft.resourceId, "seed-icl-2.0");
+  assert.equal(draft.voice, custom);
+  draft.resourceId = "seed-tts-2.0";
+  await state.save();
+  assert.equal(writes.length, 0);
+  state.applySpeechModel("seed-icl-2.0");
+  await state.save();
+  assert.equal(writes[0].resourceId, "seed-icl-2.0");
+  assert.equal(writes[0].voice, custom);
+});
+
+test("switching to a clone from a preset requires an explicit ID and switching back restores the saved preset", async t => {
+  const voice = "zh_female_vv_uranus_bigtts";
+  const { state, writes, draft } = await speechEditor(t, { ...voiceOwner, voice });
+  state.applySpeechModel("seed-icl-2.0");
+  assert.equal(draft.voice, "");
+  await state.save();
+  assert.equal(writes.length, 0);
+  state.applySpeechModel("seed-tts-2.0");
+  assert.equal(draft.voice, voice);
+});
+
+test("ASR only offers supported streaming models and carries the billing method across recognition versions", async t => {
+  const { state, writes, draft } = await speechEditor(t, {
+    ...voiceCatalog.services[1], voice: undefined, resourceId: "volc.seedasr.sauc.concurrent",
+    endpoint: volcanoCatalog.asr.modes[0].endpoint, recognitionMode: "realtime"
+  });
+  assert.deepEqual(Array.from(state.speechModelOptions.value, item => item.value), ["bigmodel", "bigmodel-1.0"]);
+  state.applySpeechModel("file-idle");
+  assert.equal(draft.model, "bigmodel");
+  state.applySpeechModel("bigmodel-1.0");
+  assert.equal(draft.resourceId, "volc.bigasr.sauc.concurrent");
+  state.applyRecognitionMode("utterance");
+  assert.equal(draft.endpoint, volcanoCatalog.asr.modes.find(mode => mode.id === "utterance")?.endpoint);
+  await state.save();
+  assert.equal(writes[0].id, "saved-asr");
+  assert.equal(writes[0].model, "bigmodel-1.0");
+  assert.equal(writes[0].resourceId, "volc.bigasr.sauc.concurrent");
+  assert.equal(writes[0].recognitionMode, "utterance");
+  assert.ok(!("apiKey" in writes[0]) && !("voice" in writes[0]));
+});
+
+test("a stale readback cannot publish a separate Ark key as saved or repeat a write", async t => {
+  let submitted = 0;
+  const key = randomUUID();
+  const { state, events, refresh } = await mount(t, async () => arkCatalog, undefined, {
+    configured: async () => voiceCatalog,
+    post: async body => {
+      submitted++;
+      const { arkApiKey, ...request } = body;
+      assert.ok(arkApiKey === key);
+      assert.deepEqual(request, { id: "saved-tts", kind: "provider", name: "火山引擎", provider: "volcengine" });
+      return { ...voiceOwner, arkCredential: "separate" };
+    }
+  });
+  state.editApiModel(state.rows.value[0].id);
+  await state.persist(catalog.volcengineAccountRequest("", "", voiceOwner, true, key));
+  assert.deepEqual(events, []);
+  assert.match(state.saveNotice.value, /暂未确认/);
+  await refresh();
+  assert.equal(submitted, 1);
+});
+
+test("a rejected credential never reaches the error text, provider state or preview cache", async t => {
+  const secret = randomUUID();
+  const { state, events, previews } = await mount(t, async () => arkCatalog, undefined, {
+    configured: async () => voiceCatalog,
+    post: async () => { throw Error(secret); }
+  });
+  state.editApiModel(state.rows.value[0].id);
+  await state.persist(catalog.volcengineAccountRequest("", secret, voiceOwner));
+  assert.ok(state.accountError.value);
+  assert.ok(!JSON.stringify([state.accountError.value, state.providerAccount.value, ...previews.values()]).includes(secret));
+  assert.deepEqual(events, []);
+});
+
+test("a legacy speech key can activate Ark before other subscriptions finish, without writing a credential", async t => {
+  const pending = Promise.withResolvers<typeof arkCatalog>();
+  const legacy = { ...voiceCatalog, volcengineCatalogs: [{ providerAccountId: "saved-tts", status: "unconfigured", count: 0 }] };
+  const { state, events } = await mount(t, () => pending.promise, undefined, {
+    configured: async () => legacy,
+    post: async body => {
+      assert.deepEqual(body, { kind: "provider", provider: "volcengine", name: "火山引擎", id: "saved-tts" });
+      return voiceOwner;
+    }
+  });
+  state.editApiModel(state.rows.value[0].id);
+  assert.equal(state.arkStatus.value.status, "unconfigured");
+  assert.equal(state.subscriptionsLoading.value, true);
+  await state.persist(catalog.volcengineAccountRequest("", "", state.providerAccount.value));
+  assert.deepEqual(events, ["saved"]);
+  pending.resolve(arkCatalog);
+  await settle();
+  assert.equal(state.rows.value[0].arkIssue, "请检查方舟密钥");
+});
 
 test("platform search works across a long list, including aliases and spaced names", () => {
   const list = [...platformList, ...Array.from({ length: 16 }, (_, n) => ({ name: "Platform " + n, aliases: "Vendor" + n }))];

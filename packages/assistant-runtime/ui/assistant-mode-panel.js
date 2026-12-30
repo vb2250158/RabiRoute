@@ -154,7 +154,7 @@ export function createVoiceModeViews(React) {
           locked&&h('p',{className:'va-mode-notice'},locked),
           !modes.roleReady&&h('p',{className:'va-mode-notice'},'在对话主页选择角色后可启用全部模式。'),
           isAgent&&h(React.Fragment,null,picker,
-            draft.serviceId&&field('Agent 模型','model',{placeholder:chosen?.model,required:true}),
+            draft.serviceId&&!chosen?.modelLocked&&field('Agent 模型','model',{placeholder:chosen?.model,required:true}),
             toggle('允许调用工具','使用当前已授权的工具和已启用的联网搜索。',draft.tools,value=>patch({tools:value}))),
           isDirect?h(React.Fragment,null,picker,
             draft.serviceId?h('p',{className:'va-mode-url'},chosen?.realtime||'请重新选择服务。'):

@@ -16,6 +16,16 @@ A PC import includes the saved connection and manually added models. The destina
 
 The destination stores its own encrypted copy of the API key or selected Codex or Grok grant. It can make calls while the source is offline. Changes and removals do not sync. Importing an identical connection or an existing account leaves it unchanged. Provider token rotation may require a new sign-in. Desktop-only logins and local endpoints are unavailable for import. If confirmation is lost, refresh the destination list before retrying.
 
+### Volcengine
+
+Go to Model services → Volcengine → Details. Official speech recognition and synthesis services that used the same key appear together. Existing service IDs, voice, recognition mode and usage are retained. Save with a blank key to reuse an existing one. To add an account, select Volcengine under Add API model and enter its API key once. Each account stays separate.
+
+Speech recognition and [bidirectional streaming TTS V3](https://www.volcengine.com/docs/6561/1329505) keep the speech credential. Speech settings select the voice and the resource matching the model and billing option. Ark Seed Audio and streaming TTS are separate capabilities. To use one credential for both products, grant the [IAM API key access to both speech and Ark](https://docs.volcengine.com/docs/ark/iam-api-key-best-practices?lang=en).
+
+After saving, Ark uses the primary key by default to read the [model catalog](https://docs.volcengine.com/docs/ark/models-api?lang=en) and selects Chat or Responses per text model. If authentication fails, choose the separate Ark key option in Details and enter an [Ark key](https://docs.volcengine.com/docs/ark/manage-api-keys?lang=en). Clear that option and save to share the primary key again. Reading the catalog makes no inference calls. Access may differ from catalog visibility. Models without a matching adapter are marked for reference.
+
+Submit `kind=provider`, `provider=volcengine` and `name` to the local `POST /api/model-services/api-models` endpoint. For an update, set `id` to the existing `providerAccountId`. The primary `apiKey` and optional `arkApiKey` are write-only. Leave them blank to keep saved keys. Pass `useSharedArkKey=true` to remove the separate Ark key. Omit endpoint and credential references. Read `view=configured` and `view=subscriptions` from the same path and combine records by `providerAccountId`. The `volcengineCatalogs` array reports each account’s catalog status and count. Select a model by its own `id` and check `invocation` for module support.
+
 ## Manage Codex accounts from account quotas
 
 Both Codex API subscription paths require an HTTP or HTTPS proxy on the model host. This covers Pelican tests, catalogs, quota checks, search, text generation and server-side renewal. Check the account proxy, then the process settings `HTTPS_PROXY` and `HTTP_PROXY`, then Windows user settings. A system tunnel alone does not provide a proxy address.

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { apiModelCatalogPreview, apiModelServicePreviews, isApiModelProvider as isApiProvider, readApiModelCatalog, readSharedApiModels, requestApiModel as request, type ApiModelCatalog as Catalog, type ApiModelService as Service, type SharedApiModelService } from "./apiModelCatalog";
+import { apiModelCatalogPreview, apiModelServicePreviews, isApiModelProvider as isApiProvider, mergeApiModelServices, readApiModelCatalog, readSharedApiModels, requestApiModel as request, volcengineAccountRequest, type ApiModelCatalog as Catalog, type ApiModelService as Service, type SharedApiModelService, type VolcengineCatalog } from "./apiModelCatalog";
 import { codexProxyMessage } from "./modelQuotaPresentation";
 const catalogPreviewKey = ["api-model-library", "configured"];
 const subscriptionsPreviewKey = ["api-model-library", "subscriptions"];
@@ -10,10 +10,10 @@ const pendingReads: Partial<Record<CatalogView, Promise<Catalog>>> = {};
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 // Share a bounded GET across category switches. Writes never pass through this retry path.
-function readCatalog(view: CatalogView, force: boolean): Promise<Catalog> {
+function readCatalog(view: CatalogView, force: boolean, refreshArk?: string): Promise<Catalog> {
   const current = pendingReads[view];
   if (!force && current) return current;
-  const request = () => readApiModelCatalog(view, AbortSignal.timeout(15_000));
+  const request = () => readApiModelCatalog(view, AbortSignal.timeout(15_000), refreshArk);
   const read: Promise<Catalog> = request().catch(async cause => {
     const transient = cause?.name === "TimeoutError" || cause?.name === "TypeError" ||
       [408, 502, 503, 504].includes(cause?.status);
@@ -31,9 +31,12 @@ function readCatalog(view: CatalogView, force: boolean): Promise<Catalog> {
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { volcanoCatalog } from "../../../packages/desktop-voice-service/src/speech-catalog.mjs";
 import { useI18n } from "../i18n/index";
 import { userFacingError } from "../userFacingError";
 import ModelUsage from "./ModelUsage.vue";
+import VolcengineAccount from "./VolcengineAccount.vue";
+import { volcengineName } from "../modelApiFamilies";
 import { modelLibraryCategories, modelLibraryTabs } from "./modelLibraryCategories";
 import ModelServiceImport from "./ModelServiceImport.vue";
 import SubscriptionAccounts from "./SubscriptionAccounts.vue";
@@ -43,8 +46,8 @@ import { apiModelIndividualRows, apiModelLibraryRows, videoWorkflowApiUsage, typ
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
 import { pageRefreshEvent, trackPageRefresh, type PageRefreshResult } from "../pageRefreshEvent";
 
-const props = defineProps<{ kind: string; search: string; deviceId: string; library?: boolean; focusedService?: string }>();
-const emit = defineEmits<{ saved: [] }>();
+const props = defineProps<{ kind: string; search: string; deviceId: string; library?: boolean; focusedService?: string; focusedModelService?: string }>();
+const emit = defineEmits<{ saved: []; modelFocusHandled: [id: string] }>();
 defineSlots<{
   navigation?(): unknown;
   toolbar?(props: { canAddApi: boolean; addApi: () => void; importApi: () => void; openAccounts: (provider?: LoginProvider, accountId?: string) => void }): unknown;
@@ -61,7 +64,11 @@ const catalog = ref(props.deviceId ? undefined : cachedCatalog ?? readPersistent
 const subscriptionRows = ref<Service[]>(props.deviceId ? [] : readPersistentPreview<Service[]>(subscriptionsPreviewKey) ?? []);
 const shared = ref(props.deviceId ? readPersistentPreview<SharedApiModelService[]>(sharedPreviewKey(props.deviceId, props.kind)) : undefined);
 const sharedDetail = ref<SharedApiModelService>();
-const catalogDetail = ref<ApiModelLibraryRow>();
+const detailId = ref("");
+const pendingModel = ref(props.focusedModelService);
+const linkedDetail = ref(false);
+const volcengineCatalogs = ref<VolcengineCatalog[]>([]);
+const accountError = ref("");
 const importOpen = ref(false);
 const importResult = ref("");
 const accountsOpen = ref<{ provider?: LoginProvider; accountId?: string; signIn: boolean }>();
@@ -74,12 +81,14 @@ const original = ref<Service>();
 const key = ref("");
 const loading = ref(false);
 const catalogConfirmed = ref(false);
+const subscriptionsConfirmed = ref(false);
 const subscriptionLoading = ref(false);
 const saving = ref(false);
 const error = ref("");
 const subscriptionError = ref("");
 const workBuddyIssue = ref<Catalog["workBuddyIssue"]>();
 const formError = ref("");
+const saveNotice = ref("");
 const controller = new AbortController();
 let loadRevision = 0;
 let subscriptionRevision = 0;
@@ -91,26 +100,77 @@ const categoryLabel = (kind?: string) => {
 };
 const providersFor = (kind: string) => (catalog.value?.providers[kind] || []).filter(item => isApiProvider(item.id, item.credentialMode));
 const providers = computed(() => providersFor(draft.value?.kind ?? defaultKind.value));
-const protocols = computed(() => (allServices.value ? modelLibraryTabs.map(item => item.value) : [props.kind])
-  .filter(kind => !original.value || kind === original.value.kind)
-  .flatMap(kind => providersFor(kind).map(item => ({
-    value: kind + ":" + item.id,
-    title: kind === "llm" && item.id === "compatible" ? label("OpenAI 兼容 · 多模型", "OpenAI compatible · multiple models")
-      : item.label + " · " + categoryLabel(kind)
-  }))));
+const protocols = computed(() => {
+  const options = new Map<string, string>();
+  const kinds = allServices.value ? modelLibraryTabs.map(item => item.value) : [props.kind];
+  for (const kind of kinds) {
+    if (original.value && kind !== original.value.kind) continue;
+    for (const item of providersFor(kind)) {
+      if (item.id === "volcengine") {
+        if (!original.value) options.set("provider:volcengine", label(volcengineName, "Volcengine"));
+        else if (original.value.provider === item.id) options.set(kind + ":" + item.id, label(volcengineName, "Volcengine"));
+        continue;
+      }
+      options.set(kind + ":" + item.id, kind === "llm" && item.id === "compatible"
+        ? label("OpenAI 兼容 · 多模型", "OpenAI compatible · multiple models") : item.label + " · " + categoryLabel(kind));
+    }
+  }
+  return [...options].map(([value, title]) => ({ value, title }));
+});
+const addingAccount = computed(() => draft.value?.kind === "provider" && draft.value.provider === "volcengine");
+const speechSettings = computed(() => original.value?.provider === "volcengine" && Boolean(original.value.providerAccountId));
 const modelKinds = computed(() => modelLibraryTabs.map(item => ({ title: categoryLabel(item.value), value: item.value })));
 const selectedCatalogModel = computed(() => catalogDetail.value?.catalog?.allModels.find(model => model.serviceId === catalogModelId.value));
 const provider = computed(() => providers.value.find(item => item.id === draft.value?.provider));
+const speechCatalog = computed(() => {
+  const row = draft.value;
+  return row?.provider === "volcengine" && (row.kind === "asr" || row.kind === "tts") ? volcanoCatalog[row.kind] : undefined;
+});
+const speechModels = computed(() => (speechCatalog.value?.models ?? []).filter(item => item.supported && item.resources));
+const speechModelOptions = computed(() => speechModels.value.map(item => {
+  const kind = draft.value?.kind === "asr" ? "Speech recognition" : item.id.startsWith("seed-icl-") ? "Voice cloning" : "Text to speech";
+  const version = item.label.match(/\d+\.\d+/)?.[0] || item.id;
+  const title = label(item.label.replace("（历史版本）", ""), kind + " " + version);
+  const subtitle = item.id + (item.label.includes("历史版本") ? label(" · 历史版本", " · Legacy") : "");
+  return { title, value: item.id, props: { subtitle } };
+}));
+const speechBilling = computed(() => {
+  const resources = speechModels.value.find(item => item.id === draft.value?.model)?.resources;
+  const labels: Record<string, string> = { duration: "By duration", concurrent: "By concurrency", characters: "By character" };
+  return (speechCatalog.value?.billing ?? []).flatMap(item => {
+    const value = resources?.[item.id];
+    return value ? [{ id: item.id, title: label(item.label, labels[item.id] || item.label), value }] : [];
+  });
+});
+const speechModes = computed(() => {
+  const labels: Record<string, string> = { realtime: "Real-time", twopass: "Real-time with corrections", utterance: "End of utterance" };
+  return (provider.value?.modes ?? volcanoCatalog.asr.modes).map(mode => {
+    const [name, detail] = mode.label.split(" · ");
+    return { ...mode, title: label(name, labels[mode.id] || mode.label), props: { subtitle: isEnglish.value ? undefined : detail } };
+  });
+});
+const speechVoices = computed(() => draft.value?.kind === "tts" && speechCatalog.value
+  ? volcanoCatalog.tts.voices.filter(voice => voice.model === draft.value?.model && voice.bidirectional && voice.id !== "---") : []);
+const speechVoiceOptions = computed(() => [
+  { title: label("自定义音色 ID", "Custom voice ID"), value: "" },
+  ...speechVoices.value.map(voice => ({ title: voice.label, value: voice.id, props: { subtitle: voice.id } }))
+]);
+const selectedVoice = computed(() => speechVoices.value.find(voice => voice.id === draft.value?.voice)?.id || "");
+function incompatibleVoice(id: string) {
+  return volcanoCatalog.tts.voices.some(voice => voice.id === id) && !speechVoices.value.some(voice => voice.id === id);
+}
+const speechIssue = computed(() => {
+  const row = draft.value;
+  if (!speechCatalog.value || !row) return "";
+  if (!speechBilling.value.some(item => item.value === row.resourceId)) return label("请选择支持的语音型号和计费方式。", "Choose a supported speech model and billing method.");
+  if (row.kind === "tts" && incompatibleVoice(row.voice?.trim() || "")) return label("此音色不支持当前型号的双向流式合成。", "This voice does not support bidirectional streaming with this model.");
+  return "";
+});
 const showSubscriptions = computed(() => !props.deviceId && props.kind !== "search" && catalog.value?.view === 'configured');
 const localServices = computed(() => {
   const configured = catalog.value?.services ?? [];
   if (!showSubscriptions.value) return configured;
-  const connections = new Set(configured.map(row => row.id));
-  const available = subscriptionRows.value.filter(row => !row.connectionId || connections.has(row.connectionId) || row.catalogProvider !== "compatible");
-  const expanded = new Set(available.map(row => row.connectionId).filter(Boolean));
-  const models = new Map(configured.filter(row => !expanded.has(row.id)).map(row => [row.id, row]));
-  for (const row of available) models.set(row.id, row);
-  return [...models.values()];
+  return mergeApiModelServices(configured, subscriptionRows.value);
 });
 const entries = computed(() => {
   const source = props.deviceId ? shared.value ?? [] : localServices.value;
@@ -120,6 +180,7 @@ const entries = computed(() => {
     const provider = definition?.label || row.provider;
     return [{ id: row.id, kind: row.kind, modelId: row.model, name: row.name, provider: row.provider, runtime: provider, runtimeIcon: "mdi-api", size: "—",
       catalogProvider: row.catalogProvider, connectionId: row.connectionId, connectionName: row.connectionName, modelLabel: row.modelLabel, catalogReference: row.catalogReference,
+      providerAccountId: row.providerAccountId, providerAccountName: row.providerAccountName,
       ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "",
         workflow: row.provider === "autodl-comfyui" && !props.deviceId ? definition?.workflows?.find(item => item.id === row.model) : row.workflow }, isEnglish.value) }];
   });
@@ -127,15 +188,24 @@ const entries = computed(() => {
 const rows = computed<ApiModelLibraryRow[]>(() => {
   const query = props.search.trim().toLocaleLowerCase();
   if (props.library) return apiModelIndividualRows(entries.value, query, isEnglish.value);
-  const groups = apiModelLibraryRows(entries.value, query, isEnglish.value);
-  return props.focusedService ? groups.filter(row => row.id === props.focusedService) : groups;
+  const groups = apiModelLibraryRows(entries.value, query, isEnglish.value, volcengineCatalogs.value);
+  if (!props.focusedService) return groups;
+  const exact = groups.filter(row => row.id === props.focusedService);
+  return exact.length ? exact : groups.filter(row => row.providerAccountId && row.catalog?.allModels.some(model => model.serviceId === props.focusedService));
 });
+const catalogDetail = computed(() => detailId.value ? rows.value.find(row => row.id === detailId.value) : undefined);
+function findProviderAccount(id?: string) {
+  if (!id || props.deviceId || !catalogConfirmed.value) return;
+  return catalog.value?.services.find(row => row.provider === "volcengine" && row.providerAccountId === id && row.id === id);
+}
+const providerAccount = computed(() => findProviderAccount(catalogDetail.value?.providerAccountId));
+const arkStatus = computed(() => volcengineCatalogs.value.find(item => item.providerAccountId === providerAccount.value?.providerAccountId));
 // Keep each quota reader mounted while filtering; clearing a search should not
 // re-query every upstream account or replace live results with old previews.
 const serviceRows = computed(() => {
   if (!allServices.value || !props.search.trim() || props.focusedService) return rows.value;
   const matching = new Map(rows.value.map(row => [row.id, row]));
-  return apiModelLibraryRows(entries.value, "", isEnglish.value).map(row => matching.get(row.id) ?? row);
+  return apiModelLibraryRows(entries.value, "", isEnglish.value, volcengineCatalogs.value).map(row => matching.get(row.id) ?? row);
 });
 const hasKey = computed(() => Boolean(original.value?.configured && original.value.provider === draft.value?.provider && original.value.endpoint === draft.value?.endpoint));
 const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
@@ -158,6 +228,13 @@ function serviceError(cause: unknown) {
     MODEL_SERVICE_IN_USE: label("此服务正在使用中。结束实时语音后再保存。", "End the live voice session before editing this service."),
     MODEL_SERVICE_MANAGER_CHANGED: label("服务已换代，请刷新页面后重试。", "The Manager changed. Reload the page and retry."),
     MODEL_SERVICE_INVALID: label("请检查服务名称、模型和连接参数。", "Check the service name, model, and connection details."),
+    MODEL_SERVICE_KEY_REQUIRED: label("请填写 API Key。", "Enter an API key."),
+    MODEL_SERVICE_PROVIDER_CONFIGURATION_REQUIRED: label("请在火山引擎账号详情中修改密钥。", "Edit the key in Volcengine account details."),
+    MODEL_SERVICE_NOT_FOUND: label("此服务已变更，请刷新服务列表。", "This service changed. Refresh the service list."),
+    SPEECH_CREDENTIAL_INVALID: label("请检查 API Key 是否完整。", "Check that the API key is complete."),
+    SPEECH_MODEL_UNSUPPORTED: label("当前服务不支持该语音模型。", "This speech model is not supported by this service."),
+    SPEECH_BILLING_UNSUPPORTED: label("该型号不支持此计费方式。", "This model does not support this billing method."),
+    SPEECH_VOICE_UNSUPPORTED: label("请选择与型号匹配的音色。", "Choose a voice that matches the model."),
     ASSISTANT_MODEL_ENDPOINT_INVALID: label("请输入完整的 HTTPS 接口地址。本机环回地址也可使用 HTTP。", "Enter the full HTTPS endpoint. Loopback endpoints can also use HTTP."),
     SPEECH_ENDPOINT_REQUIRES_WSS: label("火山语音服务需要 WSS 接口地址。", "Volcengine speech services require a WSS endpoint."),
     SPEECH_ENDPOINT_REQUIRES_TLS: label("请输入 HTTPS 接口地址。本机环回地址也可使用 HTTP。", "Use an HTTPS endpoint. Loopback endpoints can also use HTTP."),
@@ -166,7 +243,15 @@ function serviceError(cause: unknown) {
   return messages[code] || codexProxyMessage(code, label) || userFacingError(cause);
 }
 
-async function load(refresh = false, report = false): Promise<PageRefreshResult | undefined> {
+function savedServiceMatches(row: Service, saved: Service) {
+  if (!saved.id || row.id !== saved.id || row.provider !== saved.provider) return false;
+  if (!saved.providerAccountId) return true;
+  return row.providerAccountId === saved.providerAccountId && row.providerAccountName === saved.providerAccountName
+    && row.arkCredential === saved.arkCredential && row.model === saved.model && row.voice === saved.voice
+    && row.recognitionMode === saved.recognitionMode && row.resourceId === saved.resourceId;
+}
+
+async function load(refresh = false, report = false, saved?: Service): Promise<PageRefreshResult | undefined> {
   if (loading.value && !refresh) return;
   const revision = ++loadRevision;
   const deviceId = props.deviceId;
@@ -197,10 +282,19 @@ async function load(refresh = false, report = false): Promise<PageRefreshResult 
       void initial?.catch(() => {}); // Also observed when the configured view fails or the component closes.
       const value = await configured;
       if (!current()) return;
+      if (saved && !value.services.some(row => savedServiceMatches(row, saved))) return;
       catalog.value = cachedCatalog = value;
       catalogConfirmed.value = true;
+      saveNotice.value = "";
+      if (saved?.providerAccountId) {
+        subscriptionRows.value = subscriptionRows.value.filter(row => row.providerAccountId !== saved.providerAccountId);
+        volcengineCatalogs.value = volcengineCatalogs.value.filter(row => row.providerAccountId !== saved.providerAccountId);
+        writePersistentPreview(subscriptionsPreviewKey, apiModelServicePreviews(subscriptionRows.value));
+      }
+      if (value.volcengineCatalogs || value.view !== "configured") volcengineCatalogs.value = value.volcengineCatalogs ?? [];
       writePersistentPreview(catalogPreviewKey, apiModelCatalogPreview(value));
       const subscriptions = loadSubscriptions(refresh, initial);
+      if (saved) return { updated: true, message: "" };
       if (report) {
         const pending = subscriptionRevision;
         await subscriptions;
@@ -222,6 +316,7 @@ async function load(refresh = false, report = false): Promise<PageRefreshResult 
         subscriptionRevision += 1;
         subscriptionLoading.value = false;
         subscriptionRows.value = [];
+        volcengineCatalogs.value = [];
         writePersistentPreview(catalogPreviewKey, undefined);
         writePersistentPreview(subscriptionsPreviewKey, undefined);
       }
@@ -236,7 +331,7 @@ async function load(refresh = false, report = false): Promise<PageRefreshResult 
   };
 }
 
-async function loadSubscriptions(force = false, initial?: Promise<Catalog>) {
+async function loadSubscriptions(force = false, initial?: Promise<Catalog>, refreshArk?: string) {
   if (!showSubscriptions.value || !catalogConfirmed.value || (subscriptionLoading.value && !force) || controller.signal.aborted) return;
   const revision = ++subscriptionRevision;
   const current = () => !controller.signal.aborted && revision === subscriptionRevision;
@@ -245,13 +340,15 @@ async function loadSubscriptions(force = false, initial?: Promise<Catalog>) {
   try {
     const started = Date.now();
     for (let attempt = 0; current(); attempt++) {
-      const value = await (attempt === 0 && initial ? initial : readCatalog("subscriptions", force && attempt === 0));
+      const value = await (attempt === 0 && initial ? initial : readCatalog("subscriptions", force && attempt === 0, attempt === 0 ? refreshArk : undefined));
       if (!current()) return;
       if (value.view !== "subscriptions") {
         subscriptionError.value = label("无法确认订阅服务列表，请重试。", "Could not confirm the subscription list. Try again.");
         return;
       }
       subscriptionRows.value = value.services;
+      subscriptionsConfirmed.value = true;
+      volcengineCatalogs.value = value.volcengineCatalogs ?? catalog.value?.volcengineCatalogs ?? [];
       workBuddyIssue.value = value.workBuddyIssue;
       desktop.value = value.workBuddyDesktop;
       writePersistentPreview(subscriptionsPreviewKey, apiModelServicePreviews(value.services));
@@ -266,6 +363,7 @@ async function loadSubscriptions(force = false, initial?: Promise<Catalog>) {
     }
   } catch (cause) {
     if (!current()) return;
+    volcengineCatalogs.value = catalog.value?.volcengineCatalogs?.filter(item => item.status === "unconfigured") ?? [];
     if (previewAccessDenied((cause as { status?: number })?.status)) {
       subscriptionRows.value = [];
       writePersistentPreview(subscriptionsPreviewKey, undefined);
@@ -294,7 +392,7 @@ async function imported(count: number) {
 
 function openAccounts(provider?: LoginProvider, accountId?: string, signIn = false) {
   if (props.deviceId) return;
-  catalogDetail.value = undefined;
+  detailId.value = "";
   accountsOpen.value = { provider, accountId, signIn };
 }
 
@@ -321,7 +419,14 @@ function accountsChanged(provider: LoginProvider, removed: boolean) {
 
 function chooseProtocol(value: string) {
   if (!draft.value || !value || value === draft.value.kind + ":" + draft.value.provider) return;
+  if (!protocols.value.some(item => item.value === value) || speechSettings.value) return;
   const [kind, id] = value.split(":");
+  if (kind === "provider") {
+    draft.value = { kind, provider: id, name: draft.value.name, endpoint: "", model: "" };
+    key.value = "";
+    formError.value = "";
+    return;
+  }
   if (providersFor(kind).some(item => item.id === id)) {
     draft.value.kind = kind;
     chooseProvider(id);
@@ -338,12 +443,27 @@ function chooseProvider(id: string) {
   key.value = "";
 }
 
+function applySpeechModel(id: string) {
+  const row = draft.value;
+  if (!row || !speechModels.value.some(model => model.id === id)) return;
+  const previous = speechBilling.value.find(item => item.value === row.resourceId);
+  row.model = id;
+  const choices = speechBilling.value;
+  row.resourceId = (choices.find(item => item.id === previous?.id) ?? choices[0])?.value;
+  if (row.kind !== "tts") return;
+  const voice = row.voice?.trim();
+  // Unknown IDs may be private voices. Only replace a known, incompatible preset.
+  if (voice && !incompatibleVoice(voice)) return;
+  const preferred = [original.value?.voice, provider.value?.defaults.voice];
+  row.voice = preferred.find(id => id && speechVoices.value.some(item => item.id === id)) || speechVoices.value[0]?.id || "";
+}
+
 function applyRecognitionMode(mode: string) {
   if (draft.value?.kind !== "asr" || draft.value.provider !== "volcengine") return;
-  const modes=provider.value?.modes || [];
-  const next=modes.find(item=>item.id===mode);
+  const modes = speechModes.value;
+  const next = modes.find(item => item.id === mode);
   if (!next) return;
-  if (modes.some(item=>item.endpoint===draft.value?.endpoint)) draft.value.endpoint = next.endpoint;
+  if (modes.some(item => item.endpoint === draft.value?.endpoint)) draft.value.endpoint = next.endpoint;
   draft.value.recognitionMode = mode;
 }
 
@@ -351,11 +471,13 @@ function edit(row?: Service) {
   if (row) {
     original.value = row;
     draft.value = { ...row, models: row.models?.map(model => ({ ...model })) };
+    if (speechCatalog.value) applySpeechModel(row.model);
   } else {
     original.value = undefined;
     const kind = providersFor(defaultKind.value).length ? defaultKind.value : protocols.value[0]?.value.split(":")[0];
     draft.value = { kind, provider: "", name: "", endpoint: "", model: "" };
-    chooseProvider(props.kind === "search" ? "tavily" : providers.value.find(item => item.id === "compatible")?.id || providers.value.find(item => !item.credentialMode)?.id || providers.value[0]?.id || "");
+    const id = props.kind === "search" ? "tavily" : providers.value.find(item => item.id === "compatible")?.id || providers.value.find(item => !item.credentialMode)?.id || providers.value[0]?.id;
+    chooseProtocol(id && id !== "volcengine" ? kind + ":" + id : protocols.value[0]?.value);
   }
   key.value = "";
   formError.value = "";
@@ -365,20 +487,41 @@ function editApiModel(id: string, modelId?: string) {
   const group = rows.value.find(row => row.id === id && row.catalog);
   if (group) {
     const models = group.catalog?.allModels ?? [];
-    catalogModelId.value = (modelId ? models.find(model => model.id === modelId) : group.catalog?.workflows && models.length === 1 ? models[0] : undefined)?.serviceId ?? "";
-    catalogDetail.value = group;
+    catalogModelId.value = (modelId ? models.find(model => model.serviceId === modelId) ?? models.find(model => model.id === modelId)
+      : group.catalog?.workflows && models.length === 1 ? models[0] : undefined)?.serviceId ?? "";
+    accountError.value = "";
+    linkedDetail.value = Boolean(group.providerAccountId && modelId && pendingModel.value === modelId);
+    detailId.value = group.id;
     return;
   }
   openService(id);
 }
 
+// Resolve only an exact child of this account. A cached preview can show the
+// list while loading, but it cannot confirm that the selected model is still there.
+watch(() => props.focusedModelService, id => { pendingModel.value = id; });
+watch([pendingModel, () => props.focusedService, catalogConfirmed, subscriptionsConfirmed, rows, apiLoading, detailId, draft], () => {
+  const modelId = pendingModel.value;
+  if (!modelId || !props.focusedService || props.deviceId || props.library || !catalogConfirmed.value) return;
+  if (!detailId.value && !draft.value) {
+    const group = rows.value.find(row => row.id === props.focusedService);
+    const target = group?.catalog?.allModels.find(model => model.serviceId === modelId);
+    if (target && findProviderAccount(group?.providerAccountId) && (target.speechSettings || !showSubscriptions.value || subscriptionsConfirmed.value)) {
+      editApiModel(props.focusedService, modelId);
+    } else if (apiLoading.value) return;
+  }
+  pendingModel.value = undefined;
+  emit("modelFocusHandled", modelId);
+});
+
 function openService(id: string) {
-  catalogDetail.value = undefined;
+  if (!providerAccount.value) detailId.value = "";
   if (props.deviceId) {
     sharedDetail.value = shared.value?.find(row => row.id === id);
     return;
   }
   const row = catalog.value?.services.find(row => (allServices.value || row.kind === props.kind) && row.id === id);
+  if (providerAccount.value && (!row || row.providerAccountId !== providerAccount.value.providerAccountId || !["asr", "tts"].includes(row.kind))) return;
   if (row && catalogConfirmed.value && !saving.value) edit(row);
 }
 
@@ -391,39 +534,70 @@ function cancel() {
 
 async function save() {
   if (!draft.value || saving.value) return;
+  if (addingAccount.value) {
+    if (!key.value.trim()) {
+      formError.value = label("请输入 API Key。", "Enter an API key.");
+      return;
+    }
+    return persist(volcengineAccountRequest(draft.value.name, key.value));
+  }
   const model = draft.value.model;
+  if (speechIssue.value || (speechCatalog.value && draft.value.kind === "tts" && !draft.value.voice?.trim())) {
+    formError.value = speechIssue.value || label("请填写音色 ID。", "Enter a voice ID.");
+    return;
+  }
   if (isAutoDl.value && !provider.value?.workflows?.some(workflow => workflow.id === model)) {
     formError.value = label("请选择列表中的工作流。", "Select a workflow from the list.");
     return;
   }
   const { id, kind, provider: providerId, name, endpoint, voice, resourceId, recognitionMode } = draft.value;
-  const value = { id, kind, provider: providerId, name, model, models: draft.value.models, endpoint, voice, resourceId, recognitionMode, ...(key.value ? { apiKey: key.value } : {}) };
+  const value = { id, kind, provider: providerId, name, model, models: draft.value.models, endpoint, voice, resourceId, recognitionMode, ...(!speechSettings.value && key.value ? { apiKey: key.value } : {}) };
   if (isAutoDl.value && kind === 'tts') delete value.voice;
+  return persist(value);
+}
+
+async function persist(value: { id?: string; kind: string; provider: string }) {
+  if (saving.value || props.deviceId || !catalogConfirmed.value) return;
+  const accountEdit = value.kind === "provider" && Boolean(value.id);
+  if (accountEdit && providerAccount.value?.providerAccountId !== value.id) return;
   saving.value = true;
-  formError.value = "";
+  const warning = accountEdit ? accountError : formError;
+  warning.value = "";
+  if (value.provider === "volcengine") key.value = "";
   try {
     const response = await fetch("/meta", { signal: controller.signal });
     const identity = await response.json();
     if (!response.ok || !identity.applicationGenerationId || !identity.managerInstanceId) throw Error("MODEL_SERVICE_MANAGER_CHANGED");
-    await request<Service>("/api/model-services/api-models", { method: "POST", signal: controller.signal, headers: {
+    const saved = await request<Service>("/api/model-services/api-models", { method: "POST", signal: controller.signal, headers: {
       "content-type": "application/json",
       "x-rabiroute-expected-application-generation-id": identity.applicationGenerationId,
       "x-rabiroute-expected-manager-instance-id": identity.managerInstanceId,
     }, body: JSON.stringify(value) });
+    cachedCatalog = undefined;
+    writePersistentPreview(catalogPreviewKey, undefined);
+    const confirmed = saved?.id && (!value.id || value.id === saved.id) && (await load(true, false, saved))?.updated;
+    if (controller.signal.aborted) return;
     draft.value = undefined;
     original.value = undefined;
     key.value = "";
-    cachedCatalog = undefined;
-    writePersistentPreview(catalogPreviewKey, undefined);
-    await load(true);
-    emit("saved");
-  } catch (cause) { if (!controller.signal.aborted) formError.value = serviceError(cause); }
+    if (accountEdit || !confirmed) detailId.value = "";
+    if (confirmed) emit("saved");
+    else {
+      catalogConfirmed.value = false;
+      saveNotice.value = label("服务已提交，暂未确认最新配置。请刷新列表后核对，避免重复添加。",
+        "The service was submitted, but its settings could not be confirmed. Refresh the list before adding it again.");
+    }
+  } catch (cause) {
+    if (!controller.signal.aborted) warning.value = value.provider === "volcengine" && !(cause instanceof Error && /^(MODEL_SERVICE|SPEECH)_[A-Z0-9_]+$/.test(cause.message))
+      ? label("无法确认保存结果。请刷新并核对火山引擎账号。", "Could not confirm the save. Refresh and check this Volcengine account.") : serviceError(cause);
+  }
   finally { saving.value = false; }
 }
 
 watch(() => [props.kind, props.deviceId] as const, ([kind, deviceId], [previousKind, previousDeviceId]) => {
   cancel();
-  catalogDetail.value = undefined;
+  detailId.value = "";
+  saveNotice.value = "";
   sharedDetail.value = undefined;
   accountsOpen.value = undefined;
   desktop.value = undefined;
@@ -431,7 +605,9 @@ watch(() => [props.kind, props.deviceId] as const, ([kind, deviceId], [previousK
   if (deviceId !== previousDeviceId || (deviceId && kind !== previousKind)) {
     subscriptionRevision += 1;
     subscriptionLoading.value = false;
+    subscriptionsConfirmed.value = false;
     subscriptionError.value = "";
+    volcengineCatalogs.value = [];
     catalog.value = deviceId ? undefined : cachedCatalog ?? readPersistentPreview<Catalog>(catalogPreviewKey);
     catalogConfirmed.value = false;
     subscriptionRows.value = deviceId ? [] : readPersistentPreview<Service[]>(subscriptionsPreviewKey) ?? [];
@@ -460,6 +636,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", checkDesktopOnReturn);
   document.removeEventListener("visibilitychange", checkDesktopOnReturn);
   window.removeEventListener(pageRefreshEvent, refreshServices);
+  key.value = "";
   controller.abort();
 });
 </script>
@@ -485,23 +662,30 @@ onBeforeUnmount(() => {
       <v-btn variant="tonal" size="small" @click="openAccounts('workbuddy')">{{ label("连接账号", "Connect account") }}</v-btn>
       <v-btn variant="text" size="small" :loading="subscriptionsLoading" @click="loadSubscriptions(true)">{{ label("重新扫描", "Rescan") }}</v-btn>
     </v-alert>
-    <v-alert v-if="apiFailed" type="error" variant="tonal" density="compact">
+    <v-alert v-if="saveNotice" type="warning" variant="tonal" density="compact">
+      {{ saveNotice }} <v-btn variant="text" size="small" :loading="loading" @click="load(true)">{{ label('刷新列表', 'Refresh list') }}</v-btn>
+    </v-alert>
+    <v-alert v-else-if="apiFailed" type="error" variant="tonal" density="compact">
       {{ error || subscriptionError }} <v-btn variant="text" size="small" @click="error ? load(true) : loadSubscriptions()">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
     <slot :api-rows="rows" :service-rows="serviceRows" :api-loading="apiLoading" :subscriptions-loading="subscriptionsLoading" :api-failed="apiFailed" :edit-api-model="editApiModel"
       :open-accounts="openQuotaAccounts" :codex-removed="codexRemoved" :can-add-api="canAddApi" :add-api="addApi" :codex-quota-revision="codexQuotaRevision" />
     <SubscriptionAccounts v-if="accountsOpen" :initial="accountsOpen.provider" :account-id="accountsOpen.accountId"
       :sign-in="accountsOpen.signIn" @close="accountsOpen = undefined" @changed="accountsChanged" />
-    <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable
-      :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) catalogDetail = undefined }">
-      <v-card v-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">
+    <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable :persistent="saving" :close-on-back="saving || !linkedDetail"
+      :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) detailId = '' }">
+      <VolcengineAccount v-if="catalogDetail && providerAccount" :key="providerAccount.id" :group="catalogDetail" :account="providerAccount"
+        :selected-id="catalogModelId" :status="arkStatus" :saving="saving" :loading="apiLoading" :error="accountError"
+        :commit="persist" @close="detailId = ''" @settings="openService"
+        @refresh="showSubscriptions ? loadSubscriptions(true, undefined, providerAccount?.providerAccountId) : load(true)" />
+      <v-card v-else-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">
         <v-card-text>
           <p v-if="catalogDetail.catalog.workflows" class="text-body-2 mb-3">{{ videoWorkflowApiUsage(isEnglish) }}</p>
           <v-list density="compact">
             <template v-for="model in catalogDetail.catalog.allModels" :key="model.serviceId">
               <v-list-item :title="model.label"
                 :subtitle="catalogDetail.catalog.workflows ? model.abilities.slice(1).map(ability => ability.label).join(label('、', ', ')) || model.id
-                  : [categoryLabel(model.kind), model.id, model.catalogReference ? label('官方目录 · 权限待确认', 'Official catalog · access unverified') : ''].filter(Boolean).join(' · ')"
+                  : [categoryLabel(model.kind), model.id, model.catalogReference ? (catalogDetail.providerAccountId ? label('仅供查看', 'Reference only') : label('官方目录 · 权限待确认', 'Official catalog · access unverified')) : ''].filter(Boolean).join(' · ')"
                 :active="catalogModelId === model.serviceId" @click="catalogModelId = model.serviceId" />
               <section v-if="catalogDetail.catalog.workflows && catalogModelId === model.serviceId"
                 class="workflow-details" :aria-label="model.label">
@@ -526,10 +710,10 @@ onBeforeUnmount(() => {
         <v-card-actions>
           <v-btn v-if="(catalogDetail.quotaSource === 'codex-subscription' || catalogDetail.quotaSource === 'workbuddy-http') && !deviceId" variant="text"
             prepend-icon="mdi-account-cog-outline" @click="openAccounts(catalogDetail.quotaSource === 'workbuddy-http' ? 'workbuddy' : 'codex')">{{ label('管理账号', 'Manage accounts') }}</v-btn>
-          <v-btn v-if="catalogDetail.connectionId && !deviceId" variant="text" @click="openService(catalogDetail.connectionId)">
+          <v-btn v-if="catalogDetail.connectionId && !catalogDetail.providerAccountId && !deviceId" variant="text" @click="openService(catalogDetail.connectionId)">
             {{ label('编辑连接', 'Edit connection') }}
           </v-btn>
-          <v-spacer /><v-btn variant="text" @click="catalogDetail = undefined">{{ label('关闭', 'Close') }}</v-btn>
+          <v-spacer /><v-btn variant="text" @click="detailId = ''">{{ label('关闭', 'Close') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -544,39 +728,63 @@ onBeforeUnmount(() => {
       </v-card>
     </v-dialog>
     <v-dialog :model-value="Boolean(draft)" :persistent="saving" max-width="660" @update:model-value="open => { if (!open) cancel(); }">
-      <v-card v-if="draft" :title="original?.name || (draft.kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model'))">
+      <v-card v-if="draft" :title="speechSettings ? categoryLabel(draft.kind) : original?.name || (draft.kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model'))">
         <form @submit.prevent="save">
-          <v-card-text class="api-form">
-            <ModelUsage v-if="original?.id" :kind="original.kind" :model-id="original.id" />
+          <v-card-text class="api-form" :class="{ 'speech-form': speechCatalog }">
+            <ModelUsage v-if="original?.id && !speechSettings" :kind="original.kind" :model-id="original.id" />
             <p v-if="generic" class="api-note">{{ label('此类别的 API 需要支持相应协议的功能才能调用。', 'Calling this API requires a feature that supports its protocol.') }}</p>
-            <v-text-field v-model="draft.name" required :label="label('服务名称', 'Service name')" maxlength="128" :disabled="saving" />
-            <v-autocomplete :model-value="draft.kind + ':' + draft.provider" :items="protocols" :label="label('接口协议', 'API protocol')" :disabled="saving" @update:model-value="chooseProtocol" />
-            <v-text-field v-if="draft.endpoint || draft.kind !== 'search'" v-model="draft.endpoint" :readonly="isAutoDl || draft.kind === 'search' || Boolean(provider?.credentialMode)" :label="label('完整接口地址', 'Full API endpoint')" :disabled="saving" />
-            <v-autocomplete v-if="isAutoDl" v-model="draft.model" :items="provider?.workflows || []" item-title="name" item-value="id" :label="label('选择工作流', 'Select workflow')" :disabled="saving" />
-            <v-text-field v-else-if="draft.kind !== 'search'" v-model="draft.model" required maxlength="256" :readonly="isAutoDl" :label="draft.kind === 'llm' && draft.provider === 'compatible' ? label('默认文本模型 ID', 'Default text model ID') : label('模型 ID', 'Model ID')" :disabled="saving" />
-            <template v-if="draft.provider === 'volcengine'">
-              <v-autocomplete v-if="provider?.modes" :model-value="draft.recognitionMode" :items="provider.modes" item-title="label" item-value="id" :label="label('识别模式', 'Recognition mode')" :disabled="saving" @update:model-value="applyRecognitionMode" />
-              <v-text-field v-model="draft.resourceId" required :label="label('资源 ID', 'Resource ID')" :disabled="saving" />
+            <v-autocomplete v-if="!speechSettings" :model-value="draft.kind + ':' + draft.provider" :items="protocols" :label="label('接口协议', 'API protocol')" :disabled="saving" @update:model-value="chooseProtocol" />
+            <v-text-field v-if="!speechSettings" v-model="draft.name" :required="!addingAccount"
+              :label="addingAccount ? label('账号名称（可选）', 'Account name (optional)') : label('服务名称', 'Service name')"
+              :placeholder="addingAccount ? label(volcengineName, 'Volcengine') : undefined" :persistent-placeholder="addingAccount" maxlength="128" :disabled="saving" />
+            <template v-if="addingAccount">
+              <v-text-field v-model="key" type="password" autocomplete="new-password" required maxlength="8192" label="API Key" :disabled="saving" />
+              <p class="api-note">{{ label("保存后自动读取方舟模型目录。语音参数可在账号详情中调整。", "After saving, the Ark catalog loads automatically. Adjust speech settings in account details.") }}</p>
             </template>
-            <v-text-field v-if="draft.kind === 'tts' && !isAutoDl" v-model="draft.voice" required :label="label('音色 ID', 'Voice ID')" :disabled="saving" />
-            <v-text-field v-if="usesKey" v-model="key" type="password" autocomplete="new-password" :required="isAutoDl && !hasKey" :label="isAutoDl ? 'AutoDL Token' : 'API Key'" :disabled="saving"
-              :placeholder="hasKey ? label('留空保留已保存密钥', 'Leave blank to keep the saved key') : undefined" />
-            <section v-if="draft.kind === 'llm' && draft.provider === 'compatible'" class="d-flex flex-column ga-2">
-              <p class="api-note">{{ label("保存后会读取 API 的模型目录。未列出的模型可以手动补充。", "The API catalog loads after saving. Add any missing models below.") }}</p>
-              <div v-for="(item, index) in draft.models" :key="index" class="additional-model">
-                <v-autocomplete v-model="item.kind" :items="modelKinds" :disabled="saving" :label="label('模型类型', 'Model type')" density="compact" hide-details />
-                <v-text-field v-model="item.model" required maxlength="256" :disabled="saving" :label="label('模型 ID', 'Model ID')" density="compact" hide-details />
-                <v-btn icon="mdi-close" variant="text" size="small" :aria-label="label('移除模型', 'Remove model')" :disabled="saving" @click="draft.models?.splice(index, 1)" />
-              </div>
-              <v-btn class="align-self-start" size="small" variant="text" prepend-icon="mdi-plus" :disabled="saving || (draft.models?.length ?? 0) >= 256"
-                @click="(draft.models ??= []).push({ kind: 'llm', model: '' })">{{ label('补充模型', 'Add another model') }}</v-btn>
-            </section>
+            <template v-else>
+              <v-text-field v-if="!speechSettings && (draft.endpoint || draft.kind !== 'search')" v-model="draft.endpoint" :readonly="isAutoDl || draft.kind === 'search' || Boolean(provider?.credentialMode)" :label="label('完整接口地址', 'Full API endpoint')" :disabled="saving" />
+              <v-autocomplete v-if="isAutoDl" v-model="draft.model" :items="provider?.workflows || []" item-title="name" item-value="id" :label="label('选择工作流', 'Select workflow')" :disabled="saving" />
+              <template v-else-if="speechCatalog">
+                <v-autocomplete :model-value="draft.model" :items="speechModelOptions" :filter-keys="['title', 'value']"
+                  variant="outlined" density="comfortable" hide-details="auto" aria-required="true"
+                  :label="label('语音型号', 'Speech model')" :disabled="saving" @update:model-value="applySpeechModel" />
+                <v-autocomplete v-if="draft.kind === 'asr'" :model-value="draft.recognitionMode" :items="speechModes" item-value="id"
+                  variant="outlined" density="comfortable" hide-details="auto"
+                  :label="label('识别模式', 'Recognition mode')" :disabled="saving" @update:model-value="applyRecognitionMode" />
+                <v-select v-model="draft.resourceId" :items="speechBilling" :label="label('计费方式', 'Billing method')" aria-required="true"
+                  :readonly="speechBilling.length === 1" :menu-icon="speechBilling.length === 1 ? '' : 'mdi-menu-down'"
+                  :disabled="saving" :hint="label('资源 ID · ', 'Resource ID · ') + (draft.resourceId || '—')" persistent-hint />
+                <template v-if="draft.kind === 'tts'">
+                  <v-autocomplete v-if="speechVoices.length" :model-value="selectedVoice" :items="speechVoiceOptions" :filter-keys="['title', 'value']"
+                    variant="outlined" density="comfortable" hide-details="auto"
+                    :label="label('音色', 'Voice')" :disabled="saving" :hint="selectedVoice" persistent-hint @update:model-value="draft.voice = $event || ''" />
+                  <v-text-field v-if="!selectedVoice" v-model="draft.voice" required :label="label('音色 ID', 'Voice ID')" :disabled="saving"
+                    :hint="speechVoices.length ? undefined : label('填写已完成复刻的专属音色 ID。', 'Enter the ID of a voice you have cloned.')" persistent-hint />
+                </template>
+                <v-alert v-if="speechIssue" type="warning" variant="tonal" density="compact">{{ speechIssue }}</v-alert>
+              </template>
+              <v-text-field v-else-if="draft.kind !== 'search'" v-model="draft.model" required maxlength="256" :readonly="isAutoDl" :label="draft.kind === 'llm' && draft.provider === 'compatible' ? label('默认文本模型 ID', 'Default text model ID') : label('模型 ID', 'Model ID')" :disabled="saving" />
+              <v-text-field v-if="draft.kind === 'tts' && !isAutoDl && !speechCatalog" v-model="draft.voice" required :label="label('音色 ID', 'Voice ID')" :disabled="saving" />
+              <v-text-field v-if="usesKey && !speechSettings" v-model="key" type="password" autocomplete="new-password" :required="isAutoDl && !hasKey" :label="isAutoDl ? 'AutoDL Token' : 'API Key'" :disabled="saving"
+                :placeholder="hasKey ? label('留空保留已保存密钥', 'Leave blank to keep the saved key') : undefined" />
+              <section v-if="draft.kind === 'llm' && draft.provider === 'compatible'" class="d-flex flex-column ga-2">
+                <p class="api-note">{{ label("保存后会读取 API 的模型目录。未列出的模型可以手动补充。", "The API catalog loads after saving. Add any missing models below.") }}</p>
+                <div v-for="(item, index) in draft.models" :key="index" class="additional-model">
+                  <v-autocomplete v-model="item.kind" :items="modelKinds" :disabled="saving" :label="label('模型类型', 'Model type')" density="compact" hide-details />
+                  <v-text-field v-model="item.model" required maxlength="256" :disabled="saving" :label="label('模型 ID', 'Model ID')" density="compact" hide-details />
+                  <v-btn icon="mdi-close" variant="text" size="small" :aria-label="label('移除模型', 'Remove model')" :disabled="saving" @click="draft.models?.splice(index, 1)" />
+                </div>
+                <v-btn class="align-self-start" size="small" variant="text" prepend-icon="mdi-plus" :disabled="saving || (draft.models?.length ?? 0) >= 256"
+                  @click="(draft.models ??= []).push({ kind: 'llm', model: '' })">{{ label('补充模型', 'Add another model') }}</v-btn>
+              </section>
+            </template>
             <v-alert v-if="formError" type="error" variant="tonal" density="compact">{{ formError }}</v-alert>
           </v-card-text>
           <v-card-actions>
             <v-spacer />
             <v-btn :disabled="saving" @click="cancel">{{ label('取消', 'Cancel') }}</v-btn>
-            <v-btn type="submit" variant="tonal" color="primary" :loading="saving">{{ label('保存', 'Save') }}</v-btn>
+            <v-btn type="submit" variant="tonal" color="primary" :loading="saving"
+              :disabled="Boolean(speechIssue) || Boolean(speechCatalog && draft.kind === 'tts' && !draft.voice?.trim())">{{ label('保存', 'Save') }}</v-btn>
           </v-card-actions>
         </form>
       </v-card>
@@ -589,7 +797,9 @@ onBeforeUnmount(() => {
 .model-library-toolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; }
 .additional-model { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 8px; }
 .api-note { margin: 0; color: var(--rr-muted-soft); font-size: 13px; }
-.api-form { display: grid; gap: 2px; }
+.api-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.speech-form { gap: 12px; }
+.speech-form :deep(.v-messages__message) { overflow-wrap: anywhere; line-height: 1.3; }
 .workflow-details { padding: 12px; border: 1px solid var(--rr-border); border-radius: 8px; }
 .workflow-details code { overflow-wrap: anywhere; color: var(--rr-muted); }
 .workflow-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 8px 0; }

@@ -16,6 +16,16 @@
 
 目标电脑会独立加密保存 API Key 或选中的 Codex、Grok 订阅授权。来源电脑离线后仍可调用，后续修改和移除不会同步。重复导入相同连接或已有账号会保留原配置。服务商轮换授权时可能需要重新登录。依赖本机客户端登录的服务和本地接口无法导入。若未收到确认，先刷新目标电脑的服务列表再决定是否重试。
 
+### 火山引擎
+
+「模型服务 → 火山引擎 → 详情」集中管理一个账号。早期使用相同密钥的官方语音识别、语音合成服务会归到一起，原有服务 ID、音色、识别模式和用量保留。首次保存时，已有密钥可以留空。新账号在「添加 API 模型」里选「火山引擎」并填一次 API Key。不同账号分开配置。
+
+语音合成使用[双向流式 TTS V3](https://www.volcengine.com/docs/6561/1329505)。语音识别和合成沿用语音密钥，语音模块根据型号、计费方式和音色选择资源。方舟目录中的 Seed Audio 与 TTS 分开。要让语音和方舟共用一个密钥，可在火山引擎为 [IAM API Key 同时授权两项服务](https://docs.volcengine.com/docs/ark/iam-api-key-best-practices?lang=zh)。
+
+保存后，方舟模块默认用同一把密钥读取[方舟模型目录](https://docs.volcengine.com/docs/ark/models-api?lang=zh)，按模型选择 Chat 或 Responses。若显示鉴权失败，请在原账号详情勾选「为方舟单独设置 API Key」，填写[方舟密钥](https://docs.volcengine.com/docs/ark/manage-api-keys?lang=zh)。取消勾选并保存可恢复共用。目录查询不发起推理，型号可见性与实际调用权限可能不同。没有对应调用模块的型号只供查看。
+
+本机设置通过 `POST /api/model-services/api-models` 保存。供应商请求使用 `kind=provider`、`provider=volcengine`、`name`，修改时传 `id=providerAccountId`。主密钥 `apiKey` 和可选的 `arkApiKey` 只写入，留空保留。传 `useSharedArkKey=true` 可清除独立方舟密钥。不要指定调用地址或凭据引用。查询同一路径的 `view=configured` 和 `view=subscriptions`，按 `providerAccountId` 合并语音与方舟结果。`volcengineCatalogs` 返回各账号的目录状态和型号数。选择模型使用模型自身的 `id`，根据 `invocation` 判断对应模块能否调用。
+
 ## 在额度列表管理 Codex 账号
 
 Codex API 的两种订阅接入都要求模型服务电脑配置 HTTP 或 HTTPS 代理，包括鹈鹕测试、模型目录、额度查询、搜索、文本生成和服务端续期。先检查账号代理，再检查进程的 `HTTPS_PROXY`、`HTTP_PROXY` 和 Windows 用户代理。仅开启系统隧道不能替代代理地址。

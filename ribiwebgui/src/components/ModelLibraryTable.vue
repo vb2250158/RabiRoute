@@ -76,11 +76,14 @@ function restoreFocus() {
         <template v-for="{ type, row } in entries" :key="type + ':' + row.id">
           <tr v-show="!visibleIds || visibleIds.has(row.id)" class="model-row">
             <td><div class="model-table-name">
-              <button v-if="type === 'api'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelId)">
+              <button v-if="type === 'api'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelServiceId ?? row.modelId)">
                 {{ row.name }}
                 <span v-if="services" class="service-subtitle">
                   {{ row.catalog?.count ?? row.modelId ?? "API" }}
                   <v-icon v-if="row.catalog" size="14" icon="mdi-chevron-right" />
+                </span>
+                <span v-if="services && row.arkIssue" class="service-subtitle text-warning">
+                  <v-icon icon="mdi-alert-circle-outline" size="14" />{{ row.arkIssue }}
                 </span>
               </button>
               <button v-else-if="type === 'cli'" type="button" class="model-name-button" aria-haspopup="dialog" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ row.name }}</button>
@@ -91,7 +94,9 @@ function restoreFocus() {
             <td v-if="!services">
               {{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}
               <span v-if="type === 'api' && row.serviceName" class="model-service-name">{{ row.serviceName }}</span>
-              <span v-if="type === 'api' && row.catalogReference" class="model-service-name">{{ isEnglish ? "Official catalog · access unverified" : "官方目录 · 权限待确认" }}</span>
+              <span v-if="type === 'api' && row.catalogReference" class="model-service-name">
+                {{ row.providerAccountId ? (isEnglish ? "Reference only" : "仅供查看") : (isEnglish ? "Official catalog · access unverified" : "官方目录 · 权限待确认") }}
+              </span>
             </td>
             <td>
               <template v-if="services && type === 'api'">
@@ -103,7 +108,7 @@ function restoreFocus() {
                 </div>
                 <div v-if="row.catalog?.models.length" class="service-models">
                   <button v-for="model in row.catalog.models.slice(0, 2)" :key="model.serviceId" type="button"
-                    :title="model.label" aria-haspopup="dialog" @click="emit('apiDetails', row.id, model.id)">{{ model.label }}</button>
+                    :title="model.label" aria-haspopup="dialog" @click="emit('apiDetails', row.id, row.providerAccountId ? model.serviceId : model.id)">{{ model.label }}</button>
                   <button v-if="row.catalog.models.length > 2" type="button" class="service-more" aria-haspopup="dialog"
                     :aria-label="(isEnglish ? 'All models · ' : '全部模型 · ') + row.name" @click="emit('apiDetails', row.id)">
                     +{{ row.catalog.models.length - 2 }}
@@ -134,7 +139,7 @@ function restoreFocus() {
             </td>
             <td>
               <v-btn v-if="type === 'api'" :variant="services ? 'tonal' : 'text'" :color="services ? 'primary' : undefined" size="small"
-                :aria-label="row.name + ' · ' + labels.action" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelId)">{{ services ? (isEnglish ? "Details" : "详情") : (isEnglish ? "View" : "查看") }}</v-btn>
+                :aria-label="row.name + ' · ' + labels.action" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelServiceId ?? row.modelId)">{{ services ? (isEnglish ? "Details" : "详情") : (isEnglish ? "View" : "查看") }}</v-btn>
               <v-btn v-else-if="type === 'cli'" variant="text" size="small" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
               <v-btn v-else-if="row.workflows" variant="text" size="small" @click="showUsage(row, $event)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
               <slot v-else name="action" :row="row" />

@@ -1,9 +1,70 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { apiModelIndividualRows, apiModelLibraryRows } from "../src/components/modelLibraryPresentation";
+import { apiModelLibraryCapabilities } from "../src/components/apiModelLibraryCapabilities";
+import { apiModelServicePreviews, mergeApiModelServices, volcengineAccountRequest } from "../src/components/apiModelCatalog";
 
 const base = { runtime: "OpenAI compatible", runtimeIcon: "mdi-api", abilities: [], size: "—", provider: "compatible" };
+
+test("Volcengine joins Ark with its speech account while quota, search and settings retain the TTS and ASR IDs", () => {
+  const account = { provider: "volcengine", providerAccountId: "saved-tts", providerAccountName: "火山引擎", endpoint: "", name: "火山豆包" };
+  const tts = { ...account, kind: "tts", id: "saved-tts", model: "seed-tts-2.0" };
+  const asr = { ...account, kind: "asr", id: "saved-asr", model: "bigmodel", recognitionMode: "utterance" };
+  const other = { ...tts, id: "other", providerAccountId: "other", providerAccountName: "Studio" };
+  const chat = { ...account, kind: "llm", id: "ark-chat", model: "doubao", modelLabel: "Doubao Pro",
+    catalogProvider: "compatible", connectionId: "standalone-ark-connection" };
+  const reference = { ...chat, id: "ark-3d", kind: "3d", model: "3d-model", modelLabel: "3D", catalogReference: true, invocation: null };
+  const models = mergeApiModelServices([asr, other, tts], [chat, reference, { ...chat, id: "orphan", providerAccountId: "gone" }]);
+  assert.deepEqual(models.map(row => row.id), ["saved-asr", "other", "saved-tts", "ark-chat", "ark-3d"]);
+  const entries = models.map(row => ({ ...base, ...row, id: row.id!, modelId: row.model, ...apiModelLibraryCapabilities(row, false) }));
+  const [first, second] = apiModelLibraryRows(entries, "", false);
+  assert.equal(first.name, "火山引擎");
+  assert.equal(second.name, "火山引擎 · Studio");
+  assert.equal(first.quotaSource, "volcengine");
+  assert.equal(first.connectionId, "saved-tts");
+  assert.equal(second.connectionId, "other");
+  assert.equal(first.catalog?.count, "4 个模型");
+  assert.deepEqual(first.abilities.map(item => item.label), ["语音识别", "语音合成", "文字对话", "三维模型"]);
+  assert.deepEqual(first.catalog?.allModels.filter(m => m.speechSettings).map(m => m.serviceId), ["saved-asr", "saved-tts"]);
+  assert.deepEqual(first.catalog?.allModels.map(m => m.label), ["bigmodel", "seed-tts-2.0", "Doubao Pro", "3D"]);
+  assert.equal(apiModelLibraryRows(entries, "整句出字", false)[0]?.catalog?.models[0]?.serviceId, "saved-asr");
+  assert.equal(apiModelLibraryRows(entries, "Doubao Pro", false)[0]?.connectionId, "saved-tts");
+  assert.equal(apiModelLibraryRows(entries, "Studio", true)[0]?.name, "Volcengine · Studio");
+  assert.deepEqual(apiModelIndividualRows(entries, "方舟", false).map(m => [m.serviceId, Boolean(m.catalogReference)]), [[first.id, false], [first.id, true]]);
+  assert.deepEqual(apiModelIndividualRows(entries, "", false).map(m => [m.serviceId, m.modelServiceId]), [
+    [first.id, "saved-asr"], [first.id, "saved-tts"], [first.id, "ark-chat"], [first.id, "ark-3d"], [second.id, "other"]
+  ]);
+  assert.equal(apiModelIndividualRows(entries, "3d-model", false)[0]?.abilities[0]?.description.includes("仅可查看"), true);
+  assert.equal(apiModelLibraryRows(entries.filter(item => item.kind === "asr"), "", false)[0]?.quotaSource, undefined);
+  const named = apiModelLibraryRows(entries.map(item => ({ ...item, providerAccountName: "火山引擎" })), "", false);
+  assert.notEqual(named[0].name, named[1].name);
+  assert.notEqual(named[0].id, named[1].id);
+  const legacy = apiModelLibraryRows(entries.slice(0, 3).map(item => ({ ...item, providerAccountId: undefined })), "", false);
+  assert.deepEqual(legacy.map(item => item.id), ["saved-asr", "other", "saved-tts"]);
+  assert.equal(legacy[2].connectionId, "saved-tts");
+});
+
+test("Volcengine account writes omit untouched credentials and previews only persist safe grouping metadata", () => {
+  const primary = randomUUID(), separate = randomUUID();
+  const owner = { id: "saved-tts", providerAccountId: "saved-tts", providerAccountName: "Studio", provider: "volcengine",
+    kind: "tts", model: "seed-tts-2.0", name: "Voice", endpoint: "private endpoint", arkCredential: "separate" as const };
+  const request = { kind: "provider", provider: "volcengine", name: "Studio", id: "saved-tts" };
+  const { apiKey, ...created } = volcengineAccountRequest("", ` ${primary} `);
+  assert.ok(apiKey === primary);
+  assert.deepEqual(created, { kind: "provider", provider: "volcengine", name: "火山引擎" });
+  assert.deepEqual(volcengineAccountRequest("Studio", "", owner, true), request);
+  const { arkApiKey, ...updated } = volcengineAccountRequest("Studio", "", owner, true, separate);
+  assert.ok(arkApiKey === separate);
+  assert.deepEqual(updated, request);
+  assert.deepEqual(volcengineAccountRequest("Studio", "", owner, false, separate), { ...request, useSharedArkKey: true });
+  const [preview] = apiModelServicePreviews([{ ...owner, ...volcengineAccountRequest("Studio", primary, owner, true, separate) }]);
+  assert.equal(preview.providerAccountId, owner.id);
+  assert.equal(preview.providerAccountName, "Studio");
+  const cached = JSON.stringify(preview);
+  assert.ok(!cached.includes(primary) && !cached.includes(separate) && !/apiKey|arkCredential|private endpoint/i.test(cached));
+});
 
 test("the library lists one model per service and keeps the originating service for details", () => {
   const entries = [
@@ -57,7 +118,7 @@ test("only service tables mount quota controls, while library actions retain the
   const table = readFileSync(new URL("../src/components/ModelLibraryTable.vue", import.meta.url), "utf8");
   assert.match(table, /showSize = computed\(\(\) => props.services \|\| props.rows.length > 0\)/);
   assert.match(table, /<td v-if="showSize"[^>]*>\s*<template v-if="services && type === 'api'">\s*<ModelQuota/);
-  assert.equal(table.match(/@click="emit\('apiDetails', row.serviceId \?\? row.id, row.modelId\)"/g)?.length, 2);
+  assert.equal(table.match(/@click="emit\('apiDetails', row.serviceId \?\? row.id, row.modelServiceId \?\? row.modelId\)"/g)?.length, 2);
   assert.match(table, /"View" : "查看"/);
 });
 

@@ -1,9 +1,12 @@
 import {readFile,writeFile,rename,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {modelProviders} from '@rabilink/desktop-voice-service/model-providers';
 import {openConversationStore} from './conversation-store.mjs';
 
 const modes = ['delivery','agent','duplex'];
+const arkEndpoint = modelProviders.find(item=>item.id==='volcengine').endpoint;
+const catalogChild = id => typeof id==='string' && id.startsWith('cm-');
 const initial = () => ({
   mode:'delivery',agent:{session:'',sessions:[],serviceId:'',model:'',tools:true},
   duplex:{serviceId:'',endpoint:'wss://api.openai.com/v1/realtime',model:'gpt-realtime',
@@ -61,6 +64,76 @@ export async function openVoiceModes({directory,settings,deliveryStore,createCon
     if(!row||row.provider!=='compatible'||!settings.modelServices.describe(id)?.configured)throw Error('MODEL_SERVICE_NOT_FOUND');
     return row;
   }
+  function usableArk(row) {
+    if(!catalogChild(row?.id)||row.provider!=='volcengine'||row.kind!=='llm'||row.configured!==true||
+       row.catalogReference||!['chat','responses'].includes(row.arkProtocol)||row.endpoint!==arkEndpoint||
+       typeof row.connectionId!=='string'||!row.connectionId||typeof row.model!=='string'||!row.model.trim())return false;
+    const connection=settings.modelServices?.get(row.connectionId,'llm');
+    return connection?.provider==='volcengine'&&connection.endpoint===arkEndpoint&&
+      connection.providerAccountId===row.providerAccountId&&settings.modelServices.describe(row.connectionId)?.configured;
+  }
+  async function agentService(id) {
+    if(!catalogChild(id))return service(id);
+    const rows=await settings.agentModelCatalog?.(id);
+    const row=rows?.find(item=>item?.id===id);
+    if(!usableArk(row))throw Error('MODEL_SERVICE_NOT_FOUND');
+    return {...row};
+  }
+  // Only the picker uses this snapshot. A slow provider must not hold up status polling.
+  let agentRows=[], refreshAfter=0;
+  async function refreshPicker() {
+    if(!settings.agentModelCatalog||Date.now()<refreshAfter)return;
+    refreshAfter=Infinity;
+    try {agentRows=(await settings.agentModelCatalog()).filter(usableArk)}
+    catch {agentRows=[]}
+    finally {refreshAfter=Date.now()+5000}
+  }
+  function agentProfile() {
+    const {serviceId,model}=config.agent;
+    if(!serviceId)return {};
+    // Restoring a chat only needs its saved ID and model. Resolve the live account
+    // when the model is actually prepared, not while starting resident capture.
+    if(catalogChild(serviceId))return {llmEndpoint:arkEndpoint,llmProvider:'volcengine',llmModel:model};
+    const row=settings.modelServices?.get(serviceId,'llm');
+    return {llmEndpoint:row?.endpoint,llmProvider:'compatible',llmModel:row?.provider==='compatible'?model||row.model:''};
+  }
+  async function bindAgentModel({endpoint,model,provider}) {
+    const {session,serviceId}=config.agent;
+    const row=await agentService(serviceId);
+    const ark=row.provider==='volcengine';
+    const connectionId=ark?row.connectionId:serviceId;
+    const verify=()=>{
+      assertOpen();
+      const current=ark?row:service(serviceId);
+      const selectedModel=ark?row.model:config.agent.model||current.model;
+      if(config.mode!=='agent'||config.agent.session!==session||config.agent.serviceId!==serviceId||
+         provider!==current.provider||endpoint!==current.endpoint||model!==selectedModel||
+         (ark&&!usableArk(row)))throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+    };
+    verify();
+    return {agentModelService:{...row,model},...(ark?{arkProtocol:row.arkProtocol}:{}),
+      async resolveCredential(address) {
+        if(address!==endpoint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+        verify();
+        const revision=settings.modelServices.credentialRevision?.(connectionId);
+        const verifyCredential=()=>{
+          verify();
+          if(revision!==settings.modelServices.credentialRevision?.(connectionId))throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+        };
+        // Prepared models survive multiple turns. Recheck that this exact account
+        // still offers the selected protocol and model before releasing its key.
+        if(ark) {
+          const current=await agentService(serviceId);
+          if(current.connectionId!==connectionId||current.model!==model||current.arkProtocol!==row.arkProtocol)
+            throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+          verifyCredential();
+        }
+        const key=await settings.modelServices.resolve(connectionId);
+        verifyCredential();
+        if(!key)throw Error('ASSISTANT_MODEL_REQUIRED');
+        return key;
+      }};
+  }
   const delivery = {store:deliveryStore,conversation:createConversation(deliveryStore)};
   const target = ()=>active.conversation;
   async function closeSlot(slot) {
@@ -76,14 +149,7 @@ export async function openVoiceModes({directory,settings,deliveryStore,createCon
     try {
       const conversation=createConversation(store,next.mode==='agent'?{
         get preferences(){return config.agent},
-        service,
-        resolve:async (id,endpoint)=>{
-          if(service(id).endpoint!==endpoint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
-          const key=await settings.modelServices.resolve(id);
-          if(service(id).endpoint!==endpoint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
-          if(!key)throw Error('ASSISTANT_MODEL_REQUIRED');
-          return key;
-        }
+        profile:agentProfile,bindModel:bindAgentModel,
       }:undefined);
       return {store,conversation,key};
     } catch(error){await store.close();throw error}
@@ -139,7 +205,13 @@ export async function openVoiceModes({directory,settings,deliveryStore,createCon
           }
         }else if(next.mode==='agent'){
           Object.assign(next.agent,agentSettings({...next.agent,...request.patch}));
-          if(next.agent.serviceId)service(next.agent.serviceId);
+          if(next.agent.serviceId){
+            const row=await agentService(next.agent.serviceId);
+            if(row.provider==='volcengine'){
+              if(request.patch.model!==undefined&&next.agent.model&&next.agent.model!==row.model)invalid();
+              next.agent.model=identifier(row.model);
+            }
+          }
         }else invalid();
       }else invalid();
       const previous=active, slot=await acquire(next);
@@ -165,6 +237,7 @@ export async function openVoiceModes({directory,settings,deliveryStore,createCon
   }
   async function status() {
     const {mode,agent,duplex}=config;
+    if(mode==='agent')void refreshPicker();
     const catalog=services().map(({id,name,model,endpoint})=>{
       let realtime;
       try {realtime=deriveEndpoint({endpoint})}catch{}
@@ -172,6 +245,9 @@ export async function openVoiceModes({directory,settings,deliveryStore,createCon
     });
     const configured=duplex.serviceId?catalog.some(item=>item.id===duplex.serviceId&&item.realtime===duplex.endpoint)
       :(await settings.credentials.describe('realtime',duplex.endpoint)).configured;
+    if(mode==='agent')for(const {id,name,provider,model} of agentRows.filter(usableArk)){
+      catalog.push({id,name,provider,model,modelLocked:true});
+    }
     return {mode,roleReady:roleReady(),openError,agent:structuredClone(agent),duplex:{...duplex,configured},catalog};
   }
   async function realtime(recentSpeech) {
@@ -206,6 +282,7 @@ export async function openVoiceModes({directory,settings,deliveryStore,createCon
       'closeCanvas','beginVisualInput','canvasState','recordSpeechDetails','recordRealtime','finishRealtime','refreshTools',
       'retryContextSave','clearContext','observeCompanion','presentCompanionComment'].map(method=>[method,(...args)=>target()[method](...args)])),
     get mode(){return config.mode},
+    get agentServiceId(){return config.mode==='agent'?config.agent.serviceId:''},
     get switching(){return busy},
     delivery:delivery.conversation,status,realtime,update,activity,
     async open(){if(busy)throw Error('ASSISTANT_CONTEXT_BUSY');if(openError)throw Error('ASSISTANT_MODE_READ_FAILED');return target().open()},

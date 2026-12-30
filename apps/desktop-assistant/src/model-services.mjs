@@ -89,6 +89,7 @@ export function validateModelService(request, id) {
   const definition = Object.hasOwn(providers, kind) && providers[kind].find(item => item.id === provider);
   if (!definition) throw Error('MODEL_SERVICE_PROVIDER_INVALID');
   const name = field(request, 'name', 128, true);
+  if (request.credentialProfileId !== undefined) throw Error('MODEL_SERVICE_PROFILE_UNSUPPORTED');
   const configuredEndpoint = field(request, 'endpoint', 2048);
   if (provider === 'autodl-comfyui' && configuredEndpoint && configuredEndpoint.replace(/\/$/, '') !== definition.defaults.endpoint) throw Error('MODEL_SERVICE_ENDPOINT_INVALID');
   const endpoint = provider === 'autodl-comfyui' ? definition.defaults.endpoint : kind === 'search' ? definition.defaults.endpoint || '' : kind === 'llm'
@@ -100,13 +101,14 @@ export function validateModelService(request, id) {
     if (kind !== 'llm' || provider !== 'compatible') throw Error('MODEL_SERVICE_INVALID');
     row.models = manualModels(request.models);
   }
-  if (provider === 'volcengine') row.resourceId = field(request, 'resourceId', 256, true);
+  const volcSpeech = provider === 'volcengine' && (kind === 'tts' || kind === 'asr');
+  if (volcSpeech) row.resourceId = field(request, 'resourceId', 256, true);
   if (kind === 'tts' && provider !== 'autodl-comfyui') row.voice = field(request, 'voice', 256, true);
   if (kind === 'asr' && provider === 'volcengine') {
     row.recognitionMode = field(request, 'recognitionMode', 30, true);
     if (!speechSelectionDefinitions.asrRecognitionMode.enum.includes(row.recognitionMode)) throw Error('MODEL_SERVICE_INVALID');
   }
-  if (provider === 'volcengine' && !volcanoCatalog[kind].models.some(item=>item.id===model&&item.supported)) throw Error('SPEECH_MODEL_UNSUPPORTED');
+  if (volcSpeech && !volcanoCatalog[kind].models.some(item=>item.id===model&&item.supported)) throw Error('SPEECH_MODEL_UNSUPPORTED');
   return row;
 }
 

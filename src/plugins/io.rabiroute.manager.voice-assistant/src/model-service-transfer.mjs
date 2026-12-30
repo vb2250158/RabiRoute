@@ -23,13 +23,39 @@ function accountLabel(account) {
 }
 
 // Expose only stable, public selection data. A transfer never accepts a URL or credential from the selector.
-export function createModelServiceTransfer({connectionSettings, assertWritable, withModelSelection, subscriptions,
+export function createModelServiceTransfer({connectionSettings, assertWritable, withModelSelection, subscriptions, linkedCatalog,
   openCodeKey = readLocalOpenCodeCredential}) {
   // A local OpenCode login can change without a settings write. Bind the selection to that grant
   // without publishing a reusable credential digest, including when the user signs out mid-import.
   const selectionKey = randomBytes(32);
   const connectionId = (row, revision, localKey) => fingerprint([row.id, settings(row),
     revision ?? (localKey && createHmac('sha256', selectionKey).update(localKey).digest('hex'))]);
+
+  // Sending one speech credential can grant access to the whole provider account.
+  async function maySend(services, row, allowed) {
+    if (!allowed(row.kind, 'api:' + row.id)) return false;
+    if (row.provider !== 'volcengine' || !row.providerAccountId) return true;
+    const members = services.providerMembers(row.id).map(id => services.get(id));
+    const ark = members.find(item=>item?.kind==='llm');
+    const linked = members.filter(item=>item && item.kind!=='llm');
+    const permitted = () => linked.every(item => allowed(item.kind, 'api:' + item.id));
+    if (members.some(item => !item) || !permitted()) return false;
+    if (!ark) return true;
+    const revision = services.credentialRevision(ark.id);
+    const speechRevision = services.credentialRevision(row.id);
+    const unchanged = () => revision && revision===services.credentialRevision(ark.id)
+      && speechRevision && speechRevision===services.credentialRevision(row.id);
+    if (row.arkCredential==='separate') {
+      // A separately stored key could still be identical to the speech key.
+      const key = await services.resolve(ark.id);
+      if (!key) return false;
+      if (key!==await services.resolve(row.id)) return unchanged() && permitted();
+    }
+    linked.push(ark);
+    if (!linkedCatalog || !permitted()) return false;
+    const models = await linkedCatalog(services, ark);
+    return unchanged() && permitted() && models.length>0 && models.every(item=>allowed(item.kind, 'api:' + item.id));
+  }
 
   async function choices(kind, allowed, { mobile = false } = {}) {
     assertWritable();
@@ -38,7 +64,8 @@ export function createModelServiceTransfer({connectionSettings, assertWritable, 
     const entries = [];
     for (const row of modelServices.list()) {
       if ((kind === 'all' ? row.kind === 'search' : row.kind !== kind) || row.credentialMode !== 'key' || !portableEndpoint(row) ||
-          !allowed(row.kind, 'api:' + row.id) || (mobile && (row.provider !== 'compatible' || !row.endpoint.startsWith('https://')))) continue;
+          (mobile && (row.provider !== 'compatible' || !row.endpoint.startsWith('https://'))) ||
+          !await maySend(modelServices,row,allowed)) continue;
       const localKey = !row.configured && !mobile && isOpenCodeGoConnection(row) ? openCodeKey() : undefined;
       if (!row.configured && !localKey) continue;
       const id = connectionId(row, modelServices.credentialRevision(row.id), localKey);
@@ -79,7 +106,8 @@ export function createModelServiceTransfer({connectionSettings, assertWritable, 
         : !options?.mobile && isOpenCodeGoConnection(row) ? openCodeKey() : undefined;
       assertWritable();
       const current = modelServices.get(row.id, kind);
-      if (!current || !apiKey || id !== connectionId(current, modelServices.credentialRevision(row.id), row.configured ? undefined : apiKey) ||
+      if (!current || !apiKey || !await maySend(modelServices,current,allowed) ||
+          id !== connectionId(current, modelServices.credentialRevision(row.id), row.configured ? undefined : apiKey) ||
           !allowed(kind, 'api:' + row.id)) throw Error(changed);
       return {service:{...settings(current), apiKey}};
     },

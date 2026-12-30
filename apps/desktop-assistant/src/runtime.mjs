@@ -29,7 +29,27 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
   store.save=async patch=>settingsOverlay(await savedSave(patch));store.saveBatch=async patches=>settingsOverlay(await savedBatch(patches));
   store.credentials.describe=async(kind,endpoint,provider)=>credentialDescription(await savedDescribe(kind,endpoint,provider),kind);
   const localAsr=createLocalRecognizer(options.localAsr);
-  const listModels=request=>listProviderModels({...request,workbuddyCli:options.workbuddyCli});
+  const standaloneArk = request => !capabilities.managedModelServices && request.provider==='volcengine';
+  let arkProtocols;
+  const listModels=request=>{
+    const pending=listProviderModels({...request,workbuddyCli:options.workbuddyCli});
+    if(request.kind==='llm'&&standaloneArk(request)){
+      // Keep the protocol from discovery, independent of the editable model ID in the UI.
+      const snapshot=pending.then(rows=>new Map(rows.map(row=>[row.id,row.arkProtocol])));
+      arkProtocols=snapshot;
+      snapshot.catch(()=>{if(arkProtocols===snapshot)arkProtocols=undefined});
+    }
+    return pending;
+  };
+  async function standaloneModel({provider,endpoint,model,resolveCredential,signal}){
+    if(!standaloneArk({provider}))return {};
+    // Saved standalone profiles contain only the model ID. Discover lazily on
+    // first use after restart. Manual IDs outside the list keep Chat support.
+    if(!arkProtocols)await listModels({kind:'llm',provider,endpoint,signal,resolveCredential:()=>resolveCredential(endpoint)});
+    const snapshot=arkProtocols, protocols=await snapshot;
+    if(!protocols||snapshot!==arkProtocols)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+    return {arkProtocol:protocols.get(model)};
+  }
   const conversationStore=await openConversationStore(directory);
   let conversation, diagnostics, disposed = false, closing = false;
   try {
@@ -80,18 +100,14 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
     const read=()=>{
       const base=store.read();
       if (!agent) return base;
-      const {serviceId,model,tools}=agent.preferences;
-      const row=serviceId ? store.modelServices?.get(serviceId,'llm') : undefined;
-      return {...base,...(serviceId?{llmEndpoint:row?.endpoint||base.llmEndpoint,llmProvider:'compatible',
-        llmModel:row?model||row.model:''}:{}),webSearchEnabled:tools&&base.webSearchEnabled};
+      return {...base,...agent.profile(),webSearchEnabled:agent.preferences.tools&&base.webSearchEnabled};
     };
-    const credentials=agent?{resolve:(kind,endpoint,provider)=>agent.preferences.serviceId?
-      agent.resolve(agent.preferences.serviceId,endpoint):store.credentials.resolve(kind,endpoint,provider)}:store.credentials;
     const search=agent?{...webSearch,available:()=>agent.preferences.tools&&webSearch.available()}:webSearch;
-    return createStandaloneConversation({settings:read,credentials,onError:error=>notifyError(error),store:storage,webSearch:search,
+    return createStandaloneConversation({settings:read,credentials:store.credentials,onError:error=>notifyError(error),store:storage,webSearch:search,
       discoverTools:agent?context=>agent.preferences.tools?discoverTools?.(context):undefined:discoverTools,
       onSubmitted,onTurnSettled,prepareCompanionContext,expressionPolicy,
-      createModel:(optionsForModel,sessionId)=>createModel({...optionsForModel,workbuddyCli:options.workbuddyCli},sessionId),
+      createModel:async (optionsForModel,sessionId)=>createModel({...optionsForModel,workbuddyCli:options.workbuddyCli,
+        ...(agent?.preferences.serviceId?await agent.bindModel(optionsForModel):await standaloneModel(optionsForModel))},sessionId),
       onCompleted:config=>diagnostics?.recordModel(config)});
   }
   conversation=await openVoiceModes({directory,settings:store,deliveryStore:conversationStore,
@@ -167,6 +183,11 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
         }
       }
       const result=await host.command(request);
+      if(['models','credential'].includes(request.action)&&request.kind==='llm'&&standaloneArk(request)){
+        if(request.action==='credential')arkProtocols=undefined;
+        conversation.delivery.refreshTools();
+        if(conversation.mode==='agent'&&!conversation.agentServiceId)conversation.refreshTools();
+      }
       if(request.action==='settings')await syncWake();
       if(request.action==='stop')await wake?.drainHandoff();
       if(request.action==='credential')await diagnostics.invalidate(request.kind==='llm'?'model':request.kind);
@@ -177,6 +198,7 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
   try { await host.initialize(); await syncWake(); }
   catch (error) { await bound.dispose(); throw error; }
   return { ...bound, messages:conversation.messages, conversation, delivery:conversation.delivery, host,
+    get agentServiceId(){return conversation.agentServiceId},
     speechSettings:store.read,
     speechCredentialDescription:config=>store.credentials.describe('tts',config.ttsEndpoint,config.ttsProvider),
     speechProviders:config=>providers(config),

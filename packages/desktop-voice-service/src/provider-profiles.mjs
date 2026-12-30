@@ -7,11 +7,11 @@ export const speechProviders = Object.freeze({
     { id: 'local-whisper', label: '本机 Whisper · 离线', host: 'standalone', credentialMode: 'local', defaults: { endpoint: 'local://whisper', model: 'base' } },
     { id: 'native', label: 'DSH 已配置的识别服务', host: 'dsh', defaults: {} },
     { id: 'compatible', label: 'OpenAI / 兼容服务', defaults: { endpoint: 'https://api.openai.com/v1/audio/transcriptions', model: '' } },
-    { id: 'volcengine', label: '火山豆包', defaults: { endpoint: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async', model: 'bigmodel', resourceId: 'volc.seedasr.sauc.duration' } },
+    { id: 'volcengine', label: '火山引擎', defaults: { endpoint: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async', model: 'bigmodel', resourceId: 'volc.seedasr.sauc.duration' } },
   ],
   tts: [
     { id: 'compatible', label: 'OpenAI / 兼容服务', defaults: { endpoint: 'https://api.openai.com/v1/audio/speech', model: '', voice: '' } },
-    { id: 'volcengine', label: '火山豆包', defaults: { endpoint: 'wss://openspeech.bytedance.com/api/v3/tts/bidirection', model: 'seed-tts-2.0', resourceId: 'seed-tts-2.0', voice: '' } },
+    { id: 'volcengine', label: '火山引擎', defaults: { endpoint: 'wss://openspeech.bytedance.com/api/v3/tts/bidirection', model: 'seed-tts-2.0', resourceId: 'seed-tts-2.0', voice: '' } },
   ],
 });
 

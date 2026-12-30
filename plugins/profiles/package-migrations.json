@@ -876,9 +876,10 @@
         "0.1.238",
         "0.1.239",
         "0.1.240",
-        "0.1.241"
+        "0.1.241",
+        "0.1.242"
       ],
-      "toVersion": "0.1.242"
+      "toVersion": "0.1.243"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -1514,9 +1515,10 @@
         "1.1.135",
         "1.1.136",
         "1.1.137",
-        "1.1.138"
+        "1.1.138",
+        "1.1.139"
       ],
-      "toVersion": "1.1.139"
+      "toVersion": "1.1.140"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
@@ -1768,9 +1770,10 @@
         "0.2.232",
         "0.2.233",
         "0.2.234",
-        "0.2.235"
+        "0.2.235",
+        "0.2.236"
       ],
-      "toVersion": "0.2.236"
+      "toVersion": "0.2.237"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",

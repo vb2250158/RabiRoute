@@ -7,7 +7,18 @@ function subscriptionModelFamily(provider: string): "WorkBuddy" | "Codex" | "Gro
   }
 }
 
-export function apiModelGroup(row: { provider: string; catalogProvider?: string; connectionId?: string; connectionName?: string }) {
+export const volcengineName = "火山引擎";
+
+export function apiModelGroup(row: { provider: string; catalogProvider?: string; connectionId?: string; connectionName?: string;
+  providerAccountId?: string; providerAccountName?: string }, english = false) {
+  // The owner links speech and Ark connections. Older, independent services
+  // stay editable under their original IDs when there is no account binding.
+  if (row.provider === "volcengine" && row.providerAccountId) {
+    const family = english ? "Volcengine" : volcengineName;
+    const alias = row.providerAccountName?.trim();
+    const label = alias && alias !== volcengineName && alias !== "Volcengine" ? `${family} · ${alias}` : family;
+    return { id: `api-family:volcengine:${row.providerAccountId}`, label, family };
+  }
   if (row.catalogProvider === "opencode-go" && row.connectionId) {
     return { id: `api-family:OpenCode:${row.connectionId}`, label: row.connectionName || "OpenCode API" };
   }

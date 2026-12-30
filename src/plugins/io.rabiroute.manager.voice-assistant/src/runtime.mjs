@@ -29,7 +29,8 @@ import {miniMaxReferenceModels} from './minimax-model-catalog.mjs';
 import {readableWave,runAutodlSpeech} from './autodl-speech.mjs';
 import {createVideoModelService} from './video-model-service.mjs';
 import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-assistant/src/cli-model-services.mjs';
-import {createChatModel} from '../../../../packages/desktop-voice-service/src/chat-model.mjs';
+import {createVolcengineCatalog} from './volcengine-catalog.mjs';
+import {arkReasoningLevels,createChatModel} from '../../../../packages/desktop-voice-service/src/chat-model.mjs';
 import {createCodexCliModel} from './codex-cli-model.mjs';
 import {discoverLocalCli} from '../../io.rabiroute.manager.video/workbenchCli.mjs';
 import {createWorkBuddyDesktopAuthDiscovery, scanWorkBuddyProfiles} from './workbuddy-desktop-auth.mjs';
@@ -178,6 +179,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     canWrite:()=>!closed&&!readOnly()&&!signal?.aborted});
   const openCodeGoCatalog=createOpenCodeGoCatalog({signal,snapshots:catalogSnapshots});
   const compatibleCatalog=createCompatibleCatalog({signal});
+  const volcengineCatalog=createVolcengineCatalog({signal});
+  function volcengineCatalogs(services) {
+    const rows=volcengineCatalog.snapshot(services);
+    return rows.length ? {volcengineCatalogs:rows} : {};
+  }
   const catalogTimeout = source => () => publish('voice_assistant_model_catalog_timeout', { source });
   async function listOpenCodeGoModels(modelServices, forDisplay = false) {
     const connections=modelServices.list().filter(row=>isOpenCodeGoConnection(row));
@@ -212,10 +218,14 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   }
   async function selectedModelService(settings,id,kind){
     const saved=(kind==='llm'?cliModelService(id):undefined)||settings.modelServices.get(id,kind);
+    if(saved?.provider==='volcengine' && saved.kind==='llm' && !saved.model)return undefined;
     if(saved||kind!=='llm')return saved;
     if(id.startsWith('oc-go-'))return (await listOpenCodeGoModels(settings.modelServices)).find(row=>row.id===id);
-    if(id.startsWith('cm-'))return (await listCompatibleModels(settings.modelServices,id))
-      .find(row=>row.id===id && withModelServiceInvocation(row).invocation==='generate-text');
+    if(id.startsWith('cm-')){
+      const ark=settings.modelServices.arkConnections().some(row=>compatibleChildOf(id,row.id));
+      const models=ark ? await volcengineCatalog.list(settings.modelServices,id) : await listCompatibleModels(settings.modelServices,id);
+      return models.find(row=>row.id===id && withModelServiceInvocation(row).invocation==='generate-text');
+    }
   }
   const planServices=chatGPTPlanServices();
   const workBuddyDesktop=await createWorkBuddyDesktopAuthDiscovery({dshHome:hostOptions.workbuddyDshHome||process.env.DSH_HOME?.trim()||join(homedir(),'.dsh')})();
@@ -269,12 +279,13 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     return modelServices.list().filter(row => row.provider !== 'workbuddy-cli' && (!kind || row.kind === kind));
   }
   async function discoveredModelRows(modelServices,kind) {
-    const [openCode,compatible]=await Promise.all([
+    const [openCode,compatible,ark]=await Promise.all([
       !kind||kind==='llm'?listOpenCodeGoModels(modelServices,true):[],
       listCompatibleModels(modelServices),
+      volcengineCatalog.list(modelServices),
     ]);
     const dedicated=new Set(openCode.map(row=>row.connectionId+':'+row.model));
-    return [...openCode,...compatible.filter(row=>(!kind||row.kind===kind) &&
+    return [...openCode,...ark.filter(row=>!kind||row.kind===kind),...compatible.filter(row=>(!kind||row.kind===kind) &&
       (row.kind!=='llm'||!dedicated.has(row.connectionId+':'+row.model)))];
   }
   async function catalogModelRows(modelServices, kind) {
@@ -337,12 +348,13 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     abort.throwIfAborted();
     const {modelServices} = await connectionSettings();
     const row = modelServices.get(id, kind);
+    const revision = modelServices.credentialRevision(id);
     const fingerprint = JSON.stringify(row);
     const guard = () => {
       assertWritable();
       authorize();
       abort.throwIfAborted();
-      if (JSON.stringify(modelServices.get(id, kind)) !== fingerprint) throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+      if (modelServices.credentialRevision(id) !== revision || JSON.stringify(modelServices.get(id, kind)) !== fingerprint) throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
     };
     guard();
     const credentials = { async resolve(selectedKind, endpoint, provider) {
@@ -696,11 +708,18 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         if (!id) continue;
         const row = bound[modelServiceIdField(kind)] ? await selectedModelService(settings,id,kind) : settings.modelServices.getSaved(id,kind);
         if (row) activeServices.set(kind,row);
-        else if (bound[modelServiceIdField(kind)]) throw Error('MODEL_SERVICE_NOT_FOUND');
+        else if (bound[modelServiceIdField(kind)]) {
+          // A revoked key or an unavailable catalog must not lock the owner out of settings.
+          // Keep the binding, with no callable model and no fallback to another provider.
+          const account = kind==='llm' && settings.modelServices.arkConnections().find(item=>compatibleChildOf(id,item.id));
+          if (!account) throw Error('MODEL_SERVICE_NOT_FOUND');
+          activeServices.set(kind,{...account,connectionId:account.id,id,model:'',unavailable:true});
+        }
       }
       const serviceOverlay=Object.assign({},...Array.from(activeServices.values(),serviceSettings));
       const tracked=(kind,config)=>{
-        const row=activeServices.get(kind)||settings.modelServices.get(selectedServiceId(bound,kind),kind);
+        const row=(kind==='llm' && config.agentModelService) || activeServices.get(kind) ||
+          settings.modelServices.get(selectedServiceId(bound,kind),kind);
         if(kind==='search')return row?.provider===config.webSearchProvider?row:undefined;
         const provider=kind==='llm'?config.provider:kind==='asr'?config.asrMode:config.ttsProvider;
         const endpoint=kind==='llm'?config.endpoint:config[kind+'Endpoint'];
@@ -711,18 +730,28 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const row=activeServices.get(kind);
         return row&&row.provider===provider&&row.endpoint===endpoint?row:undefined;
       }
-      const settingsStore={...settings,credentials:{...settings.credentials,
+      const settingsStore={...settings,
+        agentModelCatalog:async childId=>(await volcengineCatalog.list(settings.modelServices,childId))
+          .filter(row=>withModelServiceInvocation(row).invocation==='generate-text'),
+        credentials:{...settings.credentials,
         async describe(kind,endpoint,provider){
           const row=configuredService(kind,endpoint,provider);
+          if (row?.unavailable) return {configured:false,writable:false,mode:'key'};
           if(!row)return settings.credentials.describe(kind,endpoint,provider);
           const description=cliModelService(row.id)?{credentialMode:'official-login'}:settings.modelServices.describe(row.connectionId??row.id);
           return {configured:Boolean(description?.configured||description?.credentialMode==='official-login'),writable:false,mode:description?.credentialMode};
         },
         async resolve(kind,endpoint,provider){
           const row=configuredService(kind,endpoint,provider);
+          if (row?.unavailable) throw Error('MODEL_SERVICE_NOT_FOUND');
           if(!row)return settings.credentials.resolve(kind,endpoint,provider);
           if(cliModelService(row.id))return undefined;
           const connectionId=row.connectionId??row.id;
+          if(kind==='llm'&&row.provider==='volcengine'&&row.connectionId){
+            const current=await selectedModelService(settings,row.id,kind);
+            if(!current||current.connectionId!==connectionId||current.model!==row.model||current.arkProtocol!==row.arkProtocol)
+              throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+          }
           const latest=settings.modelServices.get(connectionId,kind);
           if(latest?.provider!==row.provider||latest.endpoint!==row.endpoint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
           return settings.modelServices.resolve(connectionId);
@@ -904,7 +933,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           return read?()=>companionCurrent()?read():undefined:undefined;
         }:undefined,
         createModel:(options,sessionId)=>createTrackedChatModel(createModel||(options.provider==='codex-cli'?createCodexCliModel:createChatModel),
-          withOpenCodeGoSession(options,()=>sessionId), callHistory,
+          withOpenCodeGoSession(options.provider==='volcengine' ? {...options,arkProtocol:tracked('llm',options)?.arkProtocol} : options,()=>sessionId), callHistory,
           callDetails('voice','llm',tracked('llm',options)??options,{caller:personaLabel}),usage=>recordUsage(tracked('llm',options),usage)),
         onSearchUsage:()=>{
           const model=tracked('search',overlay(settings.read()));recordUsage(model,{});
@@ -928,6 +957,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       });
       const hostModelSummary=[...models.filter(row=>row.capability==='asr'),...ttsModels.filter(row=>row.capability==='tts')].map(hostSpeechModelSummary);
       runtime={...next,mobileWakeSettings,mobileTts,
+        unavailableLlm:activeServices.get('llm')?.unavailable===true,
         async dispose(){await mobileTts.dispose();await next.dispose();},
         setCompanionPresentation(enabled){companionPresentation=enabled;},
         beginCompanionWake,
@@ -1087,7 +1117,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const row=await selectedModelService(settings,id,kind);
         if(!row||row.provider==='workbuddy-cli')throw Error('MODEL_SERVICE_NOT_FOUND');
       }
-      if(id===profile[modelServiceIdField(kind)]&&selectedServiceId(profile,kind)===id)return {saved:true};
+      if(id===profile[modelServiceIdField(kind)]&&selectedServiceId(profile,kind)===id&&!(kind==='llm'&&runtime?.unavailableLlm))return {saved:true};
       const current=await open();
       assertWritable();
       return saveHostProfile(current,{[modelServiceIdField(kind)]:id,...(['asr','tts'].includes(kind)?{[kind+'Source']:'custom'}:{})},{modelBinding:true});
@@ -1164,7 +1194,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   return {
     refreshWakePersonas,
     ...createCodexSyncOwner(codexAccounts, syncRecords, codexServices.invalidate, assertWritable, assertCurrent),
-    ...createModelServiceTransfer({connectionSettings, assertWritable, withModelSelection, subscriptions:[
+    ...createModelServiceTransfer({connectionSettings, assertWritable, withModelSelection,
+      linkedCatalog:(services,connection)=>volcengineCatalog.forConnection(services,connection),
+      subscriptions:[
       {provider:'codex-subscription', name:'Codex API', accounts:codexAccounts, catalog:codexServices.displayList,
         belongsTo:codexServices.belongsTo, invalidate:codexServices.invalidate},
       {provider:'grok-subscription', name:'Grok API', accounts:grokAccounts, catalog:grokServices.list,
@@ -1342,10 +1374,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       assertCurrent();
       return quota;
     },
-    async modelServices(view){
+    async modelServices(view,refreshArk){
       assertCurrent();
       const {modelServices}=await connectionSettings();
       if (view === 'subscriptions') {
+        if (refreshArk) volcengineCatalog.refresh(modelServices,refreshArk);
         const progress = {};
         const [subscriptions,discovered]=await Promise.all([
           subscriptionCatalog(false, progress),discoveredModelRows(modelServices),
@@ -1356,16 +1389,16 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           progress.workBuddyIssue = issue;
           if (!cachedSubscriptionModels.pending()) cachedSubscriptionModels.invalidate();
         }
-        return {view,services:[...subscriptions,...discovered].map(withModelServiceInvocation),providers:{},...progress};
+        return {view,services:[...subscriptions,...discovered].map(withModelServiceInvocation),providers:{},...progress,...volcengineCatalogs(modelServices)};
       }
       const providers=modelServices.definitions();
       providers.llm=providers.llm.filter(row=>row.id!=='workbuddy-cli');
       if (view === 'configured') {
         const services=listConfiguredModels(modelServices).map(row=>isOpenCodeGoConnection(row)?openCodeGoDisplayRow(row):row);
-        return {view,services:services.map(withModelServiceInvocation),providers};
+        return {view,services:services.map(withModelServiceInvocation),providers,...volcengineCatalogs(modelServices)};
       }
       const [services,subscriptions]=await Promise.all([catalogModelRows(modelServices),subscriptionCatalog(view==='workbench')]);
-      return {services:[...services,...subscriptions].map(withModelServiceInvocation),providers};
+      return {services:[...services,...subscriptions].map(withModelServiceInvocation),providers,...volcengineCatalogs(modelServices)};
     },
     async sharedModelServices(kind, allowed) {
       assertCurrent();
@@ -1406,7 +1439,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       return {requests:null,metrics:{},source:'unavailable'};
     },
     checkCodexBatchProxy: codexServices.checkBatchProxy,
-    async chatModelServiceRevision(id, trialModel){return hash(JSON.stringify((await registeredChatModel(id, trialModel)).row));},
+    async chatModelServiceRevision(id, trialModel){
+      const {modelServices,row,connectionId}=await registeredChatModel(id,trialModel);
+      return hash(JSON.stringify([row,modelServices?.credentialRevision(connectionId)]));
+    },
     async generateModelServiceText({id,revision,input,parts=[],onPreview,callContext,reasoningEffort,onTool,generationTimeoutMs,batchStream,trialModel}, requestSignal, authorize=()=>{}){
       authorize();
       // 2026-12-06：48000 字上限挡住早报的上下文包（任务书 + 全部原料 264 KB）。
@@ -1420,9 +1456,15 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         if(!pattern.test(value))throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
       }
       const {modelServices,row,subscription,connection,connectionId}=await registeredChatModel(id,batchStream ? trialModel : undefined);
-      if(reasoningEffort !== undefined && (subscription!==codexServices || !['low','medium','high','xhigh'].includes(reasoningEffort))) throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
+      if(reasoningEffort !== undefined) {
+        const supported = row.provider==='volcengine'
+          ? arkReasoningLevels(row.arkProtocol).includes(reasoningEffort) && (!row.reasoningLevels || row.reasoningLevels.includes(reasoningEffort))
+          : subscription===codexServices && ['low','medium','high','xhigh'].includes(reasoningEffort);
+        if (!supported) throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
+      }
       const abort=AbortSignal.any([signal,requestSignal].filter(Boolean));
-      const fingerprint=JSON.stringify(row);
+      const credentialRevision=modelServices?.credentialRevision(connectionId);
+      const fingerprint=JSON.stringify([row,credentialRevision]);
       if(hash(fingerprint)!==revision)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
       const details=callDetails(callContext && callContext.source!=='api'?'workbench':'api','llm',row,callContext);
       if(subscription){
@@ -1436,10 +1478,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const connectionFingerprint=JSON.stringify(connection);
       const guard=()=>{
         assertWritable();authorize(connectionId);abort.throwIfAborted();
-        if(JSON.stringify(modelServices.get(connectionId,'llm'))!==connectionFingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+        if(modelServices.credentialRevision(connectionId)!==credentialRevision || JSON.stringify(modelServices.get(connectionId,'llm'))!==connectionFingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
       };
       guard();
       const model=createTrackedChatModel(createModel||createChatModel,withOpenCodeGoSession({provider:row.provider,endpoint:row.endpoint,model:row.model,signal:abort,
+        ...(row.provider==='volcengine'?{arkProtocol:row.arkProtocol,reasoningEffort}:{}),
         async resolveCredential(endpoint){
           guard();
           if(endpoint!==row.endpoint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
@@ -1557,13 +1600,18 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const openCodeChild=isOpenCodeGoConnection(settings.modelServices.get(request.id,'llm'))
           && (await selectedModelService(settings,selectedId,'llm'))?.connectionId===request.id;
         const selectedChild=openCodeChild||Boolean(request.id&&compatibleChildOf(selectedId,request.id));
-        const active=typeof request.id==='string'&&(selectedChild||assistantServiceKinds.some(kind=>selectedServiceId(profile,kind)===request.id));
+        const affected=request.kind==='provider' ? settings.modelServices.providerMembers(request.id) : [];
+        const agentId=runtime?.conversation?.agentServiceId;
+        const active=typeof request.id==='string'&&(selectedChild||agentId===request.id||
+          affected.some(id=>compatibleChildOf(selectedId,id)||compatibleChildOf(agentId,id))||
+          assistantServiceKinds.some(kind=>[request.id,...affected].includes(selectedServiceId(profile,kind))));
         const current=active?await open():undefined;
         if(current&&(current.conversation.activity().pending||current.host.captureState().phase!=='stopped'||mobileAsr||mobileBatch))throw Error('MODEL_SERVICE_IN_USE');
         const oldCredential=request.id && settings.modelServices.credentialRevision(request.id);
         const result=await settings.modelServices.save(request,()=>{assertWritable();guard()});
         openCodeGoCatalog.invalidate(result.id,isOpenCodeGoConnection(result)&&oldCredential===settings.modelServices.credentialRevision(result.id));
         compatibleCatalog.invalidate(result.id);
+        for(const id of affected)volcengineCatalog.invalidate(id);
         if(current){
           const removedSelection=selectedChild
             && !await selectedModelService(settings,selectedId,'llm');

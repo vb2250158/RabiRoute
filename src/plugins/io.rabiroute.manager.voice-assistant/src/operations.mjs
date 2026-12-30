@@ -81,8 +81,10 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       contract:{operationId:'manager.model-services.api-models.'+(write?'save':'read'),contractVersion:'1.0.0',method,
         pathTemplate:'/api/model-services/api-models',exposure:'public',transport:'http',
         description:'Manage named API connections and their write-only credentials on this Manager.',
-        request:{path:object,query:write?object:{...object,properties:{view:{enum:['configured','subscriptions','workbench']}}},headers:object,body:write?{kind:'json',maxBytes:1_048_576,schema:{type:'object',required:['kind','name','provider'],properties:{
-          id:{type:'string',maxLength:64},kind:{enum:['llm','asr','tts','search','speaker','image','video']},name:{type:'string',minLength:1,maxLength:128},provider:{type:'string',maxLength:40},
+        request:{path:object,query:write?object:{...object,properties:{view:{enum:['configured','subscriptions','workbench']},
+          refreshArk:{type:'string',minLength:1,maxLength:64}}},headers:object,body:write?{kind:'json',maxBytes:1_048_576,schema:{type:'object',required:['kind','name','provider'],properties:{
+          id:{type:'string',maxLength:64},kind:{enum:['provider','llm','asr','tts','search','speaker','image','video']},name:{type:'string',minLength:1,maxLength:128},provider:{type:'string',maxLength:40},
+          arkApiKey:{type:'string',maxLength:8192,writeOnly:true},useSharedArkKey:{type:'boolean'},
           models:{type:'array',maxItems:modelServiceCatalogLimit,items:{type:'object',required:['kind','model'],additionalProperties:false,properties:{
             kind:{enum:modelServiceCatalogKinds},model:{type:'string',minLength:1,maxLength:256},modelLabel:{type:'string',maxLength:256}
           }}},
@@ -102,7 +104,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
         };
         try { return await run(async()=>{
           guard();
-          const data=write?await owner.saveModelService(input.body,guard):await owner.modelServices(input.query?.view);
+          const data=write?await owner.saveModelService(input.body,guard):await owner.modelServices(input.query?.view,input.query?.refreshArk);
           return {status:200,headers,body:{code:0,data}};
         }); }
         catch(error){
@@ -213,8 +215,8 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
   operations.push(codexBatchOperation(owner,run,authorizeModel,modelReplyError));
   operations.push(...codexBatchJobOperations(owner,run,authorizeModel,modelReplyError,input=>accessPolicy(input,false),lifecycle));
   const sharedInvocations=[
-    {action:'generate-text',kind:'llm',title:'通过共享模型生成文字',description:'Generate text with a saved language model. Codex subscriptions also accept an optional reasoningEffort.',deadlineMs:155000,
-      query:noQuery,body:modelJson('input',500000,{reasoningEffort:{enum:['low','medium','high','xhigh']}}),id:input=>input.body.id,
+    {action:'generate-text',kind:'llm',title:'通过共享模型生成文字',description:'Generate text with a saved language model. Codex subscriptions and supported Volcengine Ark models accept reasoningEffort.',deadlineMs:155000,
+      query:noQuery,body:modelJson('input',500000,{reasoningEffort:{enum:['none','minimal','low','medium','high','xhigh','max','ultra']}}),id:input=>input.body.id,
       async execute(input,authorize) {
         const {id,input:text,reasoningEffort}=input.body;
         const revision=await owner.chatModelServiceRevision(id);

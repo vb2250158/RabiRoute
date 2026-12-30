@@ -41,12 +41,15 @@ const servicesOpen = computed(() => !settings.value && !apiManagement.value && !
   (route.query.view === "services" || (!route.query.view && !route.query.tab)));
 const serviceLabel = computed(() => isEnglish.value ? "Model services" : "模型服务");
 const focusedService = computed(() => servicesOpen.value && typeof route.query.service === "string" ? route.query.service : "");
+const focusedModelService = computed(() => !deviceId.value && focusedService.value.startsWith("api-family:volcengine:")
+  && typeof route.query.modelService === "string" ? route.query.modelService : "");
 const apiManagementLabel = computed(() => isEnglish.value ? "API management" : "API 管理");
 function selectView(view: unknown) {
   if (view !== "services" && view !== "api" && view !== "library" && view !== "calls" && view !== "settings") return;
   const location = { query: { ...route.query,
     view: view === "settings" ? undefined : view,
     service: undefined,
+    modelService: undefined,
     settings: view === "settings" ? "1" : undefined,
     section: undefined,
     tab: route.query.tab === "calls" ? undefined : route.query.tab ?? (servicesOpen.value ? capability.value : undefined)
@@ -71,14 +74,18 @@ watch(() => route.query.tab, tab => {
 const mediaKind = computed(() => capability.value === "image" || capability.value === "video" ? capability.value : undefined);
 const isSpeechCategory = computed(() => ["asr", "tts", "speaker"].includes(capability.value));
 function selectCapability(tab: CapabilityFilter) {
-  void router.replace({ query: { ...route.query, tab, service: undefined, section: undefined } });
+  void router.replace({ query: { ...route.query, tab, service: undefined, modelService: undefined, section: undefined } });
 }
 function serviceSaved() {
   search.value = "";
   if (focusedService.value) selectView("services");
 }
-function viewService(id: string) {
-  void router.push({ query: { ...route.query, view: "services", tab: capability.value, service: id, section: undefined } });
+function viewService(id: string, modelId?: string) {
+  const modelService = !deviceId.value && id.startsWith("api-family:volcengine:") ? modelId : undefined;
+  void router.push({ query: { ...route.query, view: "services", tab: capability.value, service: id, modelService, section: undefined } });
+}
+function modelFocusHandled(id: string) {
+  if (id === focusedModelService.value) void router.replace({ query: { ...route.query, modelService: undefined } });
 }
 const snapshot = ref<SpeechModelManagementSnapshot>();
 const speechPreviewKey = ["speech-model-library", "installed"];
@@ -190,7 +197,7 @@ const deviceId = computed(() => typeof route.query.deviceId === "string" ? route
 const callDeviceId = computed(() => typeof route.query.callDeviceId === "string" ? route.query.callDeviceId : "*");
 watch([deviceId, capability, callsOpen, settings, apiManagement, servicesOpen], () => { addOpen.value = false; search.value = ""; });
 watch(search, value => {
-  if (value && focusedService.value) void router.replace({ query: { ...route.query, service: undefined } });
+  if (value && focusedService.value) void router.replace({ query: { ...route.query, service: undefined, modelService: undefined } });
 });
 // The workbench still links directly to the local CLI inspector.
 const cliInspector = computed(() => route.query.section === "local-cli" && !deviceId.value);
@@ -209,7 +216,7 @@ const remoteKind = computed(() => {
   return isSpeechCategory.value ? "speech" : "";
 });
 function selectModelDevice(value: string) {
-  void router.replace({ query: { ...route.query, deviceId: value || undefined, service: undefined } });
+  void router.replace({ query: { ...route.query, deviceId: value || undefined, service: undefined, modelService: undefined } });
 }
 function selectCallDevice(value: string) {
   void router.replace({ query: { ...route.query, callDeviceId: value === "*" ? undefined : value } });
@@ -666,7 +673,8 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
     <section v-if="!settings && !apiManagement && !callsOpen" :id="servicesOpen ? 'model-services-panel' : 'model-library-panel'"
       class="library-section" role="tabpanel" :aria-label="servicesOpen ? serviceLabel : copy.modelLibrary">
       <ApiModelServices :key="deviceId + ':' + capability + ':' + servicesOpen" :kind="servicesOpen ? 'all' : capability" :search="search ?? ''"
-        :device-id="deviceId" :library="!servicesOpen" :focused-service="focusedService" @saved="serviceSaved">
+        :device-id="deviceId" :library="!servicesOpen" :focused-service="focusedService" :focused-model-service="focusedModelService"
+        @model-focus-handled="modelFocusHandled" @saved="serviceSaved">
         <template v-if="!servicesOpen" #navigation>
           <div class="library-navigation" role="group" :aria-label="copy.modelLibrary">
             <div class="capability-filter">
