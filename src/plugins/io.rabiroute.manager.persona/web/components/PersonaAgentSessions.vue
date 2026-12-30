@@ -496,9 +496,10 @@ function rememberPage(key: string, page: AgentHistoryEvent[], pendingQueue: Hist
 }
 /** One continuation per Agent endpoint; a refresh or a newer page cancels the previous one. */
 const moreRequests = new Map<string, AbortController>();
-let loadedRole = '';
+// Empty scope is valid for the global Agent directory.
+let loadedRole: string | undefined;
 function storeOverview() {
-  writeAgentSessionOverview(personaSource, loadedRole, { nodes: nodes.value, pages: [...entries.values()] });
+  writeAgentSessionOverview(personaSource, props.roleId, { nodes: nodes.value, pages: [...entries.values()] });
 }
 
 function restoreOverview(roleId: string) {
@@ -657,8 +658,8 @@ async function syncDirectory() {
       directory = undefined;
       previews.clear();
       entries.clear(); nodes.value = [localNode]; deviceResults.clear(); selection.value = undefined;
-      writeAgentSessionOverview(personaSource, loadedRole, undefined);
-      if (status !== 404) writeAgentSessionSelection(personaSource, loadedRole, null);
+      writeAgentSessionOverview(personaSource, props.roleId, undefined);
+      if (status !== 404) writeAgentSessionSelection(personaSource, props.roleId, null);
     }
     if (status !== 401 && status !== 403) {
       // A missed invalidation must recover even if the next snapshot stays unchanged.
@@ -729,7 +730,7 @@ function chooseRoot(key: string) {
   selectedMember.value = undefined;
   membersOpen.value = false;
   selection.value = { entry, taskId };
-  writeAgentSessionSelection(personaSource, loadedRole, selection.value);
+  writeAgentSessionSelection(personaSource, props.roleId, selection.value);
 }
 function chooseMember(task: PersonaAgentTask) { selectedMember.value = task; membersOpen.value = false; }
 function back() { if (selectedMember.value) selectedMember.value = undefined; else selection.value = undefined; }

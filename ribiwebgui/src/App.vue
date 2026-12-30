@@ -70,7 +70,6 @@ const router = useRouter();
 const roles = useRoleStore();
 const roleCreation = ref<InstanceType<typeof RoleManagementActions> | null>(null);
 const showRoleSwitcher = computed(() => isRolePage(route.path) && !route.path.endsWith("/message-services"));
-const isAgentServices = computed(() => route.path.endsWith("/agent-sessions"));
 const roleSourceQuery = computed(() => roles.sourceDeviceId ? { source: roles.sourceDeviceId } : {});
 const embeddedPlanView = computed(() => Boolean(route.params.planId) && window.self !== window.top);
 const bootstrapManagerConnected = ref(false);
@@ -224,11 +223,11 @@ const pluginCatalogDiagnosticLabels = computed(() => pluginCatalogStore.diagnost
     .filter((entry): entry is string => typeof entry === "string").join(" · ");
 }).filter(Boolean));
 const navigationGroups = computed(() => buildWebNavigation(pluginCatalogStore.contributions.value, selectedRouteKey.value, roles.selectedRoleId));
-const navItems = computed(() => navigationGroups.value.routePrimary.map(item => ({ ...item, title: t(item.title), to: item.to.startsWith("/roles/") ? { path: item.to, query: roleSourceQuery.value } : item.to })));
+const navItems = computed(() => navigationGroups.value.routePrimary.map(item => ({ ...item, title: t(item.title), to: isRolePage(item.to) ? { path: item.to, query: roleSourceQuery.value } : item.to })));
 const activePluginRouteId = computed(() => String(route.meta.pluginRouteId ?? ""));
 // Old overview and chat bookmarks stay usable after the referenced gateway is removed.
 const missingPageRoute = computed(() => store.routeSelectionMissing && !showRoleSwitcher.value
-  && !!activePluginRouteId.value && activePluginRouteId.value !== "route.overview");
+  && !!activePluginRouteId.value && activePluginRouteId.value !== "route.overview" && activePluginRouteId.value !== "role.agent-sessions");
 // These URLs carry a gateway ID. Resolve it before mounting any role editor.
 const legacyRoleLink = computed(() => route.path.match(/^\/routes\/([^/]+)\/(persona(?:\/document)?|knowledge|plan\/([^/]+))\/?$/)
   || route.path.match(/^\/persona\/([^/]+)\/?$/));
@@ -494,13 +493,13 @@ async function syncRolePage(): Promise<void> {
     if (savedSelection?.roleId) {
       const savedSource = savedSelection.sourceDeviceId;
       lastSavedRoleSelection = JSON.stringify(savedSelection);
-      await router.replace({ path: rolePathForSelection(route.path, savedSelection.roleId), query: { ...agentServiceQuery(), ...(savedSource ? { source: savedSource } : {}) } });
+      await router.replace({ path: rolePathForSelection(route.path, savedSelection.roleId), query: savedSource ? { source: savedSource } : {} });
       return;
     }
     roles.sourceDeviceId = source;
     const first = await findFirstAvailableRole(source);
     if (version !== roleNavigationVersion) return;
-    if (first) await router.replace({ path: rolePathForSelection(route.path, first.roleId), query: { ...agentServiceQuery(), ...(source ? { source } : {}) } });
+    if (first) await router.replace({ path: rolePathForSelection(route.path, first.roleId), query: source ? { source } : {} });
     else await roles.select("", source);
     return;
   }
@@ -512,13 +511,9 @@ async function syncRolePage(): Promise<void> {
 watch([() => route.path, () => route.query.source], () => {
   void syncRolePage().catch(error => { roles.error = userFacingError(error); });
 }, { immediate: true });
-function agentServiceQuery() {
-  if (!isAgentServices.value) return {};
-  return { tab: route.query.tab, agent: route.query.agent, sessionSource: route.query.sessionSource, thread: route.query.thread };
-}
 function selectRole(id: string, source = roles.sourceDeviceId): void {
   if (!id || (id === roles.selectedRoleId && source === roles.sourceDeviceId)) return;
-  void router.push({ path: rolePathForSelection(route.path, id), query: { ...(source ? { source } : {}), ...agentServiceQuery(), ...(route.query.tab === "messages" ? { tab: "messages" } : {}) } });
+  void router.push({ path: rolePathForSelection(route.path, id), query: { ...(source ? { source } : {}), ...(route.query.tab === "messages" ? { tab: "messages" } : {}) } });
 }
 const releaseRoleGuard = router.beforeEach(async to => {
   if (!roles.dirty || !isRolePage(to.path)) return true;
@@ -745,7 +740,7 @@ async function selectGateway(id: string): Promise<void> {
         <span class="text-truncate" :title="t('全局搜索')">{{ t("全局搜索") }}</span>
         <kbd class="text-no-wrap">Ctrl K</kbd>
       </button>
-      <div v-if="!isAgentServices && (showRoleSwitcher || showRouteSwitcher)" class="sidebar-context">
+      <div v-if="showRoleSwitcher || showRouteSwitcher" class="sidebar-context">
         <RoleSourcePicker v-if="showRoleSwitcher" @select="selectRole" />
         <v-autocomplete
           v-if="showRouteSwitcher && !showRoleSwitcher"
@@ -839,7 +834,7 @@ async function selectGateway(id: string): Promise<void> {
       <v-btn v-if="!drawer || viewportWidth < 960" class="page-bar-navigation" icon="mdi-menu" variant="text"
         :aria-label="t('导航')" v-rr-tip="t('导航')" :aria-expanded="drawer" @click="drawer = !drawer" />
       <div class="page-bar-heading">
-        <div v-if="!isAgentServices && pageContext" class="page-bar-context" data-no-i18n>{{ pageContext }}</div>
+        <div v-if="pageContext" class="page-bar-context" data-no-i18n>{{ pageContext }}</div>
         <Transition name="page-bar-title" mode="out-in">
           <h1 :key="pageTitle" class="page-bar-title">{{ pageTitle }}</h1>
         </Transition>

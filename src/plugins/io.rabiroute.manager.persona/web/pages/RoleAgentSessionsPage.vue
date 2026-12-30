@@ -28,6 +28,7 @@ onActivated(attachToolbar);
 onDeactivated(() => { topbar.value = null; });
 
 function configureAgent(type: string) {
+  if (!roleId) return;
   void router.push({
     path: `/roles/${encodeURIComponent(roleId)}/config`,
     query: { tab: "automation", hookAgent: type, source: route.query.source },
@@ -81,8 +82,7 @@ watch([tab, usageView], ([active, view], _, onCleanup) => {
       </div>
     </Teleport>
     <section v-if="tab === 'sessions'" id="agent-services-panel-sessions" class="agent-services-panel" role="tabpanel" aria-labelledby="agent-services-tab-sessions">
-      <PersonaAgentSessions v-if="roleId" :role-id="roleId" :active="true" />
-      <v-alert v-else type="info" variant="tonal">{{ t('请选择或新建角色。') }}</v-alert>
+      <PersonaAgentSessions :role-id="roleId" :active="true" />
     </section>
     <section v-else-if="tab === 'shared'" id="agent-services-panel-shared" class="agent-services-panel" role="tabpanel" aria-labelledby="agent-services-tab-shared">
       <SharedAgentSessions />

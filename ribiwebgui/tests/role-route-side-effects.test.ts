@@ -162,3 +162,19 @@ test("a stale lookup cannot overwrite another role, and a refreshed binding retr
   assert.equal(obsolete.issue(), undefined);
   assert.equal(obsolete.roles.error, "");
 });
+
+test("Agent services preserves unscoped and bookmarked sessions without reading or selecting a role", async () => {
+  for (const path of ["/roles/agent-sessions", "/roles/agent-sessions/", "/roles/old%20role/agent-sessions"]) {
+    const v = view(path, [], "role.agent-sessions");
+    v.store.routeSelectionMissing = true;
+    v.route.params.roleId = path.includes("old%20role") ? "old role" : "";
+    const query = { tab: "shared", sharedThread: "share", source: "original", sessionSource: "host", thread: "thread" };
+    v.route.query = { ...query };
+    assert.equal(isRolePage(path), false, path);
+    await v.syncRolePage();
+    assert.equal(v.canRender(), true, path);
+    assert.deepEqual(v.selected, []);
+    assert.deepEqual(v.replaced, []);
+    assert.deepEqual(v.route.query, query);
+  }
+});

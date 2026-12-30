@@ -94,3 +94,12 @@ test("role overview and quick plan filters reuse the active role and server face
   assert.match(afterFilterClick, /resetPlanCollectionDiagnostics\(\)/);
   assert.doesNotMatch(afterFilterClick, /cancelPlanListWork\(/, "a queued render reset must not abort the newly filtered request");
 });
+
+test("Agent services mounts the conversation directory without a role while role configuration stays explicit", () => {
+  const page = readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleAgentSessionsPage.vue", import.meta.url), "utf8");
+  const panel = page.match(/<section [^>]*id="agent-services-panel-sessions"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(panel);
+  assert.match(panel, /<PersonaAgentSessions\s/);
+  assert.doesNotMatch(panel, /v-if|v-else|请选择或新建角色/);
+  assert.match(page, /:can-configure="!!roleId"/);
+});

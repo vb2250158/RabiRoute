@@ -1,5 +1,5 @@
 import { type WebContributionApi, registerContributionPages } from "../../../../ribiwebgui/src/pluginWebContributionApi";
-import { roleAgentSessionsPath, roleConfigPath, roleKnowledgePath, messageServicesPath } from "../../../../ribiwebgui/src/roleScopedNavigation";
+import { roleConfigPath, roleKnowledgePath, messageServicesPath } from "../../../../ribiwebgui/src/roleScopedNavigation";
 
 export function activatePersona(api: WebContributionApi): readonly (() => void)[] {
   return registerContributionPages(api, [
@@ -13,7 +13,7 @@ export function activatePersona(api: WebContributionApi): readonly (() => void)[
       routeId: "role.agent-sessions", rendererId: "builtin.web-page.agent-sessions.v1",
       loader: () => import("./pages/RoleAgentSessionsPage.vue"),
       paths: [{ path: "/roles/agent-sessions", title: "Agent 服务" }, { path: "/roles/:roleId/agent-sessions", title: "Agent 服务" }],
-      navigation: { scope: "role", resolvePath: roleAgentSessionsPath, allowedSlots: ["route-primary"], allowedIcons: ["mdi-forum-outline"] }
+      navigation: { resolvePath: () => "/roles/agent-sessions", allowedSlots: ["route-primary"], allowedIcons: ["mdi-forum-outline"] }
     },
     {
       routeId: "role.message-history", rendererId: "builtin.web-page.message-history.v1",

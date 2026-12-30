@@ -184,8 +184,8 @@ test('Agent timeline keeps dates stable during side reads and offers a jump back
   } finally { scope.stop(); }
 });
 
-test('Agent sessions render cached rows, coalesce changes, recover and discard denied or late results', async () => {
-  const scope = effectScope(), props = reactive({ roleId:'fixture', active:false }), events = new EventTarget();
+test('Agent sessions without a role render cached rows, coalesce changes, recover and discard denied or late results', async () => {
+  const scope = effectScope(), props = reactive({ roleId:'', active:false }), events = new EventTarget();
   const calls:string[] = [], pending:Array<(r:Response)=>void> = [], snapshots:unknown[] = [];
   const node = {id:'local', kind:'local', name:'local', online:true};
   const agent = {key:'local:codex', provider:'codex', id:'local:local:codex', routes:[]};

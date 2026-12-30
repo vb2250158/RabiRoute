@@ -9,7 +9,11 @@ export function roleConfigLocation(roleId: string, source?: string | null) {
 export function roleKnowledgePath(roleId: string): string {
   return roleId ? `/roles/${encodeURIComponent(roleId)}/knowledge` : "/roles/knowledge";
 }
-export function isRolePage(path: string): boolean { return path === "/roles" || path.startsWith("/roles/"); }
+// Both the service entry and bookmarked role URLs open the same Agent directory.
+const agentSessionsPath = /^\/roles\/(?:[^/]+\/)?agent-sessions\/?$/i;
+export function isRolePage(path: string): boolean {
+  return path === "/roles" || (path.startsWith("/roles/") && !agentSessionsPath.test(path));
+}
 
 export function roleMessageHistoryPath(roleId: string): string {
   return roleId ? `/roles/${encodeURIComponent(roleId)}/message-history` : "/roles/message-history";
@@ -39,7 +43,7 @@ export function roleAgentSessionsPath(roleId: string): string {
 }
 
 export function rolePathForSelection(currentPath: string, roleId: string): string {
-  if (currentPath.endsWith("/agent-sessions")) return roleAgentSessionsPath(roleId);
+  if (agentSessionsPath.test(currentPath)) return roleAgentSessionsPath("");
   if (currentPath.endsWith("/message-services")) return messageServicesPath();
   if (currentPath.endsWith("/message-history")) return roleMessageHistoryPath(roleId);
   if (currentPath.endsWith("/knowledge") || currentPath.includes("/plan/")) return roleKnowledgePath(roleId);

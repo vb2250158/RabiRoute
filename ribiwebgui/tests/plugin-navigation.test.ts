@@ -235,7 +235,7 @@ test("roles and voice assistant share one connected services entry alongside Wor
 });
 
 
-test("connected services gives Agent sessions and message history separate role links", () => {
+test("Agent services navigation is independent of role selection and gateway bindings", () => {
   const owner = builtinOwner("persona");
   const contributions = [
     ...pair({ id: "agent-sessions", owner, routeId: "role.agent-sessions", label: "Agent服务", icon: "mdi-forum-outline", slot: "route-primary", order: 34 }),
@@ -249,14 +249,14 @@ test("connected services gives Agent sessions and message history separate role 
   assert.deepEqual(nav.utility, []);
   assert.equal(nav.interconnection[0].title, "消息服务");
   assert.equal(nav.interconnection[1].title, "Agent服务");
-  assert.deepEqual(nav.interconnection.map(item => item.to), ["/message-services", "/roles/demo%20role/agent-sessions", "/device-link", "/model-services"]);
+  assert.deepEqual(nav.interconnection.map(item => item.to), ["/message-services", "/roles/agent-sessions", "/device-link", "/model-services"]);
   assert.equal(nav.interconnection[2].title, "设备互联");
   assert.deepEqual(buildWebNavigation(contributions, "", "").interconnection.slice(0, 2).map(item => item.to),
     ["/message-services", "/roles/agent-sessions"]);
   assert.equal(rolePathForSelection("/roles/demo%20role/message-services", "other"), "/message-services");
   assert.equal(rolePathForSelection("/roles/demo%20role/message-history", "other"), "/roles/other/message-history");
-  assert.equal(rolePathForSelection("/roles/agent-sessions", "demo role"), "/roles/demo%20role/agent-sessions");
-  assert.equal(rolePathForSelection("/roles/demo%20role/agent-sessions", "other"), "/roles/other/agent-sessions");
+  assert.equal(rolePathForSelection("/roles/agent-sessions", "demo role"), "/roles/agent-sessions");
+  assert.equal(rolePathForSelection("/roles/demo%20role/agent-sessions", "other"), "/roles/agent-sessions");
 });
 
 

@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Agent sessions now opens directly without asking you to choose or create a role. Existing links that include a role still work.
+
 - Core plugin `io.rabiroute.manager.core` 0.1.241 keeps Codex account actions visible while sign-in checks are pending and shows when notes are still loading. You can reload individual notes. Transient failures on the initial sign-in check trigger one retry. Switching accounts still requires confirmation.
 
 - Fixed a tray crash that could occur when a background task returned a result as its window closed.
