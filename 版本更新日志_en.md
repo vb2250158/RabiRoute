@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Model services plugin `io.rabiroute.manager.voice-assistant` 1.1.142 lets an agent start an interactive Codex sign-in with Apple using just an email address. Complete authorization in the browser and confirm any Apple relay address locally. Saved sign-ins and the active desktop account stay unchanged.
+
 - Core plugin `io.rabiroute.manager.core` 0.1.242 previews complete HTML/CSS animations in batch pelican tests. Reopen saved CSS animations previously marked **No SVG found** to play them without another model call.
 
 - Agent sessions now opens directly without asking you to choose or create a role. Existing links that include a role still work.
