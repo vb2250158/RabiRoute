@@ -35,9 +35,10 @@ $message = "Apple 账号" + [Environment]::NewLine + $addresses[0] + [Environmen
   $addresses[1] + [Environment]::NewLine + [Environment]::NewLine +
   "确认这两个邮箱属于同一账号，并将本次授权保存到 Rabi 吗？"
 $shell = New-Object -ComObject WScript.Shell
-# Yes / No / Cancel, warning, default No, foreground.
-$answer = $shell.Popup($message, 120, 'Rabi · 确认 Apple 登录', 0x3 + 0x30 + 0x100 + 0x10000)
+# Yes / No / Cancel, warning, default No, foreground, topmost.
+$answer = $shell.Popup($message, 120, 'Rabi · 确认 Apple 登录', 0x3 + 0x30 + 0x100 + 0x10000 + 0x40000)
 if ($answer -eq 6) { exit 10 }
+if ($answer -eq -1) { exit 12 }
 exit 11
 `;
 
@@ -65,7 +66,8 @@ async function run(script, input, signal) {
         else child.stdin.end(Buffer.from(input, 'utf8').toString('base64'));
       });
       if (signal?.aborted || failed) throw unavailable();
-      if (script === confirm && (timedOut || code === 11)) return false;
+      if (script === confirm && (timedOut || code === 12)) return 'timeout';
+      if (script === confirm && code === 11) return false;
       if (timedOut || code !== (script === confirm ? 10 : 0)) throw unavailable();
       return true;
     } finally {
@@ -83,6 +85,7 @@ export async function openAppleLogin(verificationUrl, signal) {
   await run(open, verificationUrl, signal);
 }
 
+/** Only literal true approves. A timeout allows a fresh prompt for the same attempt. */
 export async function confirmAppleRelay(expectedEmail, relayEmail, signal) {
   if (!plainMailbox(expectedEmail) || !plainMailbox(relayEmail)?.endsWith('@privaterelay.appleid.com')) return false;
   return run(confirm, expectedEmail + '\n' + relayEmail, signal);

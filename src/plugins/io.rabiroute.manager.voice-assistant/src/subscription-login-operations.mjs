@@ -26,6 +26,7 @@ const login = {
     provider: { enum: ['codex', 'workbuddy'] }, action: { enum: ['start', 'poll', 'cancel'] },
     mode: { enum: ['browser', 'device', 'apple'], description: 'Codex start only. Default browser. Device returns a code. Apple opens the official page on this PC for the user to select Apple and authenticate.' },
     email: { type: 'string', minLength: 5, maxLength: 254, description: 'Only for apple. One expected email address. Never send passwords, codes, or links.' },
+    reopenConfirmation: { type: 'boolean', const: true, description: 'Only on a Codex Apple poll after step=confirmationTimedOut. Reopen the local review once when the user is ready. This does not approve it.' },
     loginId: { type: 'string', pattern: '^[a-f0-9-]{36}$' }, accountId: id,
   },
 };
@@ -76,7 +77,7 @@ export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
     discovery: { title, category: { id: 'model-services', title: '模型服务' }, provider: 'voice-assistant' },
     contract: {
       operationId: 'manager.model-services.' + name + '.' + action,
-      contractVersion: schema === desktopSwitch ? '2.0.0' : schema === login || name === 'codex-desktop-auto-switch' ? '1.1.0' : '1.0.0', method: schema ? 'POST' : 'GET',
+      contractVersion: schema === desktopSwitch ? '2.0.0' : schema === login ? '1.2.0' : name === 'codex-desktop-auto-switch' ? '1.1.0' : '1.0.0', method: schema ? 'POST' : 'GET',
       pathTemplate: '/api/model-services/' + name, exposure: 'public', transport: 'http', description,
       request: {
         path: empty, query: empty, headers: schema ? {

@@ -43,8 +43,11 @@ export function createSubscriptionLogin({ drivers, signal, lifetime = 600_000,
   async function start({ provider, accountId, mode, email }, guard, requestSignal) {
     const pending = [...attempts.values()].filter(attempt => !attempt.result && !attempt.error);
     const expected = mode === 'apple' ? plainMailbox(email) : undefined;
-    if (pending.length >= 4 || (provider === 'codex' && pending.some(attempt =>
-      attempt.provider === 'codex' && (expected || attempt.expected)))) throw Error('MODEL_SERVICE_LOGIN_BUSY');
+    // A manual sign-in keeps its own callback and must not wait for an
+    // unattended Apple confirmation. Never start Apple over a manual sign-in.
+    if (pending.length >= 4 || (expected && pending.some(attempt => attempt.provider === 'codex'))) {
+      throw Error('MODEL_SERVICE_LOGIN_BUSY');
+    }
     const id = randomUUID();
     const controller = new AbortController();
     const timer = setTimeout(() => dispose(id), lifetime);
@@ -91,6 +94,7 @@ export function createSubscriptionLogin({ drivers, signal, lifetime = 600_000,
     const id = body.loginId;
     const entry = attempts.get(id);
     if (!entry || entry.provider !== body.provider || entry.expiresAt <= Date.now()) throw Error(expired);
+    if (body.reopenConfirmation && !entry.review) throw Error('MODEL_SERVICE_LOGIN_INVALID');
     if (entry.result) return entry.result;
     if (entry.saving) return entry.saving;
     if (body.action === 'cancel') {
@@ -108,13 +112,17 @@ export function createSubscriptionLogin({ drivers, signal, lifetime = 600_000,
         dispose(id);
         throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH');
       }
-      if (actual.endsWith('@privaterelay.appleid.com') && !entry.confirmed) {
+      if (actual.endsWith('@privaterelay.appleid.com') && entry.review !== 'approved') {
         // Never keep a poll request open over a human approval. Only a
         // subsequent authorized poll can commit the reviewed login.
-        if (!entry.reviewing) {
-          entry.reviewing = true;
+        if (entry.review === 'timeout' && !body.reopenConfirmation) {
+          return { state: 'waiting', step: 'confirmationTimedOut', expiresAt: entry.expiresAt };
+        }
+        if (entry.review !== 'open') {
+          entry.review = 'open';
           confirmRelay(entry.expected, actual, entry.controller.signal).then(approved => {
-            if (approved === true) entry.confirmed = true;
+            if (approved === true) entry.review = 'approved';
+            else if (approved === 'timeout') entry.review = 'timeout';
             else finish(id, entry, { state: 'cancelled' });
           }, () => finish(id, entry, undefined, 'MODEL_SERVICE_LOGIN_BROWSER_UNAVAILABLE'));
         }
@@ -130,7 +138,7 @@ export function createSubscriptionLogin({ drivers, signal, lifetime = 600_000,
       try {
         const { id: accountId, username } = await drivers[entry.provider].save(entry.grant, authorize, entry.accountId,
           entry.expected ? { addOnly: true } : entry.binding);
-        const receipt = entry.expected ? { state: 'connected', accountId, relayConfirmed: !!entry.confirmed }
+        const receipt = entry.expected ? { state: 'connected', accountId, relayConfirmed: entry.review === 'approved' }
           : { state: 'connected', accountId, username: username || null };
         finish(id, entry, receipt);
         return receipt;

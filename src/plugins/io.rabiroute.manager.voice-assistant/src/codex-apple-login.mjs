@@ -30,6 +30,10 @@ export function appleMailbox(grant) {
 }
 
 export function checkAppleRequest(body) {
+  if (body.reopenConfirmation !== undefined &&
+      (body.reopenConfirmation !== true || body.provider !== 'codex' || body.action !== 'poll')) {
+    throw Error('MODEL_SERVICE_LOGIN_INVALID');
+  }
   const apple = body.mode === 'apple';
   if (apple ? body.provider !== 'codex' || body.action !== 'start' ||
       body.accountId !== undefined || !plainMailbox(body.email) : body.email !== undefined) {

@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Model services plugin `io.rabiroute.manager.voice-assistant` 1.1.143 keeps the Apple relay confirmation visible above other windows. Reopen a missed prompt before the original sign-in expires or add another account manually while waiting.
+
 - Model services plugin `io.rabiroute.manager.voice-assistant` 1.1.142 lets an agent start an interactive Codex sign-in with Apple using just an email address. Complete authorization in the browser and confirm any Apple relay address locally. Saved sign-ins and the active desktop account stay unchanged.
 
 - Core plugin `io.rabiroute.manager.core` 0.1.242 previews complete HTML/CSS animations in batch pelican tests. Reopen saved CSS animations previously marked **No SVG found** to play them without another model call.

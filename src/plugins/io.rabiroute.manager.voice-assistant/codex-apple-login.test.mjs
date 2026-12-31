@@ -42,6 +42,7 @@ function setup(t, options = {}) {
       assert.equal(expected, options.email ?? input.email.toLowerCase());
       assert.equal(actual, relay);
       seen.reviews++;
+      if (options.timeoutOnce && seen.reviews === 1) return 'timeout';
       return consent.promise;
     },
   });
@@ -146,6 +147,46 @@ test('an expected relay address still needs review and a declined review frees t
   assert.equal(first.aborted, true);
   assert.equal((await send(input)).status, 200);
   assert.equal((await send(poll)).body.data.state, 'cancelled');
+  assert.equal(seen.saves, 0);
+});
+
+test('missed prompt can be reopened once without reauthentication or an implicit approval', async t => {
+  const { begin, send, consent, seen } = setup(t, { timeoutOnce: true });
+  const poll = await begin(relay);
+  const reopen = { ...poll, reopenConfirmation: true };
+  assert.equal((await send(reopen)).status, 400);
+  assert.equal((await send(poll)).body.data.step, 'confirmRelay');
+  for (let n = 0; n < 3; n++) {
+    const { body } = await send(poll);
+    assert.equal(body.data.step, 'confirmationTimedOut');
+    assert.ok(body.data.expiresAt > Date.now());
+  }
+  assert.equal(seen.reviews, 1);
+  assert.equal((await send(reopen, {})).status, 409);
+  for (const response of await Promise.all([send(reopen), send(reopen)])) {
+    assert.equal(response.body.data.step, 'confirmRelay');
+  }
+  assert.equal(seen.opens, 1);
+  assert.equal(seen.reviews, 2);
+  assert.equal(seen.saves, 0);
+  consent.resolve(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await send(poll)).body.data.relayConfirmed, true);
+  assert.equal(seen.saves, 1);
+});
+
+test('a manual sign-in can proceed after a missed confirmation and cannot reopen it', async t => {
+  const { begin, send, seen } = setup(t, { timeoutOnce: true });
+  const poll = await begin(relay);
+  await send(poll);
+  const manual = { action: 'start', mode: 'browser', provider: 'codex' };
+  assert.equal((await send({ ...manual, reopenConfirmation: true })).status, 400);
+  const next = await send(manual);
+  assert.equal(next.status, 200);
+  assert.notEqual(next.body.data.loginId, poll.loginId);
+  assert.equal((await send({ ...poll, loginId: next.body.data.loginId, reopenConfirmation: true })).status, 400);
+  assert.equal((await send({ ...poll, action: 'cancel' })).body.data.state, 'cancelled');
+  assert.equal((await send({ ...poll, reopenConfirmation: true })).body.message, 'MODEL_SERVICE_LOGIN_EXPIRED');
   assert.equal(seen.saves, 0);
 });
 

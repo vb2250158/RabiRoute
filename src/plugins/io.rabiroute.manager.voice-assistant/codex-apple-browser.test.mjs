@@ -79,7 +79,7 @@ test('local approval only accepts an explicit Yes for the two displayed addresse
   const [{ script, input, args }] = calls;
   assert.equal(input, expected + '\n' + relay);
   assert.ok(!script.includes(expected) && !script.includes(relay) && !args.join('').includes('@'));
-  assert.match(script, /Popup\(\$message, 120,[^\n]+0x100\b/);
+  assert.match(script, /Popup\(\$message, 120,[^\n]+0x100 \+ 0x10000 \+ 0x40000\)/);
   assert.match(script, /\$answer -eq 6\) \{ exit 10 \}/);
   for (const [a, b] of [[expected + '\n', relay], [expected, relay + '.example.test'], [expected, 'a@example.test']]) {
     assert.equal(await confirmAppleRelay(a, b), false);
@@ -87,9 +87,15 @@ test('local approval only accepts an explicit Yes for the two displayed addresse
   assert.equal(calls.length, 1);
 });
 
-test('decline, cancel and dialog expiry all deny the binding', async t => {
+test('decline, cancel and close all deny the binding', async t => {
   mockWindows(t, 11);
   assert.equal(await confirmAppleRelay(expected, relay), false);
+});
+
+test('native dialog expiry is distinct from declining or approving', async t => {
+  const calls = mockWindows(t, 12);
+  assert.equal(await confirmAppleRelay(expected, relay), 'timeout');
+  assert.match(calls[0].script, /\$answer -eq -1\) \{ exit 12 \}\s+exit 11/);
 });
 
 test('never confuse successful script exit with explicit approval', async t => {
@@ -101,8 +107,10 @@ test('watchdogs close stalled helpers and do not approve on timeout', async t =>
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const calls = mockWindows(t);
   const pending = confirmAppleRelay(expected, relay);
-  t.mock.timers.tick(125_000);
-  assert.equal(await pending, false);
+  t.mock.timers.tick(124_999);
+  assert.ok(!calls[0].child.killed);
+  t.mock.timers.tick(1);
+  assert.equal(await pending, 'timeout');
   const opening = openAppleLogin(challenge());
   t.mock.timers.tick(15_000);
   await assert.rejects(opening, unavailable);
