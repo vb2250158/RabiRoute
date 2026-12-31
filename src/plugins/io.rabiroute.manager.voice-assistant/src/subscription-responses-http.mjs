@@ -1,5 +1,6 @@
 import { request } from 'node:https';
 import { isIP } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import proxyAgent from 'https-proxy-agent';
 const { HttpsProxyAgent } = proxyAgent;
 import { createInterface } from 'node:readline';
@@ -128,7 +129,7 @@ export async function requireCodexProxy(url, signal, accountProxy, lookup = mach
   return proxy;
 }
 
-export async function openCodexResponse(url, { method, signal, headers, body }, accountProxy) {
+export async function openCodexResponse(url, { method, signal, headers, body, retryHandshake }, accountProxy) {
   const proxy = await requireCodexProxy(url, signal, accountProxy);
   let agent;
   try {
@@ -146,15 +147,28 @@ export async function openCodexResponse(url, { method, signal, headers, body }, 
   }
   catch { throw codexFailure('proxy_required'); }
   try {
-    const response = await new Promise((resolve, reject) => {
+    const send = canRetry => new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
       const req = request(url, { method, signal, headers, agent, rejectUnauthorized: true }, resolve);
       // Once the tunnel has delivered a verified TLS connection, an upstream
       // interruption is not proof that the configured proxy is unavailable.
       let connected = false;
       req.once('socket', socket => socket.once('secureConnect', () => { connected = true; }));
-      req.once('error', error => reject(connected ? error : codexFailure('proxy_unavailable')));
+      req.once('error', error => {
+        if (connected) return reject(error);
+        // An encrypted socket means CONNECT succeeded. The proxy may still
+        // drop the tunnel while dialing upstream, before any GET is sent.
+        if (canRetry && req.socket?.encrypted && ['ECONNRESET', 'ETIMEDOUT'].includes(error.code)) return resolve(null);
+        reject(codexFailure('proxy_unavailable'));
+      });
       req.end(body);
     });
+    let response = await send(retryHandshake && method === 'GET');
+    if (!response) {
+      // Stagger accounts sharing the same proxy. Keep the original deadline.
+      await delay(100 + Math.random() * 300, undefined, { signal });
+      response = await send(false);
+    }
     // https-proxy-agent replays a failed CONNECT on a plain socket. A proxy
     // denial must never be treated as an upstream account or token rejection.
     if (response.statusCode === 407 || (response.socket && !response.socket.encrypted)) {
@@ -170,7 +184,7 @@ export async function openCodexResponse(url, { method, signal, headers, body }, 
   }
 }
 
-export async function withSubscriptionResponse(provider, url, account, signal, consume, body, extraHeaders = {}, { useMachineProxy = false, renewal = false } = {}) {
+export async function withSubscriptionResponse(provider, url, account, signal, consume, body, extraHeaders = {}, { useMachineProxy = false, renewal = false, retryHandshake = false } = {}) {
   const method = body === undefined ? 'GET' : 'POST';
   const headers = {
     ...(account.accessToken ? { authorization:'Bearer '+account.accessToken } : {}),
@@ -181,7 +195,7 @@ export async function withSubscriptionResponse(provider, url, account, signal, c
   let response, agent;
   try {
     if (provider.toUpperCase() === 'CODEX') {
-      response = await openCodexResponse(url, { method, signal, headers, body }, account.proxyUrl);
+      response = await openCodexResponse(url, { method, signal, headers, body, retryHandshake }, account.proxyUrl);
     } else {
       const proxy = account.proxyUrl || (useMachineProxy && await machineProxy(url, { signal }));
       signal?.throwIfAborted();

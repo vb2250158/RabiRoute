@@ -48,7 +48,7 @@ export function readDshCodexQuota(account, signal) {
       const plan = usage?.plan_type;
       return typeof plan === 'string' && /^[a-zA-Z0-9 _-]{1,32}$/.test(plan) ? {buckets,plan} : buckets;
     }, undefined, accountHeaders(account),
-    { useMachineProxy: true });
+    { useMachineProxy: true, retryHandshake: true });
 }
 
 export function generateWithDshCodex(account, model, prompt, parts, signal, onPreview, onUsage, reasoningEffort, onTool, outputLimit) {
