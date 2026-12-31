@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Connector 0.4.73 fixes a case where launching a detached command could leave a node marked as busy and prevent updates. It also updates the connector’s ws dependency to 8.23.4.
+
 - Model services plugin `io.rabiroute.manager.voice-assistant` 1.1.144 fixes multiple Codex accounts falling back to saved quotas after a brief proxy interruption. Quota checks retry once if the TLS handshake resets or times out, using the same proxy and deadline.
 
 - Model services plugin `io.rabiroute.manager.voice-assistant` 1.1.143 keeps the Apple relay confirmation visible above other windows. Reopen a missed prompt before the original sign-in expires or add another account manually while waiting.

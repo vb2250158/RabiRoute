@@ -63,7 +63,11 @@ export class TerminalService {
         // preserve uncertainty instead of claiming that nothing happened.
         if (!this.sessions.has(id)) error.code = "TERMINAL_OPEN_NOT_STARTED";
         throw error;
-      } finally { this.pendingOpens--; }
+      } finally {
+        this.pendingOpens--;
+        // A detached exit can publish while admission still holds the last busy count.
+        if (!this.pendingOpens && !this.activeCount) this.onChange();
+      }
       if (admitted.archived) {
         if (admitted.archived.startError) throw new Error(admitted.archived.startError);
         return admitted.archived.terminal;
