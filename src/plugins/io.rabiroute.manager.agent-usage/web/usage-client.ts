@@ -1,4 +1,5 @@
 import { peerManagerPath } from "../../../../ribiwebgui/src/peerManagerTarget";
+import { readWithSignal } from "../../../../ribiwebgui/src/readWithinDeadline";
 import { previewAccessDenied } from "../../../../ribiwebgui/src/readPreviewCache";
 
 export const DAY_MS = 86400000;
@@ -22,11 +23,13 @@ export class UsageRequestError extends Error {
 }
 
 async function read<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(path, { cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
-  if (!response.ok) throw new UsageRequestError(response.status);
-  const value = await response.json();
-  if (value.code !== 0 || !value.data) throw new UsageRequestError(response.status);
-  return value.data as T;
+  return readWithSignal(AbortSignal.any([signal, AbortSignal.timeout(15000)]), async budget => {
+    const response = await fetch(path, { cache: "no-store", signal: budget });
+    if (!response.ok) throw new UsageRequestError(response.status);
+    const value = await response.json();
+    if (value.code !== 0 || !value.data) throw new UsageRequestError(response.status);
+    return value.data as T;
+  });
 }
 
 export function readDevices(signal: AbortSignal) {
@@ -50,6 +53,9 @@ function pause(ms: number, signal: AbortSignal) {
 
 export async function readSnapshot(device: UsageDevice, range: DateRange, timeZone: string, signal: AbortSignal,
   refresh = false, preview?: (snapshot: UsageSnapshot) => void) {
+  // Release the device slot even if the worker keeps replying "collecting".
+  // Match the companion model-history budget without cancelling other devices.
+  const budget = AbortSignal.any([signal, AbortSignal.timeout(45000)]);
   const query = new URLSearchParams({ ...range, timeZone });
   const path = peerManagerPath(device.ownerDeviceId || "", `/api/agent-usage/snapshot?${query}`);
   try {
@@ -58,8 +64,8 @@ export async function readSnapshot(device: UsageDevice, range: DateRange, timeZo
     let delay = 250;
     let shown: string | undefined;
     for (;;) {
-      const snapshot = await read<UsageSnapshot>(refresh ? `${path}&refresh=1` : path, signal).catch(error => {
-        if (refresh && error instanceof UsageRequestError && error.status === 400) return read<UsageSnapshot>(path, signal);
+      const snapshot = await read<UsageSnapshot>(refresh ? `${path}&refresh=1` : path, budget).catch(error => {
+        if (refresh && error instanceof UsageRequestError && error.status === 400) return read<UsageSnapshot>(path, budget);
         throw error;
       });
       if (!Array.isArray(snapshot.rows) || !Array.isArray(snapshot.sources)) throw new Error("Invalid usage snapshot");
@@ -69,7 +75,7 @@ export async function readSnapshot(device: UsageDevice, range: DateRange, timeZo
         preview?.(snapshot);
       }
       if (snapshot.refreshing) refresh = false;
-      await pause(delay, signal);
+      await pause(delay, budget);
       delay = Math.min(delay * 2, 3000);
     }
   } catch (error) {

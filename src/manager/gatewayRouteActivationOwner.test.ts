@@ -9,7 +9,9 @@ import { createGatewayRouteActivationOwner, type GatewayRouteActivationRuntime }
 
 const boot = { id: "route", gatewayPort: 8790, enabled: true, webhookPath: "/before", groupNotificationTemplate: "shared" };
 const identity = { gatewayId: boot.id, gatewayGenerationId: "generation", pid: 42 };
-function fixture(apply: () => Promise<void>, timeoutMs = 50, unavailableInstances: readonly string[] = []) {
+type DeclarationSource = Pick<Parameters<typeof createGatewayRouteActivationOwner>[0], "declarations" | "captureDeclarationFence">;
+function fixture(apply: () => Promise<void>, timeoutMs = 50, unavailableInstances: readonly string[] = [], source?: DeclarationSource, id = boot.id) {
+  const initial = { ...boot, id }, gateway = { ...identity, gatewayId: id };
   const input = new PassThrough(), output = new PassThrough();
   const child = Object.assign(new EventEmitter(), { stdin: input, stdout: output, pid: 42, exitCode: null, signalCode: null }) as unknown as ChildProcess;
   let drop = false;
@@ -19,13 +21,14 @@ function fixture(apply: () => Promise<void>, timeoutMs = 50, unavailableInstance
     if (!drop) output.write(bytes);
     callback();
   } });
-  const receiver = bindGatewayRouteSnapshotReceiver({ identity, initialRevision: gatewayRouteSnapshotRevision(boot), input, output: published, applySnapshot: apply, unavailableInstances: () => unavailableInstances });
+  const receiver = bindGatewayRouteSnapshotReceiver({ identity: gateway, initialRevision: gatewayRouteSnapshotRevision(initial), input, output: published, applySnapshot: apply, unavailableInstances: () => unavailableInstances });
   const settled: { operationId: string; state: string | undefined }[] = [];
   const owner = createGatewayRouteActivationOwner({ timeoutMs,
     onSettled: operationId => settled.push({ operationId, state: owner.receipt(operationId)?.state }),
-    declarations: async () => [{ endpointType: "webhook", routeKeys: ["webhookPath"], runtimeFields: { webhookPath: { paths: ["webhookPath"] } } }] });
-  owner.attach(child, identity, boot, gatewayRouteSnapshotRevision(boot));
-  const runtime: GatewayRouteActivationRuntime = { definition: { ...boot, webhookPath: "/after" }, process: child, needsRestart: true, readiness: "ready" };
+    ...source,
+    declarations: source?.declarations ?? (async () => [{ endpointType: "webhook", routeKeys: ["webhookPath"], runtimeFields: { webhookPath: { paths: ["webhookPath"] } } }]) });
+  owner.attach(child, gateway, initial, gatewayRouteSnapshotRevision(initial));
+  const runtime: GatewayRouteActivationRuntime = { definition: { ...initial, webhookPath: "/after" }, process: child, needsRestart: true, readiness: "ready" };
   return { owner, runtime, child, settled, acknowledgements, drop(value: boolean) { drop = value; },
     async dispose() { owner.detach(child); await receiver.dispose(); input.destroy(); output.destroy(); published.destroy(); }
   };
@@ -126,5 +129,78 @@ test("a completed original ACK cannot label a newer desired endpoint document as
   f.runtime.definition = { ...f.runtime.definition, webhookPath: "/newer-desired" };
   const result = await f.owner.prepare([f.runtime], "original");
   assert.equal(result.state, "requested");
+  assert.equal(applied, 1);
+});
+
+function publication() {
+  let active = true, reads = 0;
+  const source: DeclarationSource = {
+    declarations: async () => {
+      reads++;
+      return active ? [{ endpointType: "webhook", routeKeys: ["webhookPath"], runtimeFields: { webhookPath: { paths: ["webhookPath"] } } }] : [];
+    },
+    captureDeclarationFence() {
+      const published = active;
+      return () => active === published;
+    }
+  };
+  return { source, reads: () => reads, retire: () => { active = false; } };
+}
+
+test("no route declaration I/O is needed without a ready or previously requested Gateway", async t => {
+  const view = publication();
+  const f = fixture(async () => {}, 50, [], view.source);
+  t.after(() => f.dispose());
+  assert.equal((await f.owner.prepare([], "empty")).state, "applied");
+  assert.equal((await f.owner.prepare([{ ...f.runtime, readiness: "starting" }], "startup")).state, "requested");
+  assert.equal((await f.owner.prepare([f.runtime], "not-requested", true)).gateways.length, 0);
+  assert.equal(view.reads(), 0);
+});
+
+test("a publication between a completed read and its consumer owns the pending classification", async t => {
+  let applied = 0;
+  const view = publication();
+  const f = fixture(async () => { applied++; }, 50, [], view.source);
+  t.after(() => f.dispose());
+  const pending = f.owner.prepare([f.runtime], "read-turn");
+  view.retire();
+  const result = await pending;
+  assert.equal(result.gateways[0]?.code, "shared_route_dependency");
+  assert.equal(f.runtime.needsRestart, true);
+  assert.equal(applied, 0);
+  assert.equal(view.reads(), 2);
+});
+
+test("reclassify only unsent Gateways when the first ACK spans publication", async t => {
+  let first = 0, second = 0;
+  const view = publication();
+  const a = fixture(async () => { first++; view.retire(); }, 500, [], view.source);
+  const b = fixture(async () => { second++; }, 500, [], view.source, "second");
+  b.owner.detach(b.child);
+  const initial = { ...boot, id: "second" };
+  a.owner.attach(b.child, { ...identity, gatewayId: initial.id }, initial, gatewayRouteSnapshotRevision(initial));
+  t.after(async () => { a.owner.detach(b.child); await b.dispose(); await a.dispose(); });
+  const receipt = await a.owner.prepare([a.runtime, b.runtime], "multi");
+  assert.deepEqual(receipt.gateways.map(item => item.state), ["applied", "requested"]);
+  assert.equal(receipt.gateways[1]?.code, "shared_route_dependency");
+  assert.equal(b.runtime.needsRestart, true);
+  assert.deepEqual([first, second], [1, 0]);
+});
+
+test("a prior status response cannot admit a newer draft after its field owner retired", async t => {
+  let applied = 0;
+  const view = publication();
+  const f = fixture(async () => { applied++; }, 50, [], view.source);
+  t.after(() => f.dispose());
+  f.drop(true);
+  assert.equal((await f.owner.prepare([f.runtime], "lost")).state, "uncertain");
+  f.drop(false);
+  f.runtime.definition = { ...f.runtime.definition, webhookPath: "/latest" };
+  f.child.stdout!.prependOnceListener("data", view.retire);
+  const result = await f.owner.prepare([f.runtime], "latest");
+  assert.equal(result.gateways[0]?.code, "shared_route_dependency");
+  assert.equal(applied, 1);
+  assert.equal(f.runtime.needsRestart, true);
+  assert.equal((await f.owner.prepare([f.runtime], "lost", true)).state, "applied");
   assert.equal(applied, 1);
 });

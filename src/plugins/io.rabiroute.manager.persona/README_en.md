@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.persona
 
+While a role message is waiting, a replaced gateway, an archived persona or a revoked recipient rule stops dispatch. Check cross-persona messages using the original delivery ID. If the selected gateway is invalid, select the account again.
+
 In **Agent sessions**, you can read cached messages while a recently opened session refreshes. Earlier messages load as you scroll toward the top. Use the down arrow above the composer to return to the latest message. Codex questions and answers appear in pairs in their original order.
 
 Search Agent capabilities by feature to find supported agents. For sessions with manual copying, Enter adds a new line. Copy the draft and paste it into the original app to send it. Each session keeps its own draft as you switch. If the browser blocks clipboard access, the text is selected for you to copy.

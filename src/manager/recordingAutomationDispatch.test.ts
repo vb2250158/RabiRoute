@@ -18,6 +18,8 @@ test("a received voice segment uses its speech record ID and requires an explici
   assert.ok(input);
   assert.equal(input.record.messageId, id);
   assert.equal(input.record.durationSeconds, 2.4);
+  assert.equal(input.record.targetRoleId, "fixture-role");
+  assert.equal(input.record.routeProfileId, undefined);
   const sample = { sourceRouteId: "fixture", routeKind: input.routeKind, text: input.record.rawMessage, variables: {} };
   const rule = { id: "voice", name: "Voice received", enabled: true, template: "" };
   assert.ok(notificationRuleMismatch({ ...rule, routeKinds: [] }, sample));
@@ -34,7 +36,8 @@ test("saved captures can trigger only an explicitly selected automation and neve
     const input = recordingAutomationInput("fixture-role", { ...event, source: type.value });
     assert.ok(input);
     assert.equal(input.routeKind, type.routeKind);
-    assert.equal(input.record.routeProfileId, "fixture-role");
+    assert.equal(input.record.targetRoleId, "fixture-role");
+    assert.equal(input.record.routeProfileId, undefined);
     assert.doesNotMatch(JSON.stringify(input), /private\.jpg/);
     assert.equal(notificationRuleMatches({ id: "broad", name: "Broad", enabled: true, routeKinds: [], template: "" }, input.routeKind, input.record, {}, route), false);
     assert.equal(notificationRuleMatches({ id: "specific", name: "Specific", enabled: true, routeKinds: [input.routeKind], template: "" }, input.routeKind, input.record, {}, route), true);

@@ -5,7 +5,7 @@ import { useI18n } from "../i18n";
 import { arrangeMenu, defaultGroups, moveLink, readMenu, saveOrder, type MenuPreferences, type NavGroup, type NavLink, type WorkspacePanel } from "./navigation";
 import { useDirectory } from "./directory";
 import { followMove, menuGap } from "./sortFeedback";
-import { searchNavigation, searchRecovery } from "./searchNavigation";
+import { searchNavigation, searchRecovery, searchMatcher } from "./searchNavigation";
 import AgentAvatar from "../components/AgentAvatar.vue";
 import { sessionLabels } from "../historySessionState";
 
@@ -51,12 +51,13 @@ const actions = computed(() => {
     ...group, items: group.items.filter(item => matches(item.title, item.routeId, t(group.title)))
   })).filter(group => group.items.length);
 });
+const matcher = computed(() => searchMatcher(q.value));
 function matches(...values: string[]) {
-  return !q.value || q.value.split(/\s+/).every(term => values.some(value => value.toLocaleLowerCase().includes(term)));
+  return matcher.value.matches(...values);
 }
-const results = computed(() => sessions.value.filter(row =>
-  matches(row.title, row.project, row.device, row.provider, providerLabel(row.provider), t(sessionLabels[row.status]))).slice(0, q.value ? 40 : 5));
-const computers = computed(() => devices.value.filter(pc => matches(pc.name, pc.kind, t("远程控制"))).slice(0, 18));
+const results = computed(() => matcher.value.rows(sessions.value, q.value ? 40 : 5, row =>
+  [row.title, row.project, row.device, row.provider, providerLabel(row.provider), t(sessionLabels[row.status])]));
+const computers = computed(() => matcher.value.rows(devices.value, 18, pc => [pc.name, pc.kind, t("远程控制")]));
 function close() { model.value = ""; }
 function opened() {
   if (width.value < 960) drawer.value = false;

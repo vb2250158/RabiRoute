@@ -11,7 +11,7 @@ export function recordingAutomationInput(roleId: string, event: AllDayEvent): Re
   return {
     routeKind: type.routeKind,
     record: { time: event.startedAt / 1000, messageId: event.id, rawMessage: event.text.trim().slice(0, 4096) || type.title,
-      senderName: type.title, source: event.source, adapterType: "recording", routeProfileId: roleId },
+      senderName: type.title, source: event.source, adapterType: "recording", targetRoleId: roleId },
     templateValues: { recordingEventId: event.id, recordingSource: event.source, recordingKind: event.kind }
   };
 }
@@ -26,7 +26,7 @@ export function voiceReceivedAutomationInput(roleId: string, payload: string): O
   return {
     routeKind: VOICE_RECEIVED_ROUTE_KIND,
     record: { time: event.time, messageId: event.id, rawMessage: "收到语音", senderName: "语音服务",
-      source: "speech", adapterType: "speech", routeProfileId: roleId, durationSeconds: event.duration,
+      source: "speech", adapterType: "speech", targetRoleId: roleId, durationSeconds: event.duration,
       sourceDeviceId: deviceId, sourceDeviceName: deviceName },
     templateValues: { durationSeconds: event.duration, sourceDeviceId: deviceId, sourceDeviceName: deviceName }
   };

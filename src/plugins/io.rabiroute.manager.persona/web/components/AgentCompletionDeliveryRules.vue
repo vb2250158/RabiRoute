@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import AutomationParameterHelp from "./AutomationParameterHelp.vue";
+import AutomationParameterHelp from "../../../../../ribiwebgui/src/automation/AutomationParameterHelp.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { AgentAdapterType } from "@shared/agentAdapterCapabilities";
@@ -7,7 +7,7 @@ import type { GatewayDefinition } from "@shared/gatewayConfigModel";
 import { AGENT_HOOK_EVENTS, AGENT_HOOK_CONDITIONS, agentHookEventsFor, agentHookRuleErrors, agentHookRuleEvents,
   type AgentCompletionDeliveryRule, type AgentHookCondition, type AgentHookSession } from "@shared/agentHookAutomation";
 import AgentHookConditionDialog from "./AgentHookConditionDialog.vue";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 import { completionTargetKey, completionTargetLabel, type completionTargetChoices } from "../persona/agentCompletionTargets";
 import type { AutomationQqDirectory } from "../persona/automationRuleConversation";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";

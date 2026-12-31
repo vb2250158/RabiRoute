@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createAgentSessionClient, type AgentNode } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { createAgentSessionClient, type AgentNode } from '../src/agentSessions/state/agentSessionClient';
 
 type Call = { url: string; body: any };
 const json = (value: unknown, status = 200) => Response.json(value, { status });

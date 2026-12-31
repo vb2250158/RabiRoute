@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { rabiLinkManagementUrl, rabiLinkTab, rabiLinkTabs } from "../../../../../ribiwebgui/src/rabiLinkPresentation";
 import { createRabiLinkRefreshFence } from "../../../../../ribiwebgui/src/rabiLinkRefreshFence";
-import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import {
   readRabiLinkHome,
   saveRabiLinkDeviceLabels,
@@ -16,7 +16,7 @@ import {
   rabiLinkDeviceVersionLabel,
   type RabiLinkHomeData
 } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
-import { createRabiLinkHomeLoader, type RabiLinkHomeState } from "../../../../../ribiwebgui/src/rabiLinkHomeState";
+import { createRabiLinkHomeLoader, rabiLinkPreviewScope, transientDirectoryError, type RabiLinkHomeState } from "../../../../../ribiwebgui/src/rabiLinkHomeState";
 import ComputerControlPage from "../computer/ComputerControlPage.vue";
 import { ComputerControlClient, ComputerControlRequestError } from "../computer/computerControlClient";
 import type { RegisteredComputerHost } from "../computer/computerControlPresentation";
@@ -24,7 +24,7 @@ import DeviceInstructionCatalog from "../computer/DeviceInstructionCatalog.vue";
 import { phoneDeepLink } from "../computer/phoneDevice";
 import LanAgentsPage from "../../../../../ribiwebgui/src/pages/LanAgentsPage.vue";
 import RabiLinkSettings from "../components/RabiLinkSettings.vue";
-const DeviceControlHistory = defineAsyncComponent(() => import("../../../io.rabiroute.manager.persona/web/components/PersonaDeviceControlHistory.vue"));
+const DeviceControlHistory = defineAsyncComponent(() => import("../computer/DeviceControlHistory.vue"));
 const route = useRoute();
 const router = useRouter();
 const store = useGatewayStore();
@@ -57,7 +57,29 @@ const runtime = computed(() => store.meta.rabiLinkRelayRuntime);
 const connected = computed(() => runtime.value?.state === "online");
 const managementUrl = computed(() => rabiLinkManagementUrl(store.meta.rabiLinkRelay?.url));
 const home = ref<RabiLinkHomeState<RabiLinkHomeData>>({ phase: "idle" });
-const homeLoader = createRabiLinkHomeLoader(readRabiLinkHome, value => { home.value = value; }, () => "暂时无法读取已连接设备，请检查服务器连接后重试。");
+let previewDenied = false;
+const homeLoader = createRabiLinkHomeLoader(readRabiLinkHome, value => {
+  home.value = value;
+  if (value.phase === "ready") {
+    // Even an empty authoritative list supersedes a cached preview that is still in flight.
+    previewDenied = false;
+    clearPreview();
+  }
+}, reason => {
+  labelDevice.value = undefined;
+  if (!transientDirectoryError(reason)) {
+    previewDenied = true;
+    clearPreview();
+  }
+  return t("暂时无法读取已连接设备，请检查服务器连接后重试。");
+});
+// Previous names are informational only. Never pass stale rows to a control or an editor.
+const homeNotice = computed(() => {
+  const value = home.value;
+  if (value.phase !== "error") return "";
+  const earlier = value.previous?.devices.map(device => device.labels?.alias || rabiLinkDeviceDisplayName(device));
+  return earlier?.length ? [value.error, t("上次读取的设备"), earlier.join(locale.value === "en" ? ", " : "、")].join(" ") : value.error;
+});
 const devices = computed(() => home.value.phase === "ready" ? home.value.data.devices.map(device => {
   const kind = rabiLinkDeviceKind(device);
   return {
@@ -73,45 +95,46 @@ const glasses = computed(() => devices.value.filter(device => device.kind === "g
 type DirectoryDevice = typeof devices.value[number];
 const labelDevice = ref<DirectoryDevice>();
 const phones = computed(() => devices.value.filter(device => device.kind === "phone"));
+const profile = inject<{ accountId?: string | null } | null>("rr-chat-profile", null);
+const previewSources = [
+  () => profile?.accountId, () => store.meta.rabiGuid,
+  () => store.meta.rabiLinkRelay?.url, () => store.meta.rabiLinkRelay?.deviceId,
+  () => store.meta.applicationGenerationId, () => store.meta.managerInstanceId
+];
+const computerRevision = ref(0);
+const previewManagerId = ref(rabiLinkPreviewScope(store, previewSources.map(read => read())));
 const previewHosts = ref<RegisteredComputerHost[]>([]);
-const hostPreviewKey = computed(() => store.meta.rabiGuid
-  ? ["registered-computers", store.meta.rabiGuid, store.meta.rabiLinkRelay?.deviceId ?? ""] : undefined);
-let previewRead: AbortController | undefined;
 const hosts = computed(() => home.value.phase === "ready"
   ? devices.value.filter(device => device.kind === "desktop") : previewHosts.value);
+// The Manager file is checked against the effective account (or legacy credential)
+// before and after reading. /meta cannot establish that scope for a browser copy.
+const previewLoader = createRabiLinkHomeLoader<RegisteredComputerHost[]>(
+  signal => new ComputerControlClient(undefined, managerAccessToken()).readRegisteredHostPreview(signal),
+  state => { if (state.phase === "ready") previewHosts.value = state.data; },
+  reason => {
+    if (reason instanceof ComputerControlRequestError && previewAccessDenied(reason.status)) previewHosts.value = [];
+    return "";
+  }
+);
 function clearPreview() {
-  previewRead?.abort();
-  previewRead = undefined;
+  previewLoader.invalidate();
   previewHosts.value = [];
 }
-async function refreshPreview() {
-  if (!computerActive.value) return;
-  previewRead?.abort();
-  const current = new AbortController();
-  previewRead = current;
-  const key = hostPreviewKey.value;
-  if (!previewHosts.value.length && key) previewHosts.value = readPersistentPreview<RegisteredComputerHost[]>(key) ?? [];
-  try {
-    const client = new ComputerControlClient(undefined, managerAccessToken());
-    const hosts = await client.readRegisteredHostPreview(current.signal);
-    if (!current.signal.aborted) {
-      previewHosts.value = hosts;
-      if (key) writePersistentPreview(key, hosts.map(({ id, name, labels, isLocal, platform, lastSeenAt }) => ({
-        id, name, labels, isLocal, platform, lastSeenAt
-      })));
-    }
-  } catch (error) {
-    if (!current.signal.aborted && error instanceof ComputerControlRequestError && previewAccessDenied(error.status)) {
-      previewHosts.value = [];
-      if (key) writePersistentPreview(key, undefined);
-    }
-  }
+function refreshPreview() {
+  if (!disposed && !saving.value && !previewDenied && computerActive.value && home.value.phase !== "ready" &&
+      !(home.value.phase === "error" && home.value.previous)) void previewLoader.refresh("ensure");
 }
-watch([computerActive, () => store.meta.applicationGenerationId, () => store.meta.managerInstanceId,
-  () => store.meta.rabiLinkRelay?.url, () => store.meta.rabiLinkRelay?.deviceId], () => {
+function retireDeviceOwner() {
+  ++computerRevision.value;
+  if (!computerActive.value) computerVisited.value = false;
+  previewDenied = false;
+  previewManagerId.value = rabiLinkPreviewScope(store, previewSources.map(read => read()), true);
+  labelDevice.value = undefined;
+  alias.value = tags.value = labelError.value = "";
+  savingLabels.value = false;
+  homeLoader.invalidate();
   clearPreview();
-  void refreshPreview();
-}, { flush: "sync" });
+}
 const selectedPhoneId = computed(() => phoneDeepLink(route.query));
 const alias = ref("");
 const tags = ref("");
@@ -133,59 +156,67 @@ async function saveLabels() {
     labelError.value = "最多填写 20 个标签，每个标签最多 32 个字符。";
     return;
   }
+  const owner = computerRevision.value;
   savingLabels.value = true;
   labelError.value = "";
   try {
     await saveRabiLinkDeviceLabels(device, { alias: alias.value, tags: values });
+    if (disposed || owner !== computerRevision.value || labelDevice.value !== device) return;
     labelDevice.value = undefined;
-    refreshHome();
+    refreshHome("replace");
   } catch (reason) {
-    labelError.value = reason instanceof Error ? reason.message : "无法保存别名和标签。";
+    if (!disposed && owner === computerRevision.value && labelDevice.value === device) {
+      labelError.value = reason instanceof Error ? reason.message : "无法保存别名和标签。";
+    }
   } finally {
-    savingLabels.value = false;
+    if (!disposed && owner === computerRevision.value) savingLabels.value = false;
   }
 }
 let managerEvents: EventSource | undefined;
-let metaRequest: AbortController | undefined;
 let disposed = false;
-function refreshHome() {
-  if (!disposed && ready.value && connected.value && !saving.value && computerActive.value) void homeLoader.refresh();
+function refreshHome(mode: "ensure" | "changed" | "replace" = "ensure") {
+  if (!disposed && ready.value && connected.value && !saving.value && computerActive.value) void homeLoader.refresh(mode);
 }
 function onSaving(value: boolean) {
   saving.value = value;
   refreshFence.setSaving(value);
-  metaRequest?.abort();
   refreshing.value = false;
   homeLoader.invalidate();
-  if (!value) void refresh();
+  if (value) clearPreview();
+  if (!value) void refresh(true);
+  if (!value) refreshPreview();
 }
 watch(computerActive, active => {
-  if (active) refreshHome();
-  else homeLoader.pause();
+  if (active) { refreshPreview(); refreshHome(); }
+  else { previewLoader.pause(); homeLoader.pause(); }
 }, { flush: "sync" });
 
-// Connection and identity changes invalidate the devices belonging to the previous scope.
-watch([connected, () => store.meta.rabiLinkRelay?.url, () => store.meta.rabiLinkRelay?.deviceId,
-  () => store.meta.applicationGenerationId, () => store.meta.managerInstanceId], () => {
+watch(previewSources, (next, previous) => {
+  // Initial identity hydration need not discard a live local directory.
+  if (previous.some((id, index) => id !== next[index] &&
+      ((id !== undefined && id !== "") || home.value.phase !== "idle" || previewHosts.value.length))) {
+    retireDeviceOwner();
+    refreshPreview();
+    refreshHome();
+  } else {
+    previewManagerId.value = rabiLinkPreviewScope(store, next);
+  }
+}, { flush: "sync" });
+watch(connected, () => {
   labelDevice.value = undefined;
   homeLoader.invalidate();
   refreshHome();
 }, { flush: "sync" });
-async function refresh() {
+async function refresh(fresh = false) {
   const revision = refreshFence.begin();
   if (revision === undefined || disposed) return;
-  metaRequest?.abort();
-  const controller = new AbortController();
-  metaRequest = controller;
   refreshing.value = true;
   error.value = "";
   try {
-    const response = await fetch("/meta", { cache: "no-store", signal: controller.signal });
-    if (!response.ok) throw new Error("读取状态失败");
-    const meta = await response.json();
+    // The shell and this page must agree on the Manager that owns the snapshot.
+    const identity = await store.loadMeta(fresh);
     if (disposed || !refreshFence.accepts(revision)) return;
-    const { token: _token, ...relay } = meta.rabiLinkRelay || {};
-    store.meta = { ...store.meta, ...meta, rabiLinkRelay: relay };
+    if (!identity) throw new Error("读取状态失败");
     ready.value = true;
     refreshHome();
   } catch {
@@ -198,16 +229,24 @@ async function refresh() {
     if (!disposed && refreshFence.accepts(revision)) refreshing.value = false;
   }
 }
+// A new shell snapshot also recovers a page whose first metadata read failed.
+watch(() => store.meta, snapshot => {
+  if (disposed || saving.value || refreshing.value || ready.value || !error.value
+      || !snapshot.applicationGenerationId || !snapshot.managerInstanceId) return;
+  error.value = "";
+  ready.value = true;
+  refreshHome();
+});
 onMounted(() => {
   managerEvents = managerEventSource("/api/events");
   managerEvents.addEventListener("rabilink_account_changed", () => {
-    labelDevice.value = undefined;
-    clearPreview();
-    void refreshPreview();
-    homeLoader.invalidate();
-    void refresh();
+    if (disposed) return;
+    retireDeviceOwner();
+    ready.value = false;
+    void refresh(true);
+    refreshPreview();
   });
-  managerEvents.addEventListener("rabilink_devices_changed", refreshHome);
+  managerEvents.addEventListener("rabilink_devices_changed", () => refreshHome("changed"));
   managerEvents.addEventListener("rabilink_status", raw => {
     if (disposed || saving.value) return;
     try {
@@ -219,17 +258,16 @@ onMounted(() => {
       }
       // A status event is newer than any in-flight meta snapshot.
       refreshFence.setSaving(false);
-      metaRequest?.abort();
       const refreshMeta = refreshing.value || !ready.value;
       refreshing.value = false;
       store.meta.rabiLinkRelayRuntime = status;
       if (refreshMeta) void refresh();
     } catch { /* An invalid event is not a new authoritative snapshot. */ }
   });
-  void refreshPreview();
+  refreshPreview();
   void refresh();
 });
-onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.close(); homeLoader.dispose(); clearPreview(); });
+onBeforeUnmount(() => { disposed = true; managerEvents?.close(); homeLoader.dispose(); previewLoader.dispose(); });
 </script>
 
 <template>
@@ -241,7 +279,7 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
       </v-tabs>
       <div v-if="showConnectionActions || (computerActive && managementUrl)" class="rabilink-toolbar-actions">
         <v-btn v-if="showConnectionActions" size="small" prepend-icon="mdi-refresh" variant="text" :aria-label="t('刷新')" :title="t('刷新')"
-          :disabled="saving" :loading="refreshing" @click="refresh">
+          :disabled="saving" :loading="refreshing" @click="refresh()">
           <span class="rabilink-action-label">{{ t('刷新') }}</span>
         </v-btn>
         <v-btn v-if="managementUrl" size="small" :href="managementUrl" target="_blank" rel="noopener noreferrer"
@@ -282,11 +320,11 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
       </v-card>
     </v-dialog>
     <LanAgentsPage v-if="tab === 'agents'" ref="nodes" />
-    <ComputerControlPage v-if="computerVisited" v-show="computerActive" class="rr-panel-enter" :active="computerActive"
+    <ComputerControlPage v-if="computerVisited" v-show="computerActive" :key="computerRevision" class="rr-panel-enter" :active="computerActive"
       @enroll="enroll" :host-guid="store.meta.rabiGuid" :account-device-id="store.meta.rabiLinkRelay?.deviceId"
-      :preview-manager-id="ready ? store.meta.managerInstanceId : undefined"
-      :hosts="hosts" :phones="phones" :glasses="glasses" :phones-loading="home.phase === 'loading' || !ready"
-      :phones-error="home.phase === 'error' ? home.error : ''" :phone-id="selectedPhoneId" @refresh="ready ? refreshHome() : refresh()">
+      :preview-manager-id="ready && store.meta.managerInstanceId ? previewManagerId : undefined"
+      :hosts="hosts" :phones="phones" :glasses="glasses" :phones-loading="home.phase === 'loading' || (!ready && !error)"
+      :phones-error="homeNotice" :phone-id="selectedPhoneId" @refresh="ready ? refreshHome() : !refreshing && refresh()">
       <template #management>
         <v-btn v-if="managementUrl" class="device-mobile-manager" size="small" icon="mdi-open-in-new"
           :href="managementUrl" target="_blank" rel="noopener noreferrer" variant="text"

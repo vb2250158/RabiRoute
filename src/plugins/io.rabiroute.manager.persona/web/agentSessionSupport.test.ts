@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AgentAdapterManifest } from '@shared/agentAdapterCapabilities';
-import { hasManualChat, stateReportingScope } from './agentSessionSupport';
-import { directoryAgent, type AgentNode } from './persona/agentSessionClient';
-import { canAttachToWebChat } from './persona/agentWebChatClient';
+import { hasManualChat, stateReportingScope } from '../../../../ribiwebgui/src/agentSessions/agentSessionSupport';
+import { directoryAgent, type AgentNode } from '../../../../ribiwebgui/src/agentSessions/state/agentSessionClient';
+import { canAttachToWebChat } from '../../../../ribiwebgui/src/agentSessions/state/agentWebChatClient';
 
 const local: AgentNode = { id: 'here', name: 'Here', kind: 'local', online: true };
 const manual: AgentAdapterManifest = {

@@ -64,20 +64,12 @@ export function localPersonaRuntimeForDelivery<R extends { definition: PersonaOw
   return matches[0]!;
 }
 
-/** A shared Agent Hook cannot silently pick a local persona when any bound Route has another owner. */
-export function localPersonaRoleForHooks<D extends PersonaOwner>(definitions: readonly D[], roleIdForDefinition: (definition: D) => string): string {
-  definitions.forEach(definition => assertLocalPersonaOwner(definition, "Persona Hooks"));
-  const roles = [...new Set(definitions.map(roleIdForDefinition))];
-  if (roles.length !== 1) throw new Error("Bind this instance Agent to one local persona before using its Hooks.");
-  return roles[0]!;
-}
-
-/** An old Hook binding cannot turn a remote or mixed-owner task into a local persona. */
-export function localPersonaRoleForAgentTask<D extends PersonaOwner>(
-  definitions: readonly D[], roleIdForDefinition: (definition: D) => string, boundRoleId?: string
+/** Attribute history only to a normalized local role or an explicit Hook binding. */
+export function localPersonaRoleForAgentTask(
+  definitions: readonly PersonaOwner[], boundRoleId?: string
 ): string | undefined {
   if (definitions.some(definition => !routeOwnsLocalPersona(definition))) return undefined;
-  const roles = new Set(definitions.map(roleIdForDefinition).filter(Boolean));
+  const roles = new Set(definitions.map(definition => sanitizeRoleId(definition.agentRoleId)).filter(Boolean));
   if (boundRoleId) roles.add(boundRoleId);
   return roles.size === 1 ? [...roles][0] : undefined;
 }

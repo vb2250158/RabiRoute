@@ -1,4 +1,4 @@
-import { codexBatchOperation } from './codex-batch.mjs';
+import { codexBatchOperation, requireLocalBatch as requireDirectModelRequest } from './codex-batch.mjs';
 import { codexProxyStatuses } from './codex-authorization.mjs';
 import { codexBatchJobOperations } from './codex-batch-jobs.mjs';
 import {mobileAsrAudioLimit,mobileAsrDurationMs} from './mobile-asr-stream.mjs';
@@ -237,6 +237,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
         // There is no remote permission for raw media tasks. Do not turn
         // permission to use a chat model into permission to create videos.
         if(modelSharingForRequest(input.request))throw Error('MODEL_SERVICE_SHARING_DISABLED');
+        requireDirectModelRequest(input.request);
       };
       try {
         return await run(async()=>{

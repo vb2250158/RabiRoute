@@ -2,6 +2,9 @@ import { DEFAULT_ALL_DAY_SETTINGS } from "@shared/allDayRecording";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { compile } from "@vue/compiler-dom";
+import { parse } from "@vue/compiler-sfc";
+import * as Vue from "vue";
 import { automationEndpoint, automationEndpoints, automationTriggerOptions } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/automationEndpoints";
 import type { PersonaAutomationRuleDefinition } from "../src/types";
 
@@ -31,6 +34,34 @@ test("legacy, broad, and unknown rules remain visible without changing their fil
     assert.equal(JSON.stringify(rule), snapshot);
   }
   assert.equal(automationEndpoint(messageRule(["private", "weixin_message"])), "napcat");
+});
+
+test("clicking an active source tab never replaces a rule's filters with category defaults", () => {
+  const file = new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/AutomationEndpointNav.vue", import.meta.url);
+  const { descriptor } = parse(fs.readFileSync(file, "utf8"));
+  const { code } = compile(descriptor.template!.content, { mode: "function", prefixIdentifiers: true });
+  const render = new Function("Vue", code)({ ...Vue, resolveComponent: (name: string) => name });
+  function buttons(node: unknown): Vue.VNode[] {
+    if (Array.isArray(node)) return node.flatMap(buttons);
+    if (!Vue.isVNode(node)) return [];
+    return node.type === "button" ? [node] : buttons(node.children);
+  }
+
+  for (const kinds of [["private"], ["qqbot_dm"], ["voice_received"], ["endpoint_message"], ["private", "weixin_message"]]) {
+    const modelValue = automationEndpoint(messageRule(kinds));
+    const changes: string[][] = [];
+    const tabs = buttons(render({
+      modelValue, visibleEndpoints: automationEndpoints,
+      $emit: (name: string, value: string) => changes.push([name, value])
+    }, []));
+    const active = tabs.find(tab => tab.key === modelValue)?.props?.onClick;
+    const other = tabs.find(tab => tab.key === "schedule")?.props?.onClick;
+    assert.ok(typeof active === "function" && typeof other === "function");
+    active();
+    assert.deepEqual(changes, [], "reselecting " + modelValue + " would rewrite " + kinds.join(", "));
+    other();
+    assert.deepEqual(changes, [["update:modelValue", "schedule"]]);
+  }
 });
 
 test("speech rules use the speech service category and retain legacy filters", () => {

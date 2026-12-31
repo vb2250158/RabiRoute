@@ -46,7 +46,7 @@ export function createRolePanelOperations(owner: RolePanelOperationsOwner): read
     catch (error) { return { status: 503, body: errorResponsePresentation({ code: -1, message: error instanceof Error ? error.message : "Role panel timeline is unavailable." }, 503) }; }
   } }, { contract: {
     operationId: "manager.role-panel.messages.send", contractVersion: "1.0.0", method: "POST", pathTemplate: "/api/role-panel/messages", exposure: "public", transport: "http",
-    description: "Use the original local-persona role-panel delivery owner. Omitted gatewayId retains the existing first-configured-gateway selection; every new request creates a new message ID.",
+    description: "Use the original local-persona role-panel delivery owner. An invalid gatewayId is rejected. Omitted gatewayId retains the existing first-configured-gateway selection; every new request creates a new message ID.",
     request: { path: empty, query: { type: "object" }, headers: { type: "object" }, body: { kind: "json", maxBytes: 0, allowAnyContentType: true, emptyValue: {},
       schema: { type: "object", properties: { gatewayId: true, expectedRoleId: { type: "string", minLength: 1 }, text: true, attachments: true }, additionalProperties: true } } },
     responses: { "202": { mediaType: "application/json", schema: { type: "object", required: ["code", "status", "roleId", "messageId", "timelineRecorded", "replyContext"], additionalProperties: false, properties: {
@@ -55,16 +55,18 @@ export function createRolePanelOperations(owner: RolePanelOperationsOwner): read
     effects: { mode: "agent-delivery", description: "Dispatches through the original local Agent delivery child and records the original route's timeline. Handler acceptance is separate from completion of the Agent's business task." },
     recovery: { strategy: "inspect-original-request-no-replay", receiptPath: "/api/roles/:roleId/role-panel/messages", description: "There is no request-level idempotency. Preserve returned messageId/replyContext and inspect the original timeline. Timeout, failure, a missing row or timelineRecorded=false must not trigger automatic resubmission; accepted delivery is never retried to repair an audit failure." },
     validators: [
-      { id: "role-panel-target-and-payload", description: "Retain native gateway sanitization and first-entry fallback, local-persona object ownership, String(text || '').trim(), and attachment normalization. At least text or one normalized attachment is required. Capture the original timeline owner before dispatch." },
+      { id: "role-panel-target-and-payload", description: "Retain gateway sanitization and first-entry fallback only when gatewayId is omitted, local-persona object ownership, String(text || '').trim(), and attachment normalization. At least text or one normalized attachment is required. Capture the original timeline owner before dispatch." },
       { id: "role-panel-child-and-audit", description: `The original child budget is ${LOCAL_AGENT_MESSAGE_TIMEOUT_MS}ms after spawn. Cancellation requests termination, then waits for actual process/stdio close and accepted log callbacks; audit completion remains owned after HTTP disconnect. Original route identity is retained across awaits.` }
     ]
   }, handler: async input => {
     try {
       const body = input.body as Record<string, unknown>, gatewayId = sanitizeRoleId(body.gatewayId), runtimes = owner.runtimes();
+      if (body.gatewayId !== undefined && !gatewayId) throw new Error("Invalid gatewayId. Select the original Route.");
       const runtime = gatewayId ? runtimes.get(gatewayId) : runtimes.values()[Symbol.iterator]().next().value;
       if (!runtime) throw new Error(gatewayId ? `Gateway not found: ${gatewayId}` : "No gateway is configured.");
       owner.assertLocalOwner(runtime);
       const roleId = owner.roleId(runtime);
+      if (!roleId || runtime.definition.enabled !== true) throw new Error("Select an enabled Route bound to a local persona.");
       if (body.expectedRoleId !== undefined && body.expectedRoleId !== roleId) throw new Error("The selected Route's persona changed; select the intended persona again.");
       const text = String(body.text || "").trim(), attachments = normalizeRolePanelAttachments(body.attachments);
       if (!text && attachments.length === 0) throw new Error("Missing role panel message text or attachment.");

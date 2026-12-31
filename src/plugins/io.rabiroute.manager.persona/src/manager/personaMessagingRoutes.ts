@@ -6,7 +6,7 @@ import http from "node:http";
 import { validateLanAgentRequestBody } from "@rabiroute/host-api/manager/lanAgentBodyAuthority";
 import path from "node:path";
 import type { GatewayDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
-import { routeRuntimeParts, sanitizeRoleId } from "@rabiroute/host-api/shared/routeIdentity";
+import { sanitizeRoleId } from "@rabiroute/host-api/shared/routeIdentity";
 import type {
   RolePanelAttachment,
   RolePanelTimelineAppendResult,
@@ -20,7 +20,7 @@ import {
   readDurableDeliveryReceipt
 } from "@rabiroute/host-api/manager/durableDeliveryIdempotency";
 import type { RouteCatalogPersonaPresentation } from "@rabiroute/host-api/manager/routeCatalogTransaction";
-import { deliverRolePanelMessage, RolePanelDeliveryError } from "./rolePanelDelivery.js";
+import { deliverRolePanelMessage, roleMessageTargetCurrent, RolePanelDeliveryError } from "./rolePanelDelivery.js";
 import type { GatewayRuntime } from "@rabiroute/host-api/manager/runtimeRegistry";
 
 export type PersonaMessagingRuntime = GatewayRuntime;
@@ -74,6 +74,7 @@ type PreparedPersonaMessage = {
   sourceRouteId: string;
   sourcePersonaId: string;
   sourcePersona: PersonaSummary;
+  sourceGeneration?: string;
   targetPersonaId: string;
   target: PersonaMessagingRuntime;
   targetRouteId: string;
@@ -91,8 +92,8 @@ class PersonaMessagingError extends Error {
   }
 }
 
-function personaIdForDefinition(definition: GatewayDefinition): string {
-  return sanitizeRoleId(definition.agentRoleId) || routeRuntimeParts(definition.id).roleId || "Rabi";
+export function personaIdForDefinition(definition: GatewayDefinition): string {
+  return sanitizeRoleId(definition.agentRoleId);
 }
 
 function routeSummary(runtime: PersonaMessagingRuntime): PersonaRouteSummary {
@@ -108,11 +109,15 @@ function rolesRootKey(value: string): string {
   return path.resolve(value).replace(/\\/g, "/").toLowerCase();
 }
 
-export function listPersonas(context: Pick<PersonaMessagingRouteContext, "rolesRoot" | "runtimes" | "personaPresentations">): PersonaSummary[] {
-  const runtimes = context.runtimes();
+function activePersonas(context: Pick<PersonaMessagingRouteContext, "rolesRoot" | "personaPresentations">) {
   const activeRoot = rolesRootKey(context.rolesRoot);
   return context.personaPresentations()
-    .filter(item => item.isPersona && !item.archivedAt && !item.lifecycleError && rolesRootKey(item.rolesRoot) === activeRoot)
+    .filter(item => item.isPersona && !item.archivedAt && !item.lifecycleError && rolesRootKey(item.rolesRoot) === activeRoot);
+}
+
+export function listPersonas(context: Pick<PersonaMessagingRouteContext, "rolesRoot" | "runtimes" | "personaPresentations">): PersonaSummary[] {
+  const runtimes = context.runtimes();
+  return activePersonas(context)
     .map((item) => {
       const personaId = item.roleId;
       const title = item.files.find(file => file.fileName.toLowerCase() === "persona.md")?.title ?? "";
@@ -178,7 +183,7 @@ function preparePersonaMessage(
   }
   const sourcePersonaId = personaIdForDefinition(sourceRuntime.definition);
   const sourceCapability = String(body.sourceCapability || "").trim();
-  if (!sourceCapability || !context.authorizeSource(sourceRouteId, sourcePersonaId, sourceCapability)) {
+  if (!sourcePersonaId || !sourceCapability || !context.authorizeSource(sourceRouteId, sourcePersonaId, sourceCapability)) {
     throw new PersonaMessagingError(403, "The source Route capability is missing or invalid.");
   }
   const personas = listPersonas(context);
@@ -207,6 +212,7 @@ function preparePersonaMessage(
     sourceRouteId,
     sourcePersonaId,
     sourcePersona,
+    sourceGeneration: sourceRuntime.agentStateGeneration,
     targetPersonaId,
     target: { ...target, definition: structuredClone(target.definition) },
     targetRouteId: target.definition.id,
@@ -348,7 +354,7 @@ export function createPersonaMessagingOperations(context: () => PersonaMessaging
       properties: { code: { const: 0 }, status: { const: "delivered" }, sourcePersonaId: { type: "string" }, sourceRouteId: { type: "string" }, targetPersonaId: { type: "string" }, targetRouteId: { type: "string" }, conversationId: { type: "string" }, hopCount: { type: "integer", minimum: 0, maximum: PERSONA_MESSAGE_LIMITS.maxHops }, timelineRecorded: { type: "boolean" }, message: rolePanelMessageSchema, idempotency: idempotencySchema } } } },
     effects: { mode: "agent-delivery", description: "Reserve and settle the existing persistent receipt, deliver once through the original Desktop owner, and audit the captured target timeline." },
     recovery: { strategy: "stable-idempotency-receipt", receiptPath: "/api/personas/messages/receipts/:deliveryId", description: "Retain deliveryId and the normalized original payload. Matching completed requests reuse the original result; changed payloads conflict. Sending or uncertain outcomes require reading the original receipt, without replacement IDs or automatic retries. Audit failure never redispatches." },
-    validators: [{ id: "persona-message-source-and-target", description: "The original source Route proof is request provenance, not a remote feature grant. Retain enabled local source, distinct target persona, enabled target selection, unique-route default and original text/reference/hop coercion and limits. Capture target identity and audit ownership before durable awaits. Recheck the existing enabled/local source and target object conditions immediately before actual dispatch." }]
+    validators: [{ id: "persona-message-source-and-target", description: "The original source Route proof is request provenance, not a remote feature grant. Retain enabled local source, distinct target persona, enabled target selection, unique-route default and original text/reference/hop coercion and limits. Capture target identity and audit ownership before durable awaits. Before dispatch, recheck active local personas, source authority, the original Route generations and the captured receiving rules and Agent." }]
   }, prepare: () => {
     // Capture the original storage/application owner before consuming a queued body.
     try { const owner = context(); return input => send(input, owner); } catch (error) { return errorResult(error); }
@@ -369,6 +375,15 @@ async function executePersonaMessageRequest(personaId: string, body: PersonaMess
         const target = enabledRuntime(prepared.targetRouteId, context);
         if (source.definition.agentRoleDeviceId || personaIdForDefinition(source.definition) !== prepared.sourcePersonaId) throw new PersonaMessagingError(409, "The original source Route no longer belongs to this local persona.");
         if (target.definition.agentRoleDeviceId || personaIdForDefinition(target.definition) !== prepared.targetPersonaId) throw new PersonaMessagingError(409, "The original target Route no longer belongs to this local persona.");
+        if (source.readiness === "stopping" || source.agentStateGeneration !== prepared.sourceGeneration
+          || !roleMessageTargetCurrent(prepared.target, target)) {
+          throw new PersonaMessagingError(409, "The original Route or its delivery settings changed before dispatch.");
+        }
+        const active = activePersonas(context);
+        if (!active.some(item => item.roleId === prepared.sourcePersonaId)
+          || !active.some(item => item.roleId === prepared.targetPersonaId)) {
+          throw new PersonaMessagingError(409, "An original persona is no longer active.");
+        }
         return await deliverPersonaMessage(prepared, context);
       }
       catch (error) { if (error instanceof PersonaMessagingError) return { status: "failed", statusCode: error.statusCode, message: error.message, ...error.delivery }; throw error; }

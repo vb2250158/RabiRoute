@@ -87,7 +87,9 @@ test("a Manager change detected while saving a route refreshes the selected role
       } });
     }
     assert.equal(path, "/api/roles");
-    return ++catalogReads === 1 ? example("old") : nextCatalog;
+    ++catalogReads;
+    if (catalogReads === 2) return nextCatalog;
+    return example(catalogReads === 1 ? "old" : instance);
   };
   try {
     await routes.load();
@@ -102,6 +104,15 @@ test("a Manager change detected while saving a route refreshes the selected role
     await roles.ensureCatalog();
     assert.equal(roles.catalog[0]?.avatarUrl, "/api/roles/Example/avatar?v=current");
     assert.equal(roles.catalogFor().cached, false);
+    roles.reloadSelectedCatalogOnReconnect = false;
+    instance = "independent";
+    await routes.load();
+    assert.equal(catalogReads, 2, "a dormant role invalidates old data without refetching");
+    assert.equal(roles.catalogFor().loaded, false);
+    roles.reloadSelectedCatalogOnReconnect = true;
+    await roles.ensureCatalog();
+    assert.equal(catalogReads, 3, "a role page can fetch the new catalog on demand");
+    assert.equal(roles.catalog[0]?.avatarUrl, "/api/roles/Example/avatar?v=independent");
   } finally {
     releaseCatalog(example("current"));
     globalThis.fetch = originalFetch;
@@ -186,4 +197,42 @@ test("a role explicitly missing an image skips avatar requests and older hosts r
   assert.equal(roleForDisplay({ ...role, avatarConfigured: false }, "other").avatarUrl, undefined);
   assert.equal(roleForDisplay(role).avatarUrl, role.avatarUrl);
   assert.equal(roleForDisplay({ ...role, avatarConfigured: true }).avatarUrl, role.avatarUrl);
+});
+
+test("retiring a local role catalog cancels loading without reviving a late response", async t => {
+  const { useRoleStore } = await import("../src/stores/roleStore");
+  setActivePinia(createPinia());
+  const store = useRoleStore();
+  let finish!: (response: Response) => void;
+  const wait = new Promise<Response>(resolve => { finish = resolve; });
+  t.mock.method(globalThis, "fetch", () => wait);
+  const active = store.loadCatalog();
+  assert.equal(store.catalogFor().loading, true);
+  store.invalidateCatalog("");
+  finish(Response.json({ code: 0, data: {
+    roles: [{ roleId: "retired", title: "Old", archivedAt: null }], nextCursor: null
+  } }));
+  await active;
+  assert.equal(store.catalogFor().loading, false);
+  assert.equal(store.catalogFor().loaded, false);
+  assert.equal(store.catalog.some(item => item.roleId === "retired"), false);
+  store.$dispose();
+});
+
+test("a repeated cursor stops both the initial selection and the complete role list", async t => {
+  const { useRoleStore, findFirstAvailableRole } = await import("../src/stores/roleStore");
+  setActivePinia(createPinia());
+  const store = useRoleStore();
+  let pages = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++pages > 2) throw Error("pagination did not stop");
+    return Response.json({ code: 0, data: { roles: [], nextCursor: "repeat" } });
+  });
+  await assert.rejects(findFirstAvailableRole(""), /角色目录未能继续加载/);
+  assert.equal(pages, 2);
+  pages = 0;
+  await assert.rejects(store.loadCatalog(), /角色目录未能继续加载/);
+  assert.equal(pages, 2);
+  assert.equal(store.catalogFor().loading, false);
+  store.$dispose();
 });

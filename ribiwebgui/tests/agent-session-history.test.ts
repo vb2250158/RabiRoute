@@ -4,15 +4,15 @@ import fs from 'node:fs';
 import ts from 'typescript';
 import { parse } from '@vue/compiler-sfc';
 import { renderToString } from 'vue/server-renderer';
-import { agentSessionDraftKey, provideAgentSessionDrafts, useAgentSessionDrafts, useAgentSessionOutbox } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatDrafts';
-import { sessionProgressRows, webChatHistory } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatHistory';
+import { agentSessionDraftKey, provideAgentSessionDrafts, useAgentSessionDrafts, useAgentSessionOutbox } from '../src/agentSessions/state/agentWebChatDrafts';
+import { sessionProgressRows, webChatHistory } from '../src/agentSessions/state/agentWebChatHistory';
 import { createSSRApp, h, computed, effectScope, nextTick, reactive, ref, watch } from 'vue';
 import { agentHistoryEvents, agentHistoryMessages, agentHistoryNextCursor, latestAgentConversationPage } from '../src/agentSessionHistory';
-import { createAgentSessionClient, personaSessionAgents, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { createAgentSessionClient, personaSessionAgents, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning } from '../src/agentSessions/state/agentSessionClient';
 import { deviceSystemIcon } from '../src/deviceSystem';
 import type { GatewayDefinition } from '../../src/shared/gatewayConfigModel';
 import { remoteAgentTargetKey } from '../../src/shared/routeAgentTargets';
-import { readAgentSessionSelection, writeAgentSessionSelection, readSessionProgress, writeSessionProgress, sessionProgressKey } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache';
+import { readAgentSessionSelection, writeAgentSessionSelection, readSessionProgress, writeSessionProgress, sessionProgressKey } from '../src/agentSessions/state/agentSessionCache';
 import { WEBGUI_TOKEN_SESSION_KEY } from '../src/webguiAccessToken';
 
 const native = (sequence: number, type: string, payload: Record<string, unknown>) => ({ sequence, record: { type, payload } });
@@ -65,7 +65,7 @@ test('an Agent with normalized native history shows text and reads the original 
 });
 
 test('Agent sessions share a flat list projected from one snapshot', () => {
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../src/agentSessions/components/AgentSessions.vue', import.meta.url), 'utf8');
   assert.match(source, /:items="visibleItems" flat-sessions/);
   assert.doesNotMatch(source, /:devices=|@expand-device|:project-preview-limit/);
   assert.match(source, /for \(const id of snapshot.groups.keys\(\)\) projectDevice\(id\)/);
@@ -272,7 +272,7 @@ test('explicit DSH origin and enrolled LAN instance keep their original instance
 
 
 test('the Agent sessions grid stays within the viewport for long session titles and messages', () => {
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleAgentSessionsPage.vue', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../src/agentSessions/AgentSessionsPage.vue', import.meta.url), 'utf8');
   assert.match(source, /\.agent-services-page\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   assert.match(source, /\.agent-services-page--sessions\s*\{[^}]*grid-template-rows:\s*auto minmax\(0,\s*1fr\)/);
 });
@@ -280,17 +280,19 @@ test('the Agent sessions grid stays within the viewport for long session titles 
 
 
 test('the Agent capabilities dialog belongs to the shared toolbar, not any tab panel', () => {
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleAgentSessionsPage.vue', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../src/agentSessions/AgentSessionsPage.vue', import.meta.url), 'utf8');
   assert.match(source, /<div class="agent-services-toolbar">[\s\S]*?<\/v-tabs>\s*<AgentAdapterCapabilitiesDialog\b[^>]*\/\s*>\s*<\/div>/);
   assert.equal([...source.matchAll(/<AgentAdapterCapabilitiesDialog\b/g)].length, 1);
 });
 
 test('compact Agent navigation keeps four labeled tabs and an accessible capabilities button', () => {
-  const web = new URL('../../src/plugins/io.rabiroute.manager.persona/web/', import.meta.url);
-  const page = fs.readFileSync(new URL('pages/RoleAgentSessionsPage.vue', web), 'utf8');
+  const web = new URL('../src/agentSessions/', import.meta.url);
+  const page = fs.readFileSync(new URL('AgentSessionsPage.vue', web), 'utf8');
   const dialog = fs.readFileSync(new URL('components/AgentAdapterCapabilitiesDialog.vue', web), 'utf8');
   assert.equal([...page.matchAll(/<v-tab\s[^>]*aria-controls="agent-services-panel-[^"]+"/g)].length, 4);
   assert.match(page, /id="agent-services-tab-shared" value="shared"/);
+  assert.match(page, /<AgentSessions\b(?![^>]*\bv-if=)[^>]*:role-id="roleId"[^>]*:source-device-id="sourceDeviceId"/);
+  assert.match(page, /<AgentAdapterCapabilitiesDialog\b[^>]*:can-configure="canConfigure"/);
   assert.doesNotMatch(page, /<v-tabs\b[^>]*\bshow-arrows\b/);
   assert.match(page, /container:\s*agent-toolbar\s*\/\s*inline-size/);
   assert.match(page, /@container agent-toolbar[\s\S]*?\.v-tab\)[^}]*min-width:\s*0/);
@@ -299,7 +301,7 @@ test('compact Agent navigation keeps four labeled tabs and an accessible capabil
 });
 
 test('detail dialogs return keyboard focus to the triggering chip, including the overflow button', () => {
-  const web = new URL('../../src/plugins/io.rabiroute.manager.persona/web/', import.meta.url);
+  const web = new URL('../src/agentSessions/', import.meta.url);
   const dialog = fs.readFileSync(new URL('components/AgentAdapterCapabilitiesDialog.vue', web), 'utf8');
   assert.equal([...dialog.matchAll(/@click="showDetail\(adapter, [^"]*\$event\)"/g)].length, 2);
   assert.match(dialog, /@after-leave="restoreDetailFocus"/);
@@ -370,14 +372,14 @@ test('Codex asks its owning Manager for row activity and keeps older Managers re
 });
 
 test('flat Agent selection uses the source and task while grouped histories retain their own keys', () => {
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../src/agentSessions/components/AgentSessions.vue', import.meta.url), 'utf8');
   assert.match(source, /statusFilter\.value/);
   assert.match(source, /\.session-instruction\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
   assert.match(source, /\.session-instruction-toggle>span\{[^}]*text-overflow:ellipsis/);
   assert.match(source, /sourceFilter\.value/);
   assert.match(source, /@select="chooseRoot"/);
   assert.match(source, /:selected="selection \? selection\.entry/);
-  const layout = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/HistoryConversationLayout.vue', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../src/agentSessions/components/HistoryConversationLayout.vue', import.meta.url), 'utf8');
   assert.match(layout, /row\.kind==='device'/);
   // Collapse keys are owned by the shared presentation module, not by the view.
   const presentation = fs.readFileSync(new URL('../src/historyConversationPresentation.ts', import.meta.url), 'utf8');

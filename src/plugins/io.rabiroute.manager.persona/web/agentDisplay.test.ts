@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { publishedDisplay } from "./agentDisplay.js";
+import { publishedDisplay } from "../../../../ribiwebgui/src/agentSessions/agentDisplay.js";
 
 test("supplement only the matching legacy plugin and prefer live fields", () => {
   // Only the historical 0.1.2 declaration needs this display fallback.

@@ -5,7 +5,7 @@ import ts from "typescript";
 import { computed, ref, watch } from "vue";
 import { parse, compileScript, compileTemplate } from "@vue/compiler-sfc";
 import { DEFAULT_AUTOMATION_TEMPLATES, loadAutomationTemplate, loadAutomationTemplates } from "./automationTemplateClient";
-import { applyAutomationPatch, createRoleEditorActions, newAutomationDraft } from "./roleEditorActions";
+import { applyAutomationPatch, createRoleEditorActions, newAutomationAction, newAutomationDraft } from "./roleEditorActions";
 import { automationEndpoint } from "./automationEndpoints";
 import { normalizeAgentDeliveryTarget } from "../../../../shared/agentDeliveryTarget";
 import type { RoleConfiguration } from "../../../../shared/roleConfiguration";
@@ -14,7 +14,8 @@ import type { GatewayDefinition, PersonaAutomationRuleDefinition } from "../../.
 const names = [
   "openAutomationCreation", "beginAutomationPreview", "previewFromTemplate", "confirmAutomation",
   "automationTemplateChoice", "templateDeliveryAction", "patchAutomation", "withAutomationTemplateRequest", "selectAutomationTaskTemplate",
-  "saveCustomAutomationTemplate", "removeCustomAutomationTemplate"
+  "saveCustomAutomationTemplate", "removeCustomAutomationTemplate", "selectAutomationAction",
+  "setAutomationActionType", "patchAutomationAction"
 ];
 const filename = new URL("../pages/PersonaTemplatePage.vue", import.meta.url);
 const parsed = parse(fs.readFileSync(filename, "utf8"));
@@ -70,7 +71,7 @@ function editor(options: Record<string, unknown> = {}) {
       if (!automationPreview.value) automationEdit.value = JSON.parse(JSON.stringify(draft.value.automationRules!.find(rule => rule.id === id)));
       automationDialog.value = true;
     },
-    setAutomationActionType() {},
+    newAutomationAction,
     selectedEndpoint: { set value(endpoint: string) {
       if (endpoint === "schedule" && activeAutomation.value?.trigger.type !== "schedule") {
         const patch = { trigger: { type: "schedule" as const, schedule: { id: "sample-time", type: "interval" as const, intervalSeconds: 900 } } };
@@ -96,6 +97,67 @@ test("template client reads small pages and fetches a selected plugin body from 
   assert.equal(page.nextCursor, "next-page"); assert.equal("action" in page.items[0], false);
   assert.deepEqual(await loadAutomationTemplate(fetcher, new AbortController().signal, custom.id), custom);
   assert.deepEqual(paths, ["/api/automation/templates?limit=20&cursor=old-page", "/api/automation/templates/io.example.custom"]);
+});
+
+function scheduledEditor() {
+  const ui = editor();
+  const rule: PersonaAutomationRuleDefinition = {
+    id: "existing", name: "Only on A", enabled: false, sourceRouteIds: ["account-a"],
+    trigger: { type: "schedule", schedule: { id: "daily", enabled: false, type: "interval", intervalSeconds: 600 } },
+    action: { type: "deliver_agent", target: { kind: "recipient", recipientId: "primary" } }
+  };
+  ui.draft.value.automationRules = [rule];
+  ui.openAutomation(rule.id);
+  return ui;
+}
+
+test("a temporary workflow selection keeps the existing schedule limited to its chosen account", () => {
+  for (const finalAction of ["deliver_agent", "run_script"] as const) {
+    const ui = scheduledEditor();
+    ui.selectAutomationAction("run_workflow");
+    ui.selectAutomationAction(finalAction);
+    assert.deepEqual(ui.activeAutomation.value.sourceRouteIds, ["account-a"]);
+    if (finalAction === "run_script") ui.patchAutomationAction({ scriptPath: "example.py" });
+    ui.confirmAutomation();
+    const [rule] = ui.draft.value.automationRules;
+    assert.deepEqual(rule.sourceRouteIds, ["account-a"]);
+    assert.equal(rule.action.type, finalAction);
+    assert.equal(rule.enabled, false);
+    assert.equal(rule.trigger.schedule.enabled, false);
+    assert.equal(rule.trigger.schedule.intervalSeconds, 600);
+    assert.equal(ui.saves(), 1);
+  }
+});
+
+test("an explicit choice of all accounts survives a temporary workflow selection", () => {
+  const ui = scheduledEditor();
+  ui.patchAutomation({ sourceRouteIds: [] });
+  ui.selectAutomationAction("run_workflow");
+  ui.selectAutomationAction("deliver_agent");
+  ui.confirmAutomation();
+  assert.deepEqual(ui.draft.value.automationRules[0].sourceRouteIds, []);
+});
+
+test("saving a workflow clears its route scope for both existing and new schedules", () => {
+  for (const creating of [false, true]) {
+    const ui = creating ? editor({ selectedAutomationEndpoint: ref("schedule") }) : scheduledEditor();
+    if (creating) {
+      ui.openAutomationCreation();
+      ui.beginAutomationPreview();
+      ui.patchAutomation({ sourceRouteIds: ["account-a"] });
+    }
+    ui.selectAutomationAction("run_workflow");
+    const target = { projectId: "9681f865-06b5-4538-a976-846c2ce13571", canvasId: "60c9bbb0-02fc-44d4-a934-0371783d4298" };
+    ui.patchAutomationAction(target);
+    assert.deepEqual(ui.activeAutomation.value.sourceRouteIds, ["account-a"]);
+    ui.confirmAutomation();
+    ui.confirmAutomation();
+    assert.equal(ui.saves(), 1);
+    assert.equal(ui.draft.value.automationRules.length, creating ? 2 : 1);
+    const rule = ui.draft.value.automationRules.at(-1);
+    assert.deepEqual(rule.sourceRouteIds, []);
+    assert.deepEqual(rule.action, { type: "run_workflow", ...target });
+  }
 });
 
 test("manual and template previews leave existing rules unchanged until Create is confirmed", async () => {

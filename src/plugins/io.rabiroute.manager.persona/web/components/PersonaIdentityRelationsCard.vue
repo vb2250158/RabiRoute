@@ -20,7 +20,7 @@ import {
   type ConversationSituationSnapshot
 } from "../persona/personaIdentityRelationClient";
 import type { PersonaVoiceIdentity } from "../persona/personaVoiceIdentityClient";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 const personaIdentityRelationClient = createPersonaIdentityRelationClient(usePersonaService().fetch);
 
 const props = withDefaults(defineProps<{
@@ -28,6 +28,7 @@ const props = withDefaults(defineProps<{
   version?: number;
   voiceIdentities?: PersonaVoiceIdentity[];
   unidentifiedVoiceCount?: number;
+  voiceActionsDisabled?: boolean;
 }>(), { version: 0, voiceIdentities: () => [], unidentifiedVoiceCount: 0 });
 
 const emit = defineEmits<{
@@ -550,12 +551,13 @@ function relationScopeSummary(item: IdentityRelationCard): string {
 }
 
 async function unlinkVoiceFromWorkspace(identity: PersonaVoiceIdentity): Promise<void> {
+  if (props.voiceActionsDisabled) return;
   const accepted = await confirmDialog({
     title: translateText("解除声纹关联"),
     message: translateText(`解除声纹 ${compactIdentifier(identity.voiceprintId)} 与当前身份的关联吗？`),
     tone: "danger"
   });
-  if (!accepted) return;
+  if (!accepted || props.voiceActionsDisabled) return;
   emit("unlinkVoice", identity);
 }
 
@@ -1231,7 +1233,7 @@ watch(unidentifiedChannels, channels => {
                 </div>
                 <span data-no-i18n>{{ compactIdentifier(voice.voiceprintId) }}<template v-if="voice.sourceHostName"> · {{ voice.sourceHostName }}</template></span>
               </div>
-              <v-btn size="small" variant="text" color="error" prepend-icon="mdi-link-off" @click="unlinkVoiceFromWorkspace(voice)">解除关联</v-btn>
+              <v-btn size="small" variant="text" color="error" prepend-icon="mdi-link-off" :disabled="voiceActionsDisabled" @click="unlinkVoiceFromWorkspace(voice)">解除关联</v-btn>
               <details class="identity-technical-details identity-record-details">
                 <summary>声纹账号信息</summary>
                 <div class="identity-technical-grid">

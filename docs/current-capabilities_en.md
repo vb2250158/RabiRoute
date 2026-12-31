@@ -41,6 +41,10 @@ Message Adapter / Manager Entry
 
 RabiRoute owns ingress, rule matching, context packaging, handler delivery, reply routing, and audit. Handlers own answers, execution, tool calls, and their private session state.
 
+### Page loading and recovery
+
+With their plugins enabled, Agent conversations, message accounts, connected devices and speech settings open independently. Role lists and role chats fetch role information on demand. A temporary read failure keeps usable content visible and offers a retry in the affected area. Losing access invalidates the corresponding previews.
+
 ## Message inputs
 
 Speech ingress currently stores whole-utterance RMS and peak with timing, source, model, and complete turns once in the host-wide message, then snapshots those facts into each persona's own history/context. The loudness fields describe audio only and do not widen the host identity boundary.

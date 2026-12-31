@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import test from 'node:test';
+import { markAuthenticatedConnectionRequest } from '../../manager/connectionRequestAccess.ts';
 import { createVoiceAssistantOperations } from './src/operations.mjs';
 import { sharedApiModelRows } from './src/shared-model-services.mjs';
 
@@ -60,6 +61,27 @@ test('API model service writes require an admitted origin and the current Manage
 const modelRequest={socket:{remoteAddress:'127.0.0.1'},headers:{host:'127.0.0.1:8000'}};
 const modelOperations=(owner,sharing)=>Object.fromEntries(createVoiceAssistantOperations(owner, execute=>execute(), {},sharing)
   .map(operation=>[operation.contract.operationId,operation]));
+
+test('Ark rejects authenticated LAN and forwarded requests before accepting a job or checking a receipt',async()=>{
+  let calls=0;
+  const owner={async invokeArkModel(){calls++;return {model:'fixture'};}};
+  const operation=modelOperations(owner,()=>undefined)['manager.model-services.invoke-ark'];
+  for(const [remoteAddress,headers] of [
+    ['192.0.2.1',{host:'example.test'}],
+    ['127.0.0.1',{host:'localhost','x-rabilink-internal-hop':'1'}],
+    ['::1',{host:'localhost','x-rabiroute-peer-proxy':'1'}],
+    ['::ffff:127.0.0.1',{host:'localhost','x-rabiroute-relay-proxy':'1'}],
+    ['127.0.0.1',{host:'localhost',forwarded:'for=192.0.2.1'}],
+  ]){
+    for(const action of [{parameters:{prompt:'fixture'}},{taskReceipt:'x'.repeat(48)}]){
+      const request={socket:{remoteAddress},headers};
+      markAuthenticatedConnectionRequest(request);
+      const reply=await operation.handler({request,body:{id:'selected',...action},signal:new AbortController().signal});
+      assert.equal(reply.status,403);
+      assert.equal(calls,0);
+    }
+  }
+});
 
 test('Ark media requests are local only, require an access port and re-check it on completion',async()=>{
   let calls=0, revoked=false;

@@ -49,3 +49,29 @@ test("the role panel rule can be disabled and removed in the role editor", () =>
   assert.deepEqual(draft.automationRules, []);
   assert.deepEqual(draft.notificationRules, []);
 });
+
+test("a no-op edit does not replace the reactive automation list or its notifications", () => {
+  const { draft, actions, changes } = fixture();
+  const existing = { id: "A", enabled: false, trigger: { type: "message" as const, routeKinds: ["private"] },
+    action: { type: "deliver_agent" as const, target: { kind: "recipient" as const, recipientId: "primary" } } };
+  draft.automationRules = [existing];
+  draft.notificationRules = [];
+  const rules = draft.automationRules;
+  const notifications = draft.notificationRules;
+  actions.insertAutomation(existing);
+  actions.removeAutomation("not-present");
+  actions.updateAutomation("not-present", { enabled: true });
+  assert.equal(draft.automationRules, rules);
+  assert.equal(draft.notificationRules, notifications);
+  assert.equal(changes(), 0);
+  actions.updateAutomation("A", { enabled: true });
+  assert.equal(draft.notificationRules?.[0]?.id, "A");
+  assert.equal(draft.notificationRules?.[0]?.enabled, true);
+  assert.equal(changes(), 1);
+});
+
+test("the role editor only exposes automation actions", () => {
+  const { actions } = fixture();
+  assert.equal("updateRule" in actions, false);
+  assert.equal("updateAutomation" in actions, true);
+});

@@ -9,7 +9,7 @@ const store = useGatewayStore();
 
 <template>
   <RabiAccountDockContent endpoint="/api/rabilink/host-account"
-    :relay="store.meta.rabiLinkRelay" :generation="store.meta.applicationGenerationId"
+    :relay="store.meta.rabiLinkRelay" :generation="store.meta.applicationGenerationId" :manager-instance-id="store.meta.managerInstanceId"
     :events="() => managerEventSource('/api/events')"
     :timeout="() => getTimeoutMs('webgui.rabilink.account.submit', 30000)"
     @relay-changed="store.meta.rabiLinkRelay = $event" />

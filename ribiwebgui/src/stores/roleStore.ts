@@ -2,14 +2,15 @@ import { computed, onScopeDispose, ref, shallowReactive, watch } from "vue";
 import { defineStore } from "pinia";
 import type { GatewayDefinition, RuntimeStatus } from "../types";
 import { roleConfigurationOf, type RoleConfiguration, type RoleConfigurationRoute } from "@shared/roleConfiguration";
-import { automationRulesForGateway } from "../utils/gatewayHelpers";
+import { personaAutomationRulesFromNotificationRules } from "@shared/gatewayConfigModel";
+import { syncAutomationRuleProjection } from "../utils/gatewayHelpers";
 import { createRoleEditorActions } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/roleEditorActions";
 import { useGatewayStore } from "./gatewayStore";
 import { registerPageSaveAction } from "../pageSaveAction";
 import { getTimeoutMs } from "../timeoutSettingsClient";
 import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../readPreviewCache";
 import { sortRolesByLastActive } from "../roleCatalogOrdering";
-import { remotePersonaServicePath, bootstrapRemotePersonaService, RemotePersonaReadError } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
+import { remotePersonaServicePath, bootstrapRemotePersonaService, RemotePersonaReadError } from "../roleClient/remotePersonaReference";
 
 function roleAccessDenied(failure: unknown): boolean {
   return previewAccessDenied((failure as { status?: number })?.status)
@@ -41,15 +42,29 @@ export type RoleDetail = { roleId: string; archivedAt: string | null; revision: 
 export { roleRequest, mutateRole } from "../roleConfigurationClient";
 import { readRoleConfiguration, roleRequest, mutateRole } from "../roleConfigurationClient";
 
-export async function findFirstAvailableRole(source: string): Promise<RoleSummary | undefined> {
-  if (source) await bootstrapRemotePersonaService(source);
+function nextRoleCursor(next: string | null, seen: Set<string>): string {
+  if (!next) return "";
+  if (seen.has(next)) throw new Error("角色目录未能继续加载，请重试。");
+  seen.add(next);
+  return next;
+}
+
+export async function findFirstAvailableRole(source: string, signal?: AbortSignal): Promise<RoleSummary | undefined> {
+  signal?.throwIfAborted();
+  if (source) {
+    const timeout = AbortSignal.timeout(getTimeoutMs("webgui.persona.remote", 25000));
+    await bootstrapRemotePersonaService(source, signal ? AbortSignal.any([signal, timeout]) : timeout);
+  }
   let cursor = "";
+  const cursors = new Set<string>();
   do {
+    signal?.throwIfAborted();
     const url = `/api/roles?limit=3${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-    const page = await roleRequest<{ roles: RoleSummary[]; nextCursor: string | null }>(source ? remotePersonaServicePath(source, url) : url);
+    const page = await roleRequest<{ roles: RoleSummary[]; nextCursor: string | null }>(source ? remotePersonaServicePath(source, url) : url, { signal });
+    signal?.throwIfAborted();
     const first = page.roles.find(role => !role.error);
     if (first) return first;
-    cursor = page.nextCursor || "";
+    cursor = nextRoleCursor(page.nextCursor, cursors);
   } while (cursor);
   return undefined;
 }
@@ -59,6 +74,7 @@ export const useRoleStore = defineStore("roles", () => {
   const catalogs = shallowReactive(new Map<string, RoleCatalog>());
   const catalogReads = new Map<string, { controller: AbortController; signal: AbortSignal; promise: Promise<void> }>();
   const catalogRefreshRevision = ref(0);
+  const reloadSelectedCatalogOnReconnect = ref(true);
   const selectedRoleId = ref("");
   const sourceDeviceId = ref("");
   const catalog = computed(() => catalogFor().items);
@@ -74,7 +90,9 @@ export const useRoleStore = defineStore("roles", () => {
   const currentConfig = computed(() => draft.value === null ? "" : JSON.stringify(roleConfigurationOf(draft.value)));
   const dirty = computed(() => draft.value !== null && currentConfig.value !== saved.value);
   const archived = computed(() => Boolean(detail.value?.archivedAt));
-  const ready = computed(() => Boolean(draft.value && detail.value && !loading.value && !archived.value));
+  const ownsDraft = computed(() => !!draft.value && detail.value?.roleId === selectedRoleId.value
+    && draft.value.agentRoleId === selectedRoleId.value && (draft.value.agentRoleDeviceId || "") === sourceDeviceId.value);
+  const ready = computed(() => ownsDraft.value && !!detail.value?.revision && !loading.value && !archived.value);
   const selectedGateway = computed(() => draft.value);
   const gateways = computed(() => draft.value ? [draft.value] : []);
   const selectedRuntime = computed<RuntimeStatus>(() => {
@@ -104,7 +122,7 @@ export const useRoleStore = defineStore("roles", () => {
     catalogReads.get(source)?.controller.abort();
     catalogReads.delete(source);
     const previous = catalogs.get(source);
-    if (previous) catalogs.set(source, { ...previous, loaded: false });
+    if (previous) catalogs.set(source, { ...previous, loading: false, loaded: false });
   }
   function forgetCatalogPreview(source: string): void {
     catalogReads.get(source)?.controller.abort();
@@ -121,7 +139,7 @@ export const useRoleStore = defineStore("roles", () => {
     if (!previous) return;
     clearCatalogs();
     // Restore the selected source's preview while the new Manager validates its catalog.
-    if (selectedRoleId.value) void ensureCatalog().catch(() => {});
+    if (selectedRoleId.value && reloadSelectedCatalogOnReconnect.value) void ensureCatalog().catch(() => {});
   }, { flush: "sync" });
   onScopeDispose(clearCatalogs);
 
@@ -129,6 +147,7 @@ export const useRoleStore = defineStore("roles", () => {
     const previous = entry.items;
     const collected: RoleSummary[] = [];
     let cursor = "";
+    const cursors = new Set<string>();
     try {
       if (source && connect) await bootstrapRemotePersonaService(source, AbortSignal.any([
         signal, AbortSignal.timeout(getTimeoutMs("webgui.persona.remote", 25000))
@@ -138,8 +157,8 @@ export const useRoleStore = defineStore("roles", () => {
         const url = `/api/roles?limit=25&activity=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
         const page = await roleRequest<{ roles: RoleSummary[]; nextCursor: string | null }>(source ? remotePersonaServicePath(source, url) : url, { signal });
         signal.throwIfAborted();
+        cursor = nextRoleCursor(page.nextCursor, cursors);
         collected.push(...page.roles.map(role => roleForDisplay(role, source)));
-        cursor = page.nextCursor || "";
         entry.partial = Boolean(cursor);
         const received = new Set(collected.map(role => role.roleId));
         entry.items = sortRolesByLastActive(cursor ? [...collected, ...previous.filter(role => !received.has(role.roleId))] : collected);
@@ -204,13 +223,19 @@ export const useRoleStore = defineStore("roles", () => {
       if (!stillCurrent()) return;
       const result = await readRoleConfiguration<RoleDetail>(endpoint(`/api/roles/${encodeURIComponent(id)}/configuration`), stillCurrent);
       if (!stillCurrent()) return;
+      if (result.roleId !== id || !result.revision) throw new Error("角色配置与当前选择不一致，请重新选择角色。");
       // Editing remains available during a refresh. Keep the draft and its original
       // expectedRevision together so the next save still detects a concurrent change.
       if (!result.archivedAt && (dirty.value || detail.value !== originalDetail)) return;
       detail.value = result;
+      // A role owns its rules. Opening its editor must not provision a gateway's default subscriptions.
+      const config = roleConfigurationOf(result.config);
       draft.value = { id, gatewayPort: 0, enabled: true, agentRoleId: id, agentRoleFile: "persona.md",
-        agentRoleDeviceId: source || undefined, ...result.config };
-      automationRulesForGateway(draft.value);
+        agentRoleDeviceId: source || undefined, messageAdapters: [], ...config,
+        automationRules: config.automationRules === undefined
+          ? personaAutomationRulesFromNotificationRules(config.notificationRules)
+          : config.automationRules };
+      syncAutomationRuleProjection(draft.value);
       saved.value = JSON.stringify(roleConfigurationOf(draft.value));
     } catch (failure) {
       if (!stillCurrent()) return;
@@ -225,7 +250,7 @@ export const useRoleStore = defineStore("roles", () => {
     finally { if (generation === requestVersion) loading.value = false; }
   }
   async function select(roleId: string, source = sourceDeviceId.value): Promise<void> {
-    if (roleId === selectedRoleId.value && source === sourceDeviceId.value && draft.value) return;
+    if (roleId === selectedRoleId.value && source === sourceDeviceId.value && ownsDraft.value) return;
     selectedRoleId.value = roleId;
     sourceDeviceId.value = source;
     draft.value = null;
@@ -238,7 +263,7 @@ export const useRoleStore = defineStore("roles", () => {
     const source = sourceDeviceId.value;
     try {
       const result = await roleRequest<RoleDetail>(endpoint(`/api/roles/${encodeURIComponent(current.roleId)}/configuration`));
-      if (detail.value === current && source === sourceDeviceId.value) current.routes = result.routes;
+      if (result.roleId === current.roleId && detail.value === current && source === sourceDeviceId.value) current.routes = result.routes;
     } catch (failure) {
       if (detail.value === current && source === sourceDeviceId.value) error.value = failure instanceof Error ? failure.message : String(failure);
     }
@@ -252,7 +277,8 @@ export const useRoleStore = defineStore("roles", () => {
     saving.value = true;
     try {
       const result = await mutateRole<RoleDetail>(id, "configuration", { expectedRevision: detail.value.revision, config: JSON.parse(submitted) }, source);
-      if (draft.value !== current) return;
+      if (draft.value !== current || !ownsDraft.value) return;
+      if (result.roleId !== id || !result.revision) throw new Error("角色配置与当前选择不一致，请重新选择角色。");
       detail.value = result;
       // Preserve edits made while the submitted revision was in flight.
       if (currentConfig.value === submitted) {
@@ -266,7 +292,7 @@ export const useRoleStore = defineStore("roles", () => {
       }
     } catch (failure) {
       const confirmed = (failure as { confirmedRole?: RoleDetail }).confirmedRole;
-      if (confirmed?.roleId === id && confirmed.config && draft.value === current) {
+      if (confirmed?.roleId === id && confirmed.revision && confirmed.config && draft.value === current && ownsDraft.value) {
         detail.value = confirmed;
         saved.value = JSON.stringify(confirmed.config);
         return; // Drain the newer draft using the revision from the recovered receipt.
@@ -291,6 +317,6 @@ export const useRoleStore = defineStore("roles", () => {
     }
     await routes.openConfigFile(type, "", roleId);
   }
-  return { catalog, catalogPartial, catalogError, catalogFor, restoreCatalogPreview, forgetCatalogPreview, invalidateCatalog, catalogRefreshRevision, requestCatalogRefresh, selectedRoleId, sourceDeviceId, detail, draft, dirty, archived, ready, loading, saving, error,
+  return { catalog, catalogPartial, catalogError, catalogFor, restoreCatalogPreview, forgetCatalogPreview, invalidateCatalog, catalogRefreshRevision, requestCatalogRefresh, reloadSelectedCatalogOnReconnect, selectedRoleId, sourceDeviceId, detail, draft, dirty, archived, ready, loading, saving, error,
     selectedGateway, selectedRuntime, gateways, meta, loadCatalog, ensureCatalog, load, select, refreshLinkedRoutes, submitConfig, flushConfig, touch, openConfigFile, ...actions };
 });

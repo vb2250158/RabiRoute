@@ -1,6 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { managerEventSource } from "../managerApi";
+import { previewAccessDenied } from "../readPreviewCache";
 import type {
   SpeechAudioInput,
   SpeechAudioStreamSelectionCommand,
@@ -59,9 +60,8 @@ export const useSpeechStore = defineStore("speech-control", () => {
   let foregroundStatusRequest = 0;
   let subscribers = 0;
   let eventSource: EventSource | null = null;
-  let readyReceived = false;
-  let microphoneRefreshing = false;
-  let playbackRefreshing = false;
+  let audioObservers = 0;
+  let fullObservers = 0;
 
   function rememberError(cause: unknown): void {
     error.value = messageOf(cause);
@@ -84,6 +84,14 @@ export const useSpeechStore = defineStore("speech-control", () => {
       return true;
     } catch (cause) {
       if (epoch !== serverEpoch || request !== statusRequest) return false;
+      if (previewAccessDenied((cause as { status?: number } | null)?.status)) {
+        serverEpoch++;
+        recordsLoading.value = speakersLoading.value = false;
+        personas.value = [];
+        stopEvents();
+        status.value = null;
+        clearRuntimeDetails();
+      }
       throw cause;
     } finally {
       if (!silent && request === foregroundStatusRequest) loading.value = false;
@@ -101,7 +109,9 @@ export const useSpeechStore = defineStore("speech-control", () => {
   }
 
   async function refreshPersonas(): Promise<void> {
-    personas.value = (await speechControlClient.personas()).personas;
+    const epoch = serverEpoch;
+    const value = (await speechControlClient.personas()).personas;
+    if (epoch === serverEpoch) personas.value = value;
   }
 
   async function refreshRecords(query: SpeechRecordsQuery = {}): Promise<void> {
@@ -160,37 +170,69 @@ export const useSpeechStore = defineStore("speech-control", () => {
   }
 
   async function refreshAudioInputs(): Promise<void> {
-    audioInputs.value = (await speechControlClient.microphoneDevices()).devices;
+    const epoch = serverEpoch;
+    const value = (await speechControlClient.microphoneDevices()).devices;
+    if (epoch === serverEpoch) audioInputs.value = value;
   }
 
-  async function refreshMicrophone(): Promise<void> {
-    if (microphoneRefreshing) return;
-    microphoneRefreshing = true;
-    try {
-      microphone.value = await speechControlClient.microphoneStatus();
-    } finally {
-      microphoneRefreshing = false;
+  // Host I/O remains local when a different recognition server is selected.
+  // Coalesce only live reads. A confirmed control response supersedes an older read.
+  function hostSnapshot<T>(target: { value: T | null }, read: () => Promise<T>) {
+    const failure = ref("");
+    let flight: Promise<void> | undefined;
+    let revision = 0;
+    function replace(value: T | null) {
+      flight = undefined;
+      failure.value = "";
+      target.value = value;
     }
-  }
-
-  async function refreshPlayback(): Promise<void> {
-    if (playbackRefreshing) return;
-    playbackRefreshing = true;
-    try {
-      playback.value = await speechControlClient.playbackStatus();
-    } finally {
-      playbackRefreshing = false;
+    function clear() {
+      revision++;
+      replace(null);
     }
+    async function update(action: () => Promise<T>, confirmed?: () => Promise<void>) {
+      const current = ++revision;
+      let result: T;
+      try { result = await action(); }
+      catch (cause) {
+        if (current === revision && previewAccessDenied((cause as { status?: number } | null)?.status)) clear();
+        throw cause;
+      }
+      // Keep the caller's receipt even if access changed while the host was writing.
+      if (current === revision) {
+        replace(result);
+        await confirmed?.();
+      }
+      return result;
+    }
+    function refresh(): Promise<void> {
+      if (flight) return flight;
+      const current = read().then(value => {
+        if (flight === current) replace(value);
+      }, cause => {
+        if (flight !== current) return;
+        flight = undefined;
+        if (previewAccessDenied(cause?.status)) clear();
+        failure.value = messageOf(cause);
+        throw cause;
+      });
+      flight = current;
+      return current;
+    }
+    return { failure, clear, refresh, update };
   }
 
-  async function refreshAudioStreams(): Promise<void> {
-    audioStream.value = (await speechControlClient.audioStreams()).audioStream;
-  }
+  const capture = hostSnapshot(microphone, () => speechControlClient.microphoneStatus());
+  const output = hostSnapshot(playback, () => speechControlClient.playbackStatus());
+  const stream = hostSnapshot(audioStream, async () => (await speechControlClient.audioStreams()).audioStream);
+  const refreshMicrophone = capture.refresh;
+  const refreshPlayback = output.refresh;
+  const refreshAudioStreams = stream.refresh;
+  const microphoneReadError = capture.failure;
+  const audioReadError = computed(() => stream.failure.value || output.failure.value);
 
   async function selectAudioStream(command: SpeechAudioStreamSelectionCommand): Promise<SpeechAudioStreamStatus> {
-    audioStream.value = await speechControlClient.selectAudioStream(command);
-    await refreshMicrophone();
-    return audioStream.value;
+    return stream.update(() => speechControlClient.selectAudioStream(command), refreshMicrophone);
   }
 
   async function audioStreamToken(): Promise<string> {
@@ -198,13 +240,11 @@ export const useSpeechStore = defineStore("speech-control", () => {
   }
 
   async function updateMicrophoneSettings(command: SpeechMicrophoneSettingsCommand): Promise<SpeechMicrophoneStatus> {
-    microphone.value = await speechControlClient.updateMicrophoneSettings(command);
-    return microphone.value;
+    return capture.update(() => speechControlClient.updateMicrophoneSettings(command));
   }
 
   async function reconcileMicrophone(): Promise<SpeechMicrophoneStatus> {
-    microphone.value = await speechControlClient.reconcileMicrophone();
-    return microphone.value;
+    return capture.update(() => speechControlClient.reconcileMicrophone());
   }
 
   async function refreshAll(): Promise<void> {
@@ -227,10 +267,10 @@ export const useSpeechStore = defineStore("speech-control", () => {
     models.value = [];
     records.value = [];
     speakerRegistry.value = null;
-    playback.value = null;
-    microphone.value = null;
+    output.clear();
+    capture.clear();
     audioInputs.value = [];
-    audioStream.value = null;
+    stream.clear();
   }
 
   async function startRuntime(): Promise<SpeechRuntimeControlResult> {
@@ -264,23 +304,26 @@ export const useSpeechStore = defineStore("speech-control", () => {
 
   function startEvents(): void {
     if (eventSource) return;
-    eventSource = managerEventSource("/api/speech/events");
-    eventSource.addEventListener("ready", () => {
+    const source = managerEventSource("/api/speech/events");
+    eventSource = source;
+    let readyReceived = false;
+    const listen = (type: string, receive: (event: Event) => void) => {
+      source.addEventListener(type, event => {
+        if (source === eventSource) receive(event);
+      });
+    };
+    listen("ready", () => {
       error.value = "";
       if (!readyReceived) {
         readyReceived = true;
         return;
       }
       recordsVersion.value += 1;
-      void Promise.all([
-        refreshStatus(true),
-        refreshAudioStreams(),
-        refreshMicrophone(),
-        refreshPlayback()
-      ]).catch(rememberError);
+      void refreshStatus(true).catch(rememberError);
+      if (audioObservers) void Promise.allSettled([refreshAudioStreams(), refreshMicrophone(), refreshPlayback()]);
     });
-    eventSource.addEventListener("microphone_level", (raw) => {
-      if (!microphone.value) return;
+    listen("microphone_level", (raw) => {
+      if (!audioObservers || !microphone.value) return;
       try {
         const data = JSON.parse((raw as MessageEvent).data || "{}");
         microphone.value = {
@@ -296,62 +339,74 @@ export const useSpeechStore = defineStore("speech-control", () => {
         // A malformed telemetry event is ignored; the next state event refreshes the snapshot.
       }
     });
-    eventSource.addEventListener("microphone_event", () => {
-      void Promise.all([refreshMicrophone(), refreshStatus(true)]).catch(rememberError);
+    listen("microphone_event", () => {
+      if (!audioObservers) return;
+      void refreshStatus(true).catch(rememberError);
+      void Promise.allSettled([refreshMicrophone()]);
     });
-    eventSource.addEventListener("playback_changed", () => {
-      void refreshPlayback().catch(rememberError);
+    listen("playback_changed", () => {
+      if (audioObservers) void Promise.allSettled([refreshPlayback()]);
     });
-    eventSource.addEventListener("audio_stream_changed", () => {
-      void Promise.all([refreshAudioStreams(), refreshMicrophone()]).catch(rememberError);
+    listen("audio_stream_changed", () => {
+      if (audioObservers) void Promise.allSettled([refreshAudioStreams(), refreshMicrophone()]);
     });
-    eventSource.addEventListener("records_changed", () => {
+    listen("records_changed", () => {
       recordsVersion.value += 1;
     });
-    eventSource.onerror = () => {
-      readyReceived = false;
-    };
+    // EventSource reconnects on the same object. Its next ready follows a gap.
+    listen("error", () => { readyReceived = true; });
   }
 
   function stopEvents(): void {
-    eventSource?.close();
+    const previous = eventSource;
     eventSource = null;
-    readyReceived = false;
+    previous?.close();
   }
 
-  async function acquire(onSubscribed?: (release: () => void) => void): Promise<() => void> {
-    subscribers += 1;
-    const firstSubscriber = subscribers === 1;
+  function subscribe(scope: "records" | "diagnostics" | "all"): () => void {
+    subscribers++;
+    if (scope !== "records") audioObservers++;
+    if (scope === "all") fullObservers++;
     let released = false;
-    const release = () => {
+    return () => {
       if (released) return;
       released = true;
-      subscribers = Math.max(0, subscribers - 1);
-      if (subscribers === 0) stopEvents();
+      if (scope !== "records") audioObservers--;
+      if (scope === "all") fullObservers--;
+      if (--subscribers === 0) stopEvents();
     };
+  }
+
+  function acquireStatus(scope: "records" | "diagnostics"): () => void {
+    const first = !subscribers || (!eventSource && !loading.value);
+    const release = subscribe(scope);
+    if (first) void refreshStatus().catch(rememberError);
+    return release;
+  }
+
+  // Older independently installed pages still use the full initial snapshot.
+  async function acquire(onSubscribed?: (release: () => void) => void): Promise<() => void> {
+    const firstFull = !fullObservers;
+    const release = subscribe("all");
     onSubscribed?.(release);
-    if (firstSubscriber) await refreshAll().catch(rememberError);
+    if (firstFull) await refreshAll().catch(rememberError);
     return release;
   }
 
   async function startMicrophone(command: SpeechMicrophoneStartCommand): Promise<SpeechMicrophoneStatus> {
-    microphone.value = await speechControlClient.startMicrophone(command);
-    return microphone.value;
+    return capture.update(() => speechControlClient.startMicrophone(command));
   }
 
   async function stopMicrophone(): Promise<SpeechMicrophoneStatus> {
-    microphone.value = await speechControlClient.stopMicrophone();
-    return microphone.value;
+    return capture.update(() => speechControlClient.stopMicrophone());
   }
 
   async function stopPlayback(): Promise<SpeechPlaybackStatus> {
-    playback.value = await speechControlClient.stopPlayback();
-    return playback.value;
+    return output.update(() => speechControlClient.stopPlayback());
   }
 
   async function setPlaybackVolume(volume: number): Promise<SpeechPlaybackStatus> {
-    playback.value = await speechControlClient.setPlaybackVolume({ volume });
-    return playback.value;
+    return output.update(() => speechControlClient.setPlaybackVolume({ volume }));
   }
 
   function submitTranscript(command: SpeechMessageCommand): Promise<SpeechMessageResult> {
@@ -394,6 +449,9 @@ export const useSpeechStore = defineStore("speech-control", () => {
     listening,
     playbackBusy,
     acquire,
+    acquireStatus,
+    audioReadError,
+    microphoneReadError,
     refreshStatus,
     changeServer,
     startRuntime,

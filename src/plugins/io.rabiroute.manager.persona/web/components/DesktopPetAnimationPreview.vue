@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { DesktopPetAnimation } from "../../../../../ribiwebgui/src/desktopPetClient";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 const personaService = usePersonaService();
 const { locale } = useI18n();
 

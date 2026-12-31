@@ -1,9 +1,9 @@
 import { agentHistoryEvents, agentHistoryMessages, agentHistoryNextCursor,
   type AgentHistoryEvent, type AgentSessionMessage } from "../../../../../ribiwebgui/src/agentSessionHistory";
-import { createAgentSessionClient } from "../../../io.rabiroute.manager.persona/web/persona/agentSessionClient";
+import { createAgentSessionClient } from "../../../../../ribiwebgui/src/agentSessions/state/agentSessionClient";
 import type { RoleChatRow } from "../../../../roleChatLedger";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type ShallowRef } from "vue";
-import { mergeBySequence } from "../../../io.rabiroute.manager.persona/web/persona/agentWebChatHistory";
+import { mergeBySequence } from "../../../../../ribiwebgui/src/agentSessions/state/agentWebChatHistory";
 
 export const roleProgressKey = "rabiroute:role-chat-progress:v1";
 export type RoleProgressSource = { provider: "codex" | "dsh"; sessionId: string; routeId: string };

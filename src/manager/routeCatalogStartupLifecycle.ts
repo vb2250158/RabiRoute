@@ -11,8 +11,8 @@ import {
   type RouteCatalogTransactionOperation
 } from "./routeCatalogTransaction.js";
 import { routeCatalogSnapshotIdentities } from "./routeCatalogIdentity.js";
-import { ProgressiveRouteCatalogStartup } from "./progressiveRouteCatalogStartup.js";
-import { StorageTerminationError, type StorageAttempt, type StorageStartupLimits } from "./boundedStorageStartup.js";
+import { ProgressiveRouteCatalogStartup, type ProgressiveRouteCatalogAttempt } from "./progressiveRouteCatalogStartup.js";
+import { StorageTerminationError, type StorageStartupLimits } from "./boundedStorageStartup.js";
 
 export const ROUTE_CATALOG_STARTUP_ERROR_CODE = "ROUTE_CATALOG_STARTUP_FAILED";
 export const ROUTE_CATALOG_STARTUP_TIMEOUT_CODE = "ROUTE_CATALOG_STARTUP_TIMEOUT";
@@ -54,7 +54,7 @@ export type RouteCatalogAttemptIdentity = Readonly<{
   operationId: string;
 }>;
 
-export type RouteCatalogStartupAttempt = StorageAttempt<RouteCatalogSnapshot> & Readonly<{ pid?: number }>;
+export type RouteCatalogStartupAttempt = ProgressiveRouteCatalogAttempt & Readonly<{ pid?: number }>;
 
 type RouteCatalogInput = Omit<
   RouteCatalogTransactionInput,
@@ -770,7 +770,8 @@ export class RouteCatalogStartupLifecycle {
         if (this.stopped) return;
         this.latestCatalog = cloneSnapshot(validated);
         if (validated.startupIncomplete) {
-          this.failEntry(entry, new Error("Route catalog startup has unavailable storage items."), ROUTE_CATALOG_STARTUP_ERROR_CODE);
+          this.failEntry(entry, token.attempt.storageError ?? new Error("Route catalog startup has unavailable storage items."),
+            ROUTE_CATALOG_STARTUP_ERROR_CODE);
           return;
         }
         this.completeEntry(entry, validated);

@@ -76,6 +76,7 @@ function plan(presentation?: RolePlan["presentation"]): RolePlan {
     id: "plan",
     title: "Plan",
     focus: "Plan",
+    archiveStatus: "未归档",
     status: presentation?.status || "analysis-key",
     attachments: [],
     steps: [],
@@ -86,6 +87,96 @@ function plan(presentation?: RolePlan["presentation"]): RolePlan {
     approval: { count: 0 }
   };
 }
+
+test("the knowledge read deadline covers a stalled transport and a stalled body, then a fresh retry succeeds", async t => {
+  const deadline = new AbortController();
+  const owner = new AbortController();
+  let started!: () => void;
+  const decoding = new Promise<void>(resolve => { started = resolve; });
+  let finish!: (value: unknown) => void;
+  const body = new Promise<unknown>(resolve => { finish = resolve; });
+  const client = createRoleKnowledgeClient();
+  let call = 0;
+  t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+  t.mock.method(globalThis, "fetch", async () => {
+    call++;
+    if (call === 1) return new Promise<Response>(() => {});
+    if (call === 2) return { status: 200, ok: true, headers: new Headers(), json() { started(); return body; } };
+    return Response.json({ code: 0, data: { activePlans: 3 } });
+  });
+  const cancelled = client.loadRoleKnowledgeFileCounts("sample", owner.signal);
+  owner.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  const hung = client.loadRoleKnowledgeFileCounts("sample");
+  await decoding;
+  deadline.abort();
+  await assert.rejects(hung, (error: unknown) => error instanceof ManagerRequestError && error.status === 0);
+  finish({ code: 0, data: { activePlans: 99 } });
+  t.mock.restoreAll();
+  t.mock.method(globalThis, "fetch", async () => { call++; return Response.json({ code: 0, data: { activePlans: 3 } }); });
+  assert.equal((await client.loadRoleKnowledgeFileCounts("sample")).activePlans, 3);
+  assert.equal(call, 3);
+});
+
+test("a focused plan stays within one Manager and is forgotten on denied reads or a credential change", async t => {
+  const map = new Map<string, string>();
+  const storage = {
+    get length() { return map.size; },
+    key: (i: number) => Array.from(map.keys())[i] ?? null,
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => { map.set(key, value); },
+    removeItem: (key: string) => { map.delete(key); }
+  };
+  const browser = { sessionStorage: storage, __RABI_MANAGER_API_BASE__: "/manager/a" };
+  for (const [key, value] of Object.entries({ window: browser, sessionStorage: storage })) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const client = createRoleKnowledgeClient();
+  let status = 200;
+  let delayed = false;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { clearReadPreviews } = await import("../src/readPreviewCache");
+  const { WEBGUI_TOKEN_SESSION_KEY } = await import("../src/webguiAccessToken");
+  t.mock.method(globalThis, "fetch", async () => {
+    if (delayed) await held;
+    if (status !== 200) return new Response("offline", { status });
+    return Response.json({ code: 0, data: plan() }, { headers: { "x-plan-view-revision": "fixture" } });
+  });
+  await client.loadFocusedRolePlan("owner", "plan");
+  assert.equal(client.cachedFocusedRolePlan("owner", "plan")?.revision, "fixture");
+  assert.equal(createRoleKnowledgeClient("other").cachedFocusedRolePlan("owner", "plan"), undefined);
+  browser.__RABI_MANAGER_API_BASE__ = "/manager/b";
+  assert.equal(client.cachedFocusedRolePlan("owner", "plan"), undefined);
+  browser.__RABI_MANAGER_API_BASE__ = "/manager/a";
+  status = 503;
+  await assert.rejects(client.loadFocusedRolePlan("owner", "plan"), { status: 503 });
+  assert(client.cachedFocusedRolePlan("owner", "plan"));
+  for (const code of [401, 403, 404]) {
+    status = code;
+    await assert.rejects(client.loadFocusedRolePlan("owner", "plan"), { status: code });
+    assert.equal(client.cachedFocusedRolePlan("owner", "plan"), undefined);
+    status = 200;
+    await client.loadFocusedRolePlan("owner", "plan");
+  }
+  delayed = true;
+  const prior = client.loadFocusedRolePlan("owner", "plan");
+  map.set("rabi:focused-plans:v1", "legacy");
+  map.set("rabi:focused-plans:v1:other", "legacy peer");
+  map.set("keep", "unrelated");
+  clearReadPreviews();
+  map.set(WEBGUI_TOKEN_SESSION_KEY, "new-fixture");
+  release();
+  await assert.rejects(prior, { name: "AbortError" });
+  assert.equal(client.cachedFocusedRolePlan("owner", "plan"), undefined);
+  assert.equal(map.get("keep"), "unrelated");
+  assert(!Array.from(map.keys()).some(key => key.startsWith("rabi:focused-plans:")));
+});
 
 test("changing a Codex plan to an existing DSH session reads the owner, writes only the binding and verifies it", async t => {
   const originalBinding = { agentType: "codex", sessionId: "old", workspace: "C:/old" };

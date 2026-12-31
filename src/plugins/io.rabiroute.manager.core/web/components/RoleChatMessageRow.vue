@@ -5,11 +5,11 @@ import ChatContent from "../../../../../ribiwebgui/src/components/ChatContent.vu
 import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
 import { copyTextToClipboard } from "../../../../../ribiwebgui/src/clipboard";
 import { notify } from "../../../../../ribiwebgui/src/components/ui/toast";
-import ChatMessageBody from "../../../io.rabiroute.manager.persona/web/components/ChatMessageBody.vue";
-import SessionProgressGroup from "../../../io.rabiroute.manager.persona/web/components/SessionProgressGroup.vue";
+import ChatMessageBody from "../../../../../ribiwebgui/src/agentSessions/components/ChatMessageBody.vue";
+import SessionProgressGroup from "../../../../../ribiwebgui/src/agentSessions/components/SessionProgressGroup.vue";
 import { formatRoleChatTime } from "./roleChatPreview";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
-import { usePersonaService } from "../../../io.rabiroute.manager.persona/web/persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 import type { DisplayRow } from "./roleChatProgress";
 
 const props = defineProps<{

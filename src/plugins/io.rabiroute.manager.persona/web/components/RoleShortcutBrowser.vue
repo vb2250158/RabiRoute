@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import ShortcutStepEditor from './ShortcutStepEditor.vue';
 import RrEmptyState from '../../../../../ribiwebgui/src/components/ui/RrEmptyState.vue';

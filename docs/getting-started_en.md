@@ -14,13 +14,31 @@ To install with an Agent, send it the [first-use request](../INSTALL_en.md). It 
 2. Open **RabiRoute** from the Windows Start menu.
 3. Right-click the RabiRoute icon in the notification area and choose **Open RabiRoute WebGUI** (打开 RabiRoute WebGUI). Expand the hidden icons if needed.
 
-When WebGUI opens in your browser, follow [Run your first route](user-guide/first-route_en.md) to create a role, bind a Codex task, and verify delivery by matching the test ID in that task. Start with scheduled triggers and add QQ when needed. Once you bind a QQ account, use the NapCat card to sign in and check the OneBot connection. Follow the card prompts if QQ requires fresh verification. [NapCat sign-in guide](napcat-unattended_en.md)
+Installation is complete when WebGUI opens. If Home lists recent conversations, check the computer, project and Agent, then open a conversation to continue it. Press **Ctrl+K** to search by name.
+
+### Connect an Agent
+
+1. If Home has no conversations yet, choose **Open Agent services** to view the sessions you can access. Use **Set up an Agent** to connect an Agent.
+2. With **Message services** enabled, choose **Add message input** to connect a chat account. An independent account can work without a role.
+3. To send through a role, expand **Send through a role** on Home. You can also select or create a local role under **Role services → Roles**. Choose the target task under **Role settings → Message connectors** and save.
+
+With **Message input discovery** and a compatible Host and WebGUI, open **Message services** to view accounts and chat history. You can manage accounts without creating a role. Turning off **Roles and personas** leaves **Connection overview**, **Message services** and any enabled Voice Assistant available in the sidebar.
+
+With the **Agent session management** plugin enabled and a WebGUI that supports standalone sessions, Agent services work even when the **Roles and personas** plugin is off. A custom Home may hide these shortcuts. Open the service from the sidebar or check the plugin and your account permissions.
 
 ### Find the conversation from Home
 
-1. Under **Role services → Roles**, select or create a local role. Choose the existing task in **Role settings → Message connectors**, save it and complete the delivery test above.
-2. Go to Home. Check the computer, project and Agent under Recent conversations. Open the original conversation to find the test ID. If it is missing, press **Ctrl+K** and search for its name or check Agent services.
+1. To [run your first route](user-guide/first-route_en.md), select an existing Codex session and workspace. Set Codex as the primary Agent and save. Choosing **Delivery test** on the Codex node in **Channel check** sends a real message with a test ID to that session.
+2. Return to Home, open the original conversation and check the test ID. If it is missing, check the endpoint in Agent services.
 3. For a second computer, verify the name and online status in My devices before starting [remote control](user-guide/computer-control_en.md). To personalize the workspace, try a [desktop note](user-guide/interface-theme_en.md).
+
+The delivery test works without QQ. Check scheduled triggers separately. Once you bind a QQ account, use the NapCat card to sign in and check the OneBot connection. Follow the card prompts if QQ requires fresh verification. See the [NapCat sign-in guide](napcat-unattended_en.md).
+
+### Open a saved session link
+
+Bookmarks open their original page when available. A link with no role can use a compatible session page while retaining the computer, session and shared workspace parameters.
+
+A role-specific link requires its original role page. If that page is unavailable, check the **Roles and personas** plugin and your permissions, then choose **Reload plugin catalog**. The link stays tied to the original role.
 
 ### Check for a public Windows update
 
@@ -29,6 +47,14 @@ Keep the installed version when it is newer than the public release. Use the ins
 ```powershell
 .\scripts\Install-PublicWindowsRelease.ps1
 ```
+
+### When only part of a page loads
+
+In **Connected devices**, you can use the computer list as soon as it arrives. If other devices are temporarily unavailable, the page labels their last known names. Wait for a device to come back online and offer a connection before using it.
+
+If a bookmark opens the plugin recovery page, RabiRoute tries to return to your original page once the catalog recovers. If access was denied, check your sign-in and permissions, then select **Reload plugin catalog**.
+
+Under **Settings → System**, folder paths and LAN access load independently. Retry the section that failed. Wait for LAN settings to load before generating or rotating an access key.
 
 ## Run from source on Windows
 

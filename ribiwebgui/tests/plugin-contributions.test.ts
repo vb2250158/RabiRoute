@@ -96,7 +96,8 @@ test("App keeps only refresh, connection state, and recovery as fixed host contr
   assert.doesNotMatch(overview, /addGatewayAndOpenQuickSetup/);
   assert.doesNotMatch(source, /@click="store\.openConfigFile\('manager'\)"/);
   assert.match(source, /:aria-label="t\('刷新状态'\)"[^>]*@click="refresh"/);
-  assert.match(source, /t\(managerConnected \? "服务已连接" : "服务未连接"\)/);
+  assert.match(source, /!managerConnected \? "服务未连接" : connectionLabel === "已连接" \? "服务已连接" : connectionLabel/);
+  assert.match(source, /'is-online': connectionLabel === '已连接'/);
   assert.match(source, /PLUGIN_RECOVERY_ROUTE_NAME/);
   assert.match(source, /webPageDataRequirements/);
   assert.doesNotMatch(source, /pageNeedsGatewayDiagnostics|\^\/routes/);

@@ -1,4 +1,8 @@
+import { agentSessionRoute, legacySessionRoute } from "./agentSessionNavigation";
+import { legacyMessageRoute, messageAccountRoute } from "./serviceNavigation";
 import { resolveNavigationPath } from "./resolveNavigationPath";
+import { overviewServices, roleServicesTabs } from "./overviewServices";
+export { roleServicesTabs, roleServicesTitle } from "./overviewServices";
 import {
   isWebNavigationPageActive,
   resolveWebPageCatalog,
@@ -44,17 +48,9 @@ type NavigationTemplate = Readonly<{
 type JsonRecord = Record<string, unknown>;
 
 const renderedSlots = new Set(["route-primary", "persona-secondary", "utility", "footer"]);
-export const roleServicesTitle = "角色服务";
-export const roleServicesTabs = [
-  { id: "roles", routeId: "route.overview", title: "角色列表", icon: "mdi-view-dashboard-outline" },
-  { id: "chat", routeId: "route.overview", title: "聊天", icon: "mdi-message-text-outline" },
-  { id: "voice", routeId: "global.voice-assistant", title: "语音助手", icon: "mdi-microphone-message" },
-  { id: "config", routeId: "route.persona", title: "角色配置", icon: "mdi-account-heart-outline" },
-  { id: "knowledge", routeId: "route.knowledge", title: "计划与记忆", icon: "mdi-notebook-check-outline" }
-] as const;
 const [roleList, , voiceAssistant] = roleServicesTabs;
 const interconnectionRoutes = new Set<WebPageRouteId>([
-  roleList.routeId, voiceAssistant.routeId, "global.video", "role.agent-sessions", "role.message-history",
+  roleList.routeId, voiceAssistant.routeId, "global.video", legacySessionRoute, agentSessionRoute, legacyMessageRoute, messageAccountRoute,
   "global.lan-agents", "global.device-link", "global.model-services"
 ]);
 
@@ -147,11 +143,12 @@ export function buildWebNavigation(
     .map((value, sequence) => parseNavigationContribution(value, sequence))
     .filter((value): value is NavigationTemplate => value !== undefined)
     .filter(item => isWebNavigationPageActive(pageCatalog, item.instanceId, item.pluginId, item.routeId));
-  const hasRoleList = navigation.some(item => item.routeId === roleList.routeId);
-  const items = navigation
-    .filter(item => !hasRoleList || item.routeId !== voiceAssistant.routeId)
+  const overview = overviewServices(pageCatalog);
+  const voiceInOverview = overview.groupVoice && navigation.some(item => item.routeId === roleList.routeId);
+  const candidates = navigation
+    .filter(item => !voiceInOverview || item.routeId !== voiceAssistant.routeId)
     // Older Persona packages still advertise the original history label and order.
-    .map(item => item.routeId === "role.message-history"
+    .map(item => item.routeId === legacyMessageRoute || item.routeId === messageAccountRoute
       ? { ...item, title: "消息服务", order: 33 }
       : item)
     .sort((left, right) => left.order - right.order || left.sequence - right.sequence)
@@ -168,7 +165,7 @@ export function buildWebNavigation(
         key: item.key,
         id: item.id,
         routeId: item.routeId,
-        title: item.routeId === roleList.routeId ? roleServicesTitle : item.title,
+        title: item.routeId === roleList.routeId ? overview.title : item.title,
         icon: item.icon,
         to,
         slot: interconnectionRoutes.has(item.routeId) ? "interconnection" : item.slot,
@@ -176,6 +173,11 @@ export function buildWebNavigation(
       }];
     });
 
+  // Only a verified, navigable page can displace the original menu entry.
+  const standaloneSessions = candidates.some(item => item.routeId === agentSessionRoute);
+  const standaloneAccounts = candidates.some(item => item.routeId === messageAccountRoute);
+  const items = candidates.filter(item => (!standaloneSessions || item.routeId !== legacySessionRoute)
+    && (!standaloneAccounts || item.routeId !== legacyMessageRoute));
   return {
     routePrimary: items.filter(item => item.slot === "route-primary"),
     personaSecondary: items.filter(item => item.slot === "persona-secondary"),

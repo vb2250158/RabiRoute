@@ -1,5 +1,13 @@
-import { readonly, ref } from "vue";
-import type { WebPluginCatalogRequestError } from "./pluginCatalogClient";
+import { readonly, ref, shallowRef } from "vue";
+import type { WebPluginCatalog, WebPluginCatalogRequestError } from "./pluginCatalogClient";
+
+// The recovery view and the module loader belong to the shell. Keep their
+// snapshot private to it and preserve catalog identity across the handoff.
+export const webPluginRecoverySnapshot = shallowRef<{
+  presentation: WebPluginCatalog;
+  instances: ReadonlySet<string>;
+  retained: ReadonlySet<string>;
+}>();
 
 // Cover a slow worker restart even when the event stream stays open. Never poll healthy tabs.
 const retryLimit = 14;

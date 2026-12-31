@@ -1,4 +1,5 @@
 import { peerManagerPath } from "../../../../ribiwebgui/src/peerManagerTarget";
+import { readWithSignal } from "../../../../ribiwebgui/src/readWithinDeadline";
 import { DAY_MS, shiftDay, type DateRange, type UsageDevice, type UsageRow } from "./usage-client";
 
 type CallReceipt = {
@@ -55,13 +56,13 @@ async function fetchModelUsage(device: UsageDevice, range: DateRange, timeZone: 
     do {
       const query = new URLSearchParams({ limit: "100" });
       if (cursor) query.set("cursor", cursor);
-      const response = await fetch(peerManagerPath(device.ownerDeviceId || "", "/api/model-services/api-management/calls?" + query), {
-        cache: "no-store", signal: budget
-      });
+      const response = await readWithSignal(budget, signal =>
+        fetch(peerManagerPath(device.ownerDeviceId || "", "/api/model-services/api-management/calls?" + query),
+          { cache: "no-store", signal }));
       if (response.status === 404 && !cursor) return { ...result, state: "uninstalled" };
       if (response.status === 401 || response.status === 403) return { days: new Map(), state: "unavailable", accessDenied: true };
       if (!response.ok) throw new Error("Model call history unavailable");
-      const page: { items: CallReceipt[]; nextCursor?: string | null } = await response.json();
+      const page: { items: CallReceipt[]; nextCursor?: string | null } = await readWithSignal(budget, () => response.json());
       if (!Array.isArray(page.items)) throw new Error("Invalid model call page");
       let beforeRange = false;
       for (const receipt of page.items) {
@@ -116,9 +117,9 @@ export function createModelUsageReader(now = Date.now) {
     const result: ModelUsagePage = stale.length
       ? await fetchModelUsage(device, { from: stale[0], to: stale[stale.length - 1] }, timeZone, signal)
       : { days: new Map(), state: "ready" };
-    if (result.accessDenied) {
-      cache.delete(key);
-      return { rows: [], unreported: 0, state: "unavailable", accessDenied: true };
+    if (result.accessDenied || result.state === "uninstalled") {
+      if (!signal.aborted) cache.delete(key);
+      return { rows: [], unreported: 0, state: result.state, ...(result.accessDenied ? { accessDenied: true } : {}) };
     }
     if (!signal.aborted && result.state === "ready" && stale.length) {
       for (const day of days) {

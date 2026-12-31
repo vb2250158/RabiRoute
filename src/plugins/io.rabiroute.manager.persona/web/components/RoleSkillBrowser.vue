@@ -5,7 +5,7 @@ import RrEmptyState from '../../../../../ribiwebgui/src/components/ui/RrEmptySta
 import RrSkeleton from '../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue';
 import { renderMarkdownPreview } from '../../../../../ribiwebgui/src/markdownPreview';
 import { createRoleSkillBrowser, type RoleSkill, type RoleSkillState } from '../../../../../ribiwebgui/src/roleSkillClient';
-import { usePersonaService } from '../persona/personaServiceClient';
+import { usePersonaService } from '../../../../../ribiwebgui/src/roleClient/personaServiceClient';
 
 const props = defineProps<{ roleId: string }>();
 const { isEnglish } = useI18n();

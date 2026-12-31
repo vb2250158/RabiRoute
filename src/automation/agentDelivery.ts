@@ -1,4 +1,25 @@
 import { normalizeAgentDeliveryTarget, resolveAgentDeliveryExecutor, validateAgentDeliveryTarget, type AgentDeliveryTarget, type AgentRecipientDefinition, type AgentSessionDestination, type AgentDsBotDestination } from "../shared/agentDeliveryTarget.js";
+import type { AgentInstanceBinding } from "../shared/agentInstance.js";
+import { isRouteAgentTargetEnabled, localAgentTargetKey, type RouteAgentTargetsDefinition } from "../shared/routeAgentTargets.js";
+
+type SessionDeliveryOwner =
+  | { status: "disabled" | "unavailable" }
+  | { status: "ready"; binding?: AgentInstanceBinding };
+
+/** Match the saved session without probing a device or falling back to a primary Agent. */
+export function resolveSessionDeliveryOwner(route: RouteAgentTargetsDefinition, target: AgentSessionDestination): SessionDeliveryOwner {
+  const { agentTargetId, agentAdapter, instanceBinding } = target;
+  if (!isRouteAgentTargetEnabled(route, agentTargetId)) return { status: "disabled" };
+  const remote = route.remoteAgentTargets?.find(item => item.id === agentTargetId);
+  if (remote && remote.provider !== agentAdapter) return { status: "unavailable" };
+  // A normalized session may carry its own exact binding independently of the Route list.
+  const binding = instanceBinding ?? remote;
+  if (binding) return { status: "ready", binding };
+  if (agentTargetId !== localAgentTargetKey(agentAdapter) || !route.agentAdapters?.includes(agentAdapter)) {
+    return { status: "unavailable" };
+  }
+  return { status: "ready" };
+}
 
 export type AgentDeliveryHandlers<T> = {
   primary: () => Promise<T>;

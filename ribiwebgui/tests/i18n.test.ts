@@ -27,7 +27,7 @@ test("translates exact interface copy and preserves surrounding whitespace", () 
   assert.equal(translateText("朗读", "en"), "Read aloud");
   assert.equal(translateText("投递至", "en"), "Send to");
 
-  assert.equal(translateText("没有 Route 订阅语音消息", "en"), "No Route subscribes to speech messages");
+  assert.equal(translateText("等待转写结果", "en"), "Waiting for a transcript");
   assert.equal(translateText("目标测试机报告", "en"), "Target-machine report");
   assert.equal(translateText("启动时预热", "en"), "Warm up at startup");
   assert.equal(translateText("计划审批", "en"), "Plan approval");
@@ -55,7 +55,8 @@ test("translates dynamic counts and adapter summaries", () => {
     "RabiLink · Role panel + RabiLink / Relay"
   );
   assert.equal(translateText("默认 12 · 上限 200", "en"), "Default 12 · Maximum 200");
-  assert.equal(translateText("常驻监听中 · 2 个 Route 已订阅", "en"), "Persistent listening · 2 Routes subscribed");
+  assert.equal(translateText("已投递 2", "en"), "Delivered 2");
+  assert.equal(translateText("仅记录 3", "ja"), "記録のみ 3");
   assert.equal(
     translateText("0 表示不注入 语音消息端 历史；未单独设置时使用 100 条。", "en"),
     "0 disables Speech endpoint history injection; unset values use 100 messages."

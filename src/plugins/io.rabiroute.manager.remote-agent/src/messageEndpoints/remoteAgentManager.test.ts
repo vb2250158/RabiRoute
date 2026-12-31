@@ -125,6 +125,54 @@ test("RemoteAgentHub rejects task events from devices that do not own the task",
   assert.equal(conversationRecords[0].text, "Run the remote build.");
 });
 
+test("Remote Agent callbacks retain the original recipient and do not redirect an accepted task", async () => {
+  for (const scenario of ["original", "revoked", "retargeted", "no-agent", "unproven", "retired"]) {
+    let live = true;
+    const callbacks: string[] = [];
+    const wires: string[] = [];
+    const hub = new RemoteAgentHub({
+      managerPort: 0,
+      getDefaultGatewayId: () => "account",
+      captureOrigin: (gatewayId, profileId, roleId) => {
+        assert.deepEqual([gatewayId, profileId, roleId], ["account", "source", undefined]);
+        return kind => kind === "history" ? live || scenario === "retargeted" : live && scenario !== "no-agent";
+      },
+      onConversationRecord: record => { callbacks.push(record.direction); },
+      onTaskEvent: () => { callbacks.push("result"); }
+    });
+    const fixture = hub as unknown as {
+      devices: Map<string, unknown>;
+      origins: WeakMap<RemoteAgentTask, unknown>;
+      savedPassword(): undefined;
+    };
+    fixture.savedPassword = () => undefined;
+    fixture.devices.set("peer", {
+      info: { deviceId: "peer" },
+      socket: { readyState: WebSocket.OPEN, send: (value: string) => wires.push(value) }
+    });
+    const task = await hub.createTask({ deviceId: "peer", message: "fixture", originReplyContext: { routeProfileId: "source" } });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(callbacks, ["outbound"]);
+    if (scenario === "unproven") fixture.origins.delete(task);
+    const event = { taskId: task.taskId, device: { deviceId: "peer" }, status: "completed" as const };
+    hub.receiveTaskEvent(event);
+    // Change ownership after admission but before either scheduled callback.
+    if (scenario === "revoked" || scenario === "retargeted") live = false;
+    if (scenario === "retired") hub.stopAccepting();
+    else hub.receiveTaskEvent(event);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(wires.length, 1);
+    assert.equal(task.status, "completed");
+    assert.equal(task.events.filter(item => item.status === "completed").length, 1);
+    assert.deepEqual(callbacks, scenario === "original" ? ["outbound", "inbound", "result"]
+      : scenario === "no-agent" || scenario === "retargeted" ? ["outbound", "inbound"] : ["outbound"], scenario);
+    assert.equal(task.callbackStatus, scenario === "no-agent" ? "not_configured"
+      : scenario === "original" || scenario === "retired" ? undefined : "blocked", scenario);
+    fixture.devices.clear();
+    await hub.shutdown();
+  }
+});
+
 test("RemoteAgentHub keeps shutdown interruption when a late task callback fails", async () => {
   let callbackStartedResolve!: () => void;
   let rejectCallback!: (reason?: unknown) => void;

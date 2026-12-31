@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import AutomationParameterHelp from "./AutomationParameterHelp.vue";
+import AutomationParameterHelp from "../../../../../ribiwebgui/src/automation/AutomationParameterHelp.vue";
 import { computed, ref } from "vue";
 import type { PersonaAutomationRuleDefinition } from "../../../../../ribiwebgui/src/types";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { routeKindLabels } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import { automationEndpoints } from "../persona/automationEndpoints";
-import QqAvatar from "./QqAvatar.vue";
+import QqAvatar from "../../../../../ribiwebgui/src/messageServices/components/QqAvatar.vue";
 
 type MessageTrigger = Extract<PersonaAutomationRuleDefinition["trigger"], { type: "message" }>;
 type Condition = "targetUserId" | "targetGroupId" | "allowedSpeakerNames" | "regex";

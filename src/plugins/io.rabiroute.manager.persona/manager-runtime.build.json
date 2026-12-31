@@ -27,7 +27,10 @@
     "src/plugins/io.rabiroute.manager.persona/src/manager/shortcutScript.ts",
     "src/plugins/io.rabiroute.manager.persona/src/manager/personaMessagingRoutes.ts",
     "src/plugins/io.rabiroute.manager.persona/src/manager/languageStyleRoutes.ts",
-    "src/plugins/io.rabiroute.manager.persona/src/manager/rolePanelOperations.ts"
+    "src/plugins/io.rabiroute.manager.persona/src/manager/rolePanelOperations.ts",
+    "src/shared/resourceReadAdmission.ts",
+    "src/messageEndpoints/messageServiceDirectory.ts",
+    "src/messageEndpoints/messageServiceHistory.ts"
   ],
   "packageId": "io.rabiroute.manager.persona"
 }

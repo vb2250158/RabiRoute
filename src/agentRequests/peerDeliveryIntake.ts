@@ -40,6 +40,8 @@ export class PeerDeliveryIntake {
   private timer?: ReturnType<typeof setTimeout>;
   private stopping?: Promise<void>;
   private started = false;
+  private storageRetryAt = 0;
+  private storageFailures = 0;
 
   constructor(private readonly filename: string, private readonly run: (id: string, intent: PeerDeliveryIntent, guard: () => void, signal: AbortSignal) => Promise<PeerDeliveryProgress>,
     private readonly onError: (error: unknown) => void, private readonly delay = 1000) {}
@@ -68,6 +70,8 @@ export class PeerDeliveryIntake {
       source: { sessionId: intent.source.threadId, provider: intent.source.agentAdapter },
       target: { kind: "instance", nodeId: binding.ownerDeviceId, instanceId: binding.instanceId, provider: request.agentAdapter, sessionId: request.threadId }
     } });
+    // A committed new intake proves queue storage is writable again.
+    this.storageRetryAt = 0;
     this.schedule();
     return result;
   }
@@ -133,44 +137,75 @@ export class PeerDeliveryIntake {
       activeTargets: [...this.active.values()].map(item => ({ targetKey: item.targetKey, slots: 0 })) };
   }
 
+  private retryDelay(attempts: number): number {
+    return Math.min(60_000, this.delay * 2 ** Math.min(attempts, 8));
+  }
+
+  private deferStorage(error: unknown): void {
+    const now = performance.now();
+    if (this.shutdown.signal.aborted || now < this.storageRetryAt) return;
+    // If the queue cannot save next_attempt, its old deadline is still due.
+    // Coalesce concurrent failures without changing the original delivery record.
+    this.storageRetryAt = now + this.retryDelay(this.storageFailures++);
+    this.onError(error);
+  }
+
   private schedule() {
     clearTimeout(this.timer);
     if (!this.started || this.shutdown.signal.aborted || this.active.size >= 4) return;
-    let next: number | undefined;
-    try { next = this.storage().nextDueAt(this.schedulingOptions()); }
-    catch (error) { this.onError(error); next = Date.now() + this.delay; }
-    if (next === undefined) return;
+    let dueScheduled = false;
+    let wait = this.storageRetryAt - performance.now();
+    if (wait <= 0) {
+      try {
+        const next = this.storage().nextDueAt(this.schedulingOptions());
+        if (next === undefined) {
+          if (!this.active.size) this.storageFailures = 0;
+          return;
+        }
+        wait = next - Date.now();
+        dueScheduled = true;
+      } catch (error) {
+        this.deferStorage(error);
+        wait = this.storageRetryAt - performance.now();
+      }
+    }
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      try {
-        const due = this.storage().due(4 - this.active.size, this.schedulingOptions());
-        for (const record of due) this.launch(record);
-      } catch (error) { this.onError(error); }
+      if (dueScheduled && performance.now() >= this.storageRetryAt) {
+        try {
+          const due = this.storage().due(4 - this.active.size, this.schedulingOptions());
+          for (const record of due) this.launch(record);
+        } catch (error) { this.deferStorage(error); }
+      }
       this.schedule();
-    }, Math.max(10, next - Date.now()));
+    }, Math.max(10, wait));
     this.timer.unref();
   }
 
   private launch(record: RawDeliveryRecord) {
     const id = record.id;
     const targetKey = record.target_key ?? id;
+    const cancelled = () => this.storage().get(id)?.state === "cancelled";
     const guard = () => {
-      if (this.storage().get(id)?.state === "cancelled") throw new Error("The queued peer delivery is no longer active.");
+      if (cancelled()) throw new Error("The queued peer delivery is no longer active.");
     };
     const work = Promise.resolve().then(async () => {
-      guard();
-      const progress = await this.run(id, record.payload as PeerDeliveryIntent, guard, this.shutdown.signal);
+      if (cancelled()) return;
+      let progress: PeerDeliveryProgress | undefined;
+      try { progress = await this.run(id, record.payload as PeerDeliveryIntent, guard, this.shutdown.signal); }
+      catch (error) {
+        if (this.shutdown.signal.aborted) return;
+        this.onError(error);
+      }
       if (this.shutdown.signal.aborted) return;
-      const delayMs = Math.min(60_000, this.delay * 2 ** Math.min(record.attempts, 8));
-      this.storage().update(id, progress.state, { error: progress.code, receipt: progress.evidence ?? null,
-        delayMs, attempt: true });
-    }).catch(error => {
-      if (this.shutdown.signal.aborted) return;
-      this.onError(error);
-      // Storage exceptions do not authorize an execution attempt. The next
-      // pass reads the durable endpoint ledger before making any decision.
-      this.storage().update(id, "unknown", { error: "PEER_INTAKE_RECOVERY_ERROR", receipt: null, delayMs: this.delay, attempt: true });
-    }).catch(this.onError).finally(() => {
+      // Both outcomes re-enter through the original endpoint ledger. A failed
+      // lookup cannot erase earlier receipt evidence or authorize another send.
+      this.storage().update(id, progress?.state ?? "unknown", {
+        error: progress ? progress.code : "PEER_INTAKE_RECOVERY_ERROR",
+        receipt: progress ? progress.evidence ?? null : undefined,
+        delayMs: this.retryDelay(record.attempts), attempt: true });
+      if (performance.now() >= this.storageRetryAt) this.storageFailures = 0;
+    }).catch(error => this.deferStorage(error)).finally(() => {
       this.active.delete(id);
       this.schedule();
     });

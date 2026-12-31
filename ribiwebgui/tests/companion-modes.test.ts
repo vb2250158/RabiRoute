@@ -40,7 +40,7 @@ function component(client: {
       if (name === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
       if (name === "../../../../../ribiwebgui/src/companionActivityClient") return client;
       if (name === "../managerApi") return { managerEventSource() {} };
-      if (name === "../persona/personaServiceClient") return { usePersonaService: () => ({ fetch: globalThis.fetch, events() {} }) };
+      if (name === "../../../../../ribiwebgui/src/roleClient/personaServiceClient") return { usePersonaService: () => ({ fetch: globalThis.fetch, events() {} }) };
       if (name === "../../../io.rabiroute.manager.speech/web/speech/speechControlClient") return { createSpeechControlClient: () => ({}) };
       if (name === "../../../../../ribiwebgui/src/browserUuid") return { browserUuid: () => "start-request" };
       if (name === "../../../../../ribiwebgui/src/userFacingError") return { userFacingError: (error: Error) => error.message };

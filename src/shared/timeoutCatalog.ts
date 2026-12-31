@@ -3727,6 +3727,13 @@ export const timeoutCatalog: readonly TimeoutCatalogEntry[] = [
     "effect": "new-request"
   },
   {
+    "key": "webgui.desktopSettings.read",
+    "defaultMs": 15000,
+    "label": "桌面设置读取",
+    "scope": "webgui",
+    "effect": "new-request"
+  },
+  {
     "key": "webgui.device.identity",
     "defaultMs": 12000,
     "label": "家庭设备连接身份检查",
@@ -3737,6 +3744,27 @@ export const timeoutCatalog: readonly TimeoutCatalogEntry[] = [
     "key": "webgui.device.request",
     "defaultMs": 30000,
     "label": "家庭设备请求",
+    "scope": "webgui",
+    "effect": "new-request"
+  },
+  {
+    "key": "webgui.deviceHistory.title",
+    "defaultMs": 15000,
+    "label": "操控记录会话标题读取",
+    "scope": "webgui",
+    "effect": "new-request"
+  },
+  {
+    "key": "webgui.messageServices.read",
+    "defaultMs": 15000,
+    "label": "消息账号列表读取",
+    "scope": "webgui",
+    "effect": "new-request"
+  },
+  {
+    "key": "webgui.gateway.read",
+    "defaultMs": 20000,
+    "label": "连接配置和运行状态读取",
     "scope": "webgui",
     "effect": "new-request"
   },
@@ -3765,6 +3793,13 @@ export const timeoutCatalog: readonly TimeoutCatalogEntry[] = [
     "key": "webgui.knowledge.request",
     "defaultMs": 12000,
     "label": "计划与记忆请求",
+    "scope": "webgui",
+    "effect": "new-request"
+  },
+  {
+    "key": "webgui.performance.read",
+    "defaultMs": 15000,
+    "label": "性能页面数据读取",
     "scope": "webgui",
     "effect": "new-request"
   },

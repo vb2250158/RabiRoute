@@ -1,9 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { executeAgentDelivery, type AgentDeliveryHandlers } from "./agentDelivery.js";
+import { executeAgentDelivery, resolveSessionDeliveryOwner, type AgentDeliveryHandlers } from "./agentDelivery.js";
+import { remoteAgentTargetKey } from "../shared/routeAgentTargets.js";
 import { defaultAgentRecipients, normalizeAgentDeliveryTarget, validateAgentDeliveryTarget } from "../shared/agentDeliveryTarget.js";
 import { normalizePersonaAutomationRules, notificationRulesFromPersonaAutomations } from "../shared/gatewayConfigModel.js";
 import { personaAutomationRulesFromNotificationRules } from "../shared/gatewayConfigModel.js";
+
+test("a session uses its exact owner and distinguishes disabled, missing and independently bound destinations", () => {
+  const selected = { kind: "session" as const, agentTargetId: "local:codex", agentAdapter: "codex" as const,
+    sessionId: "s", sessionName: "Session", workspace: "" };
+  assert.deepEqual(resolveSessionDeliveryOwner({ agentAdapters: ["codex"] }, selected), { status: "ready" });
+  assert.deepEqual(resolveSessionDeliveryOwner({ agentAdapters: ["dsh"] }, selected), { status: "unavailable" });
+  const binding = { instanceId: "node", agentId: "qa", ownerDeviceId: "computer" };
+  const id = remoteAgentTargetKey(binding);
+  const peer = { ...selected, agentTargetId: id };
+  const entry = { ...binding, provider: "codex" as const, id };
+  const config = { remoteAgentTargets: [entry] };
+  assert.deepEqual(resolveSessionDeliveryOwner(config, peer), { status: "ready", binding: entry });
+  assert.deepEqual(resolveSessionDeliveryOwner({}, peer), { status: "unavailable" });
+  const personal = { ...peer, instanceBinding: binding };
+  assert.deepEqual(resolveSessionDeliveryOwner({}, personal), { status: "ready", binding });
+  assert.deepEqual(resolveSessionDeliveryOwner(config, personal), { status: "ready", binding });
+  assert.deepEqual(resolveSessionDeliveryOwner({ disabledAgentTargets: [id] }, personal), { status: "disabled" });
+  assert.deepEqual(resolveSessionDeliveryOwner(config, { ...personal, agentAdapter: "dsh" }), { status: "unavailable" });
+});
 
 test("automation history counts survive saving, legacy conversion and notification projection", () => {
   for (const [input, expected] of [[0, 0], [3, 3], [250, 200], [-1, 0], [2.9, 2]] as const) {

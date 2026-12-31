@@ -2,6 +2,44 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createSpeechControlClient, SpeechControlRequestError, speechControlClient } from "../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient";
 
+test("initial speech reads time out independently and leave caller signals and writes alone", async t => {
+  const deadlines: AbortController[] = [];
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.ok(ms > 0);
+    const deadline = new AbortController();
+    deadlines.push(deadline);
+    return deadline.signal;
+  });
+  const calls: Array<{ path: string; signal?: AbortSignal | null }> = [];
+  const client = createSpeechControlClient(async (path, init) => {
+    const signal = init?.signal;
+    calls.push({ path: String(path), signal });
+    if (calls.length === 1 && signal) {
+      return new Promise<Response>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }
+    return Response.json({ code: 0, data: { state: "online" } });
+  });
+  const stalled = client.status();
+  assert.equal(deadlines.length, 1);
+  assert.equal(calls[0].signal, deadlines[0].signal);
+  deadlines[0].abort(new DOMException("stalled read", "TimeoutError"));
+  await assert.rejects(stalled, { name: "TimeoutError" });
+  assert.equal((await client.status()).state, "online");
+  await Promise.all([client.models(), client.personas(), client.microphoneDevices(),
+    client.audioStreams(), client.microphoneStatus(), client.playbackStatus()]);
+  assert.equal(deadlines.length, 8);
+  calls.forEach((call, i) => assert.equal(call.signal, deadlines[i].signal, call.path));
+  assert.ok(deadlines.slice(1).every(controller => !controller.signal.aborted));
+  const caller = new AbortController();
+  await client.microphoneStatus(caller.signal);
+  await client.setPlaybackVolume({ volume: 36 });
+  assert.equal(calls.at(-2)?.signal, caller.signal);
+  assert.equal(calls.at(-1)?.signal, undefined);
+  assert.equal(deadlines.length, 8);
+});
+
 test("audio history lanes retain the original cursor, source and cancellation signal", async () => {
   const calls: Array<{ path: string; signal?: AbortSignal | null }> = [];
   const request = new AbortController();

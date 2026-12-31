@@ -22,8 +22,16 @@ const title = computed(() => {
 </template>
 <style scoped>
 .tier { display:inline-flex; align-items:center; justify-content:center; gap:4px; padding:2px 8px; font-size:11px; line-height:16px; font-weight:700; border:1px solid var(--rr-border); color:var(--rr-muted); background:rgba(var(--v-theme-on-surface),.04); border-radius:6px; white-space:nowrap; width:fit-content; }
-.tier[data-plan="plus"] { color:#1558a8; background:#eaf3ff; border-color:#bedaff; }
-.tier[data-plan="pro"] { color:#5e36b6; background:#f2edff; border-color:#d9ccfa; }
-.tier[data-plan="pro max"] { color:#ffe2a2; background:linear-gradient(110deg,#30273d,#543d30); border-color:#806343; }
-.tier:is([data-plan="team"],[data-plan="business"],[data-plan="enterprise"]) { color:#07655c; background:#ddf8f0; border-color:#a5e2d4; }
+.tier[data-plan="plus"] { --tier-color: var(--v-theme-info); }
+.tier[data-plan="pro"] { --tier-color: var(--v-theme-secondary); }
+.tier[data-plan="pro max"] { --tier-color: var(--v-theme-warning); }
+.tier:is([data-plan="team"],[data-plan="business"],[data-plan="enterprise"]) { --tier-color: var(--v-theme-success); }
+.tier:is([data-plan="plus"],[data-plan="pro"],[data-plan="pro max"],[data-plan="team"],[data-plan="business"],[data-plan="enterprise"]) {
+  color:color-mix(in srgb, rgb(var(--v-theme-on-surface)) 65%, rgb(var(--tier-color)));
+  background:rgba(var(--tier-color),.12);
+  border-color:rgba(var(--tier-color),.36);
+}
+.tier[data-plan="pro max"] {
+  background:linear-gradient(110deg,rgba(var(--v-theme-secondary),.12),rgba(var(--tier-color),.22));
+}
 </style>

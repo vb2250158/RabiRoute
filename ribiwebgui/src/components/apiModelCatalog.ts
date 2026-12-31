@@ -47,8 +47,9 @@ export function readApiModelCatalog(view?: ApiModelCatalogView, signal?: AbortSi
 }
 
 export function apiModelServicePreviews(services: ApiModelService[]): ApiModelService[] {
-  return services.map(({ id, kind, provider, name, model, credentialMode, catalogProvider, connectionId, connectionName, modelLabel, catalogReference, providerAccountId, providerAccountName }) => ({
-    id, kind, provider, name, model, credentialMode, catalogProvider, connectionId, connectionName, modelLabel, catalogReference, providerAccountId, providerAccountName, endpoint: ""
+  return services.map(({ id, kind, provider, name, model, credentialMode, catalogProvider, connectionId, connectionName, modelLabel, catalogReference, providerAccountId, providerAccountName, arkOperation }) => ({
+    id, kind, provider, name, model, credentialMode, catalogProvider, connectionId, connectionName, modelLabel, catalogReference, providerAccountId, providerAccountName, endpoint: "",
+    ...(provider === "volcengine" && typeof arkOperation === "string" && arkOperation && { arkOperation }),
   }));
 }
 

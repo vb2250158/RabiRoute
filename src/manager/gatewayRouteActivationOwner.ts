@@ -33,6 +33,8 @@ export type GatewayRouteActivationRuntime = {
 /** Application receipts only. Native candidate configuration remains exclusively in the endpoint package owner. */
 export function createGatewayRouteActivationOwner(options: Readonly<{
   declarations(): Promise<readonly EndpointRouteConfigDeclaration[]>;
+  /** Manager package publication can change while another Gateway is acknowledging its snapshot. */
+  captureDeclarationFence?(): () => boolean;
   timeoutMs: number | (() => number);
   onSettled?(operationId: string): void;
 }>) {
@@ -79,7 +81,8 @@ export function createGatewayRouteActivationOwner(options: Readonly<{
     receipt,
     /** Called inside the existing serialized catalog application, after definitions load and before normal lifecycle reconciliation. */
     async prepare(runtimes: Iterable<GatewayRouteActivationRuntime>, operationId: string, inspectOnly = false, allowRejectedRetry = true): Promise<RouteCatalogActivationReceipt> {
-      const declarations = await options.declarations();
+      let declarations: readonly EndpointRouteConfigDeclaration[] | undefined;
+      let current: (() => boolean) | undefined;
       const outcomes = new Map<string, GatewayRouteActivationReceipt>();
       const remember = (item: GatewayRouteActivationReceipt) => {
         outcomes.set(item.gatewayId, item);
@@ -88,59 +91,69 @@ export function createGatewayRouteActivationOwner(options: Readonly<{
         if (allowRejectedRetry || inspectOnly) record(operationId, item);
       };
       for (const runtime of runtimes) {
-        const definition = runtime.definition;
-        const revision = gatewayRouteSnapshotRevision(definition);
-        const previous = receipts.get(operationId)?.get(definition.id);
-        const supervisor = runtime.process ? children.get(runtime.process) : undefined;
-        // Resolving an original mutation may inspect it, but must never submit the latest desired document under that old identity.
-        if (inspectOnly && !previous) continue;
-        if (!supervisor || runtime.readiness !== "ready") {
-          if (!inspectOnly) remember({ gatewayId: definition.id, revision, operationId, state: "requested" });
-          continue;
-        }
-        let status = supervisor.current();
-        if (inspectOnly) {
-          // Installing the captured catalog must not turn an endpoint-only readback into the service's legacy restart action.
-          if (status.appliedDefinition && classifyRouteChange(status.appliedDefinition, definition, declarations).kind !== "shared") runtime.needsRestart = false;
-          if (status.operation?.operationId !== operationId) continue;
-          try { await supervisor.inspect(); } catch { /* Original identity remains available for another explicit query. */ }
-          remember(appliedFromAck(operationId, definition, supervisor, previous!.revision));
-          continue;
-        }
-        const baseline = status.appliedDefinition;
-        if (!baseline) continue;
-        const change = classifyRouteChange(baseline, definition, declarations);
-        // Shared and unknown fields retain the original full Gateway restart dependency closure.
-        if (change.kind === "shared") {
-          runtime.needsRestart = true;
-          remember({ gatewayId: definition.id, revision, operationId, state: "requested", code: "shared_route_dependency",
-            restartReasons: Object.freeze(change.restartReasons) });
-          continue;
-        }
-        if (!inspectOnly) runtime.needsRestart = false;
-        if (status.operation && !["applied", "rejected"].includes(status.state)) {
-          try { await supervisor.inspect(); } catch { /* Preserve the original admitted operation; no replay. */ }
-          status = supervisor.current();
-          if (!["applied", "rejected"].includes(status.state)) {
-            if (status.operation?.operationId === operationId) remember(appliedFromAck(operationId, definition, supervisor));
-            else remember({ gatewayId: definition.id, revision, operationId, state: "rejected", code: "previous_operation_unconfirmed", blockedByOperationId: status.operation?.operationId });
+        for (;;) {
+          const definition = runtime.definition;
+          const revision = gatewayRouteSnapshotRevision(definition);
+          const previous = receipts.get(operationId)?.get(definition.id);
+          const supervisor = runtime.process ? children.get(runtime.process) : undefined;
+          // Resolving an original mutation may inspect it, but must never submit the latest desired document under that old identity.
+          if (inspectOnly && !previous) break;
+          if (!supervisor || runtime.readiness !== "ready") {
+            if (!inspectOnly) remember({ gatewayId: definition.id, revision, operationId, state: "requested" });
+            break;
+          }
+          if (!declarations || (current && !current())) {
+            current = options.captureDeclarationFence?.();
+            declarations = await options.declarations();
+            // Refresh both the owner and the child identity before admission.
             continue;
           }
+          let status = supervisor.current();
+          if (inspectOnly) {
+            // Installing the captured catalog must not turn an endpoint-only readback into the service's legacy restart action.
+            if (status.appliedDefinition && classifyRouteChange(status.appliedDefinition, definition, declarations).kind !== "shared") runtime.needsRestart = false;
+            if (status.operation?.operationId !== operationId) break;
+            try { await supervisor.inspect(); } catch { /* Original identity remains available for another explicit query. */ }
+            remember(appliedFromAck(operationId, definition, supervisor, previous!.revision));
+            break;
+          }
+          const baseline = status.appliedDefinition;
+          if (!baseline) break;
+          const change = classifyRouteChange(baseline, definition, declarations);
+          // Shared and unknown fields retain the original full Gateway restart dependency closure.
+          if (change.kind === "shared") {
+            runtime.needsRestart = true;
+            remember({ gatewayId: definition.id, revision, operationId, state: "requested", code: "shared_route_dependency",
+              restartReasons: Object.freeze(change.restartReasons) });
+            break;
+          }
+          runtime.needsRestart = false;
+          if (status.operation && !["applied", "rejected"].includes(status.state)) {
+            try { await supervisor.inspect(); } catch { /* Preserve the original admitted operation; no replay. */ }
+            status = supervisor.current();
+            if (!["applied", "rejected"].includes(status.state)) {
+              if (status.operation?.operationId === operationId) remember(appliedFromAck(operationId, definition, supervisor));
+              else remember({ gatewayId: definition.id, revision, operationId, state: "rejected", code: "previous_operation_unconfirmed", blockedByOperationId: status.operation?.operationId });
+              break;
+            }
+            // A resolved earlier operation may have changed the baseline while declarations also changed.
+            if (status.operation?.operationId !== operationId) continue;
+          }
+          if (status.operation?.operationId === operationId) { remember(appliedFromAck(operationId, definition, supervisor)); break; }
+          if (status.appliedRevision === revision) {
+            remember({ gatewayId: definition.id, revision, operationId, state: "applied" });
+            break;
+          }
+          if (!allowRejectedRetry && status.state === "rejected" && status.operation?.revision === revision) {
+            remember({ gatewayId: definition.id, revision, operationId, state: "rejected", code: status.acknowledgement?.code, blockedByOperationId: status.operation.operationId });
+            break;
+          }
+          // Repeated progress/final captures never retry a known rejection under a fresh hidden identity.
+          if (previous?.revision === revision && previous.state === "rejected") break;
+          try { await supervisor.apply(definition, operationId); } catch { /* The supervisor retains exact accepted identity for resolve(). */ }
+          remember(appliedFromAck(operationId, definition, supervisor));
+          break;
         }
-        if (status.operation?.operationId === operationId) { remember(appliedFromAck(operationId, definition, supervisor)); continue; }
-        if (inspectOnly) continue;
-        if (status.appliedRevision === revision) {
-          remember({ gatewayId: definition.id, revision, operationId, state: "applied" });
-          continue;
-        }
-        if (!allowRejectedRetry && status.state === "rejected" && status.operation?.revision === revision) {
-          remember({ gatewayId: definition.id, revision, operationId, state: "rejected", code: status.acknowledgement?.code, blockedByOperationId: status.operation.operationId });
-          continue;
-        }
-        // Repeated progress/final captures never retry a known rejection under a fresh hidden identity.
-        if (previous?.revision === revision && previous.state === "rejected") continue;
-        try { await supervisor.apply(definition, operationId); } catch { /* The supervisor retains exact accepted identity for resolve(). */ }
-        remember(appliedFromAck(operationId, definition, supervisor));
       }
       return receipt(operationId) ?? summarize(operationId, outcomes.values());
     }

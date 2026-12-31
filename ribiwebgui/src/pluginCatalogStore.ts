@@ -37,20 +37,27 @@ function revokeAccess(failure: WebPluginCatalogRequestError): void {
   void disposeWebPluginModules().catch(error => console.error("Web plugin retirement failed after authentication was lost.", error));
 }
 
-async function refresh(): Promise<void> {
+async function refresh(signal?: AbortSignal): Promise<void> {
   const sequence = ++refreshSequence;
   if (!catalog.value) status.value = "loading";
   try {
-    const next = await pluginCatalogClient.readWeb();
+    const next = await pluginCatalogClient.readWeb(signal);
     if (sequence !== refreshSequence) return;
+    signal?.throwIfAborted();
     lastReadFailure = undefined;
     catalog.value = next;
     status.value = "ready";
     lastRefreshError.value = "";
   } catch (error) {
     if (sequence !== refreshSequence) return;
-    lastReadFailure = error instanceof WebPluginCatalogRequestError ? error : undefined;
-    if (lastReadFailure?.denied) return revokeAccess(lastReadFailure);
+    const failure = error instanceof WebPluginCatalogRequestError ? error : undefined;
+    if (failure?.denied) return revokeAccess(failure);
+    // A newer publication superseded this read. Its cancellation says nothing about availability.
+    if (signal?.aborted) {
+      if (!catalog.value) status.value = "idle";
+      return;
+    }
+    lastReadFailure = failure;
     if (catalog.value) {
       // Catalog availability is distinct from the latest request outcome.
       status.value = "ready";
@@ -63,7 +70,16 @@ async function refresh(): Promise<void> {
   }
 }
 
+function reset(): void {
+  refreshSequence++;
+  catalog.value = null;
+  lastReadFailure = undefined;
+  status.value = "idle";
+  lastRefreshError.value = "";
+}
+
 export const pluginCatalogStore = {
+  reset,
   currentCatalog: () => catalog.value,
   lastReadFailure: () => lastReadFailure,
   revokeAccess,

@@ -15,7 +15,7 @@ English | <a href="./README_zh.md">简体中文</a> | <a href="./README_ja.md">�
 <p align="center">
   <a href="https://github.com/vb2250158/RabiRoute/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/vb2250158/RabiRoute?color=19bfc1"></a>
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f2c744"></a>
-  <img alt="Current version: 0.15.272" src="https://img.shields.io/badge/version-0.15.272-3178c6">
+  <img alt="Current version: 0.15.273" src="https://img.shields.io/badge/version-0.15.273-3178c6">
   <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-19bfc1">
   <a href="#community"><img alt="QQ community: 1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
@@ -29,8 +29,10 @@ Send “continue checking the build” from your phone, and RabiRoute delivers i
 Use one Windows PC and an existing Codex Desktop task. The delivery test works without a chat account.
 
 1. Download the Windows x64 setup `*.exe` from the [latest release](https://github.com/vb2250158/RabiRoute/releases/latest). Launch RabiRoute from Start and open the WebGUI from its tray menu.
-2. Select or create a local role. Under **Role services → Role settings → Message connectors**, add a message route if prompted. Choose **Add Agent**, select Codex and its existing task, verify the working directory, set Codex as the **Primary Agent**, and save.
-3. Keep Codex Desktop open. Under **Channel check**, choose **Delivery test** on the Codex node. **Delivery is working when the same test ID appears in the original Codex conversation.**
+2. Leave Codex Desktop open. Under **Agent services**, select an authorized computer and open an existing Codex conversation. Check the working directory and the most recent message.
+3. Send a short test message with a unique number. **The first delivery succeeds when that number appears in the original Codex conversation.**
+
+To forward messages from a chat platform, connect an account in **Message services** and set up automation rules. Enable roles when you want a persona to participate. The [role delivery guide](docs/user-guide/first-route_en.md) covers primary Agent selection and channel checks.
 
 [First delivery and troubleshooting](docs/user-guide/first-route_en.md) · [Update Center](docs/update-center_en.md) · [Run from source](docs/getting-started_en.md) · [Agent-assisted installation](INSTALL_en.md)
 
@@ -49,7 +51,7 @@ Home lets you resume the last conversation, answer a waiting question or connect
 
 ## Support and extensions
 
-The repository version is `0.15.272`. Check the release page for the version of the downloadable installer. [Windows releases](https://github.com/vb2250158/RabiRoute/releases/latest)
+The repository version is `0.15.273`. Check the release page for the version of the downloadable installer. [Windows releases](https://github.com/vb2250158/RabiRoute/releases/latest)
 
 - **Chat platforms and Agent hosts.** The project has verified the QQ (NapCat / OneBot) to Codex Desktop path. Check each integration’s maturity and setup requirements for other platforms and hosts. [Capability matrix](docs/current-capabilities_en.md) · [Agent compatibility list](https://rabiroute.cottongame.com/#agents)
 - **Other devices.** Available actions depend on the host platform and connected services. [Linux, mobile and wearable clients](apps/README_en.md)

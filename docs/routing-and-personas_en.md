@@ -8,9 +8,25 @@ English | <a href="./routing-and-personas.md">简体中文</a>
 
 > Status: current guide. Describes the actual boundary between routes, roles/personas, and handlers.
 
-RabiRoute is a dispatcher. A route represents one deployable message path; a role/persona represents the reusable identity and policy context carried to a handler. The handler performs the real work.
+Connect accounts in Message services. The optional role module provides identity, memory and role-specific settings. To edit triggers, actions and delivery targets for a role, enable Roles and personas and open Role settings → Automation for that role. You can manage standalone accounts while the role plugin is off. Routes retain the endpoint, workspace, session and connection settings that delivery needs. The handler executes tasks.
+
+- An independent account can operate without a role. Double underscores are part of its name. An explicit role binding identifies both the role and the source computer.
+- Configured automation rules take precedence. An empty list keeps automation off. Legacy rules are read for compatibility only when the automation configuration is absent.
+- A wildcard rule still covers ordinary messages while paused or filtered. The Manager does not add a default recipient that would bypass those restrictions. An unreadable filter disables its own rule. Other valid rules keep working.
+- Editing a connection, associating a role and migrating data are separate operations. A connection edit preserves existing account settings. Only eligible legacy role connections migrate after confirmation.
+
+See [Routing configuration](routing-configuration_en.md) and [Automation Agent delivery](automation-agent-delivery_en.md).
 
 A local Route can also [reference a remote PC's persona](remote-persona-reference_en.md) (experimental): select its source PC and persona in the same RabiLink application, read remote text and message policy after an automatic public-key handshake, and retain local message inputs and the handling Agent. Persona directories are not replicated, same-name local personas are never a fallback, and full-management access is not added.
+
+## Switch computers and reopen older connections
+
+- Two computers can have roles with the same ID. Check the source computer and role in the sidebar before editing. If the previous selection cannot be loaded, retry or choose a computer and role manually.
+- An older message connection can open its role’s message settings if the role page and binding are available. When the role page is off, you can still open the connection settings directly. The computer and role pickers load their directories when opened.
+- If a setting changed while you were editing, keep a copy of your input and reopen the settings to review the latest values. Check the source computer, role and linked routes before archiving. If you switched pages while an operation was pending, check its outcome on the original computer.
+- Desktop settings lookup defaults to 15 seconds. You can change it in timeout settings. This affects new reads only. A pending save retains its original operation ID.
+
+**Message account directory lookup** and **Device history session title lookup** each default to 15 seconds. Changes in timeout settings apply to new requests. In **Device Connectivity**, open **Control history** to see recorded actions. Scrolling the table or opening the **Controller** filter loads missing titles for visible local sessions only. Refresh the page to retry a failed title lookup.
 
 ## Message connectors
 

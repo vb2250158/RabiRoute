@@ -10,7 +10,10 @@
   ],
   "ownedSources": [
     "src/plugins/io.rabiroute.manager.message-adapter-control/src/manager/messageAdapterControl.ts",
-    "src/plugins/io.rabiroute.manager.message-adapter-control/src/manager/connectorStatusPreviewOperations.ts"
+    "src/plugins/io.rabiroute.manager.message-adapter-control/src/manager/connectorStatusPreviewOperations.ts",
+    "src/shared/resourceReadAdmission.ts",
+    "src/messageEndpoints/messageServiceDirectory.ts",
+    "src/messageEndpoints/messageServiceHistory.ts"
   ],
   "packageId": "io.rabiroute.manager.message-adapter-control"
 }

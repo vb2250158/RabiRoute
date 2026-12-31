@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
-import { createAgentSessionClient, remoteAgentProviders, SESSION_PAGE_SIZE } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { createAgentSessionClient, remoteAgentProviders, SESSION_PAGE_SIZE } from '../src/agentSessions/state/agentSessionClient';
 import { createHistoryDeviceRows, type HistoryConversationItem } from '../src/historyConversationPresentation';
-import { sessionOverview, moreDirectoryTasks } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { sessionOverview, moreDirectoryTasks } from '../src/agentSessions/state/agentSessionClient';
 
 /** A fetch double that records every URL and body the session client issues. */
 function recorder(handler: (url: string, body: any) => { ok?: boolean; payload: unknown }) {
@@ -111,13 +111,13 @@ test('the directory keeps offline and unknown computers visible with their own s
 
 test('the provider list stays the single source for probe candidates', () => {
   assert.equal(remoteAgentProviders.includes('codex'), true);
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient.ts', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../src/agentSessions/state/agentSessionClient.ts', import.meta.url), 'utf8');
   assert.match(source, /SESSION_PAGE_SIZE = 30/);
   assert.doesNotMatch(source, /providerHasSessions|providers\/codex\/activity/);
 });
 
 test('session list uses the Manager directory for both previews and pagination', () => {
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../src/agentSessions/components/AgentSessions.vue', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /\.(?:tasks|agentsStream|session|nodes)\(|codex_session_activity/);
   assert.ok(source.includes('moreDirectoryTasks('));
 });
@@ -166,19 +166,19 @@ test('ranked continuation retains only root sessions from the requested owner', 
 });
 
 test('continuation pages are cancellable and never land in a replaced entry', () => {
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../src/agentSessions/components/AgentSessions.vue', import.meta.url), 'utf8');
   assert.match(source, /const moreRequests = new Map<string, AbortController>\(\)/);
   assert.match(source, /entries\.get\(key\) !== entry/);
   assert.match(source, /for \(const request of moreRequests\.values\(\)\) request\.abort\(\)/);
 });
 
 test('no dead helper survives the device-directory rework', () => {
-  const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient.ts', import.meta.url), 'utf8');
+  const source = fs.readFileSync(new URL('../src/agentSessions/state/agentSessionClient.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /nodeReadsInstances/);
 });
 
 test('running sessions show motion instead of a timestamp', () => {
-  const layout = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/HistoryConversationLayout.vue', import.meta.url), 'utf8');
+  const layout = fs.readFileSync(new URL('../src/agentSessions/components/HistoryConversationLayout.vue', import.meta.url), 'utf8');
   assert.match(layout, /v-if="row\.conversation\.running"/);
   assert.match(layout, /v-else :datetime="row\.conversation\.time"/);
 });

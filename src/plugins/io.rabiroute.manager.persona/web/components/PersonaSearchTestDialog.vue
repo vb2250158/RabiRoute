@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { usePersonaService } from '../persona/personaServiceClient';
+import { usePersonaService } from '../../../../../ribiwebgui/src/roleClient/personaServiceClient';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
 import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogStore';

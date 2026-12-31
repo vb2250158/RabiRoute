@@ -5,6 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
+import { readRequiredPair } from "../../../../../ribiwebgui/src/readWithinDeadline.ts";
 import { createSocialMediaOperations } from "./socialMediaOperations.mjs";
 import { buildLoginArgs, buildCheckArgs, buildPublishArgs } from "./socialPlatforms.mjs";
 
@@ -41,7 +42,7 @@ test("publishing aliases are validated as one exact name for login, check and po
   }
 });
 
-async function mountPage(t, query, handle) {
+async function mountPage(t, query, handle, catalog = {}) {
   const view = new URL("../../web/pages/SocialPublishPage.vue", import.meta.url);
   const { descriptor } = parse(fs.readFileSync(view, "utf8"));
   const id = "social-target";
@@ -58,12 +59,13 @@ async function mountPage(t, query, handle) {
   let mounted;
   const module = { exports: {} };
   vm.runInNewContext(code, {
-    module, AbortController,
+    module, AbortController, setTimeout: catalog.setTimeout ?? setTimeout, clearTimeout: catalog.clearTimeout ?? clearTimeout,
     require: name => name === "vue" ? { ...vue, onMounted: callback => { mounted = callback; } }
+      : name.endsWith("/readWithinDeadline") ? { readRequiredPair }
       : name === "vue-router" ? { useRoute: () => route } : { useI18n: () => ({ t: text => text }) },
     async fetch(path, init) {
       if (["/api/social-media/status", "/api/social-media/capabilities"].includes(path)) {
-        return Response.json({ code: 0, platforms, installed: true });
+        return catalog.read?.(path, init) ?? Response.json({ code: 0, platforms, installed: true });
       }
       return handle(path, init);
     }
@@ -71,9 +73,127 @@ async function mountPage(t, query, handle) {
   const scope = vue.effectScope();
   t.after(() => scope.stop());
   const state = scope.run(() => module.exports.default.setup({}, { expose() {} }));
-  await mounted();
-  return { state, route, vue };
+  const loaded = mounted();
+  if (!catalog.defer) await loaded;
+  return { state, route, vue, scope, loaded };
 }
+
+test("the first platform list is usable for a draft before capabilities arrive", async t => {
+  const caps = Promise.withResolvers();
+  const catalog = {
+    defer: true,
+    read: path => path.endsWith("/capabilities") ? caps.promise : undefined
+  };
+  const { state, loaded } = await mountPage(t, { platform: "zhihu", account: "writer" }, assert.fail, catalog);
+  await new Promise(setImmediate);
+  assert.equal(state.current.value.title, "zhihu");
+  assert.equal(state.account.value, "writer");
+  assert.equal(state.loading.value, true);
+  assert.equal(state.canAct.value, false);
+  assert.equal(state.canLogin.value, false);
+  state.publish.value.title = "unfinished";
+  state.account.value = "second";
+  state.publish.value.title = "second draft";
+  caps.resolve(new Response(null, { status: 503 }));
+  await loaded;
+  assert.ok(state.catalogError.value);
+  assert.equal(state.canAct.value, false);
+  assert.equal(state.publish.value.title, "second draft");
+  delete catalog.read;
+  await state.load();
+  assert.equal(state.account.value, "second");
+  assert.equal(state.current.value.title, "zhihu");
+  assert.equal(state.publish.value.title, "second draft");
+  assert.equal(state.canAct.value, true);
+});
+
+test("an early platform list is revoked on an access error and late status cannot restore it", async t => {
+  const caps = Promise.withResolvers();
+  const catalog = { defer: true, read: path => path.endsWith("/capabilities") ? caps.promise : undefined };
+  const { state, loaded } = await mountPage(t, { platform: "zhihu", account: "writer" }, assert.fail, catalog);
+  await new Promise(setImmediate);
+  assert.equal(state.current.value.id, "zhihu");
+  state.publish.value.title = "draft";
+  caps.resolve(new Response(null, { status: 403 }));
+  await loaded;
+  assert.equal(state.platforms.value.length, 0);
+  assert.equal(state.account.value, "");
+  assert.equal(state.publish.value.title, "");
+  const late = Promise.withResolvers();
+  catalog.read = path => path.endsWith("/status") ? late.promise : new Response(null, { status: 401 });
+  await state.load();
+  late.resolve(Response.json({ code: 0, platforms: [{ id: "old" }] }));
+  await new Promise(setImmediate);
+  assert.equal(state.platforms.value.length, 0);
+  assert.equal(state.selected.value, "");
+});
+
+test("a stalled directory releases refresh, keeps the draft and blocks actions until recovery", async t => {
+  let expire;
+  const catalog = { setTimeout(callback) { expire = callback; return 1; }, clearTimeout() {} };
+  const { state } = await mountPage(t, { platform: "zhihu", account: "writer" }, assert.fail, catalog);
+  state.publish.value.title = "my draft";
+  const late = Promise.withResolvers();
+  const signals = [];
+  catalog.read = (_, init) => { signals.push(init.signal); return late.promise; };
+  const stalled = state.load();
+  await state.load();
+  assert.equal(signals.length, 2);
+  expire();
+  await stalled;
+  assert.ok(signals.every(signal => signal.aborted));
+  assert.equal(state.loading.value, false);
+  assert.ok(state.catalogError.value);
+  assert.equal(state.canAct.value, false);
+  assert.equal(state.canLogin.value, false);
+  assert.equal(state.publish.value.title, "my draft");
+  delete catalog.read;
+  await state.load();
+  late.resolve(Response.json({ code: 0, platforms: [] }));
+  await new Promise(setImmediate);
+  assert.equal(state.canAct.value, true);
+  assert.equal(state.catalogError.value, "");
+  assert.equal(state.publish.value.title, "my draft");
+});
+
+test("denied directory reads clear private state and leaving the page cancels pending reads", async t => {
+  const catalog = {};
+  const { state, scope } = await mountPage(t, { platform: "zhihu", account: "writer" }, assert.fail, catalog);
+  state.publish.value.title = "private";
+  catalog.read = path => path.endsWith("/status") ? undefined : new Response(null, { status: 403 });
+  await state.load();
+  assert.equal(state.account.value, "");
+  assert.equal(state.publish.value.title, "");
+  assert.equal(state.capabilities.value.length, 0);
+  assert.equal(state.platforms.value.length, 0);
+  assert.equal(state.canAct.value, false);
+  const late = Promise.withResolvers();
+  let signal;
+  catalog.read = (_, init) => { signal = init.signal; return late.promise; };
+  const pending = state.load();
+  scope.stop();
+  await pending;
+  assert.ok(signal.aborted);
+  late.resolve(Response.json({ code: 0, platforms: [{ id: "other" }] }));
+  await new Promise(setImmediate);
+  assert.equal(state.platforms.value.length, 0);
+});
+
+test("a fast service error cannot mask a later denial for a saved account", async t => {
+  const catalog = {};
+  const { state } = await mountPage(t, { platform: "zhihu", account: "writer" }, assert.fail, catalog);
+  state.publish.value.title = "private";
+  const later = Promise.withResolvers();
+  catalog.read = path => path.endsWith("/status") ? new Response(null, { status: 503 }) : later.promise;
+  const refresh = state.load();
+  await new Promise(setImmediate);
+  assert.equal(state.canAct.value, false);
+  later.resolve(new Response(null, { status: 403 }));
+  await refresh;
+  assert.equal(state.platforms.value.length, 0);
+  assert.equal(state.account.value, "");
+  assert.equal(state.publish.value.title, "");
+});
 
 test("deep links reject mixed identities and discard stale checks, QR codes and drafts", async t => {
   const check = Promise.withResolvers(), login = Promise.withResolvers();

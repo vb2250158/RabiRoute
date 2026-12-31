@@ -108,14 +108,14 @@ test('an old task moving into the latest page cannot prove the unseen interval i
 /** Execute only the fixed repository SFC's actual load body against private in-memory API state. */
 function actualCatalogLoader(component:'PersonaTaskHistory'|'EndpointConversationHistory',bindings:Record<string,unknown>):(more?:boolean)=>Promise<void> {
   if (component === 'PersonaTaskHistory') bindings = { catalogPartial: { value: false }, ...bindings };
-  const file=new URL(`../../src/plugins/io.rabiroute.manager.persona/web/components/${component}.vue`,import.meta.url);
+  const file=new URL(component === "EndpointConversationHistory" ? "../src/messageServices/components/EndpointConversationHistory.vue" : "../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaTaskHistory.vue",import.meta.url);
   const {descriptor,errors}=parse(readFileSync(file,'utf8'),{filename:file.pathname});
   assert.deepEqual(errors,[]);assert.ok(descriptor.scriptSetup);
   const source=ts.createSourceFile(component+'.ts',descriptor.scriptSetup.content,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
   const load=source.statements.find((node):node is ts.FunctionDeclaration=>ts.isFunctionDeclaration(node)&&node.name?.text==='load');
   assert.ok(load);
   const compiled=ts.transpileModule(load.getText(source),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
-  return new Function(...Object.keys(bindings),'let request,catalogQuery="",catalogPages=[];'+compiled+';return load;')(...Object.values(bindings));
+  return new Function(...Object.keys(bindings),'let request,pendingRefresh=false,pendingMore=false,headCursor,catalogQuery="",catalogPages=[];'+compiled+';return load;')(...Object.values(bindings));
 }
 
 test('actual task refresh follows the new cursor through a disjoint gap and keeps the selected loaded task',async()=>{
@@ -184,7 +184,7 @@ test('actual endpoint directory refresh traverses new key pages before the old c
   const calls:string[]=[];
   const conversations={value:[] as ReturnType<typeof row>[]},selectedKey={value:''},cursor={value:null as string|null};
   const selected={get value(){return conversations.value.find(item=>item.conversationKey===selectedKey.value);}};
-  const load=actualCatalogLoader('EndpointConversationHistory',{props:{roleId:'fixture',adapter:'system'},conversations,selectedKey,selected,cursor,usingPreview:{value:false},previewKey:[],previewAccessDenied:()=>false,writePreview:()=>{},loading:{value:false},error:{value:''},t:(text:string)=>text,userFacingError:String,
+  const load=actualCatalogLoader('EndpointConversationHistory',{props:{roleId:'fixture',adapter:'system',active:true},conversations,selectedKey,selected,cursor,usingPreview:{value:false},previewKey:[],previewAccessDenied:()=>false,writePreview:()=>{},loading:{value:false},error:{value:''},t:(text:string)=>text,userFacingError:String,
     fetch:async(url:string)=>{calls.push(url);assert.ok(pages.length);const data=pages.shift()!;return {ok:true,json:async()=>({code:0,data})};}});
   await load();selectedKey.value='z-017';
   await load();assert.equal(cursor.value,'a-099');assert.equal(selectedKey.value,'z-017');

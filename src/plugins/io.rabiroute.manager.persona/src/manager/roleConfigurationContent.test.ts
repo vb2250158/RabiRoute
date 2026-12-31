@@ -477,3 +477,141 @@ test("a broken creation staging directory does not block edits to existing roles
   assert.equal(creation.body.error, "ROLE_STAGING_INVALID");
   assert.deepEqual(await fs.readdir(outside), []);
 });
+
+test("removing the active list cannot resurrect omitted legacy notifications", async t => {
+  const f = await fixture(t);
+  const file = path.join(f.root, "Existing/personaConfig.json");
+  const retired = { id: "retired", enabled: true, routeKinds: ["private"],
+    agentTarget: { kind: "recipient", recipientId: "primary" }, template: "old" };
+  const legacy = { notificationRules: [retired] };
+  for (const [name, copy] of [["root", legacy], ["nested", { configs: [legacy] }]] as const) {
+    const original = JSON.stringify({ automationRules: [], ...copy, custom: { retained: true } });
+    await fs.writeFile(file, original);
+    const before = await f.call("/Existing/configuration");
+    const expectedRevision = before.body.data.revision;
+    const conflict = await f.call("/Existing/configuration", "PATCH",
+      { expectedRevision, config: { automationRules: null } }, "omit-" + name);
+    assert.equal(conflict.status, 400, JSON.stringify(conflict.body));
+    assert.match(JSON.stringify(conflict.body), /automationRules/);
+    assert.equal(await fs.readFile(file, "utf8"), original);
+    const clear = { expectedRevision, config: { automationRules: [] } };
+    const result = await f.call("/Existing/configuration", "PATCH", clear, "mute-" + name);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const active = readPersonaConfigFragment(file, { gatewayProjection: true });
+    assert.deepEqual(active.automationRules, []);
+    assert.deepEqual(active.notificationRules, []);
+    assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), JSON.parse(original));
+    const replay = await f.call("/Existing/configuration", "PATCH", clear, "mute-" + name);
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.data.revision, result.body.data.revision);
+  }
+});
+
+test("explicit clearing removes both rule lists while preserving other preferences", async t => {
+  const f = await fixture(t);
+  const file = path.join(f.root, "Existing/personaConfig.json");
+  await fs.writeFile(file, JSON.stringify({ automationRules: [], notificationRules: [{ id: "old" }], custom: true }));
+  const before = await f.call("/Existing/configuration");
+  const result = await f.call("/Existing/configuration", "PATCH", {
+    expectedRevision: before.body.data.revision, config: { automationRules: null, notificationRules: null }
+  }, "remove-both");
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), { custom: true });
+  assert.deepEqual(readPersonaConfigFragment(file, { gatewayProjection: true }).automationRules, []);
+});
+
+test("a preference-only save retains authoritative role rules and cannot uncover an older nested copy", async t => {
+  const f = await fixture(t);
+  const file = path.join(f.root, "Existing/personaConfig.json");
+  const old = { id: "retired", routeKinds: ["private"], enabled: true, template: "" };
+  const timer = { id: "current", enabled: false,
+    trigger: { type: "schedule", schedule: { id: "time", type: "interval", intervalSeconds: 600 } },
+    action: { type: "deliver_agent", target: { kind: "recipient", recipientId: "primary" } } };
+  for (const automationRules of [[], [timer]]) {
+    const previous = { automationRules, configs: [{ notificationRules: [old] }], custom: "kept" };
+    await fs.writeFile(file, JSON.stringify(previous));
+    const before = await f.call("/Existing/configuration");
+    const result = await f.call("/Existing/configuration", "PUT", {
+      expectedRevision: before.body.data.revision, config: { speechTriggerKeywords: ["hi"] }
+    }, "preferences-" + automationRules.length);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), { ...previous, speechTriggerKeywords: ["hi"] });
+    const active = readPersonaConfigFragment(file, { gatewayProjection: true });
+    assert.deepEqual(active.automationRules?.map(rule => rule.id), automationRules.map(rule => rule.id));
+    assert.deepEqual(active.notificationRules, []);
+  }
+});
+
+test("a legacy editor cannot replace active automations with an obsolete projection", async t => {
+  const f = await fixture(t);
+  const file = path.join(f.root, "Existing/personaConfig.json");
+  const bytes = JSON.stringify({ automationRules: [], custom: "kept" });
+  await fs.writeFile(file, bytes);
+  const before = await f.call("/Existing/configuration");
+  const result = await f.call("/Existing/configuration", "PUT", {
+    expectedRevision: before.body.data.revision, config: { notificationRules: [{ id: "obsolete", routeKinds: ["private"] }] }
+  }, "old-editor");
+  assert.equal(result.status, 400);
+  assert.equal(await fs.readFile(file, "utf8"), bytes);
+});
+
+test("clearing a top-level notification list cannot reactivate nested messages", async t => {
+  const f = await fixture(t);
+  const file = path.join(f.root, "Existing/personaConfig.json");
+  const legacy = { notificationRules: [{ id: "obsolete", enabled: true, routeKinds: ["private"],
+    agentTarget: { kind: "recipient", recipientId: "primary" }, template: "old" }] };
+  const bytes = JSON.stringify({ notificationRules: [], configs: [legacy], custom: true });
+  await fs.writeFile(file, bytes);
+  const before = await f.call("/Existing/configuration");
+  const expectedRevision = before.body.data.revision;
+  const conflict = await f.call("/Existing/configuration", "PATCH",
+    { expectedRevision, config: { notificationRules: null } }, "clear-projection");
+  assert.equal(conflict.status, 400, JSON.stringify(conflict.body));
+  assert.equal(await fs.readFile(file, "utf8"), bytes);
+  const cleared = await f.call("/Existing/configuration", "PATCH",
+    { expectedRevision, config: { notificationRules: [] } }, "keep-muted");
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+  assert.deepEqual(readPersonaConfigFragment(file, { gatewayProjection: true }).automationRules, []);
+  const retired = await f.call("/Existing/configuration", "PATCH", {
+    expectedRevision: cleared.body.data.revision, config: { notificationRules: null, configs: null }
+  }, "clear-both-copies");
+  assert.equal(retired.status, 200, JSON.stringify(retired.body));
+  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), { custom: true });
+});
+
+test("an empty top-level projection can safely replace the last automation above nested rules", async t => {
+  const f = await fixture(t);
+  const file = path.join(f.root, "Existing/personaConfig.json");
+  const nested = { notificationRules: [{ id: "obsolete", enabled: true, routeKinds: ["private"], template: "old" }] };
+  await fs.writeFile(file, JSON.stringify({ automationRules: [], configs: [nested] }));
+  const before = await f.call("/Existing/configuration");
+  const cleared = await f.call("/Existing/configuration", "PATCH", {
+    expectedRevision: before.body.data.revision, config: { automationRules: null, notificationRules: [] }
+  }, "explicit-mute");
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+  assert.deepEqual(readPersonaConfigFragment(file, { gatewayProjection: true }).automationRules, []);
+  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), { notificationRules: [], configs: [nested] });
+});
+
+for (const [fileName, field] of [["roleMessageConfig.json", "automationRules"], ["routes.json", "notificationRules"]] as const) {
+  test("removing the last rule list cannot make an upgrade import " + fileName, async t => {
+    const f = await fixture(t);
+    const file = path.join(f.root, "Existing/personaConfig.json");
+    const previous = path.join(f.root, "Existing", fileName);
+    const retired = { notificationRules: [{ id: "retired", routeKinds: ["private"], template: "old" }] };
+    const content = JSON.stringify(field === "automationRules" ? retired : { configs: [retired] });
+    const bytes = JSON.stringify({ [field]: [], custom: true });
+    await fs.writeFile(file, bytes);
+    await fs.writeFile(previous, content);
+    const expectedRevision = (await f.call("/Existing/configuration")).body.data.revision;
+    const clear = () => ({ expectedRevision, config: { [field]: null } });
+    const conflict = await f.call("/Existing/configuration", "PATCH", clear(), "clear-last-list");
+    assert.equal(conflict.status, 400, JSON.stringify(conflict.body));
+    assert.equal(await fs.readFile(file, "utf8"), bytes);
+    assert.equal(await fs.readFile(previous, "utf8"), content);
+    await fs.writeFile(previous, JSON.stringify({ notificationRules: [], configs: [retired] }));
+    const ok = await f.call("/Existing/configuration", "PATCH", clear(), "clear-after-retirement");
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), { custom: true });
+  });
+}

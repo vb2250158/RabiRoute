@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { GenerationRuntime, loadPluginProfile, PluginPackageCatalog } from "../plugin-kernel/index.js";
-import { WebPluginModuleRegistry, retainedWebPackageCatalog } from "./webPluginModules.js";
+import { WebPluginModuleRegistry, readPackagedWebResources, retainedWebPackageCatalog } from "./webPluginModules.js";
 import { PluginPackageStore } from "./pluginPackageStore.js";
 
 type ProfileEntry = Readonly<{ id: string; enabled?: boolean }>;
@@ -80,8 +80,15 @@ test("Web module registry groups active instances by package revision and retain
   const firstLoaded = await load(value, instanceIds.map(id => ({ id })));
   const firstGeneration = await runtime.switch(firstLoaded.candidates);
   registry.update(firstLoaded, firstGeneration.generation);
-  const [first] = registry.list();
+  const published = registry.list(), [first] = published;
   assert.ok(first);
+  assert.ok(Object.isFrozen(published) && Object.isFrozen(first) && Object.isFrozen(first.instances));
+  assert.ok(!("rootPath" in first || "sourceRoot" in first || "contentTypes" in first));
+  for (let read = 0; read < 160; read++) assert.equal(registry.list(), published);
+  const mismatched = { ...firstGeneration.generation, records: firstGeneration.generation.records.map(item =>
+    ({ ...item, identity: { ...item.identity, revision: "other" } })) };
+  assert.throws(() => registry.update(firstLoaded, mismatched), /does not match/);
+  assert.equal(registry.list(), published);
   assert.equal(registry.list().length, 1);
   assert.match(first.id, /^web-[a-f0-9]{32}$/);
   assert.deepEqual(first.instances.map(instance => instance.instanceId), instanceIds);
@@ -95,6 +102,8 @@ test("Web module registry groups active instances by package revision and retain
   assert.ok(second);
   assert.equal(second.id, first.id);
   assert.notEqual(second.rev, first.rev);
+  assert.notEqual(registry.list(), published);
+  assert.equal(published[0]?.rev, first.rev);
   assert.deepEqual(second.instances.map(instance => instance.instanceId), instanceIds);
   assert.match((await registry.read(second.id, second.rev, second.entryPath)).source.toString("utf8"), /return 'two'/);
   assert.match((await registry.read(first.id, first.rev, first.entryPath)).source.toString("utf8"), /activate/);
@@ -132,6 +141,25 @@ test("self-contained package resources retain their original revision URLs and r
   await fs.writeFile(path.join(value.packageDirectory, 'web/font.woff2'), Buffer.from([1, 2, 3]));
   const registry = new WebPluginModuleRegistry(), runtime = new GenerationRuntime({ host: 'manager' }); t.after(() => runtime.dispose());
   const loaded = await load(value, [{ id: 'manager:self-web' }]), activated = await runtime.switch(loaded.candidates);
+  const original = loaded.packages[0]!.package;
+  const declaration = { id: original.manifest.id, version: original.manifest.version,
+    revision: original.revision, entry: "web/client.mjs" };
+  const preview = new Map();
+  assert.ok(readPackagedWebResources(original.runtimeRoot, declaration, { verifyFiles: false, cache: preview }));
+  assert.equal(preview.size, 0, "a preview cannot satisfy later file verification");
+  const initialRead = nativeFs.readFileSync;
+  const busy = t.mock.method(nativeFs, "readFileSync", ((...args: Parameters<typeof nativeFs.readFileSync>) => {
+    if (String(args[0]) === path.join(original.runtimeRoot, "web/module.json")) {
+      throw Object.assign(new Error("temporarily unavailable"), { code: "EBUSY" });
+    }
+    return initialRead(...args);
+  }) as typeof nativeFs.readFileSync);
+  syncBuiltinESMExports();
+  try { registry.update(loaded, activated.generation); }
+  finally { busy.mock.restore(); syncBuiltinESMExports(); }
+  const unavailable = registry.list()[0]!;
+  assert.match(unavailable.resourceIssue ?? "", /could not be read/);
+  await assert.rejects(registry.read(unavailable.id, unavailable.rev, unavailable.entryPath), /could not be read/);
   let declarationReads = 0;
   const readFile = nativeFs.readFileSync;
   const declaredNames = new Set(['web/client.mjs', 'web/font.woff2'].map(name => path.join(loaded.packages[0]!.package.runtimeRoot, name)));
@@ -144,11 +172,48 @@ test("self-contained package resources retain their original revision URLs and r
   finally { read.mock.restore(); syncBuiltinESMExports(); }
   assert.equal(declarationReads, 2, 'the same immutable revision verifies its two declared files once across repeated publication');
   const descriptor = registry.list()[0]!; assert.equal(descriptor.resourceMode, 'package');
+  assert.equal(descriptor.resourceIssue, undefined, "a new publication retries an interrupted read");
   assert.deepEqual((await registry.read(descriptor.id, descriptor.rev, 'web/font.woff2')).source, Buffer.from([1, 2, 3]));
   registry.update({ ...loaded, packages: [] }, { ...activated.generation, records: [] });
   assert.deepEqual((await registry.read(descriptor.id, descriptor.rev, 'web/font.woff2')).source, Buffer.from([1, 2, 3]));
 });
 
+
+test("an old catalog read can finish without repopulating a retired package selection", async t => {
+  const value = await fixture();
+  t.after(() => fs.rm(value.root, { recursive: true, force: true }));
+  const loaded = await load(value, [{ id: "manager:previous" }]);
+  const runtime = new GenerationRuntime({ host: "manager" });
+  t.after(() => runtime.dispose());
+  const published = new WebPluginModuleRegistry();
+  published.update(loaded, (await runtime.switch(loaded.candidates)).generation);
+  const entry = published.list()[0]!, pkg = loaded.packages[0]!.package;
+  const registry = new WebPluginModuleRegistry();
+  let loads = 0, present = true, started!: () => void, finish!: () => void;
+  const pending = new Promise<void>(resolve => { started = resolve; });
+  const released = new Promise<void>(resolve => { finish = resolve; });
+  registry.setPackageCatalog({
+    list: async () => present ? [{ pluginId: entry.pluginId, version: entry.version, manifest: pkg.manifest }] : [],
+    load: async () => {
+      loads++;
+      started();
+      await released;
+      return { package: pkg, sourceRoot: value.packageDirectory };
+    }
+  });
+  const read = () => registry.read(entry.id, entry.rev, entry.entryPath);
+  const admitted = read();
+  try {
+    await Promise.race([pending, admitted.then(() => assert.fail("the old package load should wait"))]);
+    present = false;
+    registry.invalidatePackageCatalog();
+    await assert.rejects(read(), { code: "ENOENT" });
+  } finally { finish(); }
+  assert.match((await admitted).source.toString(), /activate/);
+  await assert.rejects(read(), { code: "ENOENT" });
+  assert.equal(loads, 1);
+  assert.deepEqual(registry.list(), []);
+});
 
 test("restart resolves retained version resources through the original catalog once; physical removal stays local", async t => {
   const value = await fixture(); t.after(() => fs.rm(value.root, { recursive: true, force: true }));

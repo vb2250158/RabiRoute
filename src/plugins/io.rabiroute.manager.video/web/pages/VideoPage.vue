@@ -119,7 +119,6 @@ async function newTextNodeConfig(config: Record<string, unknown>) {
 }
 onMounted(() => {
   window.addEventListener("storage", syncNodeDefaults);
-  loadSuggestedTextModel();
 });
 onBeforeUnmount(() => window.removeEventListener("storage", syncNodeDefaults));
 watch(homeTab, tab => {
@@ -552,16 +551,24 @@ function addJobToCanvas(job: Job) {
   selectCard(item); showLibrary.value = false; canvas.center(item.id);
 }
 const cloudModels = ref<ReturnType<typeof autodlVideoModels>>([]);
+let cloudRead = 0;
 async function loadCloudModels(deviceId = serviceDeviceId.value, signal = AbortSignal.timeout(12000)) {
+  const selection = mediaService.selectionRevision();
+  const order = deviceId === serviceDeviceId.value ? ++cloudRead : undefined;
+  const current = () => !disposed && !signal.aborted && order === cloudRead &&
+    deviceId === serviceDeviceId.value && selection === mediaService.selectionRevision();
   try {
     const models = deviceId
       ? sharedAutodlVideoModels((await readSharedApiModels(deviceId, "video", signal)).services)
-      : autodlVideoModels(await readApiModelCatalog());
-    if (!signal.aborted && deviceId === serviceDeviceId.value) cloudModels.value = models;
-    return models;
-  } catch { return deviceId === serviceDeviceId.value ? cloudModels.value : []; }
+      : autodlVideoModels(await readApiModelCatalog(undefined, signal));
+    if (current()) cloudModels.value = models;
+    return signal.aborted || disposed ? [] : models;
+  } catch (error) {
+    if (!current()) return [];
+    if (previewAccessDenied((error as { status?: number } | null)?.status)) cloudModels.value = [];
+    return cloudModels.value;
+  }
 }
-onMounted(() => { void loadCloudModels(); });
 const cloudOption = computed(() => cloudModels.value.find(row=>row.id === model.value));
 const cloudValues = ref<Record<string,unknown>>({});
 watch(() => cloudOption.value?.id, () => {cloudValues.value = workflowDefaults(cloudOption.value?.workflow.input_rules || {});});
@@ -2305,6 +2312,7 @@ async function openProject(id: string, route?: CanvasRoute) {
   history.replaceState(null, "", url);
   draftLoaded.value = !savedCanvas;
   if (!savedCanvas) return;
+  void loadSuggestedTextModel();
   draftRevision = 0;
   mediaDraftBase = undefined;
   if (savedCanvas.mediaEditor) {
@@ -3570,29 +3578,34 @@ function applyArchivedCanvasView() {
   savedCanvasView = canvasViewKey(canvas.viewState());
   return true;
 }
-function scheduleCanvasViewSave() {
-  if (projectHome.value || !mediaCanvasId.value || !workspaceGraph.value || canvas.dragging.value) return;
+function cancelCanvasViewSave() {
   clearTimeout(archivedViewTimer);
+  archivedViewTimer = undefined;
+}
+function scheduleCanvasViewSave() {
+  cancelCanvasViewSave();
+  if (disposed || !draftLoaded.value || projectHome.value || !mediaCanvasId.value || !workspaceGraph.value || canvas.dragging.value) return;
   archivedViewTimer = setTimeout(() => void saveCanvasView(), 600);
 }
 async function saveCanvasView() {
-  clearTimeout(archivedViewTimer);
-  archivedViewTimer = undefined;
-  if (projectHome.value || !workspaceGraph.value) return;
-  // 打开画布后还有一次后台刷新会把 draftLoaded 短暂置回 false，
-  // 这时不能丢掉这次存档，等它恢复后再试。
-  if (!draftLoaded.value) { scheduleCanvasViewSave(); return; }
+  cancelCanvasViewSave();
+  if (disposed || !draftLoaded.value || projectHome.value || !workspaceGraph.value) return;
   const view = canvas.viewState(), key = canvasViewKey(view);
   if (!view || key === savedCanvasView) return;
   savedCanvasView = key;
   try {
-    await commitWorkflow(current => ({ ...current, view }));
+    // Keep concurrent graph changes and resolve the edit against the view we read.
+    await commitWorkflow(current => ({ ...current, view }), workspaceGraph.value);
   } catch (failure) {
+    if (disposed || savedCanvasView !== key) return;
     savedCanvasView = "";
     notice.value = failure instanceof Error ? failure.message : "画布视图位置保存失败。";
   }
 }
-watch([scale, () => canvas.offset.value.x, () => canvas.offset.value.y], scheduleCanvasViewSave, { flush: "post" });
+// Resume one deferred archive as soon as the draft is ready, even after a background load.
+watch([draftLoaded, scale, () => canvas.offset.value.x, () => canvas.offset.value.y], scheduleCanvasViewSave, { flush: "post" });
+watch([projectId, mediaCanvasId], cancelCanvasViewSave, { flush: "sync" });
+onBeforeUnmount(cancelCanvasViewSave);
 // 画布分组：组框渲染、Ctrl+G 成组、整组拖动、右下角缩放、取消分组
 type GroupRect = { x: number; y: number; width: number; height: number };
 const GROUP_HEAD = 26;
@@ -4000,16 +4013,15 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>, background =
       activeVideoId.value=""; const wasBusy=busy.value;busy.value=false;
       selectCanvasVideo(canvasItems.value[0]!, mediaDefault("video", serviceDeviceId.value));
       busy.value=wasBusy;drafts.delete("");
-      selectedIds.value=["draft-1"];selectedCanvasId.value="draft-1";if (!background) canvas.center("draft-1");
+      selectedIds.value = ["draft-1"];
+      selectedCanvasId.value = "draft-1";
+      if (!background && !applyArchivedCanvasView()) canvas.center("draft-1");
     }
   } catch (failure) {
     draftFailure.value = failure instanceof Error ? failure.message : "草稿恢复失败，原内容未覆盖。";
   } finally {
     await nextTick();
     draftLoaded.value = true;
-    // 打开画布的落点也要算存档：watcher 在 draftLoaded 置位前触发过一次，
-    // 这里补一次调度，刷新后不用先退出画布才有记录。
-    if (!background) scheduleCanvasViewSave();
   }
   connectModelService();
 }

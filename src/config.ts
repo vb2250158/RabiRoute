@@ -1,4 +1,5 @@
 import path from "node:path";
+import { hasMalformedMessageFilter, messageFilterValues } from "./shared/messageRuleFilters.js";
 import { isCaptureEventRouteKind, type CaptureEventRouteKind } from "./shared/personaEventTypes.js";
 import { normalizeAgentRecipients } from "./shared/agentDeliveryTarget.js";
 import { normalizeRouteAgentTargets } from "./shared/routeAgentTargets.js";
@@ -58,7 +59,7 @@ export const defaultPrivateNotificationTemplate = "";
 export const defaultHeartbeatNotificationTemplate = "";
 export const defaultVoiceTranscriptNotificationTemplate = "";
 
-export type NotificationRouteKind = "private" | "group_message" | "direct_at" | "direct_reply" | "indirect_reply" | "qqbot_private" | "qqbot_group" | "qqbot_channel" | "qqbot_dm" | "qqbot_event" | "heartbeat" | "manual_trigger" | "role_panel_message" | "plan_feedback" | "voice_transcript" | "voice_received" | "rabilink" | "wearable_health_alert" | "wecom_message" | "weixin_message" | "feishu_message" | "xiaomi_home_event" | CaptureEventRouteKind;
+export type NotificationRouteKind = "private" | "group_message" | "direct_at" | "direct_reply" | "indirect_reply" | "qqbot_private" | "qqbot_group" | "qqbot_channel" | "qqbot_dm" | "qqbot_event" | "heartbeat" | "manual_trigger" | "role_panel_message" | "plan_feedback" | "voice_transcript" | "voice_received" | "rabilink" | "wearable_health_alert" | "wecom_message" | "weixin_message" | "feishu_message" | "xiaomi_home_event" | "endpoint_message" | CaptureEventRouteKind;
 
 export type NotificationRule = {
   recentMessageLimit?: number;
@@ -79,6 +80,7 @@ export type NotificationRule = {
 
 export type RouteProfile = {
   id: string;
+  messageServiceConnection?: boolean;
   name: string;
   enabled: boolean;
   /** Legacy read-only fallback. Configure history on automation action.recentMessageLimit. */
@@ -186,6 +188,7 @@ function isNotificationRouteKind(kind: unknown): kind is NotificationRouteKind {
     || kind === "voice_received"
     || kind === "rabilink"
     || kind === "wearable_health_alert"
+    || kind === "endpoint_message"
     || kind === "wecom_message"
     || kind === "weixin_message"
     || kind === "feishu_message"
@@ -362,6 +365,8 @@ function normalizeNotificationRule(item: unknown, index: number): NotificationRu
 
   const raw = item as Partial<NotificationRule>;
   const routeKinds = Array.isArray(raw.routeKinds) ? raw.routeKinds.filter(isNotificationRouteKind) : [];
+  const unsupported = hasMalformedMessageFilter(raw)
+    || (Array.isArray(raw.routeKinds) && raw.routeKinds.length > 0 && routeKinds.length === 0);
   const allowedSpeakerNames = Array.isArray(raw.allowedSpeakerNames)
     ? raw.allowedSpeakerNames.map((item) => String(item).trim()).filter(Boolean)
     : [];
@@ -370,10 +375,10 @@ function normalizeNotificationRule(item: unknown, index: number): NotificationRu
     id: raw.id || `rule-${index + 1}`,
     agentTarget: raw.agentTarget,
     ...(raw.recentMessageLimit == null ? {} : { recentMessageLimit: normalizeRecentMessageLimit(raw.recentMessageLimit) }),
-    sourceRouteIds: raw.sourceRouteIds,
-    triggerIds: raw.triggerIds,
+    sourceRouteIds: raw.sourceRouteIds == null ? undefined : messageFilterValues(raw.sourceRouteIds),
+    triggerIds: raw.triggerIds == null ? undefined : messageFilterValues(raw.triggerIds),
     name: raw.name || raw.id || `规则 ${index + 1}`,
-    enabled: raw.enabled !== false,
+    enabled: raw.enabled !== false && !unsupported,
     routeKinds,
     targetGroupId: typeof raw.targetGroupId === "string" ? raw.targetGroupId.trim() : "",
     targetUserId: typeof raw.targetUserId === "string" ? raw.targetUserId.trim() : "",
@@ -394,6 +399,7 @@ function normalizeRouteProfile(item: unknown, index: number, defaults: RouteProf
   const identity = resolveRouteIdentity({
     id: raw.id,
     agentRoleId: raw.agentRoleId,
+    messageServiceConnection: raw.messageServiceConnection === true,
     fallbackConfigName: `route-${index + 1}`
   });
   const roleId = identity.roleId;
@@ -422,6 +428,7 @@ function normalizeRouteProfile(item: unknown, index: number, defaults: RouteProf
     pipelinePreset,
     pipeline,
     resolvedPipeline: resolvePipeline(pipelinePreset, pipeline),
+    ...(raw.messageServiceConnection === true ? { messageServiceConnection: true } : {}),
     agentRoleId: roleId,
     agentRoleDeviceId,
     agentRoleFile: typeof raw.agentRoleFile === "string" && raw.agentRoleFile.trim() ? raw.agentRoleFile.trim() : "persona.md",

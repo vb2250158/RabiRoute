@@ -207,6 +207,54 @@ test("a failed configuration check is reported without escaping an exit handler 
   assert.deepEqual(events, []);
 });
 
+test("a removed Gateway retains its child until confirmed exit and starts only the live replacement", () => {
+  const old = runtime("connection");
+  const registry = new Map([[old.definition.id, old]]);
+  const running = new Set([old]);
+  const starts: Runtime[] = [];
+  const service = new ManagerGatewayRuntimeService<Definition, Runtime>(registry, {
+    loadDefinitions: () => [], normalizeDefinition: item => item, definitionFingerprint: item => String(item.revision),
+    createRuntime: definition => ({ definition, needsRestart: false }),
+    isRunning: item => running.has(item), reconcileAction: () => "start",
+    startRuntime: item => { starts.push(item); running.add(item); },
+    stopRuntime: () => { /* exit is asynchronous */ },
+    restartRuntime: () => { throw new Error("restart must not overlap the retiring process"); }
+  });
+  service.loadDefinitions([]);
+  assert.equal(registry.size, 0);
+  assert.deepEqual(service.retiringRuntimes(), [old]);
+  service.loadDefinitions([{ id: "connection", revision: 2 }]);
+  const replacement = registry.get("connection")!;
+  service.reconcile();
+  service.restart("connection");
+  service.retiredAfterExit(replacement);
+  service.retiredAfterExit(old);
+  assert.equal(starts.length, 0);
+  running.delete(old);
+  service.retiredAfterExit(old);
+  service.retiredAfterExit(old);
+  assert.deepEqual(starts, [replacement]);
+  assert.deepEqual(service.retiringRuntimes(), []);
+
+  for (const cancel of ["stop", "stopAll", "remove", "change", "shutdown"]) {
+    const previous = registry.get("connection")!;
+    running.add(previous);
+    service.loadDefinitions([]);
+    service.loadDefinitions([{ id: "connection", revision: 3 }]);
+    service.start("connection");
+    if (cancel === "stop") service.stop("connection");
+    if (cancel === "stopAll") service.stopAll();
+    if (cancel === "remove") service.loadDefinitions([]);
+    if (cancel === "change") service.loadDefinitions([{ id: "connection", revision: 4 }]);
+    if (cancel === "shutdown") service.closeRecovery();
+    running.delete(previous);
+    service.retiredAfterExit(previous);
+    assert.equal(starts.length, 1, cancel);
+    assert.deepEqual(service.retiringRuntimes(), []);
+    if (!registry.size) service.loadDefinitions([{ id: "connection", revision: 5 }]);
+  }
+});
+
 test("load updates runtimes in definition order and stops removed runtimes before deletion", () => {
   const alpha = runtime("alpha", 1);
   const beta = runtime("beta", 1);

@@ -9,10 +9,10 @@ export function roleConfigLocation(roleId: string, source?: string | null) {
 export function roleKnowledgePath(roleId: string): string {
   return roleId ? `/roles/${encodeURIComponent(roleId)}/knowledge` : "/roles/knowledge";
 }
-// Both the service entry and bookmarked role URLs open the same Agent directory.
-const agentSessionsPath = /^\/roles\/(?:[^/]+\/)?agent-sessions\/?$/i;
-export function isRolePage(path: string): boolean {
-  return path === "/roles" || (path.startsWith("/roles/") && !agentSessionsPath.test(path));
+// Only older role-scoped Persona registrations require a selection for these bookmarks.
+const agentSessionBookmark = /^\/roles\/(?:[^/]+\/)?agent-sessions\/?$/i;
+export function isRolePage(path: string, legacyRoleScope = false): boolean {
+  return path === "/roles" || (path.startsWith("/roles/") && (legacyRoleScope || !agentSessionBookmark.test(path)));
 }
 
 export function roleMessageHistoryPath(roleId: string): string {
@@ -42,8 +42,8 @@ export function roleAgentSessionsPath(roleId: string): string {
   return roleId ? `/roles/${encodeURIComponent(roleId)}/agent-sessions` : "/roles/agent-sessions";
 }
 
-export function rolePathForSelection(currentPath: string, roleId: string): string {
-  if (agentSessionsPath.test(currentPath)) return roleAgentSessionsPath("");
+export function rolePathForSelection(currentPath: string, roleId: string, legacyRoleScope = false): string {
+  if (agentSessionBookmark.test(currentPath)) return roleAgentSessionsPath(legacyRoleScope ? roleId : "");
   if (currentPath.endsWith("/message-services")) return messageServicesPath();
   if (currentPath.endsWith("/message-history")) return roleMessageHistoryPath(roleId);
   if (currentPath.endsWith("/knowledge") || currentPath.includes("/plan/")) return roleKnowledgePath(roleId);

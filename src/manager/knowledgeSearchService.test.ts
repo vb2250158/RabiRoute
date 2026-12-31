@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KnowledgeSearchService } from "./knowledgeSearchService.js";
+import { requiresWorkerFilesystemAccess } from "../shared/pathPolicy.js";
 import { readKnowledgeStorageDelta, type KnowledgeStorageDelta } from "./knowledgeSearchStorage.js";
 import { knowledgeReference, publishKnowledgeChange } from "../roleKnowledgeSearch.js";
 import type { RecentMemoryItem } from "../roleKnowledge.js";
@@ -254,12 +255,17 @@ test("hot searches do not call storage and reconciliation does not reindex uncha
   assert.equal(index.status().indexedUpdates, updates);
 });
 
-test("filesystem watcher refreshes automatically and clears removed keywords", async t => {
+test("filesystem watcher or worker reconciliation refreshes automatically and clears removed keywords", async t => {
   const { root, write } = fixture(t);
-  const service = new KnowledgeSearchService({ debounceMs: 10,
+  // TEMP may be on a non-system drive. Only worker-only paths need a short repair interval.
+  const workerOnly = requiresWorkerFilesystemAccess(root);
+  const service = new KnowledgeSearchService({ debounceMs: 10, ...(workerOnly ? { reconcileMs: 30 } : {}),
     readDelta: async (directory, previous) => readKnowledgeStorageDelta(directory, previous) });
   t.after(() => service.close());
   await service.reload("Example", root);
+  const status = service.status(root);
+  assert.ok("watchActive" in status);
+  assert.equal(status.watchActive, !workerOnly);
   write({ ...item(), keywords: ["beta"] });
   const deadline = Date.now() + 3_000;
   while (service.ensure("Example", root).search({ query: "beta" }).total === 0 && Date.now() < deadline) {
@@ -281,6 +287,46 @@ test("automatic reconciliation repairs changes without a watcher", async t => {
     await new Promise(resolve => setTimeout(resolve, 20));
   }
   assert.equal(service.ensure("Example", root).search({ query: "repaired" }).total, 1);
+});
+
+test("startup joins one cold knowledge read, keeps a warm index and preserves explicit reloads", async t => {
+  const root = path.resolve("knowledge-warm-fixture");
+  const empty: KnowledgeStorageDelta = { inventory: {}, changes: [], removed: [], errors: 0, filesRead: 0 };
+  let reads = 0;
+  let finish!: (value: KnowledgeStorageDelta) => void;
+  const service = new KnowledgeSearchService({ watch: false, readDelta: () => {
+    reads += 1;
+    return reads === 1 ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(empty);
+  } });
+  t.after(() => service.close());
+  service.ensure("Example", root);
+  const cold = service.warm("Example", root);
+  const joined = service.warm("Example", root);
+  assert.equal(cold, joined);
+  assert.equal(reads, 1);
+  finish(empty);
+  await Promise.all([cold, joined]);
+  await service.warm("Example", root);
+  assert.equal(reads, 1);
+  await service.reload("Example", root);
+  assert.equal(reads, 2);
+  await service.reload("Example", root, true);
+  assert.equal(reads, 3);
+});
+
+test("an unsuccessful cold read does not leave startup falsely ready", async t => {
+  const root = path.resolve("knowledge-retry-fixture");
+  let attempts = 0;
+  const service = new KnowledgeSearchService({ watch: false, readDelta: async () => {
+    if (attempts++ === 0) throw new Error("controlled failure");
+    return { inventory: {}, changes: [], removed: [], errors: 0, filesRead: 0 };
+  } });
+  t.after(() => service.close());
+  await service.warm("Example", root);
+  assert.equal(service.status(root).ready, false);
+  await service.warm("Example", root);
+  assert.equal(service.status(root).ready, true);
+  assert.equal(attempts, 2);
 });
 
 test("a late disk snapshot cannot overwrite a committed mutation", async t => {

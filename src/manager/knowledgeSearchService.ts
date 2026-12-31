@@ -151,6 +151,20 @@ export class KnowledgeSearchService {
     return state.flight;
   }
 
+  /** Startup shares a cold read. Only an explicit reload may request another scan of a ready index. */
+  warm(roleId: string, directory: string): Promise<void> {
+    const index = this.ensure(roleId, directory);
+    const state = this.roles.get(path.resolve(directory))!;
+    if (state.flight) return state.flight;
+    return index.ready ? Promise.resolve() : this.refreshNow(state);
+  }
+
+  private refreshNow(state: RoleState): Promise<void> {
+    if (state.debounce) clearTimeout(state.debounce);
+    state.debounce = undefined;
+    return this.refresh(state);
+  }
+
   async reload(roleId: string, directory: string, full = false, reference?: string): Promise<void> {
     this.ensure(roleId, directory);
     const state = this.roles.get(path.resolve(directory))!;
@@ -162,9 +176,7 @@ export class KnowledgeSearchService {
       // across the original retry so only failed/changed rows are reparsed.
       if (full || stamp.reference === reference) state.inventory[file] = { ...stamp, fingerprint: "" };
     }
-    if (state.debounce) clearTimeout(state.debounce);
-    state.debounce = undefined;
-    await this.refresh(state);
+    await this.refreshNow(state);
   }
 
   async close(): Promise<void> {

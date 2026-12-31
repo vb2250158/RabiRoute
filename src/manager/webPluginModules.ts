@@ -49,9 +49,13 @@ type PackagedWebResourceCache = Map<string, PackagedWebResources | undefined>;
 /** Read and verify the package declaration once per immutable publication revision. */
 export function readPackagedWebResources(root: string, expected: Readonly<{ id: string; version: string; entry: string; revision?: string }>,
   options: Readonly<{ verifyFiles?: boolean; cache?: PackagedWebResourceCache }> = {}): PackagedWebResources | undefined {
-  const key = expected.revision ? `${root}\0${expected.revision}` : undefined;
+  const key = options.verifyFiles !== false && expected.revision ? `${root}\0${expected.revision}` : undefined;
   if (key && options.cache?.has(key)) return options.cache.get(key);
-  const remember = (value: PackagedWebResources | undefined) => { if (key) options.cache?.set(key, value); return value; };
+  const remember = (value: PackagedWebResources | undefined) => {
+    // A read failure belongs to this attempt. Recheck it at the next publication.
+    if (key && !value?.issue) options.cache?.set(key, value);
+    return value;
+  };
   let raw: string;
   try { raw = readFileSync(path.join(root, "web/module.json"), "utf8"); }
   catch (error) {
@@ -118,6 +122,7 @@ export type WebPluginModuleCatalogSnapshot = Readonly<{
 
 export class WebPluginModuleRegistry {
   private current = new Map<string, ResolvedWebPluginModule>();
+  private publishedModules?: readonly WebPluginModule[];
   private snapshot?: WebPluginModuleCatalogSnapshot;
   private readonly retained = new Map<string, ResolvedWebPluginModule>();
   private readonly retainedKeysByModule = new Map<string, string[]>();
@@ -149,19 +154,21 @@ export class WebPluginModuleRegistry {
   private restore(id: string, revision: string): Promise<ResolvedWebPluginModule | undefined> {
     const key = retainedModuleKey(id, revision), original = this.restorations.get(key);
     if (original) return original;
-    const catalog = this.packageCatalog;
+    const catalog = this.packageCatalog, epoch = this.catalogEpoch;
     const work = (async () => {
       const item = (await this.indexPackages()).get(id);
       if (!item || !catalog) return undefined;
       const restored = await catalog.load(item.pluginId, item.version, revision), loaded = restored.package;
       if (loaded.revision !== revision || !loaded.manifest.entries.web) return undefined;
       const entry = loaded.manifest.entries.web;
-      const resources = readPackagedWebResources(loaded.runtimeRoot, { id: loaded.manifest.id, version: loaded.manifest.version, entry: entry.execution === 'declarative' ? entry.resource : entry.module, revision: loaded.revision }, { cache: this.resourceDeclarations });
+      // An admitted read may finish, but an obsolete catalog must not seed the new cache.
+      const current = epoch === this.catalogEpoch;
+      const resources = readPackagedWebResources(loaded.runtimeRoot, { id: loaded.manifest.id, version: loaded.manifest.version, entry: entry.execution === 'declarative' ? entry.resource : entry.module, revision: loaded.revision }, { cache: current ? this.resourceDeclarations : undefined });
       const module: ResolvedWebPluginModule = Object.freeze({ id, pluginId: item.pluginId, version: item.version, rev: revision,
         entryPath: safeRelativePath(entry.execution === 'declarative' ? entry.resource : entry.module), instances: [],
         rootPath: loaded.runtimeRoot, sourceRoot: restored.sourceRoot,
         ...(resources ? { resourceMode: 'package' as const, contentTypes: resources.contentTypes, ...(resources.issue ? { resourceIssue: resources.issue } : {}) } : {}) });
-      if (catalog === this.packageCatalog) this.retain(module);
+      if (current) this.retain(module);
       return module;
     })();
     this.restorations.set(key, work);
@@ -170,7 +177,8 @@ export class WebPluginModuleRegistry {
   }
 
   list(): readonly WebPluginModule[] {
-    return Object.freeze(
+    // Resource requests for the same publication share its frozen public descriptors.
+    return this.publishedModules ??= Object.freeze(
       [...this.current.values()]
         .sort((left, right) => left.id.localeCompare(right.id))
         .map(({ rootPath: _rootPath, sourceRoot: _sourceRoot, contentTypes: _contentTypes, ...module }) => Object.freeze(module))
@@ -243,6 +251,7 @@ export class WebPluginModuleRegistry {
     const snapshot = Object.freeze({ generation: generation.id,
       revision: Object.freeze({ plugins: generation.sequence, contributions: generation.contributions.revision }) });
     this.current = next;
+    this.publishedModules = undefined;
     this.snapshot = snapshot;
   }
 
@@ -275,6 +284,7 @@ export class WebPluginModuleRegistry {
   }
 
   private retain(module: ResolvedWebPluginModule): void {
+    if (module.resourceIssue) return;
     const key = retainedModuleKey(module.id, module.rev);
     this.retained.set(key, module);
     const history = this.retainedKeysByModule.get(module.id) ?? [];

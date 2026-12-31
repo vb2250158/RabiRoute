@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { readWithSignal } from "../readWithinDeadline";
 import { useI18n } from "../i18n/index";
 import { peerManagerPath } from "../peerManagerTarget";
 import { useCodexDesktopAccount } from "./codexDesktopAccount";
@@ -136,12 +137,14 @@ async function load(preload = false, afterLogin = false) {
       if (props.connectionId) query.set("connectionId", props.connectionId);
       path = "/api/model-services/provider-quota?" + query;
     }
-    const read = (url: string) => fetch(peerManagerPath(props.deviceId ?? "", url), { cache: "no-store", signal: controller.signal });
+    const read = (url: string) => readWithSignal(controller.signal, signal =>
+      fetch(peerManagerPath(props.deviceId ?? "", url), { cache: "no-store", signal }));
+    const decode = (response: Response) => readWithSignal(controller.signal, () => response.json());
     async function previewQuota() {
       try {
         const preview = await read(path + (path.includes("?") ? "&" : "?") + "view=preview");
         if (preview.ok) {
-          const body = await preview.json();
+          const body = await decode(preview);
           if (request === controller && !controller.signal.aborted && body.code === 0 && Array.isArray(body.data?.accounts)) {
             accounts.value = body.data.accounts.map((account: QuotaAccount) => ({ ...account, stale: true }));
           }
@@ -150,14 +153,17 @@ async function load(preload = false, afterLogin = false) {
     }
     if (subscription && preload) void previewQuota();
     const response = await read(path);
+    if (request !== controller || controller.signal.aborted) return;
     unsupportedHost.value = response.status === 404 && Boolean(props.deviceId) && props.source !== "codex" && isMediaQuotaSource(props.source);
     if ([401, 403, 404].includes(response.status)) {
       accounts.value = [];
+      buckets.value = [];
+      switchedSource.value = undefined;
       configurationRequired.value = false;
       throw new Error("QUOTA_ACCESS_UNAVAILABLE");
     }
-    const body = await (response.ok ? response : response.clone()).json();
-    if (controller.signal.aborted) return;
+    const body = await decode(response.ok ? response : response.clone());
+    if (request !== controller || controller.signal.aborted) return;
     if (!response.ok || body.code !== 0 || !Array.isArray(subscription ? body.data?.accounts : body.data?.buckets)) {
       if (props.source === "codex-subscription") proxyFailure.value = codexProxyMessage(body.message, label);
       if (body.message === "MODEL_SERVICE_NOT_FOUND" || body.message === "MODEL_SERVICE_LLM_UNAVAILABLE") {
@@ -174,22 +180,44 @@ async function load(preload = false, afterLogin = false) {
     }
     else buckets.value = body.data.buckets;
   } catch {
-    if (!controller.signal.aborted || controller.signal.reason === "timeout") {
+    if (request === controller && (!controller.signal.aborted || controller.signal.reason === "timeout")) {
       failed.value = true;
       accounts.value = accounts.value.map(account => ({ ...account, stale: true }));
     }
   } finally {
     clearTimeout(timeout);
     controller.abort();
-    if (filter.value && !groups.value[filter.value].length) filter.value = undefined;
-    if (accounts.value.length < 2) detailsOpen.value = false;
     if (request === controller) {
+      if (filter.value && !groups.value[filter.value].length) filter.value = undefined;
+      if (accounts.value.length < 2) detailsOpen.value = false;
       loading.value = false;
       quotaLoaded.value = true;
       request = undefined;
     }
   }
 }
+
+// A reused row may now belong to a different computer or provider.
+let pendingSourceRead = false;
+watch([() => props.deviceId || "", () => props.source, () => props.connectionId || ""], () => {
+  request?.abort();
+  request = undefined;
+  accounts.value = [];
+  buckets.value = [];
+  filter.value = undefined;
+  switchedSource.value = undefined;
+  detailsOpen.value = false;
+  syncOpen.value = false;
+  proxyFailure.value = "";
+  for (const flag of [quotaLoaded, loading, failed, configurationRequired, unsupportedHost]) flag.value = false;
+  pendingSourceRead = accountQuota.value && !!removing.value;
+  if (accountQuota.value && !pendingSourceRead) void load(true);
+});
+watch(removing, busy => {
+  if (busy || !pendingSourceRead) return;
+  pendingSourceRead = false;
+  void load(true);
+});
 
 async function refreshAfterSync() {
   if (!canSync.value || request || removing.value) return false;

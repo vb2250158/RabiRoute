@@ -66,7 +66,7 @@ function persona(root: string, id: string, title: string): void {
 
 function personaPresentations(rolesRoot: string): RouteCatalogPersonaPresentation[] {
   return fs.readdirSync(rolesRoot, { withFileTypes: true })
-    .filter(entry => entry.isDirectory())
+    .filter(entry => entry.isDirectory() && fs.existsSync(path.join(rolesRoot, entry.name, "persona.md")))
     .map(entry => {
       const content = fs.readFileSync(path.join(rolesRoot, entry.name, "persona.md"), "utf8");
       const title = content.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? "";
@@ -129,6 +129,23 @@ test("persona directory exposes user-facing names and enabled Route reachability
   assert.equal(personas.find(item => item.personaId === "Builder")?.defaultRouteId, "builder-main");
 });
 
+test("unbound accounts neither select the default persona nor revive a role prefix", () => {
+  const rolesRoot = path.resolve("fixture-roles");
+  const plain = runtime("account", "");
+  plain.definition.messageServiceConnection = true;
+  const disabled = runtime("disabled", "Rabi", false);
+  const result = listPersonas({
+    rolesRoot, runtimes: () => [plain, runtime("Builder__legacy", ""), disabled, runtime("local", "Builder")],
+    personaPresentations: () => ["Rabi", "Builder"].map(roleId => ({
+      rolesRoot, roleId, isPersona: true, displayName: roleId, avatarConfigured: false, files: [], speech: { voiceReady: false }
+    }))
+  });
+  const rabi = result.find(item => item.personaId === "Rabi")!;
+  assert.deepEqual(rabi.routes.map(route => route.routeId), ["disabled"]);
+  assert.equal(rabi.addressable, false);
+  assert.equal(result.find(item => item.personaId === "Builder")?.defaultRouteId, "local");
+});
+
 test("remote persona references do not make same-name local personas addressable", (t) => {
   const rolesRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-local-persona-owner-"));
   t.after(() => fs.rmSync(rolesRoot, { recursive: true, force: true }));
@@ -144,7 +161,7 @@ test("remote persona references do not make same-name local personas addressable
   assert.deepEqual(mixed[0].routes.map(route => route.routeId), ["local-route"]);
 });
 
-test("remote persona senders cannot write a same-name local persona timeline", async (t) => {
+test("remote and unbound senders cannot write a same-name local persona timeline", async (t) => {
   const rolesRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-remote-persona-source-"));
   t.after(() => fs.rmSync(rolesRoot, { recursive: true, force: true }));
   persona(rolesRoot, "Shared", "Local source");
@@ -155,7 +172,7 @@ test("remote persona senders cannot write a same-name local persona timeline", a
   let deliveries = 0;
   const context: PersonaMessagingRouteContext = {
     rootDir: rolesRoot, rolesRoot, personaPresentations: () => personaPresentations(rolesRoot),
-    runtimes: () => [remote, runtime("target-route", "Target")], authorizeSource: () => true,
+    runtimes: () => [remote, runtime("Shared__account", ""), runtime("target-route", "Target")], authorizeSource: () => true,
     deliver: async () => { deliveries += 1; },
     appendTimeline: async () => { timelineWrites += 1; throw new Error("Timeline must not be reached."); }
   };
@@ -168,6 +185,11 @@ test("remote persona senders cannot write a same-name local persona timeline", a
   });
   assert.equal(response.status, 409);
   assert.match(await response.text(), /target PC/);
+  const unbound = await fetchFixture(`http://127.0.0.1:${port}/api/personas/Target/messages`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ deliveryId: "unbound-owner-test", sourceRouteId: "Shared__account", sourceCapability: "old-capability", text: "hello" })
+  });
+  assert.equal(unbound.status, 403);
   assert.equal(timelineWrites, 0);
   assert.equal(deliveries, 0);
 });
@@ -231,6 +253,42 @@ test("persona message API authenticates the Route-bound sender and delivers to t
   assert.equal(timeline[0].status, "sent");
   assert.equal(JSON.stringify(timeline).includes("sourceCapability"), false);
   assert.equal(JSON.stringify(timeline).includes("capability:rabi-main:Rabi"), false);
+});
+
+test("persona message rechecks the original destination after receipt admission", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-role-ownership-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  persona(root, "Source", "Source");
+  persona(root, "Target", "Target");
+  const source = runtime("source", "Source"), target = runtime("target", "Target");
+  const original = { kind: "session" as const, agentAdapter: "codex" as const, agentTargetId: "local:codex",
+    sessionId: "original", sessionName: "Original", workspace: "C:\\fixture" };
+  target.definition.notificationRules = [{ id: "panel", enabled: true, routeKinds: ["role_panel_message"], agentTarget: original, template: "" }];
+  let recheck = () => {}, checks = 0, sends = 0;
+  const server = createPersonaMessagingServer(t, {
+    rootDir: root, rolesRoot: root, runtimes: () => [source, target],
+    personaPresentations: () => personaPresentations(root),
+    authorizeSource: () => { if (++checks === 2) recheck(); return true; },
+    deliver: async () => { sends++; }, appendTimeline: appendTimelineTo(root)
+  });
+  const port = await listen(server);
+  t.after(() => close(server));
+  const send = (id: string, update: () => void) => {
+    checks = 0;
+    recheck = update;
+    return fetchFixture(`http://127.0.0.1:${port}/api/personas/Target/messages`, {
+      method: "POST", body: JSON.stringify({ deliveryId: id, sourceRouteId: "source", sourceCapability: "fixture", text: "fixture" })
+    });
+  };
+  const revoked = await send("panel-revoked", () => { target.definition.notificationRules![0]!.enabled = false; });
+  assert.equal(revoked.status, 409);
+  target.definition.notificationRules![0]!.enabled = true;
+  assert.equal((await send("panel-revoked", () => {})).status, 409);
+  assert.equal((await send("panel-generation", () => { target.agentStateGeneration = "new"; })).status, 409);
+  assert.equal((await send("panel-changed", () => { original.sessionId = "replacement"; })).status, 409);
+  assert.equal(sends, 0);
+  assert.equal((await send("panel-title", () => { target.definition.name = "Renamed"; target.definition.heartbeatMessage = "Later"; })).status, 202);
+  assert.equal(sends, 1);
 });
 
 test("persona message deliveryId is durable and rejects changed retry payloads", async (t) => {

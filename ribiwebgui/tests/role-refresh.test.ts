@@ -133,4 +133,52 @@ test("a role refresh respects local edits, authorization and source changes", as
     assert.equal(roles.dirty, false);
     roles.$dispose();
   });
+
+  await t.test("a displayed draft never becomes a different computer's draft just because the role ID matches", async () => {
+    setActivePinia(createPinia());
+    const roles = useRoleStore();
+    const requests: string[] = [];
+    globalThis.fetch = async (url, init) => {
+      requests.push(String(url));
+      if (url === "/meta") return Response.json({ applicationGenerationId: "gen", managerInstanceId: "host", health: { live: true, state: "healthy" } });
+      if (url === "/api/rabilink/peer/persona/bootstrap") return Response.json({ code: 0, data: { deviceId: "peer" } });
+      assert.equal(init?.method, undefined);
+      return configuration("Example", String(url).includes("/peer/") ? "peer" : "local");
+    };
+    await roles.select("Example", "");
+    assert.equal(roles.ready, true);
+    roles.sourceDeviceId = "peer";
+    assert.equal(roles.ready, false);
+    await roles.select("Example", "peer");
+    assert.equal(roles.detail?.revision, "peer");
+    assert.equal(roles.draft?.agentRoleDeviceId, "peer");
+    assert.equal(roles.ready, true);
+    assert.equal(requests.filter(p => p.endsWith("/roles/Example/configuration")).length, 2);
+    roles.$dispose();
+  });
+
+  await t.test("a mismatched configuration never becomes editable under the selected role", async () => {
+    setActivePinia(createPinia());
+    const roles = useRoleStore();
+    globalThis.fetch = async () => configuration("Another");
+    await roles.select("Example");
+    assert.equal(roles.ready, false);
+    assert.equal(roles.detail, null);
+    assert.equal(roles.draft, null);
+    assert.match(roles.error, /不一致/);
+    roles.$dispose();
+  });
+
+  await t.test("navigation cancellation prevents a late first page from selecting or requesting another role", async () => {
+    const { findFirstAvailableRole } = await import("../src/stores/roleStore");
+    const controller = new AbortController();
+    let reads = 0;
+    globalThis.fetch = async () => {
+      reads++;
+      controller.abort();
+      return Response.json({ code: 0, data: { roles: [{ roleId: "stale" }], nextCursor: "late" } });
+    };
+    await assert.rejects(findFirstAvailableRole("", controller.signal), { name: "AbortError" });
+    assert.equal(reads, 1);
+  });
 });

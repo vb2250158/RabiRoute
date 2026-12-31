@@ -61,6 +61,7 @@ import { recordingManifestHash } from "./recordingArchiveContract.js";
 import { createAllDayRecording } from "./allDayRecordingRoutes.js";
 import { ALL_DAY_MESSAGE_INGRESS, handleAllDayMessageIngress } from "./allDayMessageIngress.js";
 import { RecordingAutomationDispatch, voiceReceivedAutomationInput } from "./recordingAutomationDispatch.js";
+import { localEventRoleIds } from "./localEventRoleIds.js";
 import { watchSpeechServiceEvents } from "./allDaySpeechEvents.js";
 import { VOICE_RECEIVED_ROUTE_KIND } from "../shared/personaEventTypes.js";
 import { DEFAULT_ALL_DAY_SETTINGS } from "../shared/allDayRecording.js";
@@ -291,6 +292,7 @@ import {
   type ManagerDiscoveryStatus
 } from "./managerLanDiscoveryPublisher.js";
 import {
+  resolveRouteIdentity,
   routeRuntimeParts,
   sanitizeConfigName,
   sanitizeRoleId
@@ -303,7 +305,7 @@ import {
   routeFolderPath,
   personaConfigPath as resolvePersonaConfigPath
 } from "../shared/routePaths.js";
-import { ManagerConfigRepository, type ManagerConfig } from "./configRepository.js";
+import { assertConnectorRoleChanges, connectorWriteDefinition, ManagerConfigRepository, type ManagerConfig } from "./configRepository.js";
 import {
   ManagerWatchBroker,
   disabledManagerWatchBrokerStatus,
@@ -326,6 +328,7 @@ import {
 import { observeManagerHttpAbort, observeUpgradeSocketError } from "./managerHttpAbort.js";
 import { createStopStageObserver } from "./hookProgressDiagnostics.js";
 import { memoryConsolidationHookScope } from "./memoryConsolidationHookScope.js";
+import { backgroundPersonaId, memoryAutomationRuleId } from "./personaBackgroundWork.js";
 import { createLanguageStyleOperations } from "../plugins/io.rabiroute.manager.persona/src/manager/languageStyleRoutes.js";
 import { createRolePanelOperations } from "../plugins/io.rabiroute.manager.persona/src/manager/rolePanelOperations.js";
 import { notifyRolePanelMessage } from "./rolePanelNotification.js";
@@ -528,7 +531,7 @@ import { gatewayMessageHistoryEvents, localMessageHistoryEvents } from "./gatewa
 import { subscribeMessageHistoryChanges } from "../messageHistoryChanges.js";
 import { writeGatewayRouteBootSnapshot } from "../shared/gatewayRouteSnapshotBoot.js";
 import { createGatewayRouteActivationOwner } from "./gatewayRouteActivationOwner.js";
-import { mergeEndpointRouteDeclarations, readEndpointRouteDeclarations, readInstalledEndpointRouteDeclarations, type EndpointRouteConfigDeclaration } from "../plugin-runtime-host/messageEndpointRouteConfig.js";
+import { createGatewayRouteDeclarationReader, readInstalledEndpointRouteDeclarations, type EndpointRouteConfigDeclaration } from "../plugin-runtime-host/messageEndpointRouteConfig.js";
 import type { RouteCatalogApplicationContext } from "./routeCatalogStartupLifecycle.js";
 import { RabiLinkRelayRuntime } from "./rabiLinkRelayRuntime.js";
 import { RabiLinkAgentActivity, type RabiLinkActivityTurn } from "./rabiLinkAgentActivity.js";
@@ -585,10 +588,12 @@ import {
 import { DeveloperCandidateAdmission } from "./developerCandidateAdmission.js";
 import { readGatewayDiagnosticsStatuses } from "./gatewayDiagnosticsRead.js";
 import { buildIsolatedGatewayDiagnosticsSnapshot } from "./gatewayDiagnosticsSnapshotWorker.js";
+import { messageAccountStates } from "./messageAccountStates.js";
 import { GatewayStatusSnapshotService, readGatewayStatusInWorker } from "./gatewayStatusSnapshot.js";
 import { watchGatewayConnection } from "./gatewayConnectionEvents.js";
 import { createPersonaDirectoryOperation, createPersonaMessagingOperations } from "../plugins/io.rabiroute.manager.persona/src/manager/personaMessagingRoutes.js";
 import { loadPersonaMessageAuthority, type PersonaMessageAuthority } from "./personaMessageAuthority.js";
+import { createPrimarySessionAuthority } from "./primarySessionAuthority.js";
 import { handleRoleContextProjectionRequest, PRIMARY_AGENT_SESSION_PATH, ROLE_CONTEXT_CAPABILITY_HEADER,
   ROLE_CONTEXT_GENERATION_HEADER, ROLE_CONTEXT_MANAGER_HEADER } from "./roleContextProjection.js";
 import { resolveInProcessRoots } from "../plugin-kernel/pluginExecutionSettings.js";
@@ -925,11 +930,15 @@ function primaryAgentSessionFields(definition: GatewayDefinition, agentAdapter: 
   return peerRouteAgentSession(definition, agentAdapter) ?? configuredLocalAgentSessionFields(definition, agentAdapter);
 }
 
-const primarySessionRecoveries = new Map<string, Promise<AgentSessionDestination | undefined>>();
+const primarySessionAuthority = createPrimarySessionAuthority(currentAgentSessionDescriptors);
+const primarySessionRecoveries = new Map<string, { capability: string; pending: Promise<AgentSessionDestination | undefined> }>();
 
-function recoverConfiguredPrimarySession(routeId: string, authorize: () => void): Promise<AgentSessionDestination | undefined> {
+function recoverConfiguredPrimarySession(routeId: string, capability: string, authorize: () => void): Promise<AgentSessionDestination | undefined> {
   const existing = primarySessionRecoveries.get(routeId);
-  if (existing) return existing.then(result => { authorize(); return result; });
+  if (existing) {
+    if (existing.capability !== capability) throw new Error("Primary Agent session recovery belongs to a different Gateway.");
+    return existing.pending.then(result => { authorize(); return result; });
+  }
   const recovery = Promise.resolve().then(async () => {
     authorize();
     const definition = readConfig().gateways.find(item => item.id === routeId);
@@ -944,7 +953,7 @@ function recoverConfiguredPrimarySession(routeId: string, authorize: () => void)
     const workspace = fields.workspace?.trim();
     if (!bindingField || !sessionName || !workspace) return undefined;
     const revision = routeCatalogVersion().routeConfigHash;
-    const roleId = roleIdForDefinition(definition);
+    const roleId = sanitizeRoleId(definition.agentRoleId);
     const binding = { sessionId: fields.sessionId?.trim() || "", workspace, title: sessionName,
       ...(roleId ? { developerInstructions: `本会话由 RabiRoute 为角色 ${JSON.stringify(roleId)} 初始化。收到第一条消息时，先读取随消息提供的角色文件和要求优先读取的角色资料，再处理消息。` } : {}),
       ...(definition.dshBaseUrl && agentAdapter === "dsh" ? { baseUrl: definition.dshBaseUrl } : {}),
@@ -956,6 +965,11 @@ function recoverConfiguredPrimarySession(routeId: string, authorize: () => void)
         throw new Error("Route configuration changed during Agent session recovery.");
       }
       return currentRevision;
+    };
+    const saveRecovery = async (next: GatewayDefinition, expectedRevision: string) => {
+      const owner = runtimes.get(routeId);
+      await writeGatewayConfig(routeId, next, expectedRevision, `primary-session:${randomUUID()}`);
+      if (owner && owner === runtimes.get(routeId)) primarySessionAuthority.committed(owner, definition, next, capability);
     };
     const leaseOptions = agentThreadRequestOptions({ action: "read", agentAdapter }, { requestAuthority: assertCurrent });
     const nativeRecovery = await withAgentManagerInvocation(leaseOptions, () =>
@@ -980,8 +994,8 @@ function recoverConfiguredPrimarySession(routeId: string, authorize: () => void)
       const sessionId = nativeRecovery.sessionId;
       const nextBaseUrl = agentAdapter === "dsh" && nativeRecovery.baseUrl;
       if (sessionId !== binding.sessionId || (nextBaseUrl && nextBaseUrl !== binding.baseUrl)) {
-        await writeGatewayConfig(routeId, { ...definition, [bindingField]: sessionId,
-          ...(nextBaseUrl ? { dshBaseUrl: nextBaseUrl } : {}) }, assertCurrent(), `primary-session:${randomUUID()}`);
+        await saveRecovery({ ...definition, [bindingField]: sessionId,
+          ...(nextBaseUrl ? { dshBaseUrl: nextBaseUrl } : {}) }, assertCurrent());
       }
       return { kind: "session" as const, agentAdapter, agentTargetId: target.id, sessionId, sessionName, workspace };
     }
@@ -991,8 +1005,9 @@ function recoverConfiguredPrimarySession(routeId: string, authorize: () => void)
       title: sessionName, threadId: fields.sessionId, cwd: workspace, createIfMissing: true,
       lookupMode: "state_db"
     };
+    assertCurrent();
     const result = await handleLocalAgentThreadRequest(request, {
-      ...agentThreadRequestOptions(request),
+      ...agentThreadRequestOptions(request, { requestAuthority: assertCurrent }),
       replaceMissingBinding: true,
       ...(agentAdapter === "dsh" ? { dshBaseUrl: definition.dshBaseUrl, dshAgentPreset: definition.dshAgentPreset } : {})
     });
@@ -1004,11 +1019,15 @@ function recoverConfiguredPrimarySession(routeId: string, authorize: () => void)
     authorize();
     if (sessionId !== fields.sessionId) {
       const replacement = { ...definition, [bindingField]: sessionId };
-      await writeGatewayConfig(routeId, replacement, revision, `primary-session:${randomUUID()}`);
+      await saveRecovery(replacement, revision);
     }
     return { kind: "session" as const, agentAdapter, agentTargetId: target.id, sessionId, sessionName, workspace };
+  }).then(result => {
+    // An old Gateway must not pass its result to a successor joining the same recovery.
+    authorize();
+    return result;
   }).finally(() => primarySessionRecoveries.delete(routeId));
-  primarySessionRecoveries.set(routeId, recovery);
+  primarySessionRecoveries.set(routeId, { capability, pending: recovery });
   return recovery;
 }
 
@@ -1335,29 +1354,16 @@ const managerRuntimeLayout = resolveRuntimeLayout(
 const packageRoot = managerRuntimeLayout.packageRoot;
 const rootDir = managerRuntimeLayout.stateRoot;
 const resourceCacheKey = randomUUID();
-function rolesForMessageRule(definition: GatewayDefinition, routeKind: string, accepts = (_rule: PersonaAutomationRuleDefinition) => true): string[] {
-  if (definition.enabled === false) return [];
-  const profiles = definition.routeProfiles?.length ? definition.routeProfiles : [definition];
-  return profiles.flatMap(profile => {
-    if (profile.enabled === false || (profile.agentRoleDeviceId ?? definition.agentRoleDeviceId)) return [];
-    const rules = profile.automationRules ?? definition.automationRules ?? [];
-    const subscribed = rules.some(rule => rule.enabled !== false && rule.trigger.type === "message"
-      && rule.trigger.routeKinds?.includes(routeKind)
-      && (!rule.sourceRouteIds?.length || rule.sourceRouteIds.includes(definition.id)) && accepts(rule));
-    return subscribed ? [sanitizeRoleId(profile.agentRoleId) || roleIdForDefinition(definition)] : [];
-  });
-}
-
 function speechReceivedRoles(definition: GatewayDefinition): string[] {
   if (!sharedGatewayAdapterTypes(definition).includes("speech") || !resolvePublishedPluginService("endpoint.speech@1")) return [];
-  return rolesForMessageRule(definition, VOICE_RECEIVED_ROUTE_KIND);
+  return localEventRoleIds(definition, VOICE_RECEIVED_ROUTE_KIND);
 }
 
 let screenRecordingRoles = new Set<string>();
 let screenRecordingTimer: ReturnType<typeof setTimeout> | undefined;
 let screenRecordingPending: Promise<void> | undefined;
 function reconcileScreenRecordingRules(definitions: readonly GatewayDefinition[]): void {
-  const roleIds = managerReadOnly ? [] : definitions.flatMap(definition => rolesForMessageRule(definition, "recording_screen", rule => {
+  const roleIds = managerReadOnly ? [] : definitions.flatMap(definition => localEventRoleIds(definition, "recording_screen", rule => {
     if (rule.action.type !== "record_history" || rule.trigger.type !== "message") return false;
     return !notificationRuleMismatch({ name: rule.name, id: rule.id, enabled: true, template: "", ...rule.trigger },
       { sourceRouteId: definition.id, routeKind: "recording_screen", text: "屏幕", variables: definition.routeVariables ?? {} });
@@ -1387,10 +1393,7 @@ function scheduleScreenRecording(delayMs: number): void {
 const recordingAutomationDispatch = new RecordingAutomationDispatch(
   (roleId, kind) => [...runtimes.values()].flatMap(({ definition }) => {
     if (kind === VOICE_RECEIVED_ROUTE_KIND) return speechReceivedRoles(definition).includes(roleId) ? [definition.id] : [];
-    if (!definition.enabled || definition.agentRoleDeviceId || roleIdForDefinition(definition) !== roleId) return [];
-    const rules = [...(definition.automationRules ?? []), ...(definition.routeProfiles ?? []).flatMap(profile => profile.automationRules ?? [])];
-    return rules.some(rule => rule.enabled !== false && rule.trigger.type === "message" && rule.trigger.routeKinds?.includes(kind)
-      && (!rule.sourceRouteIds?.length || rule.sourceRouteIds.includes(definition.id))) ? [definition.id] : [];
+    return definition.enabled && localEventRoleIds(definition, kind).includes(roleId) ? [definition.id] : [];
   }),
   gatewayId => spawnGatewayCommand(runtimes.get(gatewayId)!, childCommand([SYSTEM_EVENT_STDIN_FLAG])),
   (roleId, reason) => managerOperationalLog.record("warn", "recording_automation_delivery", { action: roleId, result: reason })
@@ -1488,6 +1491,19 @@ const companionRecording = new CompanionRecordingRuntime({
   gap: (_source, gap, sequence, capture, signal) => companionCapturePublisher.gap(gap, sequence, capture, signal),
   changed: (roleId, recording) => publishManagerEvent("companion_recording", { roleId, recording }),
 });
+function activeCompanionOwner(session: { gatewayId: string; roleId: string }, assertActivity?: () => void) {
+  const runtime = runtimes.get(session.gatewayId);
+  if (!runtime) throw new Error("Activity Route no longer belongs to this persona");
+  const assertCurrent = () => {
+    assertActivity?.();
+    if (runtimes.get(session.gatewayId) !== runtime || !session.roleId || backgroundPersonaId(runtime.definition) !== session.roleId) {
+      throw new Error("Activity Route no longer belongs to this persona");
+    }
+  };
+  assertCurrent();
+  return { runtime, assertCurrent };
+}
+
 const companionActivity: CompanionActivity = new CompanionActivity({
   recording: companionRecording,
   deliverVoice: async (session, review, assertCurrent) => {
@@ -1528,13 +1544,10 @@ const companionActivity: CompanionActivity = new CompanionActivity({
     void companionFrameDelivery.retain(session?.status === "active" ? session.review?.id : undefined).catch(() => undefined);
   },
   reaction: event => publishManagerEvent("companion_reaction", event),
-  context: async (session, assertCurrent) => {
-    assertCurrent?.();
-    const runtime = runtimes.get(session.gatewayId);
-    if (!runtime || roleIdForDefinition(runtime.definition) !== session.roleId) throw new Error("Activity Route no longer belongs to this persona");
-    assertLocalPersonaOwner(runtime.definition, "Companion context");
+  context: async (session, assertActivity) => {
+    const { runtime, assertCurrent } = activeCompanionOwner(session, assertActivity);
     const roleDirectory = roleDirForApi(session.roleId);
-    return readCompanionContext({ roleDirectory, personaFile: runtime.definition.agentRoleFile, session }, {
+    const context = await readCompanionContext({ roleDirectory, personaFile: runtime.definition.agentRoleFile, session }, {
       assertCurrent,
       onIssues: issues => managerOperationalLog.record("warn", "companion_memory_items_skipped", {
         action: session.roleId,
@@ -1542,12 +1555,11 @@ const companionActivity: CompanionActivity = new CompanionActivity({
         error: managerOperationalError(new Error(issues.slice(0, 10).map(item => `${item.file}: ${item.message}`).join("\n")), rootDir)
       })
     });
+    assertCurrent();
+    return context;
   },
-  deliver: async (session, review, assertCurrent) => {
-    assertCurrent?.();
-    const runtime = runtimes.get(session.gatewayId);
-    if (!runtime || roleIdForDefinition(runtime.definition) !== session.roleId) throw new Error("Activity Route no longer belongs to this persona");
-    assertLocalPersonaOwner(runtime.definition, "Companion activity");
+  deliver: async (session, review, assertActivity) => {
+    const { runtime, assertCurrent } = activeCompanionOwner(session, assertActivity);
     let recoveredOwnerUrl: string | undefined;
     if (runtime.definition.primaryAgentAdapter === "dsh") {
       recoveredOwnerUrl = await invokePublishedAgentOperation<string>("dsh", "ensureCompanionOwner", {
@@ -1574,13 +1586,13 @@ const companionActivity: CompanionActivity = new CompanionActivity({
         url: `${managerBaseUrl}/api/roles/${encodeURIComponent(session.roleId)}/companion/frame?reviewId=${review.id}` }] : [],
       { companion: { sessionId: session.id, revision: review.revision, reviewId: review.id }, suppressTaskAnnouncement: true },
       recoveredOwnerUrl ? { RABI_DSH_LOCAL_OWNER_URL: recoveredOwnerUrl } : undefined, assertCurrent);
-    assertCurrent?.();
+    assertActivity?.();
   },
   speak: async (session, text, expiresAt, assertCurrent) => {
-    assertCurrent?.();
+    const { assertCurrent: assertOwner } = activeCompanionOwner(session, assertCurrent);
     const serviceUrl = speechServiceUrl();
     const response = await currentSpeechService().runAcceptedWork(() => {
-      assertCurrent?.();
+      assertOwner();
       return requestLocalSpeech(serviceUrl, "/v1/audio/speech", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ input: text, voice: session.roleId, play: true,
@@ -1633,9 +1645,9 @@ const companionActivityContext: PersonaCompanionContext = {
   playbackRole: () => companionAssistantPlaybackRole,
   local: request => isLocalMachineRemoteAddress(request.socket.remoteAddress, []), readOnly: () => managerReadOnly,
   verifyGateway: (roleId, gatewayId) => {
-    const candidates = [...runtimes.values()].filter(item => roleIdForDefinition(item.definition) === roleId && !item.definition.agentRoleDeviceId && item.definition.enabled);
+    const candidates = gatewayId ? [] : [...runtimes.values()].filter(item => backgroundPersonaId(item.definition) === roleId);
     const runtime = gatewayId ? runtimes.get(gatewayId) : candidates.length === 1 ? candidates[0] : undefined;
-    if (!runtime || !runtime.definition.enabled || roleIdForDefinition(runtime.definition) !== roleId) throw new Error("Select an enabled Route for this persona");
+    if (!runtime || !roleId || !runtime.definition.enabled || sanitizeRoleId(runtime.definition.agentRoleId) !== roleId) throw new Error("Select an enabled Route for this persona");
     assertLocalPersonaOwner(runtime.definition, "Companion activity");
     return runtime.definition.id;
   },
@@ -2059,7 +2071,6 @@ function managerRolesRoot(): string { return configRepository.requireDomainRoot(
 function managerRouteRoot(): string { return configRepository.requireDomainRoot("route"); }
 let routeCatalogConfig: GatewayConfigFile = { gateways: [] };
 let routeCatalogPersonaPresentations: readonly RouteCatalogPersonaPresentation[] = Object.freeze([]);
-let roleKnowledgeCatalogsReady = false;
 let knowledgeSearchService: KnowledgeSearchService | undefined;
 let personaMessageAuthority: PersonaMessageAuthority | undefined;
 const messageProcessingSendContextReview = new MessageProcessingSendContextReview({
@@ -2419,7 +2430,7 @@ const agentCompletionDelivery = new AgentCompletionDeliveryService({
       const local = definition && route && !route.profile?.agentRoleDeviceId && !definition.agentRoleDeviceId;
       assertOriginalChatRoute(original, local ? {
         gatewayId: definition.id, routeId: route.profile?.id || original.routeId,
-        roleId: route.profile?.agentRoleId || roleIdForDefinition(definition), account: currentOriginalChatAccount(original, definition)
+        roleId: sanitizeRoleId(route.profile?.agentRoleId ?? definition.agentRoleId), account: currentOriginalChatAccount(original, definition)
       } : undefined);
     } : undefined;
     assertOriginalChatCurrent?.();
@@ -2546,11 +2557,13 @@ const codexHookContextService = new CodexHookContextService({
   hookEnabled: codexHookEnabled,
   memoryConsolidationInputIds: (request, roleId, runId) => memoryConsolidationHookScope(
     request, roleId, runId,
-    routeCatalogConfig.gateways.map((definition) => ({
-      roleId: roleIdForDefinition(definition),
-      roleDir: roleDirForDefinition(definition),
-      dataDir: dataDirFor(definition)
-    }))
+    routeCatalogConfig.gateways.map(definition => {
+      const dataDir = dataDirFor(definition);
+      const roleId = backgroundPersonaId(definition);
+      // Keep an old dedicated session restricted even after its role or primary target is removed.
+      if (!roleId || !resolvePrimaryAgentTarget(definition)) return { dataDir };
+      return { dataDir, roleId, roleDir: roleDirForDefinition(definition) };
+    })
   ),
   recordAgentRequestStop,
   chatHistoryRoleIds: request => [...gatewayIdsForManagedSession(request.sessionId, request.cwd, request)]
@@ -2801,6 +2814,8 @@ function routeCatalogMutationFailure(
 }
 
 function routeCatalogVersion(): Readonly<{
+  connectorIdentityVersion: 2;
+  standaloneBindingProtection: true;
   contentHash: string;
   routeConfigHash: string;
   presentationHash: string;
@@ -2808,6 +2823,9 @@ function routeCatalogVersion(): Readonly<{
 }> {
   const snapshot = routeCatalogStartupStatus();
   return Object.freeze({
+    // Exact standalone account names for storage and removal, with stored automation preserved on edits.
+    connectorIdentityVersion: 2,
+    standaloneBindingProtection: true,
     // Compatibility: public contentHash remains the route mutation CAS token.
     contentHash: snapshot.routeConfigHash ?? "",
     routeConfigHash: snapshot.routeConfigHash ?? "",
@@ -2846,10 +2864,10 @@ async function removeGatewayConfig(
 ): Promise<void> {
   const decodedId = decodeURIComponent(id);
   const runtime = runtimes.get(decodedId);
-  const configName = runtime
-    ? sanitizeConfigName(runtime.definition.configName) || routeRuntimeParts(runtime.definition.id).configName
-    : routeRuntimeParts(decodedId).configName || sanitizeConfigName(decodedId);
-  if (!configName) {
+  // A dormant account can share a suffix with another connector. The catalog
+  // transaction must match the supplied name exactly before removing a file.
+  const configName = runtime ? resolveRouteIdentity(runtime.definition).configName : sanitizeConfigName(decodedId);
+  if (!configName || (!runtime && configName !== decodedId)) {
     throw new Error(`Invalid gateway id: ${decodedId}`);
   }
   try {
@@ -2869,8 +2887,10 @@ async function writeConfig(
     throw new Error("routes must be an array");
   }
 
-  messageEndpointManagers.validateRoutes(config.gateways, readConfig().gateways);
-  const normalized = { gateways: config.gateways.map(normalizeDefinition) };
+  const existing = readConfig().gateways;
+  messageEndpointManagers.validateRoutes(config.gateways, existing);
+  const normalized = { gateways: config.gateways.map(item => connectorWriteDefinition(item, normalizeDefinition(item))) };
+  assertConnectorRoleChanges(existing, normalized.gateways);
 
   sharedAutoAssignGatewayPorts(normalized.gateways, managerPort);
   sharedValidateGatewayPortConflicts(normalized.gateways);
@@ -2904,8 +2924,10 @@ async function withRoleBindings<T>(definitions: readonly GatewayDefinition[], ac
 }
 
 async function writeGatewayConfig(id: string, definition: GatewayDefinition, hash: string, operationId: string): Promise<void> {
-  messageEndpointManagers.validateRoutes([...readConfig().gateways.filter(item => item.id !== definition.id), definition], readConfig().gateways);
-  const normalized = normalizeDefinition(definition);
+  const existing = readConfig().gateways;
+  messageEndpointManagers.validateRoutes([...existing.filter(item => item.id !== definition.id), definition], existing);
+  const normalized = connectorWriteDefinition(definition, normalizeDefinition(definition));
+  assertConnectorRoleChanges(existing, [normalized], id);
   if (normalized.dshAgentPreset && !routePrimaryDsBot(normalized)) {
     await bindDshSessionForSave(normalized, request => handleLocalAgentThreadRequest(request, agentThreadRequestOptions(request)));
   }
@@ -3550,12 +3572,13 @@ async function ensureRoleFolder(roleId: string, subfolder?: string): Promise<str
 async function reconcilePersistedPlanSecretaryWorkspaces(): Promise<void> {
   const ownerByRoleDir = new Map<string, { roleDir: string; roleId: string; workspace: string; agentTargetId: string; conflicting: boolean }>();
   for (const runtime of runtimes.values()) {
-    if (runtime.definition.agentRoleDeviceId) continue;
+    const roleId = backgroundPersonaId(runtime.definition);
+    if (!roleId) continue;
     const target = resolvePrimaryAgentTarget(runtime.definition);
+    if (!target) continue;
     const workspace = primaryAgentWorkspace(runtime.definition)?.trim();
-    if (!target || !workspace) continue;
+    if (!workspace) continue;
     const roleDir = roleDirForDefinition(runtime.definition);
-    const roleId = roleIdForDefinition(runtime.definition);
     const key = `${path.resolve(roleDir).toLowerCase()}\0${target.id}`;
     const existing = ownerByRoleDir.get(key);
     if (!existing) {
@@ -3611,7 +3634,11 @@ let installedEndpointRouteDeclarations: readonly EndpointRouteConfigDeclaration[
 const gatewayRouteActivations = createGatewayRouteActivationOwner({
   timeoutMs: () => getTimeoutMs("backend.manager.gatewayRouteSnapshot.ack", 30_000),
   onSettled: operationId => publishManagerEvent("route_catalog_activation_changed", { operationId }),
-  declarations: async () => mergeEndpointRouteDeclarations((await readEndpointRouteDeclarations(gatewayRouteDeclarationPackages)).declarations, installedEndpointRouteDeclarations)
+  captureDeclarationFence() {
+    const active = gatewayRouteDeclarationPackages, installed = installedEndpointRouteDeclarations;
+    return () => active === gatewayRouteDeclarationPackages && installed === installedEndpointRouteDeclarations;
+  },
+  declarations: createGatewayRouteDeclarationReader(() => gatewayRouteDeclarationPackages, () => installedEndpointRouteDeclarations)
 });
 const routeMutationActivation = (operationId: string) => gatewayRouteActivations.receipt(operationId);
 
@@ -3683,10 +3710,7 @@ const gatewayRuntimeService = new ManagerGatewayRuntimeService<GatewayDefinition
     }
     runtime.needsRestart = true;
     appendLog(runtime, "restarting because gateway config changed");
-    if (runtime.process.kill()) {
-      runtime.readiness = "stopping";
-      publishGatewayRuntimeState(runtime);
-    }
+    if (runtime.readiness !== "stopping" && runtime.process.kill()) retireGatewayObservers(runtime, runtime.process);
   }
 });
 
@@ -3893,7 +3917,8 @@ function resolveWingetCopilot(): string | null {
 
 function envFor(
   definition: GatewayDefinition,
-  adapterEnvironment: MessageAdapterEnvironment = routeMessageAdapterEnvironment(sharedGatewayAdapterTypes(definition))
+  adapterEnvironment: MessageAdapterEnvironment = routeMessageAdapterEnvironment(sharedGatewayAdapterTypes(definition)),
+  gatewayGeneration?: string
 ): NodeJS.ProcessEnv {
   const parts = routeRuntimeParts(definition.id);
   const configName = sanitizeConfigName(definition.configName) || parts.configName;
@@ -3906,12 +3931,14 @@ function envFor(
   const inheritAstrbotAccount = inheritAstrbotCredentials && (!definition.astrbotUsername?.trim()
     || definition.astrbotUsername.trim() === (process.env.ASTRBOT_USERNAME?.trim() || ""));
   const globalConfig = rabiGlobalConfig.read();
+  const roleId = sanitizeRoleId(definition.agentRoleId);
   const {
     RABIROUTE_HOST_CONTROL_TOKEN: _hostControlToken,
     ...gatewayBaseEnvironment
   } = process.env;
   return {
     ...gatewayBaseEnvironment,
+    ...adapterEnvironment,
     GATEWAY_ID: definition.id,
     RABI_GUID: globalConfig.rabiGuid,
     GATEWAY_MANAGER_PORT: String(managerPort),
@@ -3919,8 +3946,8 @@ function envFor(
     GATEWAY_MANAGER_DEVICE_ID: rabiLinkRelayConfigForMeta().deviceId,
     RABIROUTE_APPLICATION_GENERATION_ID: managerHostIdentity?.applicationGenerationId ?? managerInstanceId,
     RABIROUTE_MANAGER_INSTANCE_ID: managerInstanceId,
-    PERSONA_MESSAGING_CAPABILITY: currentPersonaMessageAuthority().issue(definition.id, roleIdForDefinition(definition)),
-    ...adapterEnvironment,
+    PERSONA_MESSAGING_CAPABILITY: definition.enabled && roleId ? currentPersonaMessageAuthority().issue(definition.id, roleId) : "",
+    RABIROUTE_PRIMARY_AGENT_SESSION_CAPABILITY: primarySessionAuthority.issue(runtimes.get(definition.id), definition, gatewayGeneration),
     MESSAGE_ADAPTER_POLICIES: JSON.stringify(definition.messageAdapterPolicies ?? {}),
     AGENT_MODEL: definition.agentModel?.trim() || "",
     AGENT_REASONING_EFFORT: definition.agentReasoningEffort ?? "",
@@ -4011,7 +4038,7 @@ function envFor(
     GROK_BOT_SESSION_ID: definition.grokBotSessionId?.trim() || process.env.GROK_BOT_SESSION_ID || "",
     GROK_BOT_SESSION_NAME: definition.grokBotSessionName?.trim() || process.env.GROK_BOT_SESSION_NAME || "",
     ROLES_DIR: routeRolesDir,
-    AGENT_ROLE_ID: sanitizeRoleId(definition.agentRoleId),
+    AGENT_ROLE_ID: roleId,
     AGENT_ROLE_DEVICE_ID: definition.agentRoleDeviceId || "",
     AGENT_ROLE_FILE: definition.agentRoleFile ?? "persona.md",
     AGENT_ADAPTERS: Array.isArray(definition.agentAdapters) ? definition.agentAdapters.join(",") : process.env.AGENT_ADAPTERS ?? "",
@@ -4088,7 +4115,7 @@ function startGatewayRuntime(id: string): void {
   };
   let child: ChildProcessWithoutNullStreams;
   try {
-    const childEnv = envFor(routeBoot.definition, gatewayMessageAdapterEnvironment(runtimeAdapters));
+    const childEnv = envFor(routeBoot.definition, gatewayMessageAdapterEnvironment(runtimeAdapters), agentStateGeneration);
     childEnv.RABIROUTE_ROUTE_SNAPSHOT_PATH = routeBoot.filename;
     childEnv.RABIROUTE_ROUTE_REVISION = routeBoot.revision;
     childEnv.AGENT_STATE_GENERATION = agentStateGeneration;
@@ -4108,12 +4135,17 @@ function startGatewayRuntime(id: string): void {
   child.once("close", () => { gatewayRouteActivations.detach(child); releaseRouteBoot(); });
   child.once("error", releaseRouteBoot);
 
-  if (child.pid && gatewayListenerPublicationHost) {
-    gatewayListenerDetachers.set(child, gatewayListenerPublicationHost.attach(child, {
-      gatewayId: runtime.definition.id,
-      gatewayGenerationId: agentStateGeneration
-    }));
-  }
+  const detachListener = child.pid ? gatewayListenerPublicationHost?.attach(child, {
+    gatewayId: runtime.definition.id,
+    gatewayGenerationId: agentStateGeneration
+  }) : undefined;
+  let stopConnectionWatch: (() => void) | undefined;
+  const closeConnectionWatch = () => {
+    const stop = stopConnectionWatch;
+    stopConnectionWatch = undefined;
+    stop?.();
+  };
+  gatewayListenerDetachers.set(child, () => { closeConnectionWatch(); detachListener?.(); });
 
   runtime.log = [];
   runtime.process = child;
@@ -4131,14 +4163,15 @@ function startGatewayRuntime(id: string): void {
     result: "started"
   });
 
-  let stopConnectionWatch: (() => void) | undefined;
   let readySince: number | undefined;
-  const closeConnectionWatch = () => stopConnectionWatch?.();
+  const ownsOutput = () => runtimes.get(id) === runtime && runtime.process === child
+    && runtime.agentStateGeneration === agentStateGeneration && runtime.readiness !== "stopping";
   child.once("close", closeConnectionWatch);
   child.once("error", closeConnectionWatch);
   const stdoutLines = createGatewayOutputLineReader();
   child.stdout.on("data", (data) => {
     for (const line of stdoutLines(data)) {
+      if (!ownsOutput()) return;
       if (line.startsWith(GATEWAY_MESSAGE_HISTORY_PREFIX)) {
         const historyEvents = child.pid ? gatewayMessageHistoryEvents({
           line, expected: { gatewayId: runtime.definition.id, gatewayGenerationId: agentStateGeneration, pid: child.pid },
@@ -4154,7 +4187,7 @@ function startGatewayRuntime(id: string): void {
         gatewayGenerationId: agentStateGeneration,
         pid: child.pid
       }) : null;
-      if (ready && runtime.process === child) {
+      if (ready) {
         readySince ??= performance.now();
         runtime.readiness = "ready";
         runtime.endpoints = ready.endpoints;
@@ -4171,9 +4204,9 @@ function startGatewayRuntime(id: string): void {
           changed: async (signal) => {
             const diagnostics = activeGatewayDiagnosticsSnapshotService();
             if (diagnostics.read(true).state === "refreshing") await diagnostics.refresh();
-            if (signal.aborted || runtime.process !== child) return;
+            if (signal.aborted || !ownsOutput()) return;
             await diagnostics.refresh({ force: true });
-            if (!signal.aborted && runtime.process === child) publishManagerEvent("gateway_connection_changed", { gatewayId: id });
+            if (!signal.aborted && ownsOutput()) publishManagerEvent("gateway_connection_changed", { gatewayId: id });
           },
           onError: (error) => managerOperationalLog.record("warn", "gateway_connection_status_observer_failed", {
             routeId: id, error: managerOperationalError(error, rootDir)
@@ -4187,6 +4220,7 @@ function startGatewayRuntime(id: string): void {
   });
 
   child.stderr.on("data", (data) => {
+    if (!ownsOutput()) return;
     for (const line of data.toString().split(/\r?\n/).filter(Boolean)) {
       appendLog(runtime, `ERR ${line}`);
       runtime.lastError = line.slice(-2_000);
@@ -4203,7 +4237,8 @@ function startGatewayRuntime(id: string): void {
     const exitedFrom = runtime.readiness;
     runtime.process = null;
     runtime.agentStateGeneration = undefined;
-    agentStateByGateway.delete(runtime.definition.id);
+    const currentOwner = runtimes.get(id) === runtime;
+    if (currentOwner) agentStateByGateway.delete(id);
     runtime.stoppedAt = new Date().toISOString();
     if (runtime.readiness === "stopping" || (code === 0 && runtime.readiness === "ready")) {
       runtime.readiness = "stopped";
@@ -4226,6 +4261,10 @@ function startGatewayRuntime(id: string): void {
         result: `code=${code ?? "null"}; signal=${signal ?? "null"}`
       });
     } catch (error) { backgroundFailures.push(error); }
+    if (!currentOwner) {
+      gatewayRuntimeService.retiredAfterExit(runtime);
+      return;
+    }
     if (runtime.needsRestart && runtime.definition.enabled) {
       // Only this already-requested restart runs here; unrelated manual stops remain untouched.
       const startFailures = gatewayRuntimeService.startInBackground(runtime.definition.id);
@@ -4258,30 +4297,32 @@ function startGatewayRuntime(id: string): void {
   });
 }
 
+function retireGatewayObservers(runtime: GatewayRuntime, child: ChildProcessWithoutNullStreams): void {
+  runtime.readiness = "stopping";
+  runtime.agentStateGeneration = undefined;
+  agentStateByGateway.delete(runtime.definition.id);
+  gatewayRouteActivations.detach(child);
+  gatewayListenerDetachers.get(child)?.();
+  gatewayListenerDetachers.delete(child);
+  publishGatewayRuntimeState(runtime);
+}
+
 function stopGatewayRuntime(id: string): void {
   const runtime = runtimes.get(id);
   if (!runtime) {
     throw new Error(`Gateway not found: ${id}`);
   }
-  if (!runtime.process) {
-    return;
-  }
+  if (!runtime.process || runtime.readiness === "stopping") return;
 
   appendLog(runtime, "stopping");
-  runtime.readiness = "stopping";
-  publishGatewayRuntimeState(runtime);
+  const child = runtime.process;
+  retireGatewayObservers(runtime, child);
   managerOperationalLog.record("info", "gateway_stop_requested", {
     routeId: runtime.definition.id,
     childPid: runtime.process.pid,
     result: "requested"
   });
-  runtime.agentStateGeneration = undefined;
-  agentStateByGateway.delete(runtime.definition.id);
-  const child = runtime.process;
-  gatewayRouteActivations.detach(child);
-  gatewayListenerDetachers.get(child)?.();
-  gatewayListenerDetachers.delete(child);
-  void stopChildProcessTree(child).catch(() => { child.kill(); });
+  void stopChildProcessTree(child).catch(() => { if (runtime.process === child) child.kill(); });
 }
 
 function startGateway(id: string): void {
@@ -4327,7 +4368,7 @@ function waitForGatewayChildExit(child: ChildProcessWithoutNullStreams, timeoutM
 }
 
 async function stopAllGatewaysAndWait(): Promise<void> {
-  const children = runtimes.values()
+  const children = [...runtimes.values(), ...gatewayRuntimeService.retiringRuntimes()]
     .map(runtime => runtime.process)
     .filter((child): child is ChildProcessWithoutNullStreams => Boolean(child));
   let stopFailure: unknown;
@@ -4340,9 +4381,7 @@ async function stopAllGatewaysAndWait(): Promise<void> {
 }
 
 function dataDirFor(definition: GatewayDefinition): string {
-  const parts = routeRuntimeParts(definition.id);
-  const configName = sanitizeConfigName(definition.configName) || parts.configName;
-  return routeFolderPath(managerRouteRoot(), configName);
+  return routeFolderPath(managerRouteRoot(), resolveRouteIdentity(definition).configName);
 }
 
 function roleInfoFor(
@@ -4681,10 +4720,7 @@ function wearableGatewayRuntimes(roleId: string): GatewayRuntime[] {
   const safeRoleId = sanitizeRoleId(roleId);
   if (!safeRoleId) return [];
   return [...runtimes.values()].filter((runtime) => {
-    const definitionRoleId = sanitizeRoleId(runtime.definition.agentRoleId)
-      || routeRuntimeParts(runtime.definition.id).roleId;
-    return runtime.definition.enabled !== false
-      && definitionRoleId === safeRoleId
+    return localEventRoleIds(runtime.definition).includes(safeRoleId)
       && sharedGatewayAdapterTypes(runtime.definition).includes("wearable");
   });
 }
@@ -5575,17 +5611,12 @@ function normalizeManualRouteKind(value: unknown): ForwardRouteKind {
   return value === "heartbeat" ? "heartbeat" : "manual_trigger";
 }
 
-function routeDataDirForDefinition(definition: GatewayDefinition): string {
-  const configName = routeRuntimeParts(definition.id).configName || sanitizeConfigName(definition.name ?? definition.id);
-  return routeFolderPath(managerRouteRoot(), configName);
-}
-
 async function listGatewayDeliveryReplayAttempts(id: string, limit: number, status: string | null, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const runtime = runtimes.get(id);
   if (!runtime) {
     throw new Error(`Gateway not found: ${id}`);
   }
-  const dataDir = routeDataDirForDefinition(runtime.definition);
+  const dataDir = dataDirFor(runtime.definition);
   const snapshot = await listDeliveryReplayAttemptSnapshot(dataDir, {
     status: status === "failed" || status === "delivered" || status === "missed" || status === "routed" || status === "skipped" ? status : undefined,
     limit
@@ -5680,12 +5711,50 @@ function roleDirForDefinition(definition: GatewayDefinition): string {
   return roleFolderPath(rolesDir, roleId);
 }
 
+/** Conversation history follows its local owner. A standalone account has only its Route directory. */
+function gatewayConversationDirectory(definition: GatewayDefinition): string {
+  if (definition.enabled === false) throw new Error("Gateway disabled.");
+  assertLocalPersonaOwner(definition, "Gateway conversation history");
+  return routeHasLocalPersonaBinding(definition) ? roleDirForDefinition(definition) : dataDirFor(definition);
+}
+
+/** Capture only the originating Route and its configured recipient, never a whole mutable configuration. */
+function captureGatewayCallback(id: string, profileId?: string, roleId?: string) {
+  const owner = runtimes.get(id);
+  const generation = owner?.agentStateGeneration;
+  function current() {
+    const runtime = runtimes.get(id);
+    if (!runtime || runtime !== owner || runtime.agentStateGeneration !== generation || runtime.readiness === "stopping") return;
+    const definition = runtime.definition;
+    if (definition.enabled === false || !routeOwnsLocalPersona(definition)) return;
+    const role = routeHasLocalPersonaBinding(definition) ? roleIdForDefinition(definition) : "";
+    const profile = profileId && definition.routeProfiles?.find(item => item.id === profileId);
+    if ((roleId && roleId !== role) || (profileId && profileId !== id && !profile)
+      || (profile && (profile.enabled === false || profile.agentRoleDeviceId
+        || (profile.agentRoleId !== undefined && profile.agentRoleId !== role)))) return;
+    const history = JSON.stringify([role, dataDirFor(definition), gatewayConversationDirectory(definition), profile && profile.id]);
+    const target = resolvePrimaryAgentTarget(definition);
+    if (!target || (!role && !definition.primaryAgentTarget && !definition.primaryAgentAdapter && !definition.agentAdapters?.length)) return { history };
+    const bot = routePrimaryDsBot(definition);
+    const fields = bot ? undefined : primaryAgentSessionFields(definition, target.provider);
+    const recipient = JSON.stringify([target.provider, target.id, bot ? dsBotActivityBinding(bot) : undefined,
+      fields?.sessionId, fields?.sessionId ? undefined : fields?.sessionName, fields?.workspace, target.provider === "dsh" ? definition.dshBaseUrl : undefined]);
+    return { history, recipient };
+  }
+  const initial = current();
+  if (!initial) throw new Error("Original Gateway is unavailable or does not own the requested Route.");
+  return (kind: "history" | "agent"): boolean => {
+    const live = current();
+    return Boolean(live && live.history === initial.history && (kind === "history" || (initial.recipient && live.recipient === initial.recipient)));
+  };
+}
+
 function memoryConsolidationScheduleTargets(): MemoryConsolidationScheduleTarget[] {
   return runtimes.values()
-    .filter((runtime) => runtime.definition.enabled !== false && !runtime.definition.agentRoleDeviceId)
-    .map((runtime) => {
+    .filter(runtime => memoryAutomationRuleId(runtime.definition))
+    .map(runtime => {
       const roleDir = roleDirForDefinition(runtime.definition);
-      const roleId = roleIdForDefinition(runtime.definition);
+      const roleId = sanitizeRoleId(runtime.definition.agentRoleId);
       return {
         gatewayId: runtime.definition.id,
         roleId,
@@ -5700,12 +5769,18 @@ function deliverAutomaticMemoryConsolidation(
   run: DueMemoryConsolidationRun
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    const current = runtimes.get(target.gatewayId)?.definition;
+    const ruleId = current && memoryAutomationRuleId(current);
+    if (!current || !ruleId || backgroundPersonaId(current) !== target.roleId
+      || path.resolve(roleDirForDefinition(current)).toLowerCase() !== target.roleKey) {
+      throw new Error("Memory automation no longer belongs to this active local role.");
+    }
     const result = triggerGatewayManualRule(target.gatewayId, {
       triggerId: "memory-consolidation",
       triggerName: "记忆沉淀",
       message: `近期记忆已到达 72 小时触发时间，请处理沉淀批次 ${run.runId}。`,
       routeKind: "manual_trigger",
-      ruleId: "memory-consolidation",
+      ruleId,
       triggerSource: "auto"
     }, {
       onSuccess: () => {
@@ -5719,10 +5794,9 @@ function deliverAutomaticMemoryConsolidation(
             timeoutMs: getTimeoutMs("backend.manager.controlPlaneRoutes.onSuccess.currentRoleStorageApplication__.commands.markMemoryConsolidationDelivered.timeoutMs", 30_000)
           }
         ).then(() => {
-          const runtime = runtimes.get(target.gatewayId);
           publishManagerEvent("memory_consolidation_changed", {
             gatewayId: target.gatewayId,
-            roleId: runtime ? roleIdForDefinition(runtime.definition) : target.roleId,
+            roleId: target.roleId,
             runId: run.runId,
             status: "requested"
           });
@@ -5871,7 +5945,7 @@ function applyManagedAgentThreadDefaults(request: AgentThreadRequest): AgentThre
   if (request.action !== "send") return request;
   if (request.model?.trim()) return request;
   const targetRuntime = request.threadId ? runtimeForAgentThreadRequest(request) : undefined;
-  const roleId = targetRuntime && !targetRuntime.definition.agentRoleDeviceId ? roleIdForDefinition(targetRuntime.definition) : "";
+  const roleId = targetRuntime && backgroundPersonaId(targetRuntime.definition);
   const plans = roleId ? publishedRolePlans(roleDirForApi(roleId)) : undefined;
   const bindingModel = plans?.find(plan => planBindingTargetKey(plan.taskBinding ?? {}) === planBindingTargetKey({ agentType: request.agentAdapter, sessionId: request.threadId, instanceBinding: request.instanceBinding }))?.taskBinding?.modelSnapshot?.trim();
   if (bindingModel) return { ...request, model: bindingModel };
@@ -7385,6 +7459,10 @@ async function runPlanFeedbackDelivery(
         record
       ),
       sendToPersona: async (request) => {
+        // A catalog refresh can rebind the same runtime while task delivery is pending.
+        if (runtimes.get(runtime.definition.id) !== runtime || backgroundPersonaId(runtime.definition) !== roleId) {
+          throw new Error("Plan feedback Route no longer belongs to the original local persona.");
+        }
         const routeProfileId = runtime.definition.routeProfiles?.[0]?.id ?? runtime.definition.id;
         const isNotice = request.kind !== "full_feedback";
         const messageId = isNotice
@@ -7580,7 +7658,11 @@ function triggerGatewayLocalAgentMessage(
   assertCurrent?: () => void
 ): Promise<void> {
   assertCurrent?.();
-  const roleId = roleIdForDefinition(runtime.definition);
+  const roleId = backgroundPersonaId(runtime.definition);
+  const current = runtimes.get(runtime.definition.id);
+  if (!roleId || !current || backgroundPersonaId(current.definition) !== roleId) {
+    throw new Error("Select an enabled Route bound to the original local persona.");
+  }
   const routeProfileId = runtime.definition.routeProfiles?.[0]?.id ?? runtime.definition.id;
   const logLabel = argumentPrefix === "plan-feedback" ? "plan feedback" : "role panel";
   const command = childCommand([
@@ -7595,10 +7677,10 @@ function triggerGatewayLocalAgentMessage(
   appendLog(runtime, `${logLabel} requested: ${messageId}`);
   assertCurrent?.();
   return runLocalAgentMessageProcess({ command: command.command, args: command.args, shell: command.shell,
-    cwd: rootDir, env: { ...envFor(runtime.definition), ...deliveryEnv }, text, messageId, label: logLabel,
+    cwd: rootDir, env: deliveryEnv ?? {}, text, messageId, label: logLabel,
     spawnProcess: (executable, args, options) => spawnGatewayCommand(runtime, {
       command: executable, args, shell: options.shell
-    }, deliveryEnv),
+    }, options.env),
     onLog: line => appendLog(runtime, line) });
 }
 
@@ -7608,14 +7690,12 @@ function triggerGatewaySpeechMessage(runtime: GatewayRuntime, record: SpeechIngr
   } | undefined;
   if (!endpoint || typeof endpoint.runAcceptedWork !== "function") return Promise.resolve({ status: "recorded", reason: "endpoint_plugin_disabled", detail: "The original ingress record remains stored; this endpoint is not subscribed." });
   const messageId = record.id;
-  const roleId = roleIdForDefinition(runtime.definition);
   const routeProfileId = record.routeProfileId || runtime.definition.routeProfiles?.[0]?.id || runtime.definition.id;
   const ingressRoot = speechIngressStore.root;
-  const environment = { ...envFor(runtime.definition), RABIROUTE_SPEECH_MESSAGES_DIR: ingressRoot,
+  const environment = { RABIROUTE_SPEECH_MESSAGES_DIR: ingressRoot,
     RABIROUTE_MESSAGE_ENDPOINT_INSTANCE_ID: endpoint.instanceId };
   const command = childCommand([
     `--speech-message=${encodeURIComponent(messageId)}`,
-    `--speech-role=${encodeURIComponent(roleId)}`,
     `--speech-gateway=${encodeURIComponent(runtime.definition.id)}`,
     `--speech-route-profile=${encodeURIComponent(routeProfileId)}`
   ]);
@@ -7820,9 +7900,11 @@ function remoteAgentResultEnvelope(task: RemoteAgentTask, event: RemoteAgentTask
 async function handleRemoteAgentTaskEvent(
   task: RemoteAgentTask,
   event: RemoteAgentTaskEvent,
-  signal: AbortSignal
+  signal: AbortSignal,
+  current?: (kind: "agent") => boolean
 ): Promise<void> {
   if (signal.aborted) return;
+  if (!current?.("agent")) throw new Error("Remote result retained. Original Agent callback ownership is unavailable.");
   const runtime = runtimes.get(task.originGatewayId);
   if (runtime) {
     appendLog(runtime, `remote agent task ${task.taskId} ${event.status ?? task.status}: ${event.summary || event.message || event.error || ""}`.trim());
@@ -7837,21 +7919,11 @@ async function handleRemoteAgentTaskEvent(
   }
 }
 
-function remoteAgentTaskWithGatewayDefaults(request: RemoteAgentTaskRequest): RemoteAgentTaskRequest {
-  if (request.deviceId && request.cwd && request.threadName) {
-    return request;
-  }
-  const originGatewayId = String(
-    request.originGatewayId
-    || request.gatewayId
-    || request.originReplyContext?.gatewayId
-    || [...runtimes.values()][0]?.definition.id
-    || ""
-  ).trim();
-  const definition = originGatewayId ? runtimes.get(originGatewayId)?.definition : undefined;
-  if (!definition) {
-    return request;
-  }
+function remoteAgentTaskWithGatewayDefaults(request: RemoteAgentTaskRequest, capture?: typeof captureGatewayCallback): RemoteAgentTaskRequest {
+  // Older Hubs retain no task-scoped owner and cannot safely complete a newly dispatched task.
+  if (capture !== captureGatewayCallback) throw new Error("Update the Remote Agent plugin to support original Gateway callbacks. Task not sent.");
+  const definition = runtimes.get(request.originGatewayId ?? "")?.definition;
+  if (!definition) throw new Error("Original Gateway not found.");
   return {
     ...request,
     deviceId: request.deviceId || definition.remoteAgentDefaultDeviceId,
@@ -7924,7 +7996,7 @@ function roleForAgentDeliveryTask(sessionId: string, workspace?: string): string
   const definitions = [...gatewayIdsForManagedSession(sessionId, workspace)]
     .map(id => runtimes.get(id)?.definition)
     .filter((definition): definition is GatewayDefinition => Boolean(definition));
-  return localPersonaRoleForAgentTask(definitions, roleIdForDefinition, binding?.roleId);
+  return localPersonaRoleForAgentTask(definitions, binding?.roleId);
 }
 
 function roleDirForApi(roleId: string): string {
@@ -8024,6 +8096,11 @@ function activeGatewayDiagnosticsSnapshotService(): GatewayDiagnosticsSnapshotSe
     }, options)
   });
   return gatewayDiagnosticsSnapshotService;
+}
+
+function readMessageAccountStates(instances: Parameters<typeof messageAccountStates>[0]) {
+  return messageAccountStates(instances, routeCatalogConfig.gateways, activeGatewayDiagnosticsSnapshotService().read(true),
+    id => { const current = runtimes.get(id); return current && gatewayRuntimeState(current); });
 }
 
 function standaloneGatewayPayload(
@@ -8312,9 +8389,10 @@ async function prewarmRolePlanCatalogs(): Promise<boolean> {
     let fulfilled = 0;
     for (const roleDir of roleDirectories) {
       try {
-        knowledgeSearchService?.ensure(path.basename(roleDir), roleDir);
-        await managerCatalogWorkerPool.queryRoleKnowledgeCatalogSnapshot(roleDir, { timeoutMs: getTimeoutMs("backend.manager.controlPlaneRoutes.prewarmRolePlanCatalogs.managerCatalogWorkerPool.queryRoleKnowledgeCatalogSnapshot.timeoutMs", 300_000) });
-        await knowledgeSearchService?.reload(path.basename(roleDir), roleDir);
+        await Promise.all([
+          managerCatalogWorkerPool.queryRoleKnowledgeCatalogSnapshot(roleDir, { timeoutMs: getTimeoutMs("backend.manager.controlPlaneRoutes.prewarmRolePlanCatalogs.managerCatalogWorkerPool.queryRoleKnowledgeCatalogSnapshot.timeoutMs", 300_000) }),
+          knowledgeSearchService?.warm(path.basename(roleDir), roleDir)
+        ]);
         fulfilled += 1;
       } catch (error) {
         managerOperationalLog.record("warn", "role_plan_catalog_prewarm_failed", {
@@ -8346,7 +8424,6 @@ export type StartManagerOptions = {
 };
 
 export async function startManager(options: StartManagerOptions = {}): Promise<void> {
-  roleKnowledgeCatalogsReady = false;
   let activeServer!: http.Server;
   let shuttingDown = false;
   const managerStartingRequest = (_request: http.IncomingMessage, response: http.ServerResponse): void => {
@@ -9429,6 +9506,7 @@ get agentRequests() { return agentRequests; },
 get lanAgentRegistry() { return lanAgentRegistry; },
 get queryMessageHistory() { return queryMessageHistory; },
 get messageServiceRouteDirectory() { return dataDirFor; },
+get messageAccountStates() { return readMessageAccountStates; },
 get createPersonaStorageOperationsContext() { return createPersonaStorageOperationsContext; },
 get allDayRecording() { return allDayRecording; },
 get isLocalMachineRemoteAddress() { return isLocalMachineRemoteAddress; },
@@ -9651,6 +9729,21 @@ set rolesRoot(value) { configRepository.rolesRoot = value; },
 get startActivePlanFeedbackRecovery() { return startActivePlanFeedbackRecovery; },
 set startActivePlanFeedbackRecovery(value) { startActivePlanFeedbackRecovery = value; } }) }),
     Object.freeze({ capability: "host.manager.message-adapter-control@2", value: Object.freeze({ ...managerFeatureHostPorts, get messageEndpointScanProviders() { return messageEndpointScanProviders; },
+      messageAccountHistory: Object.freeze({
+        accountStates: readMessageAccountStates,
+        identity: () => ({ applicationGenerationId: managerHostIdentity?.applicationGenerationId ?? managerInstanceId, managerInstanceId }),
+        routes: () => routeCatalogConfig.gateways,
+        adapters: sharedGatewayAdapterTypes,
+        napcatAccounts: sharedNormalizeNapCatInstances,
+        directoryFor: dataDirFor,
+        historyDirectories: () => {
+          const roles = routeCatalogPersonas();
+          if (!roles.length) return [];
+          const root = path.resolve(managerRolesRoot());
+          return roles.filter(role => path.resolve(role.rolesRoot) === root).map(role => roleDirForApi(role.roleId));
+        },
+        queryHistory: queryMessageHistory
+      }),
 get adapterRuntimes() { return adapterRuntimes; },
 get checkHttpEndpoint() { return checkHttpEndpoint; },
 get managerPluginRoutes() { return managerPluginRoutes; },
@@ -9849,7 +9942,8 @@ get readJsonBody() { return readJsonBody; },
 get registerManagerPluginHandlerRoutes() { return registerManagerPluginHandlerRoutes; },
 get remoteAgentPublicHost() { return remoteAgentPublicHost; },
 get remoteAgentTaskWithGatewayDefaults() { return remoteAgentTaskWithGatewayDefaults; },
-get roleDirForDefinition() { return roleDirForDefinition; },
+get roleDirForDefinition() { return gatewayConversationDirectory; },
+get captureGatewayCallback() { return captureGatewayCallback; },
 get rootDir() { return rootDir; },
 get runtimes() { return runtimes; },
 get remoteAgentHub() { return remoteAgentHub; },
@@ -10695,7 +10789,10 @@ createManagerEventOperationDefinition
       if (handleRemotePersonaResolutionApi(request, requestUrl, response, {
         identity: () => ({ applicationGenerationId: managerHostIdentity?.applicationGenerationId ?? managerInstanceId, managerInstanceId }),
         isLoopback: isLoopbackRemoteAddress,
-        definition: routeId => runtimes.get(routeId)?.definition,
+        definition: routeId => {
+          const definition = runtimes.get(routeId)?.definition;
+          return definition?.enabled ? definition : undefined;
+        },
         verifyCapability: (routeId, roleId, capability) => currentPersonaMessageAuthority().verify(routeId, roleId, capability),
         resolve: definition => resolveRemotePersonaSnapshot(definition, remotePersonaReadContext()),
         reportFailure: (routeId, error) => managerOperationalLog.record("warn", "remote_persona_read_failed", {
@@ -10707,7 +10804,7 @@ createManagerEventOperationDefinition
         identity: { applicationGenerationId: managerHostIdentity?.applicationGenerationId ?? managerInstanceId, managerInstanceId },
         authorize: (routeId, roleId, capability) => {
           const definition = runtimes.get(routeId)?.definition;
-          return Boolean(!managerReadOnly && definition?.enabled && !definition.agentRoleDeviceId && roleIdForDefinition(definition) === roleId
+          return Boolean(!managerReadOnly && definition?.enabled && !definition.agentRoleDeviceId && definition.agentRoleId === roleId
             && currentPersonaMessageAuthority().verify(routeId, roleId, capability));
         },
         readJson: readJsonBody, receive: (roleId, category, message, authorize) => allDayRecording.service.receiveMessage(roleId, category, message, authorize), json: jsonResponse
@@ -10719,25 +10816,37 @@ createManagerEventOperationDefinition
           return;
         }
         const { routeId } = await readJsonBody<{ routeId?: string }>(request, 4096);
+        if (request.aborted || response.destroyed) return;
+        const capability = request.headers[ROLE_CONTEXT_CAPABILITY_HEADER];
+        const admittedOwner = typeof routeId === "string" ? runtimes.get(routeId) : undefined;
+        const admittedGeneration = admittedOwner?.agentStateGeneration;
         const authorized = () => {
-          if (typeof routeId !== "string" || !routeId ||
+          if (shuttingDown || typeof routeId !== "string" || !routeId ||
               request.headers[ROLE_CONTEXT_GENERATION_HEADER] !== (managerHostIdentity?.applicationGenerationId ?? managerInstanceId) ||
               request.headers[ROLE_CONTEXT_MANAGER_HEADER] !== managerInstanceId) return false;
-          const definition = runtimes.get(routeId)?.definition;
-          const capability = request.headers[ROLE_CONTEXT_CAPABILITY_HEADER];
-          return Boolean(definition?.enabled && !definition.agentRoleDeviceId && typeof capability === "string" &&
-            currentPersonaMessageAuthority().verify(routeId, roleIdForDefinition(definition), capability));
+          const owner = runtimes.get(routeId);
+          if (!owner?.definition.enabled || owner.definition.agentRoleDeviceId || typeof capability !== "string") return false;
+          if (owner !== admittedOwner || owner.agentStateGeneration !== admittedGeneration || owner.readiness === "stopping") return false;
+          const active = routeCatalogConfig.gateways.find(item => item.id === routeId);
+          if (!active?.enabled || active.agentRoleDeviceId || active.agentRoleId !== owner.definition.agentRoleId) return false;
+          const roleId = sanitizeRoleId(owner.definition.agentRoleId);
+          return roleId ? currentPersonaMessageAuthority().verify(routeId, roleId, capability)
+            : primarySessionAuthority.verify(owner, active, capability);
         };
-        if (!routeId || !authorized()) {
+        if (!routeId || typeof capability !== "string" || !authorized()) {
           jsonResponse(response, 403, { code: -1, message: "Route identity changed before Primary Agent session recovery." });
           return;
         }
         try {
-          const destination = await recoverConfiguredPrimarySession(routeId, () => {
+          const assertOwner = () => {
             if (!authorized()) throw new Error("Route identity changed during Primary Agent session recovery.");
-          });
+          };
+          const destination = await recoverConfiguredPrimarySession(routeId, capability, assertOwner);
+          if (request.aborted || response.destroyed) return;
+          assertOwner();
           jsonResponse(response, 200, { code: 0, data: destination ?? null });
         } catch (error) {
+          if (request.aborted || response.destroyed) return;
           jsonResponse(response, 503, { code: -1, message: managerOperationalError(error, packageRoot) });
         }
         return;
@@ -10750,7 +10859,7 @@ createManagerEventOperationDefinition
         isLoopback: isLoopbackRemoteAddress,
         verifyCapability: (routeId, roleId, capability) => {
           const definition = runtimes.get(routeId)?.definition;
-          return Boolean(definition && !definition.agentRoleDeviceId && definition.agentRoleId === roleId
+          return Boolean(definition?.enabled && !definition.agentRoleDeviceId && definition.agentRoleId === roleId
             && currentPersonaMessageAuthority().verify(routeId, roleId, capability));
         },
         readJsonBody,
@@ -10928,11 +11037,11 @@ createManagerEventOperationDefinition
     roleKnowledgeRetryTimer = undefined;
   });
   const startPlanDependentBackground = (): void => {
-    if (planDependentBackgroundStarted || planDependentBackgroundFlight || shuttingDown || managerReadOnly) return;
+    if (planDependentBackgroundStarted || planDependentBackgroundFlight || roleKnowledgeRetryTimer || shuttingDown || managerReadOnly) return;
     if (!["ready", "partial"].includes(planStorageStartupLifecycle.snapshot().state)) return;
     if (routeCatalogStartupLifecycle.snapshot().state !== "ready") return;
     planDependentBackgroundFlight = (async () => {
-      roleKnowledgeCatalogsReady = await prewarmRolePlanCatalogs();
+      const roleKnowledgeCatalogsReady = await prewarmRolePlanCatalogs();
       if (shuttingDown) return;
       if (!roleKnowledgeCatalogsReady) {
         roleKnowledgeRetryTimer = setTimeout(() => {

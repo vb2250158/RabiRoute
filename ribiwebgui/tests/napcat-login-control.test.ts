@@ -6,13 +6,13 @@ import ts from "typescript";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
 import * as vue from "vue";
-import * as selection from "../../src/plugins/io.rabiroute.manager.persona/web/persona/messageServiceSelection";
+import * as selection from "../src/messageServices/model/messageServiceSelection";
 import { translateText, setLocale } from "../src/i18n/index";
 import { NapcatState } from "../../src/shared/napcatStateContract";
 
 const pageSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.endpoint.napcat/web/messageEndpoints/NapcatEndpointCard.vue", import.meta.url), "utf8");
 const quickSetupSource = fs.readFileSync(new URL("../src/components/QuickSetupDialog.vue", import.meta.url), "utf8");
-const historySource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/NapcatConversationHistory.vue", import.meta.url), "utf8");
+const historySource = fs.readFileSync(new URL("../src/messageServices/components/NapcatConversationHistory.vue", import.meta.url), "utf8");
 
 const disposePluginTranslations = await registerSourcePluginTranslations();
 test.after(disposePluginTranslations);
@@ -70,12 +70,9 @@ test("QQ history offers sign-in only after the bound instance reports a signed-o
   }
 });
 
-test("QQ history opens just the selected sign-in card, then restores multi-account settings", async () => {
-  const base = new URL("../../src/plugins/io.rabiroute.manager.persona/web/", import.meta.url);
+function accountEditor(t: test.TestContext) {
+  const base = new URL("../src/messageServices/", import.meta.url);
   const read = (file: string) => fs.readFileSync(new URL(file, base), "utf8");
-  assert.doesNotMatch(historySource, /routeScopedAdaptersPath|qqLogin/);
-  assert.match(historySource, /<slot v-if="!deviceId" name="login"/);
-  assert.match(read("pages/MessageServicesPage.vue"), /#login>[\s\S]*?editor\?\.openLogin\(selected\)/);
   const sfc = parse(read("components/MessageEndpointEditor.vue")).descriptor;
   const script = compileScript(sfc, { id: "editor" });
   const code = transformSync(script.content, { loader: "ts", format: "cjs", target: "es2022" }).code;
@@ -83,11 +80,16 @@ test("QQ history opens just the selected sign-in card, then restores multi-accou
   const first = { gatewayId: "one", instanceId: "one", adapter: "napcat", name: "Demo" };
   const target = { ...first, instanceId: "two" };
   const other = { ...target, gatewayId: "other" };
-  const store = {
+  const store = vue.reactive({
+    prepareMessageEndpoint: () => "pending",
+    isSavedGateway: () => false,
+    discardMessageEndpointDraft: () => {},
     ensureRouteConfig: async () => {},
+    loadNetworkOptions: async () => {},
+    ensureDiagnostics: async () => {},
     saving: false,
     gateways: [{ id: first.gatewayId }, { id: other.gatewayId }]
-  };
+  });
   new Function("module", "exports", "require", code)(module, module.exports, (id: string) => {
     if (id === "vue") return vue;
     if (id.endsWith("messageServiceSelection")) return selection;
@@ -97,28 +99,108 @@ test("QQ history opens just the selected sign-in card, then restores multi-accou
     if (id.endsWith("messageEndpointCatalog")) return { messageEndpointCatalog: () => [{ type: "napcat" }] };
     return {};
   });
-  const props = { instances: [first, target, other] };
+  const props = vue.reactive<{ instances: selection.MessageServiceInstance[] }>({ instances: [first, target, other] });
   const events: unknown[][] = [];
   const scope = vue.effectScope();
   const model = scope.run(() => module.exports.default.setup(props, {
     expose() {}, emit: (...args: unknown[]) => events.push(args)
   }));
-  try {
-    await model.openLogin(target);
-    assert.equal(model.editorOpen.value, true);
-    assert.deepEqual(model.rows.value, [target]);
-    model.editorOpen.value = false;
-    model.release();
-    assert.deepEqual(events, [["loginClosed", "one"]]);
-    const opening = model.openLogin(target);
-    props.instances.splice(1, 1);
-    await opening;
-    assert.equal(model.editorOpen.value, false);
-    assert.equal(model.error.value, "消息端实例已不可用");
-    await model.open(first);
-    assert.deepEqual(model.rows.value, [first, other]);
-    assert.equal(model.loginOnly.value, false);
-  } finally { scope.stop(); }
+  t.after(() => scope.stop());
+  return { model, store, events, props, first, target, other };
+}
+
+test("QQ history opens just the selected sign-in card, then restores multi-account settings", async t => {
+  const { model, props, first, target, other, events } = accountEditor(t);
+  assert.doesNotMatch(historySource, /routeScopedAdaptersPath|qqLogin/);
+  assert.match(historySource, /<slot v-if="!deviceId" name="login"/);
+  assert.match(fs.readFileSync(new URL("../src/messageServices/pages/MessageServicesPage.vue", import.meta.url), "utf8"), /#login>[\s\S]*?editor\?\.openLogin\(selected\)/);
+  await model.openLogin(target);
+  assert.equal(model.editorOpen.value, true);
+  assert.deepEqual(model.rows.value, [target]);
+  model.editorOpen.value = false;
+  model.release();
+  assert.deepEqual(events, [["loginClosed", "one"]]);
+  const opening = model.openLogin(target);
+  props.instances.splice(1, 1);
+  await opening;
+  assert.equal(model.editorOpen.value, false);
+  assert.equal(model.error.value, "消息端实例已不可用");
+  await model.open(first);
+  assert.deepEqual(model.rows.value, [first, other]);
+  assert.equal(model.loginOnly.value, false);
+});
+
+test("losing the requested settings account while loading must not open a sibling", async t => {
+  const { model, props, first, target, store } = accountEditor(t);
+  let reads = 0;
+  store.ensureDiagnostics = async () => { reads++; };
+  const opening = model.open(first);
+  props.instances = [target];
+  await opening;
+  assert.equal(model.editorOpen.value, false);
+  assert.equal(model.error.value, "消息端实例已不可用");
+  assert.equal(reads, 0);
+});
+
+test("the login button does not reinterpret an unnumbered identity as a new numbered account", async t => {
+  const { model, props, first, target, store } = accountEditor(t);
+  const old = { ...first, adapter: "mail", instanceId: undefined, acceptsLegacyInstance: true };
+  props.instances = [old];
+  store.ensureDiagnostics = async () => { props.instances = [{ ...target, adapter: "mail" }]; };
+  await model.openLogin(old);
+  assert.equal(model.editorOpen.value, false);
+  assert.equal(model.error.value, "消息端实例已不可用");
+});
+
+test("a narrowed account scope cannot inherit sign-in from an earlier read", async t => {
+  const { model, props, first, store } = accountEditor(t);
+  const single = { ...first, acceptsLegacyInstance: true };
+  props.instances = [single];
+  store.ensureDiagnostics = async () => { props.instances = [{ ...first, acceptsLegacyInstance: false }]; };
+  await model.openLogin(single);
+  assert.equal(model.editorOpen.value, false);
+  assert.equal(model.error.value, "消息端实例已不可用");
+});
+
+test("revoking one account on the same gateway removes its form even during a save", async t => {
+  const { model, props, first, target, store } = accountEditor(t);
+  await model.open(first);
+  props.instances = [first, target];
+  await vue.nextTick();
+  assert.deepEqual(model.rows.value, [first, target]);
+  assert.equal(model.editorOpen.value, true);
+  store.saving = true;
+  props.instances = [target];
+  await vue.nextTick();
+  assert.equal(model.editorOpen.value, false);
+  assert.deepEqual(model.rows.value, []);
+  assert.equal(model.error.value, "消息端实例已不可用");
+});
+
+test("revoking an open login stops the card without a refresh for the removed account", async t => {
+  const { model, props, first, target, events } = accountEditor(t);
+  await model.openLogin(first);
+  props.instances = [target];
+  await vue.nextTick();
+  assert.equal(model.editorOpen.value, false);
+  assert.deepEqual(model.rows.value, []);
+  model.release();
+  assert.deepEqual(events, []);
+});
+
+test("a new account draft is retained when an old account disappears before publication", async t => {
+  const { model, props, first, target } = accountEditor(t);
+  await model.open(first);
+  model.addAccount();
+  props.instances = [target];
+  await vue.nextTick();
+  assert.equal(model.editorOpen.value, true);
+  assert.equal(model.pending.value, "pending");
+  assert.deepEqual(model.rows.value.map((item: selection.MessageServiceInstance) => item.gatewayId), ["one", "pending"]);
+  model.saved("pending");
+  props.instances = [{ ...target, name: "Renamed" }];
+  await vue.nextTick();
+  assert.equal(model.rows.value.length, 2);
 });
 
 test("NapCat login stays inside the Route card and exposes the three supported login modes", () => {
@@ -152,4 +234,27 @@ test("NapCat hides login forms after authentication and rejects conflicting acco
   assert.equal(matches({ event: "login_info", instanceId: "bot", data: { userId: "10000" } }, instance, true), true);
   assert.equal(matches({ instanceId: "other", botUserId: "10000" }, instance, true), false);
   assert.equal(matches({ instanceId: "bot", port: 8790 }, instance, true), false);
+});
+
+test("a replacement Manager or conflicting saved account cannot take over a pending login", async t => {
+  for (const replacement of [true, false]) {
+    const { model, first, store } = accountEditor(t);
+    const meta = vue.reactive({ applicationGenerationId: "same", managerInstanceId: "original" });
+    Object.assign(store, { meta });
+    store.ensureDiagnostics = async () => {
+      if (replacement) meta.managerInstanceId = "replacement";
+      else Object.assign(store.gateways[0], { napcatInstances: [{ id: "other" }] });
+    };
+    await model.openLogin(first);
+    assert.equal(model.editorOpen.value, false);
+    assert.equal(model.error.value, "消息端实例已不可用");
+  }
+});
+
+test("a superseded provider lookup cannot open an unverified account", async t => {
+  const { model, first, store } = accountEditor(t);
+  store.ensureDiagnostics = async () => { Object.assign(store, { diagnosticsLoaded: false }); };
+  await model.openLogin(first);
+  assert.equal(model.editorOpen.value, false);
+  assert.equal(model.error.value, "暂时无法读取账号，请重试。");
 });

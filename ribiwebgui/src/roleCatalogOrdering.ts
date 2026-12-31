@@ -26,8 +26,8 @@ export function sortRoleCardsByLastActive<T extends { role?: { lastActiveAt?: nu
       const roleDifference = roleActivityAt(right.card.role ?? {}) - roleActivityAt(left.card.role ?? {});
       if (roleDifference) return roleDifference;
       // Routes without a persona have no saved conversation, so they follow the role cards.
-      const leftRoleless = left.card.role ? 1 : 0;
-      const rightRoleless = right.card.role ? 1 : 0;
+      const leftRoleless = left.card.role ? 0 : 1;
+      const rightRoleless = right.card.role ? 0 : 1;
       if (leftRoleless !== rightRoleless) return leftRoleless - rightRoleless;
       for (let position = 0; position < Math.min(left.key.length, right.key.length); position++) {
         const difference = String(left.key[position]).localeCompare(String(right.key[position]));

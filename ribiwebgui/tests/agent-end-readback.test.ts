@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AgentEndMachine } from '../src/agentAdapters/agentEndDirectory';
 import type { AgentEndSetupRead } from '../src/agentAdapters/agentEndSetup';
-import { applyLocalSetupReadback } from '../../src/plugins/io.rabiroute.manager.persona/web/agentEndReadback';
+import { applyLocalSetupReadback } from '../src/agentSessions/agentEndReadback';
 
 const agent = (provider: string) => ({ name: provider, agentId: `local:${provider}`, provider, enabled: true, bindable: true });
 const host: AgentEndMachine = { instanceId: 'host', kind: 'host', local: true, connected: true, status: 'online', agents: [agent('copilotCli'), agent('dsh')] };

@@ -69,25 +69,31 @@ async function save() {
   saving.value = true;
   emit("saving", true);
   error.value = "";
+  const finish = store.beginIdentityEdit?.();
+  const owner = store.meta;
   try {
     const submitted = JSON.stringify(draft.value);
-    await saveRabiLinkIdentity(store.meta, rabiLinkIdentityPatch(draft.value, JSON.parse(baseline.value)));
+    await saveRabiLinkIdentity(owner, rabiLinkIdentityPatch(draft.value, JSON.parse(baseline.value)));
+    if (disposed || store.meta !== owner) return;
     if (JSON.stringify(draft.value) === submitted) hydrate();
     else baseline.value = JSON.stringify(rabiLinkDraftFromMeta(store.meta));
   } catch (reason) {
     error.value = userFacingError(reason);
     throw reason;
-  } finally { saving.value = false; emit("saving", false); }
+  } finally { finish?.(); saving.value = false; emit("saving", false); }
 }
 async function confirmReset() {
   if (!reset.dialogOpen || !resetSupported.value || busy.value) return;
   resetting.value = true;
   identityRequest?.abort();
   emit("saving", true);
+  const finish = store.beginIdentityEdit?.();
+  const owner = store.meta;
   try {
     await reset.confirm();
-    if (!disposed && reset.state === "committed") store.meta.rabiGuid = reset.newGuid;
+    if (!disposed && reset.state === "committed" && store.meta === owner) owner.rabiGuid = reset.newGuid;
   } finally {
+    finish?.();
     resetting.value = false;
     if (!disposed) emit("saving", false);
   }

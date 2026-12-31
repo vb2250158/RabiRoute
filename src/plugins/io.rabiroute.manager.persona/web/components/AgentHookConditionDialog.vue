@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import AutomationParameterHelp from "./AutomationParameterHelp.vue";
+import AutomationParameterHelp from "../../../../../ribiwebgui/src/automation/AutomationParameterHelp.vue";
 import { computed, ref, useId, watch } from "vue";
 import { AGENT_HOOK_CONDITIONS, agentHookConditionErrors, type AgentHookCondition, type AgentHookSession } from "@shared/agentHookAutomation";
 

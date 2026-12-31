@@ -22,7 +22,7 @@ async function fixture(t: test.TestContext) {
   const runtimes = new RuntimeRegistry(); runtimes.set("gateway-a", runtime);
   let gate: Promise<void> | undefined, release: (() => void) | undefined, entered: (() => void) | undefined;
   const registry = new ManagerPluginRouteRegistry();
-  const registration = registry.registerOperations("persona", createRolePanelOperations({ runtimes: () => runtimes, roleId: () => "Builder", assertLocalOwner: () => { if (state.denyObject) throw new Error("The requested persona belongs to its remote owner."); },
+  const registration = registry.registerOperations("persona", createRolePanelOperations({ runtimes: () => runtimes, roleId: runtime => runtime.definition.agentRoleId || "", assertLocalOwner: () => { if (state.denyObject) throw new Error("The requested persona belongs to its remote owner."); },
     deliver: async () => { state.accepted++; entered?.(); if (gate) await gate; if (state.failDelivery) throw new Error("Controlled delivery acknowledgement failure"); },
     timelineAppender: () => { if (state.failAppender) throw new Error("Timeline owner not ready"); const ownedRoot = state.activeRoot;
       return async (roleId, message) => { if (state.failAudit) throw new Error("Timeline unavailable after acceptance"); return appendRolePanelTimelineMessageIfAbsent(path.join(ownedRoot, roleId), message); }; },
@@ -45,6 +45,30 @@ async function fixture(t: test.TestContext) {
   const hold = () => { const started = new Promise<void>(resolve => { entered = resolve; }); gate = new Promise<void>(resolve => { release = resolve; }); return { started, release: () => release!() }; };
   return { root, originalRoot, nextRoot, state, runtime, registry, registration, authority, credential, request, send, hold };
 }
+
+test("role panel rejects a disabled or unbound selection before delivery", async t => {
+  const f = await fixture(t);
+  f.runtime.definition.enabled = false;
+  assert.equal((await f.send({ gatewayId: "gateway-a", text: "hello" })).status, 400);
+  f.runtime.definition.enabled = true;
+  f.runtime.definition.agentRoleId = "";
+  const result = await f.send({ text: "hello" });
+  assert.equal(result.status, 400);
+  assert.equal((await result.json()).commitState, "not_started");
+  assert.equal(f.state.accepted, 0);
+});
+
+test("invalid explicit gateway selection never falls back to the first role", async t => {
+  const f = await fixture(t);
+  for (const gatewayId of ["other/route", " ", null]) {
+    const result = await f.send({ gatewayId, text: "fixture" });
+    assert.equal(result.status, 400);
+    assert.equal((await result.json()).commitState, "not_started");
+  }
+  assert.equal(f.state.accepted, 0);
+  assert.equal((await f.send({ text: "legacy" })).status, 202);
+  assert.equal(f.state.accepted, 1);
+});
 
 test("desktop selection rejects a changed persona before native admission", async t => {
   const f = await fixture(t);

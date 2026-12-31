@@ -7,7 +7,7 @@ const component = (file: string) => readFileSync(new URL(
 ), "utf8");
 
 test("group badges keep distinct text and surface pairs even in light mode", () => {
-  const panel = component("QqGroupMembers.vue");
+  const panel = readFileSync(new URL("../src/messageServices/components/QqGroupMembers.vue", import.meta.url), "utf8");
   for (const [selector, role] of [[".qq-member-badge ", "accent"], [".qq-member-badge.qq-owner", "warning"]]) {
     const line = panel.split("\n").find(row => row.startsWith(selector));
     assert.ok(line?.includes("var(--rr-" + role + "-text)"));
@@ -16,7 +16,7 @@ test("group badges keep distinct text and surface pairs even in light mode", () 
 });
 
 test("role and device histories share readable timeline defaults and keyboard feedback", () => {
-  const ruler = component("personaTimelineRuler.css");
+  const ruler = readFileSync(new URL("../src/components/timelineRuler.css", import.meta.url), "utf8");
   const timeline = component("PersonaRoleTimeline.vue");
   const rows = component("personaRecordingReview.css");
   assert.match(ruler, /:focus-visible::before\s*\{[^}]*--timeline-focus,\s*var\(--rr-text\)/);

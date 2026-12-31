@@ -25,6 +25,20 @@ test("only completed CSS animations count as previews, with their original durat
   }
 });
 
+test("prose or a comment mentioning SVG does not grant scripts to a CSS-only animation", () => {
+  const doc = "<html><style>@keyframes ride{}.bike{animation:ride 1s infinite}</style><body><div class=bike></div></body></html>";
+  const mention = "CSS only, without the <svg> element.";
+  for (const text of [mention + "\n" + doc, doc.replace("<body>", "<body><!-- " + mention + " -->")]) {
+    const item = row();
+    applyPelicanFrame(item, { index: 0, state: "complete", text, end: 35 }, String, t);
+    assert.equal(item.phase, "css");
+    assert.equal(item.reason, "未找到 SVG");
+    assert.match(item.html, /script-src 'none'/);
+    assert.doesNotMatch(item.html, /script-src 'unsafe-inline'/);
+    assert.equal(item.text, text);
+  }
+});
+
 test("last results rank by generation duration, then failures and stops, then untested accounts", () => {
   const attempts = [
     { state: "error", end: 6, code: "HTTP_502" },

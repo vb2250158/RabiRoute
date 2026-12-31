@@ -1,4 +1,29 @@
 {
+  "ribiwebgui/src/agentSessions/components/AgentSessions.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      760
+    ]
+  },
+  "ribiwebgui/src/agentSessions/components/HistoryConversationLayout.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      760,
+      1200
+    ]
+  },
+  "ribiwebgui/src/automation/AutomationDeviceAgentPicker.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      540
+    ]
+  },
   "ribiwebgui/src/components/ChatRow.vue": {
     "colors": 0,
     "durations": 0,
@@ -121,6 +146,40 @@
       900
     ]
   },
+  "ribiwebgui/src/components/timelineRuler.css": {
+    "colors": 5,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/messageServices/components/MessageEndpointHistory.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 11,
+    "breakpoints": [
+      760
+    ]
+  },
+  "ribiwebgui/src/messageServices/components/QqForwardMessages.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 2,
+    "breakpoints": [
+      600
+    ]
+  },
+  "ribiwebgui/src/messageServices/components/QqGroupMembers.vue": {
+    "colors": 2,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": []
+  },
+  "ribiwebgui/src/messageServices/components/QqMessageContent.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 2,
+    "breakpoints": []
+  },
   "ribiwebgui/src/pages/LanAgentsPage.vue": {
     "colors": 0,
     "durations": 0,
@@ -157,6 +216,15 @@
     "important": 2,
     "breakpoints": [
       720
+    ]
+  },
+  "ribiwebgui/src/roleClient/components/PersonaChatHistory.vue": {
+    "colors": 0,
+    "durations": 0,
+    "important": 8,
+    "breakpoints": [
+      600,
+      760
     ]
   },
   "ribiwebgui/src/scrollbars.css": {
@@ -266,6 +334,14 @@
     "important": 0,
     "breakpoints": [
       650
+    ]
+  },
+  "src/plugins/io.rabiroute.manager.core/web/computer/DeviceControlHistory.vue": {
+    "colors": 1,
+    "durations": 0,
+    "important": 0,
+    "breakpoints": [
+      560
     ]
   },
   "src/plugins/io.rabiroute.manager.core/web/computer/DeviceInstructionCatalog.vue": {
@@ -392,14 +468,6 @@
       1250
     ]
   },
-  "src/plugins/io.rabiroute.manager.persona/web/components/AutomationDeviceAgentPicker.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": [
-      540
-    ]
-  },
   "src/plugins/io.rabiroute.manager.persona/web/components/AutomationEndpointNav.vue": {
     "colors": 0,
     "durations": 0,
@@ -416,40 +484,6 @@
       520
     ]
   },
-  "src/plugins/io.rabiroute.manager.persona/web/components/HistoryConversationLayout.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": [
-      760,
-      1200
-    ]
-  },
-  "src/plugins/io.rabiroute.manager.persona/web/components/MessageEndpointHistory.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 11,
-    "breakpoints": [
-      760
-    ]
-  },
-  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": [
-      760
-    ]
-  },
-  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaChatHistory.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 8,
-    "breakpoints": [
-      600,
-      760
-    ]
-  },
   "src/plugins/io.rabiroute.manager.persona/web/components/PersonaCompanionActivity.vue": {
     "colors": 1,
     "durations": 0,
@@ -464,14 +498,6 @@
     "important": 0,
     "breakpoints": [
       760
-    ]
-  },
-  "src/plugins/io.rabiroute.manager.persona/web/components/PersonaDeviceControlHistory.vue": {
-    "colors": 1,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": [
-      560
     ]
   },
   "src/plugins/io.rabiroute.manager.persona/web/components/PersonaMessageHistory.vue": {
@@ -505,26 +531,6 @@
     "important": 0,
     "breakpoints": []
   },
-  "src/plugins/io.rabiroute.manager.persona/web/components/QqForwardMessages.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 2,
-    "breakpoints": [
-      600
-    ]
-  },
-  "src/plugins/io.rabiroute.manager.persona/web/components/QqGroupMembers.vue": {
-    "colors": 2,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": []
-  },
-  "src/plugins/io.rabiroute.manager.persona/web/components/QqMessageContent.vue": {
-    "colors": 0,
-    "durations": 0,
-    "important": 2,
-    "breakpoints": []
-  },
   "src/plugins/io.rabiroute.manager.persona/web/components/RoleSkillBrowser.vue": {
     "colors": 0,
     "durations": 0,
@@ -541,12 +547,6 @@
       650,
       999
     ]
-  },
-  "src/plugins/io.rabiroute.manager.persona/web/components/personaTimelineRuler.css": {
-    "colors": 5,
-    "durations": 0,
-    "important": 0,
-    "breakpoints": []
   },
   "src/plugins/io.rabiroute.manager.persona/web/pages/PersonaTemplatePage.vue": {
     "colors": 0,

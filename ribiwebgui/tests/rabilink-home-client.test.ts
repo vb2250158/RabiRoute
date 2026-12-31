@@ -22,6 +22,12 @@ test("home uses one fixed Manager GET without browser application credentials", 
   };
   assert.deepEqual(await readRabiLinkHome(controller.signal, request), data);
 });
+test("directory access errors preserve the HTTP status so previews can be removed", async () => {
+  for (const status of [401, 403, 404]) {
+    await assert.rejects(readRabiLinkHome(new AbortController().signal, async () => new Response("denied", { status })),
+      { status });
+  }
+});
 test("strict DTO parser rejects malformed success and upstream errors instead of zero devices", async () => {
   for (const body of [null, { code: -1 }, { code: 0, data: {} }, { code: 0, data: { ...data, checkedAt: "bad" } }, { code: 0, data: { ...data, devices: [{ ...device, online: "true" }] } }, { code: 0, data: { ...data, devices: [{ ...device, capabilities: [1] }] } }, { code: 0, data: { ...data, devices: [{ ...device, rabiPcVersion: 19 }] } }, { code: 0, data: { ...data, devices: [{ ...device, isLocal: "true" }] } }]) {
     await assert.rejects(readRabiLinkHome(new AbortController().signal, response(body)));

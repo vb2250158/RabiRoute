@@ -78,7 +78,8 @@ export function resolveRolePaths(input: {
   fallbackAgentRoleFile?: unknown;
   fallbackDataDir: string;
 }): ResolvedRolePaths {
-  const roleId = sanitizeRoleId(input.agentRoleId) || sanitizeRoleId(input.fallbackRoleId);
+  const roleId = typeof input.agentRoleId === "string"
+    ? sanitizeRoleId(input.agentRoleId) : sanitizeRoleId(input.fallbackRoleId);
   const roleDir = roleId ? roleFolderPath(input.rolesDir, roleId) : "";
   const rolePath = roleDir
     ? roleFilePath(input.rolesDir, roleId, input.agentRoleFile || input.fallbackAgentRoleFile || "persona.md")

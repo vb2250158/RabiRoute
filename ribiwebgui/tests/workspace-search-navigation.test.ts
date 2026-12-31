@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { searchNavigation, searchRecovery } from "../src/workspace/searchNavigation";
+import { searchNavigation, searchRecovery, searchMatcher } from "../src/workspace/searchNavigation";
+
+test("an empty search returns recent rows without resolving labels for the directory", () => {
+  const source = Array.from({ length: 500 }, (_, i) => i);
+  const search = searchMatcher("");
+  assert.equal(search.matches("设置"), true);
+  for (const limit of [5, 18]) {
+    assert.deepEqual(search.rows(source, limit, () => assert.fail("unexpected label lookup")), source.slice(0, limit));
+  }
+});
+
+test("search stops at the visible match limit and keeps multi-field matching and order", () => {
+  const source = Array.from({ length: 500 }, (_, i) => i);
+  const search = searchMatcher("codex   项目");
+  let visited = 0;
+  const result = search.rows(source, 40, i => {
+    visited++;
+    return ["Codex", i % 2 ? "项目 A" : "其他"];
+  });
+  assert.deepEqual(result, source.filter(i => i % 2).slice(0, 40));
+  assert.equal(visited, 80);
+  assert.deepEqual(search.rows(source, 18, i => ["Codex", i === 499 ? "项目" : "其他"]), [499]);
+});
 
 function dialog(...ids: string[]) {
   const opened: string[] = [], scrolled: string[] = [];

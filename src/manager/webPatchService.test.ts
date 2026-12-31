@@ -406,6 +406,63 @@ test("candidate paths reject traversal and manifest aliases", async context => {
   await assert.rejects(verifyWebPatch(next.source, webPatchHash(raw)), /file record/);
 });
 
+test("Web reconciliation reads confirmed receipts while another write is pending", async context => {
+  const sample = await fixture(context), opened = gate(), release = gate();
+  const candidate = sample.service.status().active!;
+  const first = await sample.service.publish({ ...identity, operationId: "earlier", candidate, expectedRevision: 0 });
+  const rename = fs.rename.bind(fs);
+  const held = context.mock.method(fs, "rename", async (from: Parameters<typeof fs.rename>[0], to: Parameters<typeof fs.rename>[1]) => {
+    if (String(to).endsWith(`${sample.service.status().backend}.json`)) { opened.resolve(); await release.promise; }
+    await rename(from, to);
+  });
+  const publish = sample.service.publish({ ...identity, operationId: "in-flight", candidate, expectedRevision: 1 });
+  try {
+    await Promise.race([opened.promise, publish.then(() => assert.fail("Write did not pause."))]);
+    const probe = Promise.all([sample.service.reconcile("earlier"), sample.service.reconcile("in-flight")]);
+    const result = await Promise.race([probe, new Promise(resolve => setImmediate(() => resolve("blocked")))]);
+    assert.deepEqual(result, [{ state: "committed", receipt: first }, { state: "unknown" }]);
+    assert.equal(sample.service.status().revision, 1);
+    assert.equal(sample.service.status().queued, 1);
+    release.resolve();
+    const committed = await publish;
+    assert.equal(committed.revision, 2);
+    assert.deepEqual(await sample.service.reconcile("in-flight"), { state: "committed", receipt: committed });
+    assert.deepEqual(await sample.service.reconcile("absent"), { state: "not_started" });
+  } finally {
+    release.resolve(); await Promise.allSettled([publish]); held.mock.restore();
+  }
+});
+
+test("Web reconciliation never reports not_started while restoring durable receipts", async context => {
+  const sample = await fixture(context), candidate = sample.service.status().active!;
+  const committed = await sample.service.publish({ ...identity, operationId: "saved", candidate, expectedRevision: 0 });
+  await sample.service.stop();
+  const restored = sample.start();
+  assert.deepEqual(await restored.reconcile("saved"), { state: "unknown" });
+  await restored.ready;
+  assert.deepEqual(await restored.reconcile("saved"), { state: "committed", receipt: committed });
+});
+
+test("Web state rename releases publication without unlinking a consumed temporary name", async context => {
+  const sample = await fixture(context);
+  const file = path.join(sample.stateRoot, "states", "isolated.json");
+  const unlink = fs.unlink.bind(fs), removals: string[] = [];
+  const cleanup = context.mock.method(fs, "unlink", async (target: Parameters<typeof fs.unlink>[0]) => {
+    if (String(target).startsWith(file + ".")) removals.push(String(target));
+    await unlink(target);
+  });
+  try {
+    await writeWebPatchJson(file, { revision: 1 });
+    assert.equal(removals.length, 0);
+    const fail = context.mock.method(fs, "rename", async () => { throw new Error("rename refused"); });
+    try { await assert.rejects(writeWebPatchJson(file, { revision: 2 }), /rename refused/); }
+    finally { fail.mock.restore(); }
+    assert.equal(removals.length, 1);
+    assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), { revision: 1 });
+    assert.deepEqual([...(await fs.readdir(path.dirname(file)))], ["isolated.json"]);
+  } finally { cleanup.mock.restore(); }
+});
+
 test("publication persistence failure is reconciled without replay and receipt reads cannot mutate history", async context => {
   const sample = await fixture(context);
   const next = await sample.candidate();

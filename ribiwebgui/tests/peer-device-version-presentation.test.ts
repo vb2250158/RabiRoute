@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { readRabiLinkHome, rabiLinkDeviceVersionLabel, rabiLinkDeviceKind } from "../src/rabiLinkHomeClient";
-import { personaSourceOptions, personaSourceKey } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/personaSourcePresentation";
+import { personaSourceOptions, personaSourceKey } from "../src/roleClient/personaSourcePresentation";
 import { translateText } from "../src/i18n/index";
 
 const identity = { id: "example-pc", guid: "example-guid", name: "Example PC", online: true, capabilities: [] };

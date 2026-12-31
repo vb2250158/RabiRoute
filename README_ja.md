@@ -28,8 +28,10 @@
 Windows PC を 1 台用意し、既存の Codex Desktop タスクにテストメッセージを送ります。チャットサービスのアカウントは不要です。
 
 1. [最新リリース](https://github.com/vb2250158/RabiRoute/releases/latest)から Windows x64 インストーラー（`*.exe`）をダウンロードします。インストール後、スタートメニューから RabiRoute を起動し、通知領域のメニューから WebGUI を開きます。
-2. ローカルのペルソナを選ぶか作成します。「ロールサービス → ロール設定 → メッセージコネクター」で必要に応じてルートを作成します。Codex を追加して既存のタスクと作業フォルダーを選び、プライマリ Agent に設定して保存します。
-3. Codex Desktop を開いたまま、「チャンネルチェック」の Codex ノードで「配信テスト」を選びます。**元の Codex の会話に同じテスト番号が表示されたら、配信は成功です。**
+2. Codex Desktop を開いたまま、**Agent サービス**でアクセス権のある PC を選びます。既存の Codex セッションを開き、作業フォルダーと直近のメッセージを確認します。
+3. 番号を付けた短いテストメッセージを送信します。**元の Codex の会話に同じ番号が表示されたら、配信は成功です。**
+
+チャットからタスクに自動転送するには、**メッセージサービス**でアカウントを接続し、自動化ルールを設定します。ペルソナを使う場合は、[ペルソナ経由で配信する手順](docs/user-guide/first-route_ja.md)でプライマリ Agent の設定とチャンネルの確認方法を参照してください。
 
 [初回配信の手順とトラブルシューティング](docs/user-guide/first-route_ja.md) · [ソースから起動する](docs/getting-started_ja.md) · [Agent にインストールや更新を依頼する（英語）](INSTALL_en.md)
 
@@ -55,7 +57,7 @@ WebGUI にサンプルの会話、ペルソナ、端末を読み込んで表示�
 
 ## 対応状況
 
-ソースコードのバージョンは `0.15.272` です。インストーラーのバージョンは[リリースページ](https://github.com/vb2250158/RabiRoute/releases/latest)で確認できます。開発は継続中です。QQ（NapCat / OneBot）から Codex Desktop への配信は検証済みです。その他の Agent や端末の対応状況は[機能一覧](docs/current-capabilities_ja.md)を参照してください。
+ソースコードのバージョンは `0.15.273` です。インストーラーのバージョンは[リリースページ](https://github.com/vb2250158/RabiRoute/releases/latest)で確認できます。開発は継続中です。QQ（NapCat / OneBot）から Codex Desktop への配信は検証済みです。その他の Agent や端末の対応状況は[機能一覧](docs/current-capabilities_ja.md)を参照してください。
 
 [ユーザーガイド](docs/user-guide/README_ja.md) · [ドキュメント一覧](docs/README_ja.md) · [変更履歴（英語）](版本更新日志_en.md)
 

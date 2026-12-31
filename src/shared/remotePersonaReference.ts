@@ -1,12 +1,10 @@
+import { ROLE_CONFIGURATION_KEYS } from "./roleConfiguration.js";
 import { sanitizeRoleId } from "./routeIdentity.js";
 
 /** Persona-owned projections must never become an adapter's durable configuration. */
 export function removePersonaOwnedGatewayConfig<T extends object>(value: T): T {
   const result = { ...value };
-  for (const key of [
-    "automationRules", "notificationRules", "recentMessageLimit", "recentMessageLimits",
-    "languageStyle", "codexHooks", "speechTriggerKeywords", "roleNotificationRules", "roleRouteNames"
-  ] as const) {
+  for (const key of [...ROLE_CONFIGURATION_KEYS, "roleNotificationRules", "roleRouteNames"] as const) {
     delete (result as Record<string, unknown>)[key];
   }
   return result;

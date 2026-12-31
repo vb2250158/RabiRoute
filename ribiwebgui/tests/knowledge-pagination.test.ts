@@ -187,8 +187,8 @@ test("knowledge page requests bounded plan pages and progressively renders plans
   assert.doesNotMatch(controlPlaneRoutes, /response\.end\(JSON\.stringify\(body, null, 2\)\)/);
   assert.match(page, /async function refreshPlanKnowledge\(selectedRoleId: string, currentRequest: number\)/);
   assert.match(page, /async function refreshMemoryKnowledge\(selectedRoleId: string, currentRequest: number\)/);
-  assert.match(page, /if \(showsPlanList\.value\) \{\s*await refreshPlanKnowledge\(selectedRoleId, currentRequest\);\s*return;/);
-  assert.match(page, /await refreshMemoryKnowledge\(selectedRoleId, currentRequest\);/);
+  assert.doesNotMatch(page, /useGatewayStore|routeBootstrapLoading|routeSummaryForKey/);
+  assert.match(page, /@click="retryMemoryList"/);
   assert.match(page, /const planError = ref\(""\)/);
   assert.match(page, /const memoryError = ref\(""\)/);
   assert.match(page, /v-if="roleId && showsPlanList && planError"/);
@@ -225,7 +225,7 @@ test("knowledge page requests bounded plan pages and progressively renders plans
   assert.ok(currentTab >= 0 && currentTab < recentMemoryTab && recentMemoryTab < consolidatedMemoryTab && consolidatedMemoryTab < archivedTab);
   assert.match(page, /value="plans"[^>]*>[\s\S]{0,160}t\("当前计划"\)/);
   assert.match(page, /value="consolidated_memory"[^>]*>[\s\S]{0,160}t\("沉淀记忆"\)/);
-  assert.match(page, /\(planModule \? planPageCounts\.archived : 0\) \+ \(memoryModule \? memoryPageCounts\.archived : 0\)/);
+  assert.match(page, /<b>{{ archivedCount }}<\/b>/);
   assert.doesNotMatch(page, /<v-btn value="current"/);
   assert.match(page, /const showsMemoryList = computed\(\(\) => memoryModule\.value && \["recent_memory", "consolidated_memory", "archived"\]\.includes\(activeView\.value\)\)/);
   assert.doesNotMatch(page, /activeView === 'current' \|\| activeView === 'archived'[\s\S]{0,180}knowledge-memory-heading/);

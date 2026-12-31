@@ -73,7 +73,8 @@ async function request(path: string, init: RequestInit = {}): Promise<unknown> {
   const deadline = AbortSignal.timeout(init.method && !["GET", "HEAD"].includes(init.method) ? getTimeoutMs("webgui.plugins.update", 45000) : getTimeoutMs("webgui.plugins.read", 15000));
   const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
   const response = await fetch(path, { ...init, signal, headers: { accept: "application/json", ...init.headers } });
-  const body: unknown = await response.json();
+  // A proxy may send an empty body or HTML for a denied request. Preserve its status.
+  const body: unknown = response.ok ? await response.json() : await response.json().catch(() => undefined);
   if (!response.ok) {
     throw Object.assign(new Error(record(body) && typeof body.message === "string" ? body.message : `HTTP ${response.status}`), { status: response.status });
   }
@@ -123,9 +124,12 @@ export function parsePluginInstances(value: unknown, catalog?: PluginManagementC
   };
 }
 
-export async function readPluginManagementCatalog(signal?: AbortSignal): Promise<PluginManagementCatalog> {
+export async function readPluginManagementCatalog(signal?: AbortSignal, presentation: "full" | "inline" = "full"): Promise<PluginManagementCatalog> {
+  const instanceRead = request("/api/plugins/instances", { signal });
+  // The management list already carries status, revision and the configured manifest.
+  if (presentation === "inline") return parsePluginInstances(await instanceRead);
   const [instances, catalog] = await Promise.allSettled([
-    request("/api/plugins/instances", { signal }), request("/api/plugins/catalog", { signal }).then(parsePluginManagementCatalog)
+    instanceRead, request("/api/plugins/catalog", { signal }).then(parsePluginManagementCatalog)
   ]);
   if (instances.status === "rejected") throw instances.reason;
   return parsePluginInstances(instances.value, catalog.status === "fulfilled" ? catalog.value : undefined);

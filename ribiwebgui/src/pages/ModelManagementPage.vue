@@ -317,7 +317,7 @@ watch([deviceId, remoteKind, remoteRefresh, remoteAuthorityRevision], async ([de
 function refreshRemoteCatalog(): void {
   if (remoteKind.value) remoteRefresh.value++;
 }
-watch(() => Boolean(remoteKind.value), (active, _previous, cleanup) => {
+watch(() => Boolean(deviceId.value && !settings.value && !apiManagement.value && !callsOpen.value), (active, _previous, cleanup) => {
   if (!active) return;
   const events = managerEventSource("/api/events");
   let connected = false;
@@ -672,7 +672,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
 
     <section v-if="!settings && !apiManagement && !callsOpen" :id="servicesOpen ? 'model-services-panel' : 'model-library-panel'"
       class="library-section" role="tabpanel" :aria-label="servicesOpen ? serviceLabel : copy.modelLibrary">
-      <ApiModelServices :key="deviceId + ':' + capability + ':' + servicesOpen" :kind="servicesOpen ? 'all' : capability" :search="search ?? ''"
+      <ApiModelServices :key="deviceId + ':' + capability + ':' + servicesOpen + ':' + (deviceId ? remoteAuthorityRevision : 0)" :kind="servicesOpen ? 'all' : capability" :search="search ?? ''"
         :device-id="deviceId" :library="!servicesOpen" :focused-service="focusedService" :focused-model-service="focusedModelService"
         @model-focus-handled="modelFocusHandled" @saved="serviceSaved">
         <template v-if="!servicesOpen" #navigation>
@@ -697,7 +697,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
             </div>
           </div>
         </template>
-        <template #toolbar="{ canAddApi, addApi, importApi, openAccounts }">
+        <template #toolbar="{ canManage, canAddApi, addApi, importApi, openAccounts }">
           <v-text-field
             v-model="search"
             class="model-search"
@@ -712,20 +712,20 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
           />
           <PeerServerSelect class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
           <div v-if="servicesOpen && !deviceId" class="service-actions">
-            <v-btn variant="outlined" prepend-icon="mdi-import" @click="importApi()">{{ t("从其他电脑导入") }}</v-btn>
-            <v-btn variant="tonal" color="primary" prepend-icon="mdi-account-plus-outline" @click="openAccounts()">{{ isEnglish ? "Add account" : "添加账号" }}</v-btn>
+            <v-btn variant="outlined" prepend-icon="mdi-import" :disabled="!canManage" @click="importApi()">{{ t("从其他电脑导入") }}</v-btn>
+            <v-btn variant="tonal" color="primary" prepend-icon="mdi-account-plus-outline" :disabled="!canManage" @click="openAccounts()">{{ isEnglish ? "Add account" : "添加账号" }}</v-btn>
             <v-menu location="bottom end">
               <template #activator="{ props }">
-                <v-btn v-bind="props" variant="flat" color="secondary" prepend-icon="mdi-plus" append-icon="mdi-chevron-down">
+                <v-btn v-bind="props" :disabled="!canManage" variant="flat" color="secondary" prepend-icon="mdi-plus" append-icon="mdi-chevron-down">
                   {{ t("添加服务") }}
                 </v-btn>
               </template>
               <v-list density="compact">
                 <v-list-item prepend-icon="mdi-api" :disabled="!canAddApi" @click="addApi()"
                   :title="isEnglish ? 'Add API model' : '添加 API 模型'" />
-                <v-list-item prepend-icon="mdi-account-cog-outline" @click="openAccounts('codex')"
+                <v-list-item prepend-icon="mdi-account-cog-outline" :disabled="!canManage" @click="openAccounts('codex')"
                   :title="isEnglish ? 'Codex accounts' : 'Codex 账号'" />
-                <v-list-item prepend-icon="mdi-account-cog-outline" @click="openAccounts('workbuddy')"
+                <v-list-item prepend-icon="mdi-account-cog-outline" :disabled="!canManage" @click="openAccounts('workbuddy')"
                   :title="isEnglish ? 'WorkBuddy accounts' : 'WorkBuddy 账号'" />
               </v-list>
             </v-menu>

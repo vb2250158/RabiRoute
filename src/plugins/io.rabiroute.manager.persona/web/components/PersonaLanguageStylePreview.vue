@@ -6,7 +6,7 @@ import { renderMarkdownPreview } from "../../../../../ribiwebgui/src/markdownPre
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
 import { roleSkillPath, type RoleSkill } from "../../../../../ribiwebgui/src/roleSkillClient";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 
 type CatalogSkill = RoleSkill & { path: string };
 const props = defineProps<{ roleId: string; savedSource: string; draftSource: string }>();

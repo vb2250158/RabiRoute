@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
+import { readRequiredPair, readWithinDeadline } from "../../../../../ribiwebgui/src/readWithinDeadline";
+import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import PersonaIdentityRelationsCard from "./PersonaIdentityRelationsCard.vue";
-import { providePersonaService } from "../persona/personaServiceClient";
+import { providePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 import type { IdentityEndpointAccount, IdentityParticipant } from "../persona/personaIdentityRelationClient";
 import {
   createPersonaVoiceIdentityClient,
@@ -32,6 +35,8 @@ let events: EventSource | undefined;
 let eventsReady = false;
 const voiceIdentityLoading = ref(false);
 const voiceIdentityLoaded = ref(false);
+const voiceReadFailed = ref(false);
+const voiceReadScope = new AbortController();
 const voiceIdentityError = ref("");
 const voiceIdentityNotice = ref("");
 const voiceIdentitySummary = ref<PersonaVoiceTranscriptSummary | null>(null);
@@ -86,9 +91,18 @@ const storedUnassignedVoiceIdentities = computed(() => unassignedVoiceIdentities
 ));
 const unidentifiedVoiceCount = computed(() => unresolvedVoiceprints.value.length + storedUnassignedVoiceIdentities.value.length);
 
+const canUpdateVoice = computed(() => Boolean(voiceIdentitySummary.value)
+  && !voiceReadFailed.value && !voiceIdentityLoading.value && !voiceIdentityBusyKey.value);
+
 async function refreshVoiceIdentityReview(observeConfirmation = false): Promise<void> {
   if (disposed) return;
-  voiceIdentityLoaded.value = true;
+  if (!voiceIdentityLoaded.value) {
+    voiceIdentityLoaded.value = true;
+    if (!personaService.deviceId) {
+      if (typeof speech.acquireStatus === "function") releaseSpeech = speech.acquireStatus("records");
+      else void speech.acquire(release => { releaseSpeech = release; });
+    }
+  }
   if (observeConfirmation) voiceIdentityRefreshObserveQueued = true;
   if (voiceIdentityRefreshRunning) {
     voiceIdentityRefreshQueued = true;
@@ -106,11 +120,15 @@ async function refreshVoiceIdentityReview(observeConfirmation = false): Promise<
       const now = Date.now();
       const from = new Date(now - 24 * 60 * 60 * 1_000).toISOString();
       const to = new Date(now).toISOString();
-      const [summary, identities] = await Promise.all([
-        personaVoiceIdentityClient.summary(roleId, from, to),
-        personaVoiceIdentityClient.identities(roleId)
-      ]);
-      if (disposed) return;
+      const [summary, identities] = await readWithinDeadline(
+        voiceReadScope.signal, getTimeoutMs("webgui.plugins.read", 15000), signal => readRequiredPair(signal,
+          request => personaVoiceIdentityClient.summary(roleId, from, to, request),
+          request => personaVoiceIdentityClient.identities(roleId, request),
+          cause => previewAccessDenied((cause as { status?: number } | null)?.status)
+        )
+      );
+      if (disposed || roleId !== props.roleId) return;
+      voiceReadFailed.value = false;
       voiceIdentitySummary.value = summary.summary;
       voiceIdentities.value = identities.identities;
       if (shouldObserveConfirmation) {
@@ -121,6 +139,14 @@ async function refreshVoiceIdentityReview(observeConfirmation = false): Promise<
       }
     } while (voiceIdentityRefreshQueued);
   } catch (error) {
+    if (disposed) return;
+    voiceReadFailed.value = true;
+    if (previewAccessDenied((error as { status?: number } | null)?.status)) {
+      voiceIdentitySummary.value = null;
+      voiceIdentities.value = [];
+      voiceParticipantSelections.value = {};
+      cancelVoiceConfirmation();
+    }
     voiceIdentityError.value = userFacingError(error);
   } finally {
     voiceIdentityLoading.value = false;
@@ -133,7 +159,8 @@ function voiceIdentityKey(sourceHostId: string | undefined, voiceprintId: string
 }
 
 async function startVoiceConfirmation(): Promise<void> {
-  if (!voiceIdentityLoaded.value) await refreshVoiceIdentityReview();
+  if (!voiceIdentityLoaded.value || voiceReadFailed.value) await refreshVoiceIdentityReview();
+  if (!canUpdateVoice.value || disposed) return;
   voiceIdentityNotice.value = "";
   voiceIdentityError.value = "";
   voiceConfirmation.value = beginPersonaVoiceConfirmation(unresolvedVoiceprints.value);
@@ -199,7 +226,7 @@ function voiceIdentityAssignmentIssue(items: IdentityParticipant[], identity: Pe
 
 async function openVoiceTools(): Promise<void> {
   voiceToolsDialog.value = true;
-  if (!voiceIdentityLoaded.value) await refreshVoiceIdentityReview();
+  if (!voiceIdentityLoaded.value || voiceReadFailed.value) await refreshVoiceIdentityReview();
 }
 
 async function setVoiceIdentity(
@@ -210,7 +237,7 @@ async function setVoiceIdentity(
   participantId?: string | null
 ): Promise<void> {
   const roleId = props.roleId;
-  if (!roleId || !sourceHostId) return;
+  if (!roleId || !sourceHostId || !canUpdateVoice.value || disposed) return;
   const key = voiceIdentityKey(sourceHostId, voiceprintId);
   voiceIdentityBusyKey.value = key;
   voiceIdentityError.value = "";
@@ -284,7 +311,7 @@ watch(() => speech.recordsVersion, () => {
   if (voiceIdentityLoaded.value) void refreshVoiceIdentityReview(true);
 });
 
-onMounted(async () => {
+onMounted(() => {
   events = personaService.events("/api/events");
   events.addEventListener("ready", () => {
     if (eventsReady) {
@@ -299,15 +326,11 @@ onMounted(async () => {
   events.addEventListener("persona_voice_identity_changed", raw => {
     if (voiceIdentityLoaded.value && relevantPersonaEvent(raw)) void refreshVoiceIdentityReview();
   });
-  if (!personaService.deviceId) {
-    const release = await speech.acquire();
-    if (disposed) release();
-    else releaseSpeech = release;
-  }
 });
 
 onBeforeUnmount(() => {
   disposed = true;
+  voiceReadScope.abort();
   events?.close();
   releaseSpeech?.();
 });
@@ -320,6 +343,7 @@ onBeforeUnmount(() => {
       :version="identityRelationsVersion"
       :voice-identities="voiceIdentities"
       :unidentified-voice-count="unidentifiedVoiceCount"
+      :voice-actions-disabled="!canUpdateVoice"
       @unlink-voice="unlinkVoiceIdentity"
       @participants-change="updateIdentityParticipants"
       @accounts-change="updateIdentityEndpointAccounts"
@@ -335,7 +359,7 @@ onBeforeUnmount(() => {
           </div>
           <v-alert v-if="voiceIdentityError" type="error" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityError }}</v-alert>
           <v-alert v-if="voiceIdentityNotice" type="success" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityNotice }}</v-alert>
-          <div v-if="voiceIdentityLoading" class="mb-3" role="status" aria-label="正在读取详情…">
+          <div v-if="voiceIdentityLoading && !voiceIdentitySummary" class="mb-3" role="status" aria-label="正在读取详情…">
             <RrSkeleton variant="cards" :lines="3" />
           </div>
 
@@ -358,9 +382,9 @@ onBeforeUnmount(() => {
               </div>
               <div class="identity-voice-actions">
                 <v-autocomplete v-model="voiceParticipantSelections[voiceIdentityKey(item.sourceHostId, item.voiceprintId)]" :items="voiceParticipantOptions(participants)" label="关联到身份" density="compact" hide-details :disabled="!item.sourceHostId" />
-                <v-btn size="small" color="secondary" variant="tonal" :disabled="!item.sourceHostId || !voiceParticipantSelections[voiceIdentityKey(item.sourceHostId, item.voiceprintId)]" :loading="voiceIdentityBusyKey === voiceIdentityKey(item.sourceHostId, item.voiceprintId)" @click="linkVoiceIdentity(item.sourceHostId, item.sourceHostName, item.voiceprintId)">关联</v-btn>
-                <v-btn size="small" variant="text" :disabled="!item.sourceHostId" :loading="voiceIdentityBusyKey === voiceIdentityKey(item.sourceHostId, item.voiceprintId)" @click="setVoiceIdentity(item.sourceHostId, item.sourceHostName, item.voiceprintId, true)">这是我</v-btn>
-                <v-btn size="small" variant="text" :disabled="!item.sourceHostId" :loading="voiceIdentityBusyKey === voiceIdentityKey(item.sourceHostId, item.voiceprintId)" @click="setVoiceIdentity(item.sourceHostId, item.sourceHostName, item.voiceprintId, false)">其他人</v-btn>
+                <v-btn size="small" color="secondary" variant="tonal" :disabled="!canUpdateVoice || !item.sourceHostId || !voiceParticipantSelections[voiceIdentityKey(item.sourceHostId, item.voiceprintId)]" :loading="voiceIdentityBusyKey === voiceIdentityKey(item.sourceHostId, item.voiceprintId)" @click="linkVoiceIdentity(item.sourceHostId, item.sourceHostName, item.voiceprintId)">关联</v-btn>
+                <v-btn size="small" variant="text" :disabled="!canUpdateVoice || !item.sourceHostId" :loading="voiceIdentityBusyKey === voiceIdentityKey(item.sourceHostId, item.voiceprintId)" @click="setVoiceIdentity(item.sourceHostId, item.sourceHostName, item.voiceprintId, true)">这是我</v-btn>
+                <v-btn size="small" variant="text" :disabled="!canUpdateVoice || !item.sourceHostId" :loading="voiceIdentityBusyKey === voiceIdentityKey(item.sourceHostId, item.voiceprintId)" @click="setVoiceIdentity(item.sourceHostId, item.sourceHostName, item.voiceprintId, false)">其他人</v-btn>
               </div>
             </article>
 
@@ -377,9 +401,9 @@ onBeforeUnmount(() => {
               </div>
               <div class="identity-voice-actions">
                 <v-autocomplete v-model="voiceParticipantSelections[voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)]" :items="voiceParticipantOptions(participants)" label="关联到身份" density="compact" hide-details />
-                <v-btn size="small" color="secondary" variant="tonal" :disabled="!voiceParticipantSelections[voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)]" :loading="voiceIdentityBusyKey === voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)" @click="linkVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId)">关联</v-btn>
-                <v-btn size="small" variant="text" :loading="voiceIdentityBusyKey === voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)" @click="setVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId, true)">这是我</v-btn>
-                <v-btn size="small" variant="text" :loading="voiceIdentityBusyKey === voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)" @click="setVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId, false)">其他人</v-btn>
+                <v-btn size="small" color="secondary" variant="tonal" :disabled="!canUpdateVoice || !voiceParticipantSelections[voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)]" :loading="voiceIdentityBusyKey === voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)" @click="linkVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId)">关联</v-btn>
+                <v-btn size="small" variant="text" :disabled="!canUpdateVoice" :loading="voiceIdentityBusyKey === voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)" @click="setVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId, true)">这是我</v-btn>
+                <v-btn size="small" variant="text" :disabled="!canUpdateVoice" :loading="voiceIdentityBusyKey === voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)" @click="setVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId, false)">其他人</v-btn>
               </div>
             </article>
           </TransitionGroup>
@@ -397,10 +421,10 @@ onBeforeUnmount(() => {
           <div class="d-flex justify-end mb-3"><v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="voiceIdentityLoading" @click="refreshVoiceIdentityReview(true)">刷新最近 24 小时</v-btn></div>
           <v-alert v-if="voiceIdentityError" type="error" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityError }}</v-alert>
           <v-alert v-if="voiceIdentityNotice" type="success" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityNotice }}</v-alert>
-          <div v-if="voiceIdentityLoading" class="mb-3" role="status" aria-label="正在读取详情…">
+          <div v-if="voiceIdentityLoading && !voiceIdentitySummary" class="mb-3" role="status" aria-label="正在读取详情…">
             <RrSkeleton variant="cards" :lines="3" />
           </div>
-          <div class="persona-speech-summary">
+          <div v-if="voiceIdentitySummary" class="persona-speech-summary">
             <div><span>归类覆盖率</span><b>{{ Math.round((voiceIdentitySummary?.coverageRate || 0) * 100) }}%</b></div>
             <div><span>我的发言</span><b>{{ voiceIdentitySummary?.byClassification.user.segments || 0 }} 个分段</b><small data-no-i18n>{{ compactDuration(voiceIdentitySummary?.byClassification.user.speakerDurationSeconds || 0) }}</small></div>
             <div><span>其他人</span><b>{{ voiceIdentitySummary?.byClassification.other.segments || 0 }} 个分段</b><small data-no-i18n>{{ compactDuration(voiceIdentitySummary?.byClassification.other.speakerDurationSeconds || 0) }}</small></div>
@@ -412,7 +436,7 @@ onBeforeUnmount(() => {
               <div v-else-if="voiceConfirmation.status === 'waiting'"><strong>正在等待下一段未归类声纹</strong><div>请尽量保持环境安静，只让本人说话。系统只标记候选，不会自动确认身份。</div></div>
               <div v-else><strong>已找到 {{ voiceConfirmationCandidateCount }} 个本次候选</strong><div>返回“未识别身份”的声纹分类，只确认你能确定的项。</div></div>
               <div class="d-flex ga-2 flex-wrap">
-                <v-btn v-if="voiceConfirmation.status !== 'waiting'" size="small" color="secondary" variant="tonal" prepend-icon="mdi-account-voice" @click="startVoiceConfirmation">{{ voiceConfirmation.status === "found" ? "重新捕获" : "标记下一段" }}</v-btn>
+                <v-btn v-if="voiceConfirmation.status !== 'waiting'" size="small" color="secondary" variant="tonal" prepend-icon="mdi-account-voice" :disabled="!canUpdateVoice" @click="startVoiceConfirmation">{{ voiceConfirmation.status === "found" ? "重新捕获" : "标记下一段" }}</v-btn>
                 <v-btn v-if="voiceConfirmation.status !== 'idle'" size="small" variant="text" @click="cancelVoiceConfirmation">取消</v-btn>
               </div>
             </div>

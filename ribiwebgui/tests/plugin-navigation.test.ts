@@ -10,6 +10,8 @@ import { activateSpeech } from "../../src/plugins/io.rabiroute.manager.speech/we
 import { activate as activateVoiceAssistant } from "../../src/plugins/io.rabiroute.manager.voice-assistant/web/entry";
 import { activate as activateWorkbench } from "../../src/plugins/io.rabiroute.manager.video/web/entry";
 import { buildWebNavigation } from "../src/pluginNavigation";
+import { alternateServiceLocation, serviceMenuKey } from "../src/serviceNavigation";
+import { resolveWebPageCatalog } from "../src/pluginPages";
 import { registeredWebPages, registerTrustedWebPage } from "../src/pluginPages";
 import { rolePathForSelection } from "../src/roleScopedNavigation";
 import { activateWebPluginForTest } from "./web-plugin-test-host";
@@ -20,6 +22,7 @@ const rendererByRoute: Readonly<Record<string, string>> = {
   "route.persona": "builtin.web-page.persona.v1",
   "route.knowledge": "builtin.web-page.knowledge.v1",
   "role.message-history": "builtin.web-page.message-history.v1",
+  "global.message-accounts": "builtin.web-page.message-accounts.v1",
   "role.agent-sessions": "builtin.web-page.agent-sessions.v1",
   "route.persona-sync": "builtin.web-page.persona-sync.v1",
   "route.speech": "builtin.web-page.speech.v1",
@@ -228,6 +231,13 @@ test("roles and voice assistant share one connected services entry alongside Wor
     ]);
     assert.equal(groups.interconnection[0].title, "角色服务");
     assert.deepEqual(buildWebNavigation(voice, "").interconnection.map(item => item.to), ["/voice-assistant"]);
+    const independent = buildWebNavigation([
+      ...voice,
+      ...pair({ id: "overview", owner: builtinOwner("core"), routeId: "route.overview", label: "角色列表", icon: "mdi-view-dashboard-outline", slot: "utility", order: 40 })
+    ], "");
+    assert.deepEqual(independent.interconnection.map(item => [item.title, item.to]), [
+      ["连接概览", "/overview"], ["语音助手", "/voice-assistant"]
+    ]);
   } finally {
     disposeWorkbench();
     disposeVoice();
@@ -235,7 +245,7 @@ test("roles and voice assistant share one connected services entry alongside Wor
 });
 
 
-test("Agent services navigation is independent of role selection and gateway bindings", () => {
+test("Agent and message services open independently while explicit role bookmarks remain available", () => {
   const owner = builtinOwner("persona");
   const contributions = [
     ...pair({ id: "agent-sessions", owner, routeId: "role.agent-sessions", label: "Agent服务", icon: "mdi-forum-outline", slot: "route-primary", order: 34 }),
@@ -255,8 +265,10 @@ test("Agent services navigation is independent of role selection and gateway bin
     ["/message-services", "/roles/agent-sessions"]);
   assert.equal(rolePathForSelection("/roles/demo%20role/message-services", "other"), "/message-services");
   assert.equal(rolePathForSelection("/roles/demo%20role/message-history", "other"), "/roles/other/message-history");
-  assert.equal(rolePathForSelection("/roles/agent-sessions", "demo role"), "/roles/agent-sessions");
-  assert.equal(rolePathForSelection("/roles/demo%20role/agent-sessions", "other"), "/roles/agent-sessions");
+  for (const path of ["/roles/agent-sessions", "/roles/agent-sessions/", "/roles/old/agent-sessions/", "/roles/demo%20role/agent-sessions"]) {
+    assert.equal(rolePathForSelection(path, "other"), "/roles/agent-sessions");
+    assert.equal(rolePathForSelection(path, "other", true), "/roles/other/agent-sessions");
+  }
 });
 
 
@@ -280,4 +292,39 @@ test("diagnostics keeps its direct record pages alongside the Message services s
     assert.deepEqual(groups.interconnection.map(item => item.to), ["/message-services"]);
     assert.ok(registeredWebPages().find(page => page.routeId === "global.deliveries")?.paths.some(path => path.path === "/deliveries"));
   } finally { dispose(); }
+});
+
+test("message accounts retain one menu choice while role history and its old bookmarks remain scoped", () => {
+  const menu = { id: "accounts", icon: "mdi-message-text-outline", slot: "route-primary", label: "消息服务", order: 33 };
+  const old = pair({ ...menu, owner: builtinOwner("persona"), routeId: "role.message-history" });
+  const active = pair({ ...menu, owner: builtinOwner("message-adapter-control"), routeId: "global.message-accounts" });
+  const nav = (rows: unknown[]) => buildWebNavigation(rows, "discarded", "unrelated").interconnection;
+  const pages = (rows: unknown[]) => resolveWebPageCatalog(rows, "ready");
+  for (const items of [active, [...old, ...active], [...active, ...old]]) {
+    const links = nav(items);
+    assert.equal(links.length, 1);
+    assert.equal(links[0]!.to, "/message-accounts");
+    assert.equal(serviceMenuKey(links[0]!.routeId), "role.message-history");
+  }
+  for (const items of [old, [...old, active[0]], [...old, active[1]]]) {
+    assert.deepEqual(nav(items).map(item => item.to), ["/message-services"]);
+  }
+  const query = { gatewayId: "account", adapter: "napcat", instanceId: "account-a" };
+  const hash = "#position";
+  const modern = { path: "/message-accounts", query, hash };
+  const original = { path: "/message-services", query, hash };
+  assert.deepEqual(alternateServiceLocation(original, pages(active)), modern);
+  assert.deepEqual(alternateServiceLocation(modern, pages(old)), original);
+  assert.equal(alternateServiceLocation(modern, pages([...old, ...active])), undefined);
+  assert.equal(alternateServiceLocation(original, pages([...old, ...active])), undefined);
+  assert.equal(alternateServiceLocation(original, pages([])), undefined);
+  assert.equal(alternateServiceLocation({ ...original, meta: { pluginRouteId: "external" } }, pages(active)), undefined);
+  assert.equal(alternateServiceLocation({ ...original, path: "/roles/a/message-history" }, pages(active)), undefined);
+  const scoped = { path: "/roles/a/message-services", query: { ...query, source: "device-b" }, hash };
+  assert.deepEqual(alternateServiceLocation(scoped, pages(active)), modern);
+});
+
+test("the shell keeps its overview grouping outside the installed plugin navigation API", async () => {
+  const navigation = await import("../src/pluginNavigation");
+  assert.deepEqual(Object.keys(navigation).sort(), ["buildWebNavigation", "roleServicesTabs", "roleServicesTitle"]);
 });

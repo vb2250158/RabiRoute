@@ -16,12 +16,17 @@ import SpeechSensitivity from "./SpeechSensitivity.vue";
 import SpeechLevelWaveform from "./SpeechLevelWaveform.vue";
 import SpeechRecognitionDetails from "./SpeechRecognitionDetails.vue";
 
-const props = defineProps<{ subscriberCount: number }>();
 const speech = useSpeechStore();
 const { microphone: status, playback } = storeToRefs(speech);
 const refreshing = ref(false);
 const localError = ref("");
-const error = computed(() => localError.value || speech.error);
+const error = computed(() => localError.value || speech.microphoneReadError || status.value?.error);
+const microphoneLabel = computed(() => {
+  if (error.value) return status.value?.state === "error" ? "麦克风异常" : "读取失败";
+  if (!status.value) return "检查中";
+  if (status.value.state === "error") return "麦克风异常";
+  return status.value.running ? "常驻监听中" : "未启动";
+});
 const showLog = ref(true);
 const stats = computed<SpeechMicrophoneStats>(() => status.value?.stats ?? {
   captured: 0,
@@ -38,34 +43,42 @@ const events = computed(() => status.value?.events ?? []);
 const history = computed(() => status.value?.history ?? []);
 const latestPlayback = computed(() => [...(playback.value?.jobs ?? [])]
   .sort((left, right) => Number(right.updatedAt || 0) - Number(left.updatedAt || 0))[0]);
-const latestRouteEvent = computed(() => events.value.find(event => event.stage === "route"));
+const latestDelivery = computed(() => events.value.reduce<SpeechEvent | undefined>((latest, event) =>
+  event.stage === "route" && (!latest || event.time > latest.time
+    || (event.time === latest.time && event.sequence > latest.sequence)) ? event : latest, undefined));
 type PipelineState = "idle" | "ready" | "active" | "success" | "warning" | "error";
 type PipelineStage = { key: string; label: string; detail: string; state: PipelineState; icon: string };
 
 const pipelineStages = computed<PipelineStage[]>(() => {
   const current = status.value;
   const playbackJob = latestPlayback.value;
-  const routeEvent = latestRouteEvent.value;
-  const microphoneState: PipelineState = current?.state === "error" ? "error" : current?.running ? "success" : "idle";
+  const delivery = latestDelivery.value;
+  const microphoneState: PipelineState = current?.state === "error" ? "error" : error.value ? "warning" : current?.running ? "success" : "idle";
   const vadState: PipelineState = current?.utteranceActive ? "active" : Number(stats.value.captured || 0) > 0 ? "success" : current?.running ? "ready" : "idle";
   const asrState: PipelineState = current?.state === "transcribing" ? "active" : events.value[0]?.kind === "transcription_failed" ? "error" : Number(stats.value.recognized || 0) > 0 ? "success" : current?.running ? "ready" : "idle";
-  let broadcastState: PipelineState = props.subscriberCount === 0 || !current?.running ? "warning" : "ready";
-  if (routeEvent?.kind === "route_submission_failed") broadcastState = "error";
-  else if (routeEvent?.kind === "route_submission_started") broadcastState = "active";
-  else if (routeEvent?.kind === "route_recorded_only") broadcastState = "warning";
-  else if (routeEvent?.kind === "route_delivery_succeeded" || Number(stats.value.submitted || 0) > 0) broadcastState = "success";
-  const broadcastDetail = props.subscriberCount === 0
-    ? "没有 Route 订阅语音消息"
-    : !current?.running
-      ? "等待常驻监听启动"
-      : routeEvent?.message || `等待广播给 ${props.subscriberCount} 个 Route`;
+  let broadcastState: PipelineState = current?.running ? "ready" : "idle";
+  let broadcastDetail = current?.running ? "等待转写结果" : "等待常驻监听启动";
+  if (delivery?.kind === "route_submission_failed" || delivery?.level === "error") {
+    broadcastState = "error";
+    broadcastDetail = "投递失败";
+  } else if (delivery?.kind === "route_submission_started") {
+    broadcastState = "active";
+    broadcastDetail = "正在投递";
+  } else if (delivery?.kind === "route_recorded_only") {
+    broadcastState = "warning";
+    broadcastDetail = "仅记录，未唤醒";
+  } else if (delivery?.kind === "route_delivery_succeeded" || (!delivery && stats.value.delivered > 0)) {
+    broadcastState = "success";
+    broadcastDetail = "已投递";
+  }
+  if (delivery?.message) broadcastDetail = delivery.message;
   let playbackState: PipelineState = "idle";
   if (playbackJob?.status === "playing" || playbackJob?.status === "queued") playbackState = "active";
   else if (playbackJob?.status === "done") playbackState = "success";
   else if (playbackJob?.status === "error") playbackState = "error";
 
   return [
-    { key: "microphone", label: "麦克风", detail: current?.running ? current.state === "playback_suppressed" ? "播放防回流" : "常驻监听中" : "未启动", state: microphoneState, icon: "mdi-microphone-outline" },
+    { key: "microphone", label: "麦克风", detail: current?.state === "playback_suppressed" ? "播放防回流" : microphoneLabel.value, state: microphoneState, icon: "mdi-microphone-outline" },
     { key: "vad", label: "VAD 切句", detail: current?.utteranceActive ? "正在收音" : `已捕获 ${Number(stats.value.captured || 0)} 段`, state: vadState, icon: "mdi-waveform" },
     { key: "asr", label: "ASR 转写", detail: current?.state === "transcribing" ? "正在识别" : `已识别 ${Number(stats.value.recognized || 0)} 段`, state: asrState, icon: "mdi-text-box-search-outline" },
     { key: "route", label: "广播投递", detail: broadcastDetail, state: broadcastState, icon: "mdi-broadcast" },
@@ -128,21 +141,19 @@ async function refresh(): Promise<void> {
       <div class="monitor-actions">
         <RrStatusBadge
           size="small"
-          :label="status?.running ? `常驻监听中 · ${subscriberCount} 个 Route 已订阅` : subscriberCount ? '等待常驻监听启动' : '没有 Route 订阅语音消息'"
-          :tone="status?.running ? 'success' : subscriberCount ? 'warning' : 'neutral'"
+          :label="microphoneLabel"
+          :tone="error || status?.state === 'error' ? 'warning' : status?.running ? 'success' : 'neutral'"
         />
         <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="refreshing" @click="refresh">刷新</v-btn>
       </div>
     </header>
 
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-    <v-alert v-else-if="subscriberCount === 0" type="info" variant="tonal" density="compact" class="mb-3">
-      当前没有 Route 订阅语音消息。到对应 Route 打开“语音消息端”后，主机才会保持常驻监听。
-    </v-alert>
-    <v-alert v-else-if="!status?.running" type="warning" variant="tonal" density="compact" class="mb-3">
-      已有 Route 订阅，但常驻监听尚未启动；系统正在恢复主机语音服务，可刷新查看最新状态。
+    <v-alert v-else-if="status && !status.running" type="info" variant="tonal" density="compact" class="mb-3">
+      本机尚未开始监听。请检查语音助手和麦克风设置。
     </v-alert>
 
+    <template v-if="status">
     <div class="pipeline-strip">
       <article v-for="stage in pipelineStages" :key="stage.key" class="pipeline-stage" :class="stageClass(stage.state)">
         <div class="pipeline-icon"><v-icon size="22">{{ stage.icon }}</v-icon></div>
@@ -170,7 +181,7 @@ async function refresh(): Promise<void> {
         <span>转写线 {{ Number(status?.config.transcribeThreshold || 0).toFixed(3) }}</span>
         <span>待识别 {{ status?.pending || 0 }}</span>
       </div>
-      <SpeechSensitivity />
+      <SpeechSensitivity v-if="speech.status?.state === 'online'" />
     </div>
 
     <div class="monitor-counters">
@@ -196,7 +207,7 @@ async function refresh(): Promise<void> {
             <div><strong>{{ event.message }}</strong><span v-if="eventDetail(event)">{{ eventDetail(event) }}</span></div>
           </div>
         </div>
-        <RrEmptyState v-else class="monitor-log-empty" compact icon="mdi-pulse" title="暂无事件。任意 Route 开启语音消息端后，这里会显示收音、识别和广播投递。" />
+        <RrEmptyState v-else class="monitor-log-empty" compact icon="mdi-pulse" title="暂无事件。开始监听后，这里会显示收音、识别和投递记录。" />
       </div>
       <div class="monitor-log-panel">
         <div class="panel-title">最近转写</div>
@@ -211,6 +222,7 @@ async function refresh(): Promise<void> {
         <RrEmptyState v-else class="monitor-log-empty" compact icon="mdi-text-box-search-outline" title="还没有转写结果。" />
       </div>
     </div>
+    </template>
   </section>
 </template>
 

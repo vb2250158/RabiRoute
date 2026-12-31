@@ -116,3 +116,125 @@ for (const mode of ["hash", "size", "ancestor", "containment", "html"] as const)
   }
   await assert.rejects(verifyWebPatch(f.root, expected), /verification failed|symbolic links|missing asset/);
 });
+
+test("Web verification shares parent checks only after all participating paths have resolved", async t => {
+  const f = await fixture(t);
+  f.manifest.files.splice(8);
+  const expected = await f.save();
+  const names = [f.root, ...f.manifest.files.map(file => path.join(f.root, file.path))];
+  const paths = new Map<string, string>();
+  for (const name of names) paths.set(name, await fs.realpath(name));
+  // Resolve in one turn so all eight paths qualify for this directory check.
+  t.mock.method(fs, "realpath", async (file: Parameters<typeof fs.realpath>[0]) => paths.get(String(file))!);
+  const lstat = fs.lstat.bind(fs), web = path.join(f.root, "web"), assets = path.join(web, "assets");
+  const counts = new Map<string, number>();
+  t.mock.method(fs, "lstat", async (file: Parameters<typeof fs.lstat>[0]) => {
+    const name = String(file);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    return lstat(file);
+  });
+  assert.deepEqual(await verifyWebPatch(f.root, expected), f.manifest);
+  assert.equal(counts.get(web), 1);
+  assert.equal(counts.get(assets), 1);
+  for (const name of names.slice(1)) assert.equal(counts.get(name), 2);
+});
+
+test("Web verification rechecks a directory for a later path without waiting for the slowest file", async t => {
+  const f = await fixture(t), expected = await f.save();
+  const realpath = fs.realpath.bind(fs), lstat = fs.lstat.bind(fs);
+  const slow = path.join(f.root, "web/index.html"), directory = path.join(f.root, "web/assets");
+  const late = path.join(directory, "6.js");
+  let release!: () => void, notify!: () => void, changed = false;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const detected = new Promise<void>(resolve => { notify = resolve; });
+  t.mock.method(fs, "realpath", async (file: Parameters<typeof fs.realpath>[0]) => {
+    if (String(file) === slow) await held;
+    if (String(file) === late) changed = true;
+    return realpath(file);
+  });
+  t.mock.method(fs, "lstat", async (file: Parameters<typeof fs.lstat>[0]) => {
+    if (String(file) === directory && changed) {
+      notify();
+      return { isSymbolicLink: (): boolean => true };
+    }
+    return lstat(file);
+  });
+  const work = verifyWebPatch(f.root, expected);
+  const rejected = assert.rejects(work, /symbolic links/);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([detected, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("A slow unrelated file blocked the next path.")), 3_000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+    release();
+    await rejected;
+  }
+});
+
+for (const mode of ["replace", "grow"] as const) test(`Web verification rejects ${mode} during hashing`, async t => {
+  const f = await fixture(t), expected = await f.save();
+  const target = await fs.realpath(path.join(f.root, "web/assets/0.js")), stat = fs.stat.bind(fs);
+  let changed = false;
+  t.mock.method(fs, "stat", async (file: Parameters<typeof fs.stat>[0]) => {
+    const before = await stat(file);
+    if (String(file) === target && !changed) {
+      changed = true;
+      if (mode === "grow") await fs.appendFile(target, "extra");
+      else {
+        await fs.rename(target, target + ".old");
+        await fs.copyFile(target + ".old", target);
+        await fs.utimes(target, 1, 1);
+      }
+    }
+    return before;
+  });
+  await assert.rejects(verifyWebPatch(f.root, expected), /verification failed/);
+  assert.ok(changed);
+});
+
+test("Web verification stops metadata reads on return from a cancelled realpath", async t => {
+  const f = await fixture(t), expected = await f.save(), controller = new AbortController();
+  const realpath = fs.realpath.bind(fs), lstat = fs.lstat.bind(fs);
+  const reason = new Error("owner stopped");
+  let late = 0;
+  t.mock.method(fs, "realpath", async (file: Parameters<typeof fs.realpath>[0]) => {
+    const resolved = await realpath(file);
+    if (String(file) !== f.root) controller.abort(reason);
+    return resolved;
+  });
+  t.mock.method(fs, "lstat", async (file: Parameters<typeof fs.lstat>[0]) => {
+    if (controller.signal.aborted) late++;
+    return lstat(file);
+  });
+  await assert.rejects(verifyWebPatch(f.root, expected, controller.signal),
+    (error: unknown) => error === reason || (error as { cause?: unknown })?.cause === reason);
+  assert.equal(late, 0);
+});
+
+test("Web verification stops before opening a file if cancellation arrives during stat", async t => {
+  const f = await fixture(t);
+  f.manifest.files.splice(2);
+  const expected = await f.save(), controller = new AbortController();
+  const reason = new Error("stop before open"), stat = fs.stat.bind(fs);
+  let count = 0, release!: () => void;
+  const both = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(fs, "stat", async (file: Parameters<typeof fs.stat>[0]) => {
+    const result = await stat(file);
+    if (++count === 2) { controller.abort(reason); release(); }
+    await both;
+    return result;
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      assert.rejects(verifyWebPatch(f.root, expected, controller.signal), (error: unknown) => error === reason),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("File checks did not settle.")), 3_000); })
+    ]);
+    assert.equal(count, 2);
+  } finally {
+    clearTimeout(timer);
+    release();
+  }
+});

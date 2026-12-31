@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import ts from "typescript";
 import * as vue from "vue";
+import { deferred } from "./deferred";
 import { volcanoCatalog } from "../../packages/desktop-voice-service/src/speech-catalog.mjs";
 import * as catalog from "../src/components/apiModelCatalog";
 import type { ApiModelLibraryRow } from "../src/components/modelLibraryPresentation";
@@ -23,8 +24,15 @@ const configured = { view: "configured", services: [row("Studio", "compatible")]
 const subscriptions = { view: "subscriptions", services: [row("Codex · A", "codex-subscription"), row("WorkBuddy · B", "workbuddy-http")], providers: {} };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-type ServiceFixture = { configured(): Promise<unknown>; post(value: Record<string, unknown>): Promise<unknown> };
-async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?: (kind: string) => Promise<unknown>, fixture?: ServiceFixture,
+type ServiceFixture = {
+  configured?(): Promise<unknown>;
+  metadata?(): Promise<unknown>;
+  request?(path: string, init: RequestInit): Promise<unknown>;
+  post?(value: Record<string, unknown>): Promise<unknown>;
+};
+const metadata = () => ({ ok: true, json: async () => ({ applicationGenerationId: "generation", managerInstanceId: "manager" }) });
+
+async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?: (kind: string) => Promise<unknown>, fixture: ServiceFixture = {},
   focus?: { focusedService: string; focusedModelService: string }) {
   const window = new EventTarget();
   const document = Object.assign(new EventTarget(), { hidden: false });
@@ -40,13 +48,13 @@ async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?:
     "../readPreviewCache": {
       readPersistentPreview: () => undefined,
       writePersistentPreview: (key: string[], value: unknown) => previews.set(key[1], value),
-      previewAccessDenied: (status: number) => status === 403
+      previewAccessDenied: (status: number) => [401, 403, 404].includes(status)
     },
     "./apiModelCatalog": {
       ...catalog, readSharedApiModels: (_device: string, kind: string) => shared!(kind),
       readApiModelCatalog: async (view: string, signal: AbortSignal) => {
         assert.ok(signal instanceof AbortSignal);
-        return view === "configured" ? fixture ? fixture.configured() : configured : read();
+        return view === "configured" ? fixture.configured?.() ?? configured : read();
       },
       requestApiModel: async (path: string, init: RequestInit) => {
         assert.equal(path, "/api/model-services/api-models");
@@ -54,27 +62,32 @@ async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?:
         const headers = new Headers(init.headers);
         assert.equal(headers.get("x-rabiroute-expected-application-generation-id"), "generation");
         assert.equal(headers.get("x-rabiroute-expected-manager-instance-id"), "manager");
-        return fixture!.post(JSON.parse(String(init.body)));
+        if (fixture.request) return fixture.request(path, init);
+        if (!fixture.post) assert.fail("unexpected API model write");
+        return fixture.post(JSON.parse(String(init.body)));
       }
     }
   };
   runInNewContext(outputText, {
     window, document, module, exports: module.exports, AbortController, AbortSignal, setTimeout: queueMicrotask,
-    fetch: async (url: string) => {
+    fetch: (url: string) => {
       assert.equal(url, "/meta");
-      return { ok: true, json: async () => ({ applicationGenerationId: "generation", managerInstanceId: "manager" }) };
+      return fixture.metadata?.() ?? metadata();
     },
     require: (name: string) => name.endsWith(".vue") ? {} : mocks[name] ?? required(name)
   });
   const compiled = module.exports as { default: vue.ComponentOptions };
   const props = vue.reactive({ kind: "all", search: "", deviceId: shared ? "peer" : "", ...focus });
-  const state = scope.run(() => compiled.default.setup!(props, { expose() {}, emit: (event: string) => events.push(event) } as vue.SetupContext)) as {
+  const state = scope.run(() => compiled.default.setup!(props, { attrs: {}, slots: {}, expose() {}, emit: (name: string) => { events.push(name); } })) as {
     rows: vue.ComputedRef<ApiModelLibraryRow[]>;
     detailId: vue.Ref<string>; catalogModelId: vue.Ref<string>;
     apiLoading: vue.ComputedRef<boolean>; apiFailed: vue.ComputedRef<boolean>; subscriptionsLoading: vue.ComputedRef<boolean>;
     protocols: vue.ComputedRef<{value: string; title: string}[]>; key: vue.Ref<string>;
     providerAccount: vue.ComputedRef<catalog.ApiModelService>; arkStatus: vue.ComputedRef<catalog.VolcengineCatalog>;
-    draft: vue.Ref<catalog.ApiModelService>; speechSettings: vue.ComputedRef<boolean>; saveNotice: vue.Ref<string>; accountError: vue.Ref<string>;
+    draft: vue.Ref<catalog.ApiModelService | undefined>; original: vue.Ref<catalog.ApiModelService | undefined>;
+    catalogDetail: vue.ComputedRef<unknown>; accountsOpen: vue.Ref<unknown>; importOpen: vue.Ref<boolean>;
+    sharedDetail: vue.Ref<{ id: string } | undefined>; canManage: vue.ComputedRef<boolean>; importApi(): void; openAccounts(): void;
+    speechSettings: vue.ComputedRef<boolean>; saveNotice: vue.Ref<string>; accountError: vue.Ref<string>;
     speechModelOptions: vue.ComputedRef<{ value: string }[]>; speechBilling: vue.ComputedRef<{ value: string }[]>;
     speechVoices: vue.ComputedRef<typeof volcanoCatalog.tts.voices>; speechIssue: vue.ComputedRef<string>;
     applySpeechModel(model: string): void; applyRecognitionMode(mode: string): void;
@@ -84,7 +97,7 @@ async function mount(t: test.TestContext, read: () => Promise<unknown>, shared?:
   start!();
   t.after(() => { stop(); scope.stop(); });
   await settle();
-  return { state, window, document, events, refresh: () => requestPageRefresh(window), previews, names: () => Array.from(state.rows.value, r => r.name).sort() };
+  return { state, window, document, events, emitted: events, refresh: () => requestPageRefresh(window), previews, names: () => Array.from(state.rows.value, r => r.name).sort() };
 }
 
 const volcano = { id: "volcengine", label: "火山豆包", defaults: {} };
@@ -182,6 +195,7 @@ test("Ark authentication failure leaves the speech owner and per-model settings 
   state.openService("saved-asr");
   assert.equal(state.speechSettings.value, true);
   state.chooseProtocol("provider:volcengine");
+  assert.ok(state.draft.value);
   assert.equal(state.draft.value.kind, "asr");
   state.key.value = randomUUID();
   await state.save();
@@ -199,6 +213,7 @@ async function speechEditor(t: test.TestContext, initial: catalog.ApiModelServic
   });
   state.editApiModel(state.rows.value[0].id);
   state.openService(initial.id!);
+  assert.ok(state.draft.value);
   return { state, writes, events, draft: state.draft.value };
 }
 
@@ -346,8 +361,11 @@ test("platform search works across a long list, including aliases and spaced nam
   assert.deepEqual(filterPlatforms(list, "unknown"), []);
 });
 
+const rosterFixture = { accounts: [{ id: "old", username: "first@example.com" }], available: [], writable: true,
+  identity: { applicationGenerationId: "fixture-generation", managerInstanceId: "fixture-manager" } };
+
 async function mountAccounts(t: test.TestContext, props: { initial: catalog.LoginProvider; accountId?: string; signIn?: boolean; forSwitch?: boolean },
-  requestApiModel: (path: string, init: RequestInit) => Promise<unknown>) {
+  requestApiModel: (path: string, init: RequestInit) => Promise<unknown>, deadline = (ms: number) => AbortSignal.timeout(ms)) {
   const dialog = new URL("../src/components/SubscriptionAccounts.vue", import.meta.url);
   const script = compileScript(parse(readFileSync(dialog, "utf8")).descriptor, { id: "accounts" });
   const compiled = ts.transpileModule(script.content, {
@@ -365,7 +383,8 @@ async function mountAccounts(t: test.TestContext, props: { initial: catalog.Logi
     "./QuotaAccountNote.vue": {}
   };
   runInNewContext(compiled.outputText, {
-    window, document, module, exports: module.exports, AbortController, AbortSignal, clearTimeout, setTimeout, Error,
+    window, document, module, exports: module.exports, AbortController, clearTimeout, setTimeout, Error,
+    AbortSignal: { any: (signals: AbortSignal[]) => AbortSignal.any(signals), timeout: deadline },
     setInterval: () => assert.fail("account discovery must not poll"),
     require: (name: string) => mocks[name] ?? required(name)
   });
@@ -373,9 +392,11 @@ async function mountAccounts(t: test.TestContext, props: { initial: catalog.Logi
   const scope = vue.effectScope();
   t.after(() => scope.stop());
   const state = scope.run(() => dialogComponent.default.setup!(props, {
-    expose() {}, emit: (...args: unknown[]) => { events.push(args); }
-  } as vue.SetupContext)) as {
+    attrs: {}, slots: {}, expose() {}, emit: (...args: unknown[]) => { events.push(args); }
+  })) as {
     dialogTitle: vue.ComputedRef<string>; accountSearch: vue.Ref<string>;
+    load(next?: catalog.LoginProvider): Promise<void>; loading: vue.Ref<boolean>; needsReadback: vue.ComputedRef<boolean>;
+    roster: vue.Ref<typeof rosterFixture | undefined>; update(account: { id: string }, action: "remove"): Promise<void>;
     renewalAccount: vue.ComputedRef<{ id: string } | undefined>; error: vue.Ref<string>;
     challenge: vue.Ref<{ loginId: string } | undefined>; poll(current: { loginId: string }): Promise<void>;
     start(id?: string, mode?: "device"): Promise<void>; stopLogin(): void;
@@ -385,6 +406,118 @@ async function mountAccounts(t: test.TestContext, props: { initial: catalog.Logi
   return { window, document, state, stop: stop!, events, changes: () => events.filter(([name]) => name === "changed").length };
 }
 
+test("a stuck account lookup releases sign-in and a reread never replays it", async t => {
+  const calls: string[] = [];
+  const late = deferred<unknown>();
+  const deadlines: AbortController[] = [];
+  let signal: AbortSignal | null | undefined;
+  const { state, stop, events } = await mountAccounts(t, { initial: "codex", accountId: "old", signIn: true }, async (_, init) => {
+    calls.push(init.method || "GET");
+    if (calls.length !== 1) return rosterFixture;
+    signal = init.signal;
+    return late.promise; // Prove that even a transport ignoring abort cannot overwrite the reread.
+  }, ms => {
+    assert.equal(ms, 15_000);
+    const clock = new AbortController();
+    deadlines.push(clock);
+    return clock.signal;
+  });
+  t.after(stop);
+  assert.equal(state.loading.value, true);
+  deadlines[0].abort(new DOMException("late", "TimeoutError"));
+  await settle();
+  assert.equal(signal?.aborted, true);
+  assert.equal(state.loading.value, false);
+  assert.ok(state.error.value);
+  await state.load();
+  late.resolve({ ...rosterFixture, accounts: [] });
+  await settle();
+  assert.equal(state.renewalAccount.value?.id, "old");
+  assert.equal(state.error.value, "");
+  assert.deepEqual(calls, ["GET", "GET"]);
+  assert.deepEqual(events, []);
+});
+
+test("only confirmed account lists permit writes and a denied read clears private rows", async t => {
+  const calls: string[] = [];
+  const { state, stop, events } = await mountAccounts(t, { initial: "codex" }, async (_, init) => {
+    calls.push(init.method || "GET");
+    if (calls.length === 2) throw Object.assign(new Error("HTTP_503"), { status: 503 });
+    if (calls.length === 3) throw Object.assign(new Error("HTTP_403"), { status: 403 });
+    return rosterFixture;
+  });
+  t.after(stop);
+  await state.load();
+  assert.equal(state.roster.value?.accounts[0].id, "old");
+  assert.equal(state.needsReadback.value, true);
+  await state.start("old", "device");
+  await state.update({ id: "old" }, "remove");
+  await state.load();
+  assert.equal(state.roster.value, undefined);
+  assert.match(state.error.value, /权限/);
+  await state.load();
+  assert.equal(state.needsReadback.value, false);
+  assert.deepEqual(calls, ["GET", "GET", "GET", "GET"]);
+  assert.deepEqual(events, []);
+});
+
+test("desktop access loss retires an old roster and late reads respect the current owner", async t => {
+  const pending = deferred<unknown>();
+  let reads = 0;
+  const { state, window, stop, events } = await mountAccounts(t, { initial: "workbuddy" }, async () => {
+    reads++;
+    if (reads === 2) return pending.promise;
+    if (reads === 4) throw Object.assign(new Error("HTTP_401"), { status: 401 });
+    return { ...rosterFixture, accounts: [{ id: String(reads) }] };
+  });
+  t.after(stop);
+  window.dispatchEvent(new Event("focus"));
+  await state.load();
+  pending.reject(Object.assign(new Error("HTTP_403"), { status: 403 }));
+  await settle();
+  assert.equal(state.roster.value?.accounts[0].id, "3");
+  window.dispatchEvent(new Event("focus"));
+  await settle();
+  assert.equal(state.roster.value, undefined);
+  assert.match(state.error.value, /登录/);
+  assert.deepEqual(events, []);
+});
+
+test("an ambiguous write stays with its original provider until a matching GET succeeds", async t => {
+  const calls: string[] = [];
+  const { state, stop, events } = await mountAccounts(t, { initial: "codex" }, async (_, init) => {
+    calls.push(init.method || "GET");
+    if (init.method === "DELETE") throw new TypeError("connection closed");
+    return rosterFixture;
+  });
+  t.after(stop);
+  await state.update({ id: "old" }, "remove");
+  await state.update({ id: "old" }, "remove");
+  await state.load("workbuddy");
+  assert.deepEqual(events, []);
+  await state.load("codex");
+  await state.load();
+  assert.deepEqual(events, [["changed", "codex", true]]);
+  assert.deepEqual(calls, ["GET", "DELETE", "GET", "GET", "GET"]);
+});
+
+test("an interrupted login launch cannot issue a second start on readback", async t => {
+  const calls: string[] = [];
+  const { state, stop, events } = await mountAccounts(t, { initial: "codex" }, async (_, init) => {
+    calls.push(init.method || "GET");
+    if (init.method === "POST") throw new TypeError("connection closed");
+    return rosterFixture;
+  });
+  t.after(stop);
+  await state.start("old", "device");
+  await state.start("old", "device");
+  assert.equal(state.needsReadback.value, true);
+  await state.load();
+  assert.equal(state.needsReadback.value, false);
+  assert.deepEqual(calls, ["GET", "POST", "GET"]);
+  assert.deepEqual(events, []);
+});
+
 test("renewal follows the selected ID across browser and device sign-in, while adding has no target", async t => {
   const accounts = [
     { id: "first", username: "first@example.com" },
@@ -392,7 +525,7 @@ test("renewal follows the selected ID across browser and device sign-in, while a
   ];
   const starts: (string | undefined)[] = [];
   const { state, stop } = await mountAccounts(t, { initial: "codex", signIn: true, accountId: "second" }, async (path, init) => {
-    if (path.endsWith("-accounts")) return { accounts, writable: true, identity: {} };
+    if (path.endsWith("-accounts")) return { ...rosterFixture, accounts };
     const body = JSON.parse(String(init.body));
     if (body.action === "start") starts.push(body.accountId);
     return { loginId: "example" };
@@ -421,7 +554,7 @@ async function mountRenewal(t: test.TestContext, forSwitch: boolean, poll: () =>
   const accounts = [{ id: "first", username: "first@example.com" }, { id: "second", username: "second@example.com" }];
   const requests: unknown[] = [];
   const dialog = await mountAccounts(t, { initial: "codex", signIn: true, accountId: "second", forSwitch }, async (path, init) => {
-    if (path.endsWith("-accounts")) return { accounts, writable: true, identity: {} };
+    if (path.endsWith("-accounts")) return { ...rosterFixture, accounts };
     const body = JSON.parse(String(init.body));
     requests.push(body);
     if (body.action === "poll") return poll();
@@ -446,7 +579,7 @@ test("only switch authorization returns the selected ID once, ordinary renewal j
 });
 
 test("cancelling a switch ignores a late successful sign-in for the same challenge", async t => {
-  const pending = Promise.withResolvers<unknown>();
+  const pending = deferred<unknown>();
   const { state, events, poll, requests } = await mountRenewal(t, true, () => pending.promise);
   const reading = poll();
   state.stopLogin();
@@ -470,7 +603,7 @@ test("a mismatched account or failed sign-in never proceeds to a desktop switch"
 
 test("a proxy rejection during sign-in keeps the selected account and offers actionable guidance", async t => {
   const { state, stop } = await mountAccounts(t, { initial: "codex", signIn: true, accountId: "first" }, async path => {
-    if (path.endsWith("-accounts")) return { accounts: [{ id: "first", username: "first@example.com" }], writable: true, identity: {} };
+    if (path.endsWith("-accounts")) return { ...rosterFixture, accounts: [{ id: "first", username: "first@example.com" }] };
     throw Error("MODEL_SERVICE_CODEX_PROXY_REQUIRED");
   });
   t.after(stop);
@@ -481,7 +614,7 @@ test("a proxy rejection during sign-in keeps the selected account and offers act
 test("the WorkBuddy account dialog refreshes on return and stops when closed", async t => {
   let reads = 0;
   const { window, document, changes, stop } = await mountAccounts(t, { initial: "workbuddy" },
-    async () => ({ accounts: [], desktop: [{ id: String(++reads) }] }));
+    async () => ({ ...rosterFixture, accounts: [], desktop: [{ id: String(++reads) }] }));
   assert.equal(reads, 1);
   document.hidden = true;
   window.dispatchEvent(new Event("focus"));
@@ -515,7 +648,7 @@ test("returning from WorkBuddy scans subscriptions once and skips hidden tabs", 
 });
 
 test("configured rows remain usable and loading stays visible until subscriptions arrive", async t => {
-  const pending = Promise.withResolvers<unknown>();
+  const pending = deferred<unknown>();
   const { state, names } = await mount(t, () => pending.promise);
   assert.deepEqual(names(), ["Studio"]);
   assert.equal(state.apiLoading.value, true);
@@ -525,6 +658,193 @@ test("configured rows remain usable and loading stays visible until subscription
   assert.deepEqual(names(), ["Codex API", "Studio", "WorkBuddy API"]);
   assert.equal(state.apiLoading.value, false);
   assert.equal(state.apiFailed.value, false);
+});
+
+test("shared rows appear before slow categories and a denial immediately closes the affected detail", async t => {
+  const first = deferred<unknown>();
+  const second = deferred<unknown>();
+  let denied = false;
+  const { refresh, names, state, previews } = await mount(t, async () => assert.fail("unexpected subscription read"), async kind => {
+    if (kind === "image") return denied ? second.promise : first.promise;
+    if (kind === "llm" && denied) throw Object.assign(Error("denied"), { status: 403 });
+    return { services: kind === "llm" ? configured.services : [] };
+  });
+  assert.deepEqual(names(), ["Studio"]);
+  assert.equal(state.apiLoading.value, true);
+  first.resolve({ services: [{ ...row("Image", "compatible"), kind: "image" }] });
+  await settle();
+  assert.deepEqual(names(), ["Image", "Studio"]);
+  assert.equal(state.apiLoading.value, false);
+  assert.equal(previews.has("shared"), false);
+  state.editApiModel("Studio");
+  assert.equal(state.sharedDetail.value?.id, "Studio");
+  denied = true;
+  const receipt = refresh();
+  await settle();
+  assert.deepEqual(names(), ["Image"]);
+  assert.equal(state.sharedDetail.value, undefined);
+  assert.equal(state.apiLoading.value, true);
+  second.resolve({ services: [] });
+  assert.equal((await receipt)[0].updated, false);
+  assert.deepEqual(names(), []);
+  assert.equal(state.apiLoading.value, false);
+  assert.equal(state.apiFailed.value, true);
+});
+
+test("superseded shared categories cannot overwrite newer responses", async t => {
+  const stale = deferred<unknown>();
+  let reads = 0;
+  const { refresh, names } = await mount(t, async () => assert.fail("unexpected subscription read"), async kind => {
+    if (kind !== "llm") return { services: [] };
+    return ++reads === 1 ? stale.promise : configured;
+  });
+  assert.equal((await refresh())[0].updated, true);
+  stale.resolve({ services: [row("Old", "compatible")] });
+  await settle();
+  assert.deepEqual(names(), ["Studio"]);
+});
+
+test("a configured denial clears local details and prevents reopening account and import actions", async t => {
+  let denied = false;
+  const { state, refresh, names, previews } = await mount(t, async () => subscriptions, undefined, {
+    configured: async () => {
+      if (denied) throw Object.assign(Error("denied"), { status: 403 });
+      return configured;
+    }
+  });
+  state.editApiModel(state.rows.value.find(item => item.name === "Codex API")!.id);
+  assert.ok(state.catalogDetail.value);
+  denied = true;
+  assert.equal((await refresh())[0].updated, false);
+  assert.deepEqual(names(), []);
+  assert.equal(state.catalogDetail.value, undefined);
+  assert.equal(state.catalogModelId.value, "");
+  assert.equal(previews.get("configured"), undefined);
+  assert.equal(previews.get("subscriptions"), undefined);
+  state.openAccounts();
+  state.importApi();
+  assert.equal(state.accountsOpen.value, undefined);
+  assert.equal(state.importOpen.value, false);
+});
+
+test("a configured denial during metadata or POST clears the editor and ignores late completions", async t => {
+  for (const pending of ["metadata", "post"]) {
+    const gate = deferred<unknown>();
+    const lateSubscriptions = deferred<unknown>();
+    let denied = false;
+    let writes = 0;
+    const { state, refresh, names, emitted, previews } = await mount(t, () => lateSubscriptions.promise, undefined, {
+      configured: async () => {
+        if (denied) throw Object.assign(Error("denied"), { status: 403 });
+        return configured;
+      },
+      metadata: async () => pending === "metadata" ? gate.promise : metadata(),
+      request: async () => { writes++; return gate.promise; }
+    });
+    state.editApiModel("Studio");
+    assert.equal(state.draft.value?.id, "Studio");
+    state.key.value = "test-only";
+    const saving = state.save();
+    await settle();
+    denied = true;
+    assert.equal((await refresh())[0].updated, false);
+    assert.equal(state.draft.value, undefined);
+    assert.equal(state.original.value, undefined);
+    assert.equal(state.key.value, "");
+    gate.resolve(pending === "metadata" ? metadata() : configured.services[0]);
+    lateSubscriptions.resolve(subscriptions);
+    await saving;
+    await settle();
+    assert.equal(writes, pending === "metadata" ? 0 : 1);
+    assert.deepEqual(names(), []);
+    assert.equal(previews.get("subscriptions"), undefined);
+    assert.deepEqual(emitted, []);
+  }
+});
+
+test("metadata from before a later refresh cannot dispatch a stale edit", async t => {
+  const gate = deferred<unknown>();
+  let writes = 0;
+  const { state, refresh } = await mount(t, async () => subscriptions, undefined, {
+    metadata: () => gate.promise,
+    request: async () => { writes++; return configured.services[0]; }
+  });
+  state.editApiModel("Studio");
+  state.draft.value!.name = "Pending edit";
+  const saving = state.save();
+  assert.equal((await refresh())[0].updated, true);
+  gate.resolve(metadata());
+  await saving;
+  assert.equal(writes, 0);
+  assert.equal(state.draft.value?.name, "Pending edit");
+});
+
+test("a denied write supersedes an older outstanding catalog refresh", async t => {
+  const slow = deferred<unknown>();
+  const post = deferred<unknown>();
+  let reads = 0, writes = 0;
+  const { state, refresh, names, emitted } = await mount(t, async () => subscriptions, undefined, {
+    configured: async () => ++reads === 1 ? configured : slow.promise,
+    request: async () => { writes++; return post.promise; }
+  });
+  state.editApiModel("Studio");
+  state.key.value = "test-only";
+  const saving = state.save();
+  await settle();
+  const receipt = refresh();
+  post.reject(Object.assign(Error("denied"), { status: 403 }));
+  await saving;
+  slow.resolve(configured);
+  assert.deepEqual(await receipt, []);
+  assert.deepEqual(names(), []);
+  assert.equal(state.key.value, "");
+  assert.equal(state.draft.value, undefined);
+  assert.equal(writes, 1);
+  assert.deepEqual(emitted, []);
+});
+
+test("a transient catalog failure preserves a read-only draft and refresh never replays an uncertain write", async t => {
+  let unavailable = false, writes = 0;
+  const { state, refresh, emitted } = await mount(t, async () => subscriptions, undefined, {
+    configured: async () => {
+      if (unavailable) throw Object.assign(Error("offline"), { status: 503 });
+      return configured;
+    },
+    request: async () => { writes++; throw Object.assign(Error("unknown"), { status: 503 }); }
+  });
+  state.editApiModel("Studio");
+  state.draft.value!.name = "Unsaved";
+  unavailable = true;
+  assert.equal((await refresh())[0].updated, false);
+  assert.equal(state.draft.value?.name, "Unsaved");
+  assert.equal(state.canManage.value, false);
+  await state.save();
+  assert.equal(writes, 0);
+  unavailable = false;
+  assert.equal((await refresh())[0].updated, true);
+  assert.equal(state.draft.value?.name, "Unsaved");
+  await state.save();
+  assert.equal(state.canManage.value, false);
+  await state.save();
+  assert.equal((await refresh())[0].updated, true);
+  assert.equal(writes, 1);
+  assert.deepEqual(emitted, []);
+});
+
+test("a confirmed local save sends one identity-bound write and clears the draft", async t => {
+  const requests: RequestInit[] = [];
+  const { state, emitted } = await mount(t, async () => subscriptions, undefined, {
+    request: async (_path, init) => { requests.push(init); return configured.services[0]; }
+  });
+  state.editApiModel("Studio");
+  state.key.value = "test-only";
+  await Promise.all([state.save(), state.save()]);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, "POST");
+  assert.equal(new Headers(requests[0].headers).get("x-rabiroute-expected-manager-instance-id"), "manager");
+  assert.equal(state.draft.value, undefined);
+  assert.equal(state.key.value, "");
+  assert.deepEqual(emitted, ["saved"]);
 });
 
 test("a failed shared category does not remove other categories or report a complete refresh", async t => {
@@ -546,7 +866,7 @@ test("a failed shared category does not remove other categories or report a comp
 });
 
 test("a partial HTTP success is displayed then completed without a page refresh", async t => {
-  const current = Promise.withResolvers<unknown>();
+  const current = deferred<unknown>();
   let reads = 0;
   const { state, names } = await mount(t, async () => ++reads === 1
     ? { ...subscriptions, pending: true, services: subscriptions.services.slice(1) }
@@ -573,7 +893,7 @@ test("permanently pending discovery ends with a retry and leaves ready services 
 });
 
 test("the toolbar refresh waits for new subscriptions and ignores late responses", async t => {
-  const stale = Promise.withResolvers<unknown>(), current = Promise.withResolvers<unknown>();
+  const stale = deferred<unknown>(), current = deferred<unknown>();
   let reads = 0;
   const { refresh, names, state } = await mount(t, () => ++reads === 1 ? stale.promise : current.promise);
   const receipt = refresh();

@@ -31,7 +31,7 @@ watch([visibleEndpoints, () => props.modelValue], ([options, selected]) => {
   <nav v-if="visibleEndpoints.length" class="automation-endpoint-nav" :aria-label="label || '消息类型'">
     <button v-for="option in visibleEndpoints" :key="option.value" type="button"
       class="automation-endpoint-tab" :class="{ 'is-selected': modelValue === option.value }"
-      :aria-pressed="modelValue === option.value" @click="$emit('update:modelValue', option.value)">
+      :aria-pressed="modelValue === option.value" @click="modelValue !== option.value && $emit('update:modelValue', option.value)">
       <AgentAvatar v-if="'agent' in option" :provider="option.value" :size="20" aria-hidden="true" />
       <MessageEndpointIcon v-else :endpoint="option.value" :fallback="option.icon" :size="20" />
       <span class="automation-endpoint-caption">{{ option.title }}

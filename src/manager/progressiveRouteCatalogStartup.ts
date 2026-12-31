@@ -2,11 +2,15 @@ import path from "node:path";
 import type { GatewayDefinition } from "../shared/gatewayConfigModel.js";
 import { normalizePersonaFile } from "../shared/routePaths.js";
 import { sanitizeRoleId } from "../shared/routeIdentity.js";
-import { BoundedStorageStartup, type StorageAttempt, type StorageStartupLimits } from "./boundedStorageStartup.js";
+import { BoundedStorageStartup, type StorageAttempt, type StorageItemFailure, type StorageStartupLimits } from "./boundedStorageStartup.js";
 import { routeCatalogSnapshotIdentities } from "./routeCatalogIdentity.js";
+import { readCatalogDirectory, useCatalogDirectoryThread } from "./routeCatalogDirectoryRead.js";
 import { createStorageStartupProcess } from "./storageStartupProcess.js";
 import type { StartupProcessFactory } from "./progressivePlanStorageStartup.js";
 import type { RouteCatalogPersonaPresentation, RouteCatalogSnapshot, RouteCatalogTransactionInput } from "./routeCatalogTransaction.js";
+
+export type ProgressiveRouteCatalogAttempt = StorageAttempt<RouteCatalogSnapshot> & Readonly<{ storageError?: Error }>;
+type CatalogRead = "catalog_recovery" | "route_directories" | "route" | "role_directories" | "persona";
 
 export class ProgressiveRouteCatalogStartup {
   private readonly gateways = new Map<string, GatewayDefinition>();
@@ -23,7 +27,7 @@ export class ProgressiveRouteCatalogStartup {
     input: RouteCatalogTransactionInput,
     onProgress: (snapshot: RouteCatalogSnapshot) => void | Promise<void>,
     baseline?: RouteCatalogSnapshot
-  ): StorageAttempt<RouteCatalogSnapshot> {
+  ): ProgressiveRouteCatalogAttempt {
     const roots = JSON.stringify([input.rootDir, input.routeRoot, input.rolesRoot, input.managerPort]);
     if (roots !== this.roots) {
       this.gateways.clear();
@@ -41,6 +45,13 @@ export class ProgressiveRouteCatalogStartup {
     const scope = new BoundedStorageStartup(this.options.limits);
     const create: StartupProcessFactory = this.options.processFactory
       ?? (task => createStorageStartupProcess(task, this.options.terminateTimeoutMs));
+    const directories = (root: string, catalog: "routes" | "roles") => {
+      if (this.options.processFactory || !useCatalogDirectoryThread(root)) {
+        return create<string[]>({ kind: "directories", root, ...(catalog === "routes" ? { catalog } : {}) });
+      }
+      return readCatalogDirectory({ root, catalog, requestId: input.requestId, attemptToken: input.attemptToken },
+        this.options.terminateTimeoutMs);
+    };
     let failures = 0;
     let enumeratedRoutes = false;
     const snapshot = (incomplete: boolean): RouteCatalogSnapshot => {
@@ -65,19 +76,25 @@ export class ProgressiveRouteCatalogStartup {
       publication = publication.then(() => onProgress(snapshot(true)));
       return publication;
     };
-    const failed = async (): Promise<void> => {
+    // Keep one bounded diagnostic on the attempt, outside the public snapshot.
+    // Child messages and storage keys can include private paths and identities.
+    let storageError: Error | undefined;
+    const recordFailure = async (stage: CatalogRead, issue: StorageItemFailure | { kind: "connection_conflict" }): Promise<void> => {
+      const phase = "phase" in issue && issue.phase ? ", " + issue.phase : "";
+      storageError ??= new Error(`Route catalog startup has unavailable storage items. First failure at ${stage} (${issue.kind}${phase}).`);
       failures += 1;
       if (enumeratedRoutes || this.gateways.size || this.personas.size) await publish();
     };
+    const failed = (stage: CatalogRead) => (_item: unknown, issue: StorageItemFailure) => recordFailure(stage, issue);
     const result = (async () => {
       await scope.run([input],
         taskInput => create<boolean>({ kind: "catalog_recovery", input: taskInput }),
-        () => {}, failed);
+        () => {}, failed("catalog_recovery"));
       if (failures) return snapshot(true);
       let routeNames: string[] | undefined;
       await scope.run([input.routeRoot],
-        root => create<string[]>({ kind: "directories", root, catalog: "routes" }),
-        async (_root, names) => { routeNames = names; enumeratedRoutes = true; await publish(); }, failed);
+        root => directories(root, "routes"),
+        async (_root, names) => { routeNames = names; enumeratedRoutes = true; await publish(); }, failed("route_directories"));
       if (routeNames) {
         const discovered = new Set(routeNames);
         for (const [name, existing] of this.gateways) {
@@ -91,7 +108,7 @@ export class ProgressiveRouteCatalogStartup {
               else this.gateways.delete(name);
             }
             await publish();
-          }, failed);
+          }, failed("route"));
       }
       const roles = new Map<string, { rolesRoot: string; roleId: string; files: Set<string>; referenced: boolean }>();
       const rootsToRead = new Set([path.resolve(input.rolesRoot)]);
@@ -104,7 +121,9 @@ export class ProgressiveRouteCatalogStartup {
         roles.set(key, item);
       };
       for (const definition of this.gateways.values()) {
-        if (definition.agentRoleDeviceId) continue;
+        // Each local owner returns its current file in the persona read. The
+        // previous connection may have changed or disappeared since the last snapshot.
+        if (definition.agentRoleDeviceId || definition.roleConnection) continue;
         const roleId = sanitizeRoleId(definition.agentRoleId);
         if (!roleId) continue;
         const configured = String(definition.rolesDir || "").trim();
@@ -114,11 +133,11 @@ export class ProgressiveRouteCatalogStartup {
       }
       const enumerated = new Set<string>();
       await scope.run([...rootsToRead],
-        root => create<string[]>({ kind: "directories", root }),
+        root => directories(root, "roles"),
         (root, names) => {
           enumerated.add(root);
           for (const name of names) put(root, name);
-        }, failed);
+        }, failed("role_directories"));
       for (const [key, persona] of this.personas) {
         if (!rootsToRead.has(persona.rolesRoot)
           || (enumerated.has(persona.rolesRoot) && !roles.has(key))) this.personas.delete(key);
@@ -138,18 +157,18 @@ export class ProgressiveRouteCatalogStartup {
           if (connection !== undefined) {
             const previousId = existingConnections.get(item.roleId);
             if (connection && this.gateways.has(connection.id) && connection.id !== previousId) {
-              await failed();
+              await recordFailure("persona", { kind: "connection_conflict" });
               return;
             }
             if (previousId && previousId !== connection?.id) this.gateways.delete(previousId);
             if (connection) this.gateways.set(connection.id, connection);
           }
-          if (persona.isPersona || item.referenced) this.personas.set(key, persona);
+          if (persona.isPersona || item.referenced || connection) this.personas.set(key, persona);
           else this.personas.delete(key);
           await publish();
-        }, failed);
+        }, failed("persona"));
       return snapshot(failures > 0);
     })();
-    return { result, cancel: () => scope.cancel(), waitForExit: () => scope.waitForExit() };
+    return { result, get storageError() { return storageError; }, cancel: () => scope.cancel(), waitForExit: () => scope.waitForExit() };
   }
 }

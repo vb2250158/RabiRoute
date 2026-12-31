@@ -180,3 +180,38 @@ test('a page mounted while successor metadata is pending still owns its original
   try {f.catalog=[next];await refresh({initialization:'background'});await until(()=>asked);release=retainMountedTrustedWebPage('lifecycle.late-page');metadata.release();await until(()=>!pending());assert.equal(started,0);assert.equal(stopped,0);release();await until(()=>started===1);assert.equal(stopped,1);}
   finally{metadata.release();release();}
 }));
+
+test("an overdue page activation exposes recovery while retaining the original owner", async t => fixture(async f => {
+  const activation = gate(), deadlines: AbortController[] = [];
+  t.mock.method(AbortSignal, "timeout", () => {
+    const controller = new AbortController();
+    deadlines.push(controller);
+    return controller.signal;
+  });
+  const snapshot = { generation: "active", revision: { plugins: 2, contributions: 2 } };
+  const presentation = {
+    ...snapshot, schemaVersion: 2 as const, host: "web" as const,
+    plugins: [{ instanceId: "main", pluginId: "fixture.main", status: "active" as const,
+      manifest: { id: "fixture.main", version: "1", hosts: ["web"] as const, capabilities: [] } }],
+    contributions: [{ instanceId: "main", pluginId: "fixture.main", kind: "page", surface: "web.pages", hosts: ["web"] }]
+  };
+  globalThis.fetch = async () => Response.json({ code: 0, data: { modules: [descriptor("main")], catalogSnapshot: snapshot } });
+  let starts = 0, stops = 0;
+  f.activate = async () => { starts++; await activation.promise; return () => { stops++; }; };
+  const read = () => refresh({ initialization: "background", presentation });
+  try {
+    await read();
+    await until(() => starts === 1);
+    assert.equal(pending(presentation), true);
+    deadlines.at(-1)!.abort(new DOMException("read deadline", "TimeoutError"));
+    assert.equal(pending(presentation), false);
+    assert.equal(pending(), true);
+    await read();
+    assert.equal(starts, 1);
+    assert.equal(stops, 0);
+  } finally {
+    activation.release();
+    await dispose();
+  }
+  assert.equal(stops, 1);
+}));

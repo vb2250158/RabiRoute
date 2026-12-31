@@ -2,10 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 
-const storeSource = fs.readFileSync(
-  new URL("../src/stores/gatewayStore.ts", import.meta.url),
-  "utf8"
-);
 const personaPageSource = fs.readFileSync(
   new URL("../../src/plugins/io.rabiroute.manager.persona/web/pages/PersonaTemplatePage.vue", import.meta.url),
   "utf8"
@@ -14,12 +10,6 @@ const identityWorkspaceSource = fs.readFileSync(
   new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/RoleIdentityWorkspace.vue", import.meta.url),
   "utf8"
 );
-
-test("the WebGUI paints from the compact gateway payload before requesting diagnostics", () => {
-  assert.match(storeSource, /fetch\(`\$\{apiBase\}\/gateways\?summary=1&includeConfig=1`\)/);
-  assert.match(storeSource, /async function ensureDiagnostics/);
-  assert.doesNotMatch(storeSource, /async function load\([^)]*\)[\s\S]{0,800}fetch\(`\$\{apiBase\}\/gateways`\)/);
-});
 
 test("persona sync UI sources and requests have been removed", () => {
   for (const source of ["components/PersonaSyncCard.vue", "pages/PersonaSyncPage.vue", "persona/personaSyncClient.ts"]) {

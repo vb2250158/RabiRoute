@@ -2,7 +2,7 @@ import { Marked, type Token, type Tokens } from "marked";
 import type { RoleChatRow } from "../../../../roleChatLedger";
 import type { PersonaChatHistoryPage } from "@shared/personaChatHistory";
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
-import { createPersonaService } from "../../../io.rabiroute.manager.persona/web/persona/personaServiceClient";
+import { createPersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 
 export type RoleChatPreview = { text: string; receivedAt: string; source: "ledger" | "archive" };
 export type RoleChatPreviewTarget = { roleId: string; source: string };

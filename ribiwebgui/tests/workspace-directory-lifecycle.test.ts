@@ -4,22 +4,33 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import * as Vue from "vue";
-import * as sessions from "../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient";
+import * as sessions from "../src/agentSessions/state/agentSessionClient";
 import { sessionState } from "../src/historySessionState";
+import { roleAgentSessionsPath } from "../src/roleScopedNavigation";
 import { previewAccessDenied } from "../src/readPreviewCache";
 
 const source = readFileSync(new URL("../src/workspace/directory.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
-function workspace(t: test.TestContext, firstStatus = 200, role = "R", laterStatus = 503) {
+function workspace(t: test.TestContext, firstStatus = 200, role = "R", laterStatus = 503, standalone = false, source = "") {
   const accountId = Vue.ref<string | undefined>();
   const loading = Vue.ref(false), error = Vue.ref(""), unavailable = Vue.ref<string[]>([]);
   const refresh = t.mock.fn((_force?: boolean) => {});
   const local = { id: "local", name: "Local", online: true, kind: "local" };
-  const read = t.mock.fn(() => ({ pages: [{ sourceId: "local", key: "local\u0000local:codex",
+  const selection = t.mock.fn((_source: string, _role: string) => undefined);
+  const read = t.mock.fn((_source: string, _role: string) => ({ pages: [{ sourceId: "local", key: "local\u0000local:codex",
     node: local, agent: { provider: "codex" }, tasks: [{ id: "old", title: "Old" }] }] }));
   const invalidate = t.mock.fn((_source: string, _role: string, _empty: undefined) => {});
+  const scans: { signal: AbortSignal; scope: string; reply: (status: string) => void; deny: () => void }[] = [];
+  class ComputerControlClient {
+    list(signal: AbortSignal, scope = "all") {
+      return new Promise((resolve, reject) => {
+        scans.push({ signal, scope, reply: status => resolve({ computers: [{ id: "pc", status }] }),
+          deny: () => reject({ status: 403 }) });
+      });
+    }
+  }
   const streams: EventTarget[] = [];
   function subscribe() {
     const stream = Object.assign(new EventTarget(), { close() {} });
@@ -32,12 +43,14 @@ function workspace(t: test.TestContext, firstStatus = 200, role = "R", laterStat
   let requests = 0;
   const shared = { accountId, loading, error, unavailable, refresh, sessions: Vue.ref([]), confirmedEmpty: Vue.ref(false),
     list: Vue.ref({ spaces: [{ grants: [{ id: "active" }] }] }) };
-  const roles = Vue.shallowReactive({ selectedRoleId: role, sourceDeviceId: "", catalogFor: () => ({ items: [], loading: true }),
+  const roles = Vue.shallowReactive({ selectedRoleId: role, sourceDeviceId: source, catalogFor: () => ({ items: [], loading: true }),
     loadCatalog: t.mock.fn(async (_source: string) => {}) });
-  const links = Vue.ref(new Map([["role.agent-sessions", {}]]));
+  const link = (independent: boolean) => ({ to: independent ? roleAgentSessionsPath("")
+    : { path: roleAgentSessionsPath(roles.selectedRoleId), query: roles.sourceDeviceId ? { source: roles.sourceDeviceId } : {} } });
+  const links = Vue.ref(new Map([["role.agent-sessions", link(standalone)]]));
   const directory = { exports: {} as typeof import("../src/workspace/directory") };
   runInNewContext(outputText, {
-    exports: directory.exports, AbortController, document: new EventTarget(), window: { setTimeout }, clearTimeout,
+    exports: directory.exports, AbortController, AbortSignal, document: new EventTarget(), window: { setTimeout }, clearTimeout,
     async fetch() {
       return Response.json({ code: 0, data: { ready: true, peerReady: true, sources: role ? [task, peer] : [] } },
         { status: requests++ ? laterStatus : firstStatus });
@@ -45,11 +58,13 @@ function workspace(t: test.TestContext, firstStatus = 200, role = "R", laterStat
     require(name: string) {
       if (name === "vue") return { ...Vue, inject: () => ({ links }) };
       if (name === "vue-router") return { useRouter: () => ({}) };
+      if (name.endsWith("/roleScopedNavigation")) return { roleAgentSessionsPath };
       if (name.endsWith("/roleStore")) return { useRoleStore: () => roles };
-      if (name.endsWith("/managerApi")) return { managerEventSource: subscribe };
+      if (name.endsWith("/managerApi")) return { managerEventSource: subscribe, managerAccessToken: () => "" };
+      if (name.endsWith("/computerControlClient")) return { ComputerControlClient };
       if (name.endsWith("/agentSessionClient")) return sessions;
       if (name.endsWith("/agentSessionCache")) return { readAgentSessionOverview: read,
-        readAgentSessionSelection: () => undefined, writeAgentSessionOverview: invalidate };
+        readAgentSessionSelection: selection, writeAgentSessionOverview: invalidate };
       if (name.endsWith("/historySessionState")) return { sessionState };
       if (name.endsWith("/sharedAgentWorkspaces")) return { useSharedDirectory: () => shared };
       if (name.endsWith("/readPreviewCache")) return { previewAccessDenied };
@@ -60,10 +75,129 @@ function workspace(t: test.TestContext, firstStatus = 200, role = "R", laterStat
   const scope = Vue.effectScope();
   const state = scope.run(() => directory.exports.useDirectory())!;
   t.after(() => scope.stop());
-  return { shared, roles, read, invalidate, state, titles: () => Array.from(state.sessions.value, item => item.title),
-    links, requests: () => requests, streams, event: (name: string, index = streams.length - 1) =>
+  return { shared, roles, read, invalidate, state, selection, link, titles: () => Array.from(state.sessions.value, item => item.title),
+    links, scans, requests: () => requests, streams, event: (name: string, index = streams.length - 1) =>
       streams[index].dispatchEvent(new Event(name)) };
 }
+
+test("devices without Agent access turn read-only on disconnect and replace the last successful scan on ready", async t => {
+  const w = workspace(t);
+  w.links.value.clear();
+  w.links.value.set("global.device-link", { to: "/devices" });
+  await flush();
+  w.event("ready");
+  assert.deepEqual(w.scans.map(s => s.scope), ["local", "all"]);
+  w.scans[0].reply("online");
+  await flush();
+  assert.equal(w.state.devices.value[0]?.status, "online");
+  w.scans[1].reply("online");
+  await flush();
+  const version = w.state.deviceRevision.value;
+  w.event("error");
+  assert.ok(w.state.deviceRevision.value > version);
+  assert.equal(w.state.devices.value[0]?.status, "unknown");
+  assert.ok(w.state.deviceError.value);
+  w.event("ready");
+  assert.equal(w.scans.length, 3);
+  w.scans[2].reply("offline");
+  await flush();
+  assert.equal(w.state.devices.value[0]?.status, "offline");
+  assert.equal(w.state.deviceError.value, "");
+});
+
+test("a replaced device scope discards late results even after access is denied", async t => {
+  const w = workspace(t);
+  w.links.value.set("global.device-link", { to: "/devices" });
+  await flush();
+  const before = w.streams.length - 1;
+  w.shared.accountId.value = "next";
+  await flush();
+  assert.equal(w.scans[1].signal.aborted, true);
+  w.event("error", before);
+  w.event("ready", before);
+  assert.equal(w.scans.length, 4);
+  w.scans[3].deny();
+  await flush();
+  w.scans[0].reply("online");
+  w.scans[1].reply("online");
+  w.scans[2].reply("online");
+  await flush();
+  assert.equal(w.state.devices.value.length, 0);
+  assert.ok(w.state.deviceError.value);
+  assert.equal(w.state.finding.value, false);
+});
+
+test("standalone navigation uses its own preview and selection even with a previous remote role", async t => {
+  const w = workspace(t, 200, "previous", 403, true, "remote");
+  await Vue.nextTick();
+  assert.deepEqual(w.titles(), ["Old"]);
+  await flush();
+  assert.ok(w.state.canContinue.value);
+  assert.deepEqual(w.read.mock.calls.map(c => Array.from(c.arguments)), [["", ""]]);
+  assert.deepEqual(w.selection.mock.calls.map(c => Array.from(c.arguments)), [["", ""]]);
+  w.roles.selectedRoleId = "next";
+  w.roles.sourceDeviceId = "another";
+  w.links.value.set("role.agent-sessions", w.link(true));
+  await flush();
+  assert.equal(w.streams.length, 1);
+  assert.equal(w.requests(), 1);
+  await w.state.refreshThreads();
+  assert.deepEqual(w.invalidate.mock.calls.map(c => Array.from(c.arguments)), [["", "", undefined]]);
+  assert.deepEqual(w.titles(), []);
+});
+
+test("an active thread page never reuses a previous role preview and clears only its own denied cache", async t => {
+  const w = workspace(t, 200, "old", 403, true, "remote");
+  w.links.value.set("role.agent-sessions", { to: "/agent-sessions" });
+  await flush();
+  assert.equal(w.state.standaloneSessions.value, true);
+  assert.ok(w.state.canContinue.value);
+  assert.deepEqual(w.read.mock.calls.map(c => Array.from(c.arguments)), [["", ""]]);
+  assert.deepEqual(w.selection.mock.calls.map(c => Array.from(c.arguments)), [["", ""]]);
+  assert.equal(w.roles.loadCatalog.mock.callCount(), 0);
+  await w.state.refreshThreads();
+  assert.deepEqual(w.invalidate.mock.calls.map(c => Array.from(c.arguments)), [["", "", undefined]]);
+  assert.deepEqual(w.titles(), []);
+});
+
+test("standalone reconnect repairs shared sessions without looking up a role", async t => {
+  const w = workspace(t, 200, "", 200, true);
+  await Vue.nextTick();
+  assert.deepEqual(w.titles(), ["Old"]);
+  await flush();
+  w.event("ready");
+  w.event("error");
+  w.event("ready");
+  assert.equal(w.roles.loadCatalog.mock.callCount(), 0);
+  assert.equal(w.shared.refresh.mock.callCount(), 1);
+});
+
+test("role-required and standalone pages with empty role ids never share a preview", async t => {
+  const w = workspace(t, 503, "", 503);
+  await flush();
+  assert.equal(w.state.canContinue.value, undefined);
+  assert.equal(w.selection.mock.callCount(), 0);
+  w.links.value.set("role.agent-sessions", w.link(true));
+  await flush();
+  assert.deepEqual(w.titles(), ["Old"]);
+  w.links.value.set("role.agent-sessions", w.link(false));
+  await flush();
+  assert.deepEqual(w.titles(), []);
+  assert.equal(w.requests(), 3);
+  assert.deepEqual(w.read.mock.calls.map(c => Array.from(c.arguments)), [["", ""]]);
+});
+
+test("switching from a remote role to standalone ignores late denials from the previous scope", async t => {
+  const w = workspace(t, 403, "specific", 200, false, "remote");
+  await Vue.nextTick();
+  assert.equal(w.state.canContinue.value?.thread, "old");
+  w.links.value.set("role.agent-sessions", w.link(true));
+  await flush();
+  assert.deepEqual(w.selection.mock.calls.map(c => Array.from(c.arguments)), [["remote", "specific"]]);
+  assert.deepEqual(w.read.mock.calls.map(c => Array.from(c.arguments)), [["remote", "specific"], ["", ""]]);
+  assert.deepEqual(w.titles().sort(), ["Current", "Peer"]);
+  assert.equal(w.invalidate.mock.callCount(), 0);
+});
 
 test("resolving a profile keeps the current local list, drops peer rows and never rereads an older preview", async t => {
   const w = workspace(t);
@@ -179,7 +313,7 @@ test("the disconnected account cannot force a refresh after sign-in or permissio
   await flush();
   w.event("ready", 1);
   assert.equal(w.shared.refresh.mock.callCount(), 0);
-  w.links.value.set("role.agent-sessions", {});
+  w.links.value.set("role.agent-sessions", w.link(false));
   await flush();
   w.event("ready");
   assert.equal(w.shared.refresh.mock.callCount(), 0);

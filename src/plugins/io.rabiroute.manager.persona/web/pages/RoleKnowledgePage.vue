@@ -54,12 +54,10 @@ import { planFeedbackMutationLedger } from "../../../../../ribiwebgui/src/planFe
 import { formatPlanDirectorySortLabel, formatPlanDirectorySortLabelTitle, formatPlanVideoDuration, planCardStyle, planDescriptionForDisplay, planDirectorySortPalette, planStatusDescriptionForDisplay, planStatusLabelForDisplay, planStatusStyle, plansForKnowledgeView, planTitleForDirectory } from "../../../../../ribiwebgui/src/planPresentationStyles";
 import type { PlanKnowledgeView, PlanListSortMode } from "../../../../../ribiwebgui/src/planPresentationStyles";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
-import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { clearPreviewPrefix, previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import type { PlanAttachmentPresentation } from "@shared/planAttachmentContract";
 import type { RoleMemory, RolePlan, RolePlanApprovalContract, RolePlanFeedback, RolePlanHistoryRecord, RolePlanStep } from "../../../../../ribiwebgui/src/types";
 
-const store = useGatewayStore();
 const route = useRoute();
 const roleKnowledgeClients = new Map<string, ReturnType<typeof createRoleKnowledgeClient>>();
 function scopedRoleKnowledge() {
@@ -130,6 +128,7 @@ const knowledgeCountsError = ref("");
 const knowledgeCountsLoading = ref(false);
 const planDetailErrors = reactive<Record<string, string>>({});
 const memoryError = ref("");
+const memoryPageError = ref("");
 const activeView = ref<PlanKnowledgeView>("plans");
 const planModule = computed(() => pluginCatalogStore.status.value !== "ready"
   || pluginCatalogStore.hasActivePlugin("io.rabiroute.manager.plan-feedback-delivery"));
@@ -294,7 +293,7 @@ const planPageCounts = ref<RolePlanPageCounts>({
 });
 const planNextCursor = ref("");
 const memoryNextCursor = ref("");
-const memoryPageCounts = ref<RoleMemoryPageCounts>({ recent: 0, consolidated: 0, archived: 0, consolidationRuns: 0 });
+const memoryPageCounts = ref<Partial<RoleMemoryPageCounts> & { request?: number }>({});
 const pendingMemoryConsolidationRuns = ref(0);
 const planRenderStart = ref(0);
 const planRenderLimit = ref(8);
@@ -339,7 +338,10 @@ const planEventRefresh = createBoundedPlanRefresh({
   allowed: () => knowledgePageWorkAllowed() && showsPlanList.value && Boolean(roleId.value),
   busy: () => loading.value || loadingMorePlans.value,
   refresh: refreshPlansFromEvent,
-  failed: error => { planError.value = userFacingError(error); }
+  failed: error => {
+    if (error instanceof ManagerRequestError && previewAccessDenied(error.status)) clearUnavailablePlans();
+    planError.value = userFacingError(error);
+  }
 });
 function cancelPlanListWork(keepPending = false): void {
   knowledgeCountsAbort?.abort();
@@ -384,13 +386,12 @@ let planAgentStatusGeneration = 0;
 let cachedKnowledgeScrollY = 0;
 let planListDialogContentRequest: Promise<void> | null = null;
 
-const routeSummary = computed(() => roles.detail?.routes[0] ? store.routeSummaryForKey(roles.detail.routes[0].id) : null);
 const roles = useRoleStore();
 const roleId = computed(() => String(route.params.roleId || "").trim());
 watch([roleId, () => route.query.source], () => { planBindingDraft.value = undefined; });
 
 /**
- * Single-plan focus, addressed as `/routes/:id/plan/:planId`.
+ * Single-plan focus uses the plan ID and the selected role on its source computer.
  *
  * This page owns plan presentation, so one plan is rendered by the same page rather
  * than a second renderer: focus only narrows what is loaded and shown — no catalog
@@ -408,7 +409,11 @@ watch(() => roleId.value ? `${route.query.source || ""}:${roleId.value}` : "", (
   for (const id of Object.keys(approvalDrafts)) delete approvalDrafts[id];
   for (const id of Object.keys(questionDrafts)) delete questionDrafts[id];
 });
-const gatewayId = computed(() => roles.detail?.routes.length === 1 ? roles.detail.routes[0].id : "");
+const gatewayId = computed(() => {
+  const detail = roles.detail;
+  if (!detail || detail.roleId !== roleId.value || roles.sourceDeviceId !== String(route.query.source || "")) return "";
+  return detail.routes.length === 1 ? detail.routes[0].id : "";
+});
 const dateFormatter = computed(() => new Intl.DateTimeFormat(isEnglish.value ? "en" : "zh-CN", {
   month: "short",
   day: "2-digit",
@@ -499,15 +504,20 @@ const {
   keydown: directoryResizeKeydown
 } = usePlanDirectoryResize(hasPlanDirectory, "right");
 const showsMemoryList = computed(() => memoryModule.value && ["recent_memory", "consolidated_memory", "archived"].includes(activeView.value));
-const totalMemoryForView = computed(() => activeView.value === "consolidated_memory"
+const totalMemoryForView = computed(() => (activeView.value === "consolidated_memory"
   ? memoryPageCounts.value.consolidated
   : activeView.value === "archived"
     ? memoryPageCounts.value.archived
-    : memoryPageCounts.value.recent);
-const knowledgeListLoading = computed(() => loading.value || memoryLoading.value);
+    : memoryPageCounts.value.recent) ?? "—");
+const archivedCount = computed(() => {
+  if (planModule.value && !knowledgeCountsReady.value && !planListReady.value) return "—";
+  const memories = memoryModule.value ? memoryPageCounts.value.archived : 0;
+  return memories === undefined ? "—" : (planModule.value ? planPageCounts.value.archived : 0) + memories;
+});
+const knowledgeListLoading = computed(() => loading.value || (memoryLoading.value && !memoryNextCursor.value));
 const knowledgeListWarning = computed(() => Boolean(
   knowledgeCountsError.value || (showsPlanList.value && (planError.value || planPageError.value || planCollectionPartial.value || !planListReady.value))
-  || (showsMemoryList.value && memoryError.value)
+  || (showsMemoryList.value && (memoryError.value || memoryPageError.value))
 ));
 const knowledgeListStatus = computed(() => {
   if (showsPlanList.value && planCatalogInitializing.value) {
@@ -519,6 +529,9 @@ const knowledgeListStatus = computed(() => {
     return isEnglish.value
       ? "Plans could not be refreshed. Any visible items are previously loaded data; retry to update."
       : "计划未能刷新；如有显示内容，仍是此前加载的数据，请重试更新。";
+  }
+  if (showsMemoryList.value && memoryPageError.value) {
+    return isEnglish.value ? "More memories could not be loaded. Retry below the last item." : "后续记忆加载失败，可在列表末尾重试。";
   }
   if (!knowledgeListLoading.value && (knowledgeCountsError.value || (showsMemoryList.value && memoryError.value))) {
     return isEnglish.value ? "Some data could not be refreshed. Counts may be unavailable; please retry." : "部分数据未能刷新，数量可能暂时未知，请重试。";
@@ -1149,6 +1162,8 @@ function observeProgressiveSentinels(): void {
     memoryPageObserver = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       if (hasMoreRenderedMemory.value) loadMoreRenderedMemory();
+      // Re-observing a visible sentinel after a failed page must not retry that cursor.
+      if (memoryPageError.value) return;
       if (hasMoreMemory.value) void loadMoreMemory();
     }, { rootMargin: "700px 0px" });
     memoryPageObserver.observe(memoryLoadMoreSentinel.value);
@@ -1166,8 +1181,33 @@ function currentMemoryKind(): RoleMemoryKind {
 }
 
 function resetMemoryPageCounts(): void {
-  memoryPageCounts.value = { recent: 0, consolidated: 0, archived: 0, consolidationRuns: 0 };
+  memoryPageCounts.value = {};
   pendingMemoryConsolidationRuns.value = 0;
+}
+
+function clearUnavailablePlans(): void {
+  const id = roleId.value;
+  clearPreviewPrefix(["plan-list", String(route.query.source || ""), id]);
+  scopedRoleKnowledge().forgetFocusedRolePlan(id, focusedPlanId.value || undefined);
+  plans.value = [];
+  planPreviewRows.value = [];
+  planListReady.value = false;
+  planNextCursor.value = "";
+  planPageError.value = "";
+  planListResultTotal.value = 0;
+  planListStatusOptions.value = [];
+  planListTagOptions.value = [];
+  planListDialogOpen.value = false;
+  feedbackFocusOpen.value = false;
+  knowledgeCountsReady.value = false;
+  resetPlanCollectionDiagnostics();
+  resetPlanPageCounts();
+  resetPlanAgentStatusState();
+  resetPlanDetailHydration();
+  resetPlanMediaLoadStates();
+  resetPlanMarkdownTeasers();
+  closePlanMediaPreview();
+  closePlanMarkdownPreview();
 }
 
 function clearMemoryListSnapshot(): void {
@@ -1176,14 +1216,18 @@ function clearMemoryListSnapshot(): void {
   archivedMemory.value = [];
   memoryPreviewRows.value = [];
   memoryNextCursor.value = "";
+  memoryPageError.value = "";
   resetMemoryPageCounts();
   closeMemoryDetail();
 }
 
-function reportMemoryReadError(role: string, error: unknown): void {
+function reportMemoryReadError(role: string, error: unknown, append = false): void {
   if (error instanceof ManagerRequestError && previewAccessDenied(error.status)) {
     clearPreviewPrefix(["memory-list", String(route.query.source || ""), role]);
     clearMemoryListSnapshot();
+  } else if (append) {
+    memoryPageError.value = userFacingError(error);
+    return;
   }
   memoryError.value = userFacingError(error);
 }
@@ -1193,6 +1237,7 @@ async function loadMoreMemory(limit = 24): Promise<void> {
   const cursor = memoryNextCursor.value;
   const currentRequest = requestVersion;
   if (!selectedRoleId || !cursor || memoryLoading.value || !showsMemoryList.value || !knowledgePageWorkAllowed()) return;
+  memoryPageError.value = "";
   const controller = beginMemoryListWork(false);
   try {
     const kind = currentMemoryKind();
@@ -1202,9 +1247,12 @@ async function loadMoreMemory(limit = 24): Promise<void> {
     else if (kind === "consolidated") consolidatedMemory.value = mergeKnowledgePage(consolidatedMemory.value, page.items);
     else archivedMemory.value = mergeKnowledgePage(archivedMemory.value, page.items);
     memoryNextCursor.value = page.nextCursor;
-    memoryPageCounts.value = page.counts;
+    memoryPageCounts.value = { ...page.counts, request: currentRequest };
+    if (page.nextCursor === cursor) {
+      memoryPageError.value = isEnglish.value ? "The next page did not advance." : "本次读取没有翻到下一页。";
+    }
   } catch (loadError) {
-    if (!controller.signal.aborted && currentRequest === requestVersion) reportMemoryReadError(selectedRoleId, loadError);
+    if (!controller.signal.aborted && currentRequest === requestVersion) reportMemoryReadError(selectedRoleId, loadError, true);
   } finally {
     finishMemoryListWork(controller);
   }
@@ -1274,7 +1322,12 @@ async function loadMorePlans(limit = 50): Promise<void> {
     planPageError.value = "";
   } catch (loadError) {
     if (!controller.signal.aborted && currentRequest === requestVersion) {
-      planPageError.value = userFacingError(loadError);
+      if (loadError instanceof ManagerRequestError && previewAccessDenied(loadError.status)) {
+        clearUnavailablePlans();
+        planError.value = userFacingError(loadError);
+      } else {
+        planPageError.value = userFacingError(loadError);
+      }
     }
   } finally {
     if (planListAbort === controller) {
@@ -1356,8 +1409,7 @@ async function refreshPlanKnowledge(selectedRoleId: string, currentRequest: numb
   } catch (loadError) {
     if (!controller.signal.aborted && currentRequest === requestVersion) {
       if (loadError instanceof ManagerRequestError && previewAccessDenied(loadError.status)) {
-        planPreviewRows.value = [];
-        writePreview(previewKey, undefined);
+        clearUnavailablePlans();
       }
       planError.value = userFacingError(loadError);
       planListReady.value = false;
@@ -1406,7 +1458,7 @@ async function refreshMemoryKnowledge(selectedRoleId: string, currentRequest: nu
       consolidatedMemory.value = [];
     }
     memoryNextCursor.value = memory.nextCursor;
-    memoryPageCounts.value = memory.counts;
+    memoryPageCounts.value = { ...memory.counts, request: currentRequest };
     memoryPreviewRows.value = [];
     writePreview(previewKey, memory.items.map(({ id, title, updatedAt }) => ({ id, title, updatedAt })));
   } catch (loadError) {
@@ -1427,15 +1479,29 @@ async function refreshMemoryKnowledge(selectedRoleId: string, currentRequest: nu
 async function refreshFocusedPlan(selectedRoleId: string, currentRequest: number): Promise<void> {
   resetPlanCollectionDiagnostics();
   planError.value = "";
-  const cached = cachedFocusedRolePlan(selectedRoleId, focusedPlanId.value);
+  const target = focusedPlanId.value;
+  const cached = cachedFocusedRolePlan(selectedRoleId, target);
   if (cached) applyFocusedPlan(cached.plan);
+  else if (plans.value.some(plan => plan.id !== target)) plans.value = [];
+  const controller = new AbortController();
+  planListAbort = controller;
+  loading.value = true;
+  const current = () => !controller.signal.aborted && currentRequest === requestVersion
+    && selectedRoleId === roleId.value && focusedPlanId.value === target;
   try {
-    const { plan, changed } = await loadFocusedRolePlan(selectedRoleId, focusedPlanId.value, cached);
-    if (currentRequest !== requestVersion || selectedRoleId !== roleId.value) return;
+    const { plan, changed } = await loadFocusedRolePlan(selectedRoleId, target, cached, controller.signal);
+    if (!current()) return;
     if (changed || !cached) applyFocusedPlan(plan);
   } catch (loadError) {
-    if (currentRequest === requestVersion && selectedRoleId === roleId.value) {
+    if (current()) {
+      if (loadError instanceof ManagerRequestError && previewAccessDenied(loadError.status)) clearUnavailablePlans();
       planError.value = userFacingError(loadError);
+    }
+  } finally {
+    if (planListAbort === controller) {
+      planListAbort = null;
+      loading.value = false;
+      planEventRefresh.idle();
     }
   }
 }
@@ -1469,19 +1535,25 @@ async function refreshKnowledgeCounts(): Promise<void> {
     if (controller.signal.aborted || currentRequest !== requestVersion || selectedRoleId !== roleId.value) return;
     knowledgeCountsError.value = "";
     knowledgeCountsReady.value = true;
-    planPageCounts.value = {
-      ...planPageCounts.value,
-      total: counts.activePlans + counts.archivedPlans,
-      current: counts.activePlans,
-      plans: counts.activePlans,
-      archived: counts.archivedPlans
-    };
-    memoryPageCounts.value = {
-      recent: counts.recentMemory,
-      consolidated: counts.consolidatedMemory,
-      archived: 0,
-      consolidationRuns: counts.consolidationRuns
-    };
+    if (!planListReady.value) {
+      planPageCounts.value = {
+        ...planPageCounts.value,
+        total: counts.activePlans + counts.archivedPlans,
+        current: counts.activePlans,
+        plans: counts.activePlans,
+        archived: counts.archivedPlans
+      };
+    }
+    // The recent folder contains both recent and archived memories. Only a page
+    // response knows the split. Keep it when a slower file count arrives.
+    if (memoryPageCounts.value.request !== currentRequest) {
+      memoryPageCounts.value = {
+        recent: counts.recentMemory === 0 ? 0 : undefined,
+        consolidated: counts.consolidatedMemory,
+        archived: counts.recentMemory === 0 ? 0 : undefined,
+        consolidationRuns: counts.consolidationRuns
+      };
+    }
   } catch (loadError) {
     if (!controller.signal.aborted && currentRequest === requestVersion && selectedRoleId === roleId.value) {
       knowledgeCountsError.value = userFacingError(loadError);
@@ -1506,6 +1578,7 @@ async function refreshKnowledge(): Promise<void> {
   const currentRequest = ++requestVersion;
   planPreviewRows.value = [];
   memoryPreviewRows.value = [];
+  memoryPageError.value = "";
   planPageError.value = "";
   planListReady.value = false;
   knowledgeCountsReady.value = false;
@@ -1547,11 +1620,11 @@ async function refreshKnowledge(): Promise<void> {
     return;
   }
   void refreshKnowledgeCounts();
-  if (showsPlanList.value) {
-    await refreshPlanKnowledge(selectedRoleId, currentRequest);
-    return;
-  }
-  await refreshMemoryKnowledge(selectedRoleId, currentRequest);
+  // Archives can show both lists. Each one publishes its own rows, errors and loading state.
+  await Promise.all([
+    showsPlanList.value && refreshPlanKnowledge(selectedRoleId, currentRequest),
+    showsMemoryList.value && refreshMemoryKnowledge(selectedRoleId, currentRequest)
+  ]);
   if (currentRequest === requestVersion && selectedRoleId === roleId.value
     && activeView.value === "recent_memory" && knowledgePageWorkAllowed() && !memoryError.value) {
     void refreshPendingMemoryConsolidationRuns(selectedRoleId).catch((loadError) => {
@@ -1560,6 +1633,14 @@ async function refreshKnowledge(): Promise<void> {
       }
     });
   }
+}
+
+function retryMemoryList(): void {
+  if (!roleId.value || !showsMemoryList.value || memoryLoading.value || !knowledgePageWorkAllowed()) return;
+  memoryError.value = "";
+  memoryPageError.value = "";
+  memoryNextCursor.value = "";
+  void refreshMemoryKnowledge(roleId.value, requestVersion);
 }
 
 watch([activeView, query], () => {
@@ -1574,6 +1655,7 @@ watch([activeView, query], () => {
   loadingMorePlans.value = false;
   planNextCursor.value = "";
   memoryNextCursor.value = "";
+  memoryPageError.value = "";
   planDetailQueue = [];
   queuedPlanDetailIds.clear();
   schedulePlanDetailObserverRefresh();
@@ -1587,16 +1669,14 @@ watch([hasMorePlans, hasMoreMemory, hasMoreRenderedPlansBefore, hasMoreRenderedP
 });
 
 watch(
-  [() => roleId.value ? `${route.query.source || ""}:${roleId.value}` : "", () => store.routeBootstrapLoading],
-  (current, previous) => {
-    const [nextRoleId, managerLoading] = current;
-    const previousRoleId = previous?.[0];
-    const previousRouteBootstrapLoading = previous?.[1];
-    if (previous && nextRoleId !== previousRoleId) {
+  [roleId, () => String(route.query.source || ""), focusedPlanId],
+  ([nextRoleId, source], [previousRoleId, previousSource]) => {
+    if (nextRoleId !== previousRoleId || source !== previousSource) {
       cancelMemoryListWork();
       cancelPlanListWork();
       requestVersion++;
       plans.value = [];
+      planPreviewRows.value = [];
       planNextCursor.value = "";
       planListReady.value = false;
       planListResultTotal.value = 0;
@@ -1617,10 +1697,8 @@ watch(
       closePlanMediaPreview();
       closePlanMarkdownPreview();
     }
-    if (!nextRoleId || managerLoading) return;
-    if (!previous || nextRoleId !== previousRoleId || previousRouteBootstrapLoading === true) void refreshKnowledge();
-  },
-  { immediate: true }
+    if (nextRoleId) void refreshKnowledge();
+  }
 );
 
 function stepColor(plan: RolePlan, step: RolePlanStep): string {
@@ -2995,9 +3073,9 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
         :aria-label="t('计划与记忆')"
       >
         <v-tab v-if="planModule" value="plans" prepend-icon="mdi-clipboard-play-outline"><span>{{ t("当前计划") }}</span><b>{{ knowledgeCountsReady || planListReady ? planPageCounts.plans : '—' }}</b></v-tab>
-        <v-tab v-if="memoryModule" value="recent_memory" prepend-icon="mdi-memory"><span>{{ t("近期记忆") }}</span><b>{{ knowledgeCountsReady ? memoryPageCounts.recent : '—' }}</b></v-tab>
-        <v-tab v-if="memoryModule" value="consolidated_memory" prepend-icon="mdi-bookshelf"><span>{{ t("沉淀记忆") }}</span><b>{{ knowledgeCountsReady ? memoryPageCounts.consolidated : '—' }}</b></v-tab>
-        <v-tab value="archived" prepend-icon="mdi-archive-outline"><span>{{ isEnglish ? "Archived" : "已归档" }}</span><b>{{ knowledgeCountsReady ? (planModule ? planPageCounts.archived : 0) + (memoryModule ? memoryPageCounts.archived : 0) : '—' }}</b></v-tab>
+        <v-tab v-if="memoryModule" value="recent_memory" prepend-icon="mdi-memory"><span>{{ t("近期记忆") }}</span><b>{{ memoryPageCounts.recent ?? '—' }}</b></v-tab>
+        <v-tab v-if="memoryModule" value="consolidated_memory" prepend-icon="mdi-bookshelf"><span>{{ t("沉淀记忆") }}</span><b>{{ memoryPageCounts.consolidated ?? '—' }}</b></v-tab>
+        <v-tab value="archived" prepend-icon="mdi-archive-outline"><span>{{ isEnglish ? "Archived" : "已归档" }}</span><b>{{ archivedCount }}</b></v-tab>
       </v-tabs>
       <div class="knowledge-page-actions">
         <v-btn variant="text" prepend-icon="mdi-account-group-outline" :disabled="!roleId" @click="identityOpen = true">{{ t('身份关系') }}</v-btn>
@@ -3351,8 +3429,9 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
       </v-alert>
       <v-alert v-if="roleId && showsMemoryList && memoryError" type="error" variant="tonal" class="ma-5">
         {{ t("记忆加载失败") }}：{{ memoryError }}
+        <v-btn variant="text" :disabled="memoryLoading" @click="retryMemoryList">{{ t("重试") }}</v-btn>
       </v-alert>
-      <v-alert v-if="!roleId" type="warning" variant="tonal" class="ma-5">当前 Route 尚未绑定角色。</v-alert>
+      <v-alert v-if="!roleId" type="warning" variant="tonal" class="ma-5">{{ t("选择角色") }}</v-alert>
 
       <v-btn v-if="feedbackFocusOpen && feedbackFocusPlan && !planFullDetailsLoaded[feedbackFocusPlan.id] && !planFullDetailsLoading[feedbackFocusPlan.id]" variant="text" @click="retryPlanDetails(feedbackFocusPlan)">{{ t('重试加载') }}</v-btn>
       <div class="knowledge-focus-body">
@@ -4256,12 +4335,16 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
           class="knowledge-load-more memory"
           aria-live="polite"
         >
-          <span>{{ t(hasMoreRenderedMemory ? "继续向下滚动加载更多记忆" : "正在持续加载更多记忆…") }}</span>
-          <v-btn size="small" variant="text" @click="hasMoreRenderedMemory ? loadMoreRenderedMemory() : loadMoreMemory()">{{ t("加载更多") }}</v-btn>
+          <span v-if="memoryPageError && !hasMoreRenderedMemory" data-no-i18n>{{ memoryPageError }}</span>
+          <span v-else>{{ t(memoryLoading && !hasMoreRenderedMemory ? "正在持续加载更多记忆…" : "继续向下滚动加载更多记忆") }}</span>
+          <v-btn size="small" variant="text" :loading="memoryLoading && !hasMoreRenderedMemory"
+            @click="hasMoreRenderedMemory ? loadMoreRenderedMemory() : loadMoreMemory()">
+            {{ memoryPageError && !hasMoreRenderedMemory ? (isEnglish ? "Retry" : "重试") : t("加载更多") }}
+          </v-btn>
         </div>
 
         <div
-          v-if="!memoryLoading && !visibleMemoryForView.length && !memoryPreviewRows.length && !memoryError"
+          v-if="!memoryLoading && !visibleMemoryForView.length && !memoryPreviewRows.length && !memoryError && !memoryPageError && !hasMoreMemory"
           class="knowledge-empty"
         >
           <v-icon size="32">mdi-book-open-blank-variant-outline</v-icon>

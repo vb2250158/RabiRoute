@@ -21,6 +21,15 @@ export const activate = definePlugin({
 
         context.effects.add(async () => {
             // Construction only retains options; no discovery, connection or task starts here.
+            const defaultGatewayId = (reply = {}) => {
+                const profile = String(reply.routeProfileId ?? "").trim();
+                const role = String(reply.roleId ?? "").trim();
+                const eligible = [...runtime.runtimes.values()].filter(({ definition, readiness }) => definition.enabled !== false
+                    && !definition.agentRoleDeviceId && readiness !== "stopping"
+                    && (!role || definition.agentRoleId === role)
+                    && (!profile || definition.id === profile || definition.routeProfiles?.some(item => item.id === profile && item.enabled !== false)));
+                return eligible.length === 1 ? eligible[0].definition.id : undefined;
+            };
             hub = new runtime.RemoteAgentHub({
                 managerPort: runtime.managerPort,
                 managerHost: runtime.managerHost,
@@ -28,7 +37,8 @@ export const activate = definePlugin({
                 discoveryPort: Number(process.env.REMOTE_AGENT_DISCOVERY_PORT ?? "8798"),
                 passwordStorePath: runtime.path.join(runtime.rootDir, "data", "remote-agent-connections.json"),
                 fileStoreDir: runtime.path.join(runtime.rootDir, "data", "remote-agent-files"),
-                getDefaultGatewayId: () => [...runtime.runtimes.values()][0]?.definition.id,
+                getDefaultGatewayId: defaultGatewayId,
+                captureOrigin: (gatewayId, profileId, roleId) => runtime.captureGatewayCallback(gatewayId, profileId, roleId),
                 onTaskEvent: runtime.handleRemoteAgentTaskEvent,
                 onConversationRecord: (record, signal) => {
                     if (signal.aborted) return;
@@ -54,7 +64,16 @@ export const activate = definePlugin({
                 disconnectDevice: (deviceId, guard) => hub.disconnectDevice(deviceId, guard),
                 createTask: (body, guard) => hub.createTask(body, guard),
                 receiveTaskEvent: (event, guard) => hub.receiveTaskEvent(event, undefined, guard),
-                applyTaskDefaults: runtime.remoteAgentTaskWithGatewayDefaults
+                applyTaskDefaults: body => {
+                    if (typeof runtime.captureGatewayCallback !== "function") throw new Error("Update the Host to support original Gateway callbacks. Task not sent.");
+                    const reply = body.originReplyContext ?? {};
+                    const supplied = [body.originGatewayId, body.gatewayId, reply.gatewayId, reply.runtimeRouteId]
+                        .map(value => String(value ?? "").trim()).filter(Boolean);
+                    const originGatewayId = supplied[0] || defaultGatewayId(reply);
+                    if (!originGatewayId || new Set(supplied).size > 1 || reply.agentRoleDeviceId)
+                        throw new Error("Specify one originating local gateway using originGatewayId.");
+                    return runtime.remoteAgentTaskWithGatewayDefaults({ ...body, originGatewayId }, runtime.captureGatewayCallback);
+                }
             }), context.lifecycle.signal);
             return stopOwner;
         }, "prepare Manager Remote Agent hub");

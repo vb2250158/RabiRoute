@@ -10,6 +10,8 @@ Verify your first message delivery with an existing Codex Desktop task. You can 
 
 > Done means the current Route is saved, Delivery test returns an identifier, and the selected Codex/ChatGPT Desktop task receives that message. Scheduled rules are verified separately.
 
+This guide covers delivery through a role. To continue an existing task, open **Agent services** and choose its computer and conversation. Independent message accounts use **Message services** and their own automation rules.
+
 ## Before you begin
 
 - RabiRoute is installed and built, and the Manager can start.

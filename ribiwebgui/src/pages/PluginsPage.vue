@@ -66,6 +66,11 @@ const query = ref("");
 const status = ref("all");
 const loading = ref(false);
 const loaded = ref(false);
+const packagesReady = ref(false);
+const toolbarKey = ref(0);
+let instanceEpoch = 0;
+let packageEpoch = 0;
+let packageRequest = 0;
 const hasPluginList = ref(pluginPreview !== undefined);
 const error = ref("");
 const revision = ref("");
@@ -145,6 +150,69 @@ function pluginNotice(plugin: ManagedPlugin): string {
   return rowErrors.value[plugin.instanceId] || (plugin.error ? errorText(plugin.error) : "")
     || (plugin.retiringActivations?.length ? t("旧运行实例正在停止") : "");
 }
+function accessGuard(withPackages = false) {
+  const instances = instanceEpoch;
+  const available = packageEpoch;
+  return () => live && loaded.value && instances === instanceEpoch &&
+    (!withPackages || (packagesReady.value && available === packageEpoch));
+}
+
+function denied(cause: unknown, write = false): boolean {
+  const status = (cause as { status?: number })?.status;
+  return write ? status === 401 || status === 403 : previewAccessDenied(status);
+}
+
+function clearPackages(): void {
+  packageRequest++;
+  packageEpoch++;
+  toolbarKey.value++;
+  packagesReady.value = false;
+  packages.value = [];
+  versionChoice.value = "";
+  packageNotice.value = "";
+}
+
+function refuseInstances(cause: unknown): void {
+  instanceEpoch++;
+  loaded.value = false;
+  error.value = userFacingError(cause);
+  if (!denied(cause)) return;
+  readSequence++;
+  refreshQueued = false;
+  controller?.abort();
+  clearPackages();
+  plugins.value = [];
+  removedInstances.value = [];
+  revision.value = "";
+  rowErrors.value = {};
+  packageError.value = "";
+  hasPluginList.value = false;
+  writePersistentPreview(pluginPreviewKey, undefined);
+}
+
+function refusePackages(cause: unknown): void {
+  if (denied(cause)) clearPackages();
+  else {
+    packageEpoch++;
+    packagesReady.value = false;
+  }
+  packageError.value = userFacingError(cause);
+}
+
+async function loadPackages(signal?: AbortSignal): Promise<void> {
+  const request = ++packageRequest;
+  const current = () => live && !signal?.aborted && request === packageRequest;
+  try {
+    const available = await readAvailablePluginPackages(signal);
+    if (!current()) return;
+    packages.value = available;
+    packagesReady.value = true;
+    packageError.value = "";
+  } catch (cause) {
+    if (current()) refusePackages(cause);
+  }
+}
+
 async function refresh(): Promise<void> {
   if (loading.value) { refreshQueued = true; return; }
   controller = new AbortController();
@@ -152,61 +220,63 @@ async function refresh(): Promise<void> {
   loading.value = true;
   error.value = "";
   const sequence = ++readSequence;
-  const current = () => live && sequence === readSequence && !signal.aborted;
   try {
     await Promise.all([
-      readPluginManagementCatalog(signal).then(catalog => {
-        if (current()) acceptCatalog(catalog, true);
+      readPluginManagementCatalog(signal, "inline").then(catalog => {
+        if (live && !signal.aborted && sequence === readSequence) acceptCatalog(catalog, true);
       }).catch(cause => {
-        if (!current()) return;
-        if (previewAccessDenied((cause as { status?: number })?.status)) {
-          readSequence++;
-          plugins.value = [];
-          packages.value = [];
-          removedInstances.value = [];
-          loaded.value = false;
-          hasPluginList.value = false;
-          writePersistentPreview(pluginPreviewKey, undefined);
-        }
-        error.value = userFacingError(cause);
+        if (live && !signal.aborted && (sequence === readSequence || denied(cause))) refuseInstances(cause);
       }),
-      readAvailablePluginPackages(signal).then(available => {
-        if (current()) { packages.value = available; packageError.value = ""; }
-      }).catch(cause => {
-        if (current()) packageError.value = userFacingError(cause);
-      })
+      loadPackages(signal)
     ]);
   } finally { loading.value = false; if (refreshQueued && live) { refreshQueued = false; void refresh(); } }
 }
+
+// A response can be lost after the owner commits. Read once, never repeat the write.
+async function readAfterMutation(current: () => boolean, awaitingInstance?: string) {
+  if (!current()) return;
+  try {
+    const catalog = await readPluginManagementCatalog(undefined, "inline");
+    if (!current()) return;
+    acceptCatalog(catalog);
+    return catalog;
+  } catch (cause) {
+    if (!current()) return;
+    if (denied(cause)) refuseInstances(cause);
+    else {
+      // Preserve the row's operation error, but no further writes with an unverified revision.
+      readSequence++;
+      instanceEpoch++;
+      loaded.value = false;
+      if (awaitingInstance) rowErrors.value[awaitingInstance] = t("插件状态未确认，请刷新后查看。");
+    }
+  }
+}
 async function togglePlugin(plugin: ManagedPlugin, change: boolean | { version: string }): Promise<void> {
-  if (!loaded.value || saving.value.has(plugin.instanceId) || !plugin.installed) return;
+  const current = accessGuard(typeof change !== "boolean");
+  if (!current() || saving.value.has(plugin.instanceId) || !plugin.installed) return;
   saving.value = new Set([...saving.value, plugin.instanceId]);
   delete rowErrors.value[plugin.instanceId];
-  // A profile has one revision. Queue this page's writes so independent rows can
-  // remain usable without manufacturing conflicts between its own operations.
+  // The profile revision is shared. Invalidate queued intent if the confirmed list is lost.
   saveQueue = saveQueue.then(async () => {
-    if (!live) return;
     try {
-      await updateManagedPlugin(plugin.instanceId, revision.value, change);
-      const catalog = await readPluginManagementCatalog();
-      if (!live) return;
-      acceptCatalog(catalog);
+      if (!current()) return;
+      try {
+        await updateManagedPlugin(plugin.instanceId, revision.value, change);
+      } catch (cause) {
+        if (!current()) return;
+        if (denied(cause, true)) return refuseInstances(cause);
+        rowErrors.value[plugin.instanceId] = userFacingError(cause);
+        await readAfterMutation(current);
+        return;
+      }
+      if (!current()) return;
+      const catalog = await readAfterMutation(current, plugin.instanceId);
+      if (!catalog || !current()) return;
       const instance = catalog.plugins.find(item => item.instanceId === plugin.instanceId);
       const matches = typeof change === "boolean" ? instance?.enabled === change : instance?.manifest.version === change.version;
-      if (!matches) {
-        rowErrors.value[plugin.instanceId] = t("插件状态未确认，请刷新后查看。");
-      }
+      if (!matches) rowErrors.value[plugin.instanceId] = t("插件状态未确认，请刷新后查看。");
       void refreshWebPluginCatalog(true);
-    } catch (cause) {
-      if (live) {
-        rowErrors.value[plugin.instanceId] = userFacingError(cause);
-        // A failed response does not prove that the owner rejected the write.
-        // Read its original state without replaying the mutation.
-        try {
-          const catalog = await readPluginManagementCatalog();
-          if (live) acceptCatalog(catalog);
-        } catch { /* Keep the original operation error and the last confirmed list. */ }
-      }
     } finally {
       saving.value = new Set([...saving.value].filter(id => id !== plugin.instanceId));
     }
@@ -228,11 +298,13 @@ async function selectVersion(plugin: ManagedPlugin): Promise<void> {
   await togglePlugin(plugin, { version });
 }
 async function refreshResources(): Promise<void> {
-  try { packages.value = await readAvailablePluginPackages(); } catch (cause) { packageError.value = userFacingError(cause); }
-  void refreshWebPluginCatalog(true);
+  const current = accessGuard();
+  await loadPackages();
+  if (current()) void refreshWebPluginCatalog(true);
 }
 async function applyMarketPackage(pack: MarketPackage): Promise<void> {
-  if (marketBusy.value.has(pack.pluginId)) return;
+  const current = accessGuard(true);
+  if (!current() || marketBusy.value.has(pack.pluginId)) return;
   const installed = plugins.value.find(item => item.installed && item.pluginId === pack.pluginId);
   if (installed && pack.release) return showUpdates(installed.instanceId);
   marketBusy.value = new Set([...marketBusy.value, pack.pluginId]);
@@ -240,9 +312,13 @@ async function applyMarketPackage(pack: MarketPackage): Promise<void> {
   try {
     if (pack.release) {
       const archive = await inspectPluginPackageUrl(pack.release.archive);
+      if (!current()) return;
       const entry = archive.packages.find(item => item.id === pack.pluginId && item.version === pack.version && item.runnable);
       if (!entry || archive.archiveSha256 !== pack.release.sha256) throw new Error(t("发布包与市场索引不匹配"));
-      packages.value = await importPluginPackageUrl(pack.release.archive, pack.release.sha256, entry.packagePath);
+      const imported = await importPluginPackageUrl(pack.release.archive, pack.release.sha256, entry.packagePath);
+      if (!current()) return;
+      packageRequest++;
+      packages.value = imported;
       if (!packages.value.some(item => item.pluginId === pack.pluginId && item.version === pack.version)) throw new Error(t("发布包与市场索引不匹配"));
     }
     const row = marketRows([pack], plugins.value)[0];
@@ -252,59 +328,67 @@ async function applyMarketPackage(pack: MarketPackage): Promise<void> {
     } else {
       for (const instance of row.outdated) {
         await togglePlugin(instance, { version: pack.version });
+        if (!current()) return;
         if (rowErrors.value[instance.instanceId]) throw new Error(rowErrors.value[instance.instanceId]);
       }
     }
-  } catch (cause) { packageError.value = userFacingError(cause); }
-  finally { marketBusy.value = new Set([...marketBusy.value].filter(id => id !== pack.pluginId)); }
+  } catch (cause) {
+    if (current()) {
+      if (denied(cause, true)) refusePackages(cause);
+      else packageError.value = userFacingError(cause);
+    }
+  } finally { marketBusy.value = new Set([...marketBusy.value].filter(id => id !== pack.pluginId)); }
 }
 async function installPackage(plugin: AvailablePluginPackage, originalInstanceId?: string): Promise<void> {
   const key = originalInstanceId ?? packageKey(plugin);
-  if (installing.value.has(key)) return;
+  const current = accessGuard(true);
+  if (!current() || installing.value.has(key)) return;
   const instanceId = originalInstanceId ?? `plugin:${browserUuid()}`;
   installing.value = new Set([...installing.value, key]); packageError.value = ""; packageNotice.value = "";
   saveQueue = saveQueue.then(async () => {
-    if (!live) return;
     try {
+      if (!current()) return;
       const catalog = await installManagedPlugin(plugin, revision.value, instanceId);
-      if (!live) return; acceptCatalog(catalog);
+      if (!current()) return;
+      acceptCatalog(catalog);
       packageNotice.value = t("插件已安装，初始化状态见列表。"); await refreshResources();
     } catch (cause) {
-      if (live) {
-        packageError.value = userFacingError(cause);
-        try {
-          const catalog = await readPluginManagementCatalog(); if (!live) return; acceptCatalog(catalog);
-          if (catalog.plugins.some(item => item.instanceId === instanceId && item.installed)) packageNotice.value = t("已读取到该安装实例，请查看其运行状态。");
-        } catch { /* Reread only, never replay an uncertain install. */ }
+      if (!current()) return;
+      if (denied(cause, true)) return refuseInstances(cause);
+      packageError.value = userFacingError(cause);
+      const catalog = await readAfterMutation(current);
+      if (current() && catalog?.plugins.some(item => item.instanceId === instanceId && item.installed)) {
+        packageNotice.value = t("已读取到该安装实例，请查看其运行状态。");
       }
     } finally { installing.value = new Set([...installing.value].filter(id => id !== key)); }
   });
   await saveQueue;
 }
 async function uninstallPlugin(plugin: ManagedPlugin): Promise<void> {
-  if (!loaded.value) return;
+  const current = accessGuard();
+  if (!current()) return;
   if (saving.value.has(plugin.instanceId) || !plugin.installed) return;
   saving.value = new Set([...saving.value, plugin.instanceId]); delete rowErrors.value[plugin.instanceId]; packageNotice.value = "";
   saveQueue = saveQueue.then(async () => {
-    if (!live) return;
     try {
+      if (!current()) return;
       const catalog = await uninstallManagedPlugin(plugin.instanceId, revision.value);
-      if (!live) return; acceptCatalog(catalog);
+      if (!current()) return;
+      acceptCatalog(catalog);
       const remaining = plugins.value.find(item => item.instanceId === plugin.instanceId);
       if (remaining?.installed === false) packageNotice.value = t("配置已移除，正在停止原运行实例。");
       else if (remaining) rowErrors.value[plugin.instanceId] = t("卸载结果待确认，请刷新查看。");
       else { packageNotice.value = t("插件已卸载，设置和用户数据已保留。"); if (route.query.instance === plugin.instanceId) selectPlugin(); }
       await refreshResources();
     } catch (cause) {
-      if (live) {
-        rowErrors.value[plugin.instanceId] = userFacingError(cause);
-        try {
-          const catalog = await readPluginManagementCatalog(); if (!live) return; acceptCatalog(catalog);
-          const remaining = catalog.plugins.find(item => item.instanceId === plugin.instanceId);
-          if (!remaining) { packageNotice.value = t("插件已卸载，设置和用户数据已保留。"); if (route.query.instance === plugin.instanceId) selectPlugin(); }
-          else if (!remaining.installed) packageNotice.value = t("配置已移除，正在停止原运行实例。");
-        } catch { /* Keep the original result. */ }
-      }
+      if (!current()) return;
+      if (denied(cause, true)) return refuseInstances(cause);
+      rowErrors.value[plugin.instanceId] = userFacingError(cause);
+      const catalog = await readAfterMutation(current);
+      if (!current() || !catalog) return;
+      const remaining = catalog.plugins.find(item => item.instanceId === plugin.instanceId);
+      if (!remaining) { packageNotice.value = t("插件已卸载，设置和用户数据已保留。"); if (route.query.instance === plugin.instanceId) selectPlugin(); }
+      else if (!remaining.installed) packageNotice.value = t("配置已移除，正在停止原运行实例。");
     } finally { saving.value = new Set([...saving.value].filter(id => id !== plugin.instanceId)); }
   });
   await saveQueue;
@@ -316,10 +400,11 @@ async function refreshFromToolbar() {
   // Join the shell's catalog request. Its contributions watcher normally refreshes
   // the instance list. Retry that read here only if the catalog did not change.
   await refreshWebPluginCatalog();
-  if (live && before === readSequence && !loading.value && route.query.tab !== "updates") await refresh();
+  if (live && before === readSequence && (!loading.value || error.value) && route.query.tab !== "updates") await refresh();
 }
 function acceptLocalPackages(available: readonly AvailablePluginPackage[]) {
-  if (!live || !loaded.value) return;
+  if (!live || !loaded.value || !packagesReady.value) return;
+  packageRequest++;
   packages.value = available;
   packageError.value = "";
   packageNotice.value = "";
@@ -344,8 +429,8 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
         <v-tab value="updates">{{ t("更新") }}<span v-if="updateSummary.count" class="update-count">{{ updateSummary.count }}</span></v-tab>
         <v-tab value="market">{{ locale === "ja" ? "ストア" : locale === "en" ? "Market" : t("插件市场") }}</v-tab>
       </v-tabs>
-      <PluginLibraryToolbar v-if="tab !== 'updates'" :show-actions="!selected" :plugins="plugins" :packages="packages"
-        :removed="removedInstances" :ready="loaded && !loading && !error && !saving.size && !installing.size && !marketBusy.size"
+      <PluginLibraryToolbar v-if="tab !== 'updates'" :key="toolbarKey" :show-actions="!selected" :plugins="plugins" :packages="packages"
+        :removed="removedInstances" :ready="loaded && packagesReady && !loading && !error && !saving.size && !installing.size && !marketBusy.size"
         :activate="togglePlugin" :install="installPackage" :package-error="packageError" :row-errors="rowErrors"
         @refresh="refreshFromToolbar" @imported="acceptLocalPackages" @market="tab = 'market'" />
       <div v-else id="update-tools" />
@@ -380,7 +465,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 
     <UpdateCenter v-if="tab === 'updates'" />
     <v-alert v-if="tab !== 'updates' && error" type="error" variant="tonal" class="mb-5" role="alert">{{ error }}</v-alert>
-    <v-progress-linear v-if="tab !== 'updates' && loading && !hasPluginList" indeterminate color="primary" :aria-label="t('正在读取插件')" />
+    <v-progress-linear v-if="tab !== 'updates' && loading && !error && !hasPluginList" indeterminate color="primary" :aria-label="t('正在读取插件')" />
 
     <template v-if="selected">
       <section class="plugin-detail-header">
@@ -401,7 +486,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
         <v-btn v-if="selected.installed" prepend-icon="mdi-cloud-download-outline" class="me-3" variant="tonal" color="primary" @click="showUpdates(selected.instanceId)">{{ t("版本与依赖") }}</v-btn>
         <form v-if="selected.installed && otherVersions.length" class="plugin-import" @submit.prevent="selectVersion(selected)">
           <v-autocomplete v-model="versionChoice" :items="otherVersions" :label="t('已导入版本')" variant="outlined" density="compact" hide-details />
-          <v-btn type="submit" variant="tonal" :loading="saving.has(selected.instanceId)" :disabled="!versionChoice || saving.has(selected.instanceId)">{{ t("切换版本") }}</v-btn>
+          <v-btn type="submit" variant="tonal" :loading="saving.has(selected.instanceId)" :disabled="!packagesReady || !versionChoice || saving.has(selected.instanceId)">{{ t("切换版本") }}</v-btn>
         </form>
         <v-btn v-if="selected.installed" variant="outlined" color="error" :loading="saving.has(selected.instanceId)" :disabled="saving.has(selected.instanceId)" @click="uninstallPlugin(selected)">{{ t("卸载插件") }}</v-btn>
         <p class="section-note">{{ t("卸载保留设置和用户数据，之后可以重新安装。") }}</p>
@@ -467,7 +552,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
     </template>
     <v-alert v-if="packageNotice" type="success" variant="tonal" class="mt-4" role="status">{{ packageNotice }}</v-alert>
     <v-alert v-if="packageError" type="error" variant="tonal" class="mt-4" role="alert">{{ packageError }}</v-alert>
-    <section v-if="!selected && loaded && tab === 'market'" :aria-label="t('插件市场')">
+    <section v-if="!selected && hasPluginList && tab === 'market'" :aria-label="t('插件市场')">
       <div class="plugin-list-heading"><strong>{{ t("插件市场") }} <b>{{ visibleMarket.length }}</b></strong></div>
       <v-progress-linear v-if="marketLoading" indeterminate :aria-label="t('正在读取插件')" />
       <v-alert v-if="marketError" type="warning" variant="tonal" class="mb-4">{{ t("开源索引读取失败") }} · {{ marketError }}</v-alert>
@@ -479,7 +564,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
           <p class="card-description" :title="t(pack.manifest.description || '')">{{ t(pack.manifest.description || '') }}</p>
           <a v-if="pack.release" :href="pack.release.repository" target="_blank" rel="noopener noreferrer">{{ t("源码仓库") }}</a>
           <div class="market-footer"><span class="plugin-version">v{{ pack.version }}</span>
-            <v-btn v-if="action" variant="tonal" color="primary" size="small" :disabled="marketBusy.has(pack.pluginId) || !!error" :loading="marketBusy.has(pack.pluginId)" @click="applyMarketPackage(pack)">{{ t(action === 'install' ? '安装' : '更新') }}</v-btn>
+            <v-btn v-if="action" variant="tonal" color="primary" size="small" :disabled="!loaded || !packagesReady || marketBusy.has(pack.pluginId) || !!error" :loading="marketBusy.has(pack.pluginId)" @click="applyMarketPackage(pack)">{{ t(action === 'install' ? '安装' : '更新') }}</v-btn>
             <span v-else class="plugin-description">{{ t("已是最新版") }}</span>
           </div>
         </li>

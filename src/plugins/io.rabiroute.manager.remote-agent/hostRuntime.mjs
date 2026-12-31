@@ -7,6 +7,7 @@ export function createOwnedRuntime(ports) {
         RemoteAgentHub,
         appendLog: ports.appendLog,
         appendMessageContextToDir: ports.appendMessageContextToDir,
+        captureGatewayCallback: ports.captureGatewayCallback,
         createRemoteAgentOperations: (context) => createRemoteAgentOperations(context),
         handleRemoteAgentTaskEvent: ports.handleRemoteAgentTaskEvent,
         jsonResponse: ports.jsonResponse,

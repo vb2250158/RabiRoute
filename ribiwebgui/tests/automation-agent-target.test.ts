@@ -216,6 +216,6 @@ test("an unfinished message target keeps its draft while healthy notification pr
   const actions = createRoleEditorActions(() => gateway, () => {});
   actions.updateAutomation("editing", { action: { type: "deliver_agent", target: { kind: "ds_bot", agentAdapter: "dsh", agentTargetId: "local:dsh", botScopeId: "", botId: "", botName: "" }, message: "unfinished target" } });
   assert.deepEqual(automationRulesForGateway(gateway).map(rule => rule.id), ["healthy", "editing"]);
-  assert.deepEqual(gateway.notificationRules.map(rule => rule.id), ["healthy"]);
+  assert.deepEqual(gateway.notificationRules?.map(rule => rule.id), ["healthy"]);
   assert.equal(hasIncompleteDsBotTargetDraft(gateway), true);
 });

@@ -236,3 +236,99 @@ test("tracked work preserves a closed response boundary until business completio
   assert.equal(entry.module.read(), 2);
   assert.ok(runtime.snapshot().retained.every(revision => revision.leases === 0));
 });
+
+function operationBridge(isolated, returnValue) {
+  return isolated.register({
+    moduleId: "shared-operation", sourceHash: "initial", shapeHash: "stable",
+    implementations: { operation: "fixture" }
+  }, () => returnValue);
+}
+
+test("repeated automatic calls share one rejection and release every caller's lease", async () => {
+  const isolated = new AutomaticCodeRuntime();
+  let reject;
+  const pending = new Promise((_, fail) => { reject = fail; });
+  const bridge = operationBridge(isolated, () => pending);
+  const call = () => bridge.invoke("operation", undefined, []);
+  const first = call(), second = call();
+  const both = Promise.allSettled([first, second]);
+  assert.equal(isolated.snapshot().retained[0].leases, 2);
+  reject(false);
+  assert.deepEqual(await both, [{ status: "rejected", reason: false }, { status: "rejected", reason: false }]);
+  assert.equal(first, second);
+  const late = call();
+  await assert.rejects(late, error => error === false);
+  assert.equal(late, first);
+  assert.equal(isolated.snapshot().retained[0].leases, 0);
+});
+
+test("a forwarded promise has one result within each automatic revision", async () => {
+  const isolated = new AutomaticCodeRuntime();
+  let finish;
+  const raw = new Promise(resolve => { finish = resolve; });
+  const bridge = operationBridge(isolated, operation => operation());
+  const inner = () => bridge.invoke("operation", undefined, [() => raw]);
+  const outer = bridge.invoke("operation", undefined, [inner]);
+  const first = inner();
+  isolated.prepareBatch([], 0)();
+  const current = inner();
+  finish(42);
+  assert.deepEqual(await Promise.all([outer, first, current]), [42, 42, 42]);
+  assert.equal(first, outer);
+  assert.notEqual(first, current);
+  assert.ok(isolated.snapshot().retained.every(revision => revision.leases === 0));
+});
+
+test("a shared promise of a frozen async iterator keeps its revision through cleanup", async () => {
+  const isolated = new AutomaticCodeRuntime();
+  const generator = (async function* () {
+    try { yield "first"; } finally { yield "closing"; }
+  })();
+  const raw = Promise.resolve(Object.freeze(generator));
+  const bridge = operationBridge(isolated, () => raw);
+  const first = bridge.invoke("operation", undefined, []);
+  const again = bridge.invoke("operation", undefined, []);
+  assert.equal(first, again);
+  const values = await first;
+  const leases = () => isolated.snapshot().retained.find(rev => rev.revision === 0)?.leases;
+  assert.equal(leases(), 2);
+  isolated.prepareBatch([], 0)();
+  isolated.prepareBatch([], 1)();
+  assert.equal((await values.next()).value, "first");
+  assert.deepEqual(await values.return(), { done: false, value: "closing" });
+  assert.equal(leases(), 2);
+  assert.equal((await values.next()).done, true);
+  assert.equal(leases(), undefined);
+});
+
+test("thenables still run independently on every automatic call", async () => {
+  const isolated = new AutomaticCodeRuntime();
+  let n = 0;
+  const value = { then(resolve) { resolve(++n); } };
+  const bridge = operationBridge(isolated, () => value);
+  const call = () => bridge.invoke("operation", undefined, []);
+  assert.deepEqual(await Promise.all([call(), call()]), [1, 2]);
+  assert.equal(isolated.snapshot().retained[0].leases, 0);
+});
+
+test("automatic calls do not inspect a result proxy's prototype", () => {
+  const isolated = new AutomaticCodeRuntime();
+  const proxied = new Proxy({}, {
+    getPrototypeOf() { throw new Error("unexpected prototype access"); }
+  });
+  const bridge = operationBridge(isolated, () => proxied);
+  assert.equal(bridge.invoke("operation", undefined, []), proxied);
+  assert.equal(isolated.snapshot().retained[0].leases, 0);
+});
+
+test("thenables with the Promise prototype are still evaluated per call", async () => {
+  const isolated = new AutomaticCodeRuntime();
+  let n = 0;
+  const value = Object.create(Promise.prototype, {
+    then: { value(resolve) { resolve(++n); } }
+  });
+  const bridge = operationBridge(isolated, () => value);
+  const call = () => bridge.invoke("operation", undefined, []);
+  assert.deepEqual(await Promise.all([call(), call()]), [1, 2]);
+  assert.equal(isolated.snapshot().retained[0].leases, 0);
+});

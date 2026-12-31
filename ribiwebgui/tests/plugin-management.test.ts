@@ -2,18 +2,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
+import { deferred } from "./deferred";
 import ts from "typescript";
 import { defineAsyncComponent } from "vue";
 import { filterManagedPlugins, parsePluginManagementCatalog, parsePluginInstances, pluginDisplayName, readPluginManagementCatalog, updateManagedPlugin, parseAvailablePluginPackages, readAvailablePluginPackages, importPluginPackage, installManagedPlugin, uninstallManagedPlugin } from "../src/pluginManagementClient";
 
 const plugin = (instanceId = "speech", status = "active") => ({ instanceId, pluginId: "io.test.speech", status,
   manifest: { id: "io.test.speech", version: "1.2.0", name: "Speech", description: "Local voice", hosts: ["manager"], capabilities: ["voice.synthesis@1"] }, missingCapabilities: [] });
-const response = (plugins = [plugin()]) => ({ code: 0, data: { schemaVersion: 2, generation: "current", plugins } });
+const response = (plugins: unknown[] = [plugin()]) => ({ code: 0, data: { schemaVersion: 2, generation: "current", plugins } });
 const instancesResponse = (revision = "revision-1", enabled = true) => ({ code: 0, data: { revision, instances: [{ ...plugin(), enabled, version: "1.2.0", config: {} }] } });
 
 test("management catalog preserves actual native status, dependency failure and versions while isolating a malformed row", () => {
   const failed = { ...plugin("failed", "failed"), missingCapabilities: ["missing@1"], error: { message: "Unavailable" } };
-  const result = parsePluginManagementCatalog(response([plugin(), null as never, failed]));
+  const result = parsePluginManagementCatalog(response([plugin(), null, failed]));
   assert.deepEqual(result.plugins.map(item => item.instanceId), ["speech", "failed"]);
   assert.equal(result.plugins[1].manifest.version, "1.2.0");
   assert.deepEqual(result.plugins[1].missingCapabilities, ["missing@1"]);
@@ -89,16 +90,16 @@ test("toggle uses the original instance ID and profile revision without replacin
   } finally { globalThis.fetch = original; }
 });
 
-function pageFixture(previews = new Map<string, unknown>(), readPackages = async (): Promise<unknown[]> => []) {
+function pageFixture(previews = new Map<string, unknown>(), readPackages = async (): Promise<unknown[]> => [], readCatalog?: typeof readPluginManagementCatalog, operations: Record<string, unknown> = {}) {
   const source = fs.readFileSync(new URL("../src/pages/PluginsPage.vue", import.meta.url), "utf8");
   const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)![1].replace(/^import .*;\r?\n/gm, "");
-  const code = ts.transpileModule(script + "\nreturn { refresh, togglePlugin, selectPlugin, selectVersion, versionChoice, removedInstances, plugins, selected, query, visiblePlugins, error, loading, saving, rowErrors, installPackage, uninstallPlugin, packages, packageError, packageNotice, installing };", { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
+  const code = ts.transpileModule(script + "\nreturn { refresh, togglePlugin, selectPlugin, selectVersion, versionChoice, removedInstances, plugins, selected, query, visiblePlugins, error, loading, saving, rowErrors, installPackage, uninstallPlugin, packages, packageError, packageNotice, installing, applyMarketPackage, packagesReady };", { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   let fail = false, denied = false, fetches = 0, unmount = () => {}, enabled = true, revision = "revision-1", catalogRefreshes = 0;
   const updates: Array<{ instanceId: string; expectedRevision: string; value: boolean | { version: string } }> = [];
   let configuredVersion: string | undefined;
   const route = { query: {} as Record<string, string> };
   const lifecycle = { installs: [] as Array<{ pluginId: string; instanceId: string; revision: string }>, uninstalls: [] as string[],
-    imports: [] as string[], created: [] as Array<{ instanceId: string; pluginId: string; version: string; enabled: boolean; status: string; installed: boolean; manifest: ReturnType<typeof plugin>["manifest"]; config: object }>,
+    imports: [] as string[], created: [] as Array<ReturnType<typeof plugin> & { version: string; enabled: boolean; installed: boolean; config: object }>,
     removed: [] as Array<{ instanceId: string; pluginId: string; version: string }>, pendingStop: false, uncertainInstall: false };
   const nativeSnapshot = () => {
     const value = instancesResponse(revision, enabled);
@@ -135,25 +136,56 @@ function pageFixture(previews = new Map<string, unknown>(), readPackages = async
       lifecycle.created = lifecycle.pendingStop ? lifecycle.created.map(row => row.instanceId === instanceId ? { ...row, installed: false, enabled: false, status: "stopping" } : row) : lifecycle.created.filter(row => row.instanceId !== instanceId);
       revision = "revision-removed"; return nativeSnapshot();
     },
-    readPluginManagementCatalog: async () => {
+    readPluginManagementCatalog: readCatalog ?? (async () => {
       fetches++;
       if (denied) throw Object.assign(new Error("Access denied"), { status: 403 });
       if (fail) throw new Error("Refresh failed");
       return nativeSnapshot();
-    },
+    }),
     updateManagedPlugin: async (instanceId: string, expectedRevision: string, value: boolean | { version: string }) => {
       updates.push({ instanceId, expectedRevision, value }); if (fail) throw new Error("Toggle failed");
       if (typeof value === "boolean") enabled = value;
       else configuredVersion = value.version;
       revision = "revision-2";
       return nativeSnapshot();
-    }, pluginCatalogStore: { contributions: { value: [] } }, refreshWebPluginCatalog: async () => { catalogRefreshes++; }
+    }, pluginCatalogStore: { contributions: { value: [] } }, refreshWebPluginCatalog: async () => { catalogRefreshes++; },
+    ...operations
   });
   return { state, route, updates, lifecycle, fail: () => { fail = true; }, deny: () => { denied = true; }, fetches: () => fetches, catalogRefreshes: () => catalogRefreshes, unmount: () => unmount() };
 }
 
+test("the page uses the instance snapshot without a second directory read and purges a non-JSON denial", async () => {
+  const original = globalThis.fetch;
+  const previews = new Map<string, unknown>();
+  const requests: string[] = [];
+  let denied = false;
+  globalThis.fetch = async url => {
+    requests.push(String(url));
+    if (denied) return new Response("<html>Forbidden</html>", { status: 403 });
+    return Response.json(instancesResponse());
+  };
+  try {
+    const f = pageFixture(previews, async () => [], readPluginManagementCatalog);
+    await f.state.refresh();
+    assert.deepEqual(requests, ["/api/plugins/instances"]);
+    const row = f.state.plugins.value[0];
+    assert.equal(row.manifest.name, "Speech");
+    assert.equal(row.status, "active");
+    assert.equal(previews.size, 1);
+    denied = true;
+    await f.state.refresh();
+    assert.deepEqual(requests, ["/api/plugins/instances", "/api/plugins/instances"]);
+    assert.match(f.state.error.value, /403/);
+    assert.equal(f.state.plugins.value.length, 0);
+    assert.equal(previews.size, 0);
+    await f.state.togglePlugin(row, false);
+    assert.equal(f.updates.length, 0);
+    f.unmount();
+  } finally { globalThis.fetch = original; }
+});
+
 test("installed plugin rows become available while the optional package catalog is pending", async () => {
-  const packages = Promise.withResolvers<unknown[]>();
+  const packages = deferred<unknown[]>();
   const f = pageFixture(new Map(), () => packages.promise);
   const pending = f.state.refresh();
   try {
@@ -198,6 +230,12 @@ test("plugin list opens stable instance details and preserves useful results aft
   assert.match(f.state.error.value, /Refresh failed/);
   assert.equal(f.state.plugins.value.length, 1);
   assert.equal(f.state.loading.value, false);
+  await f.state.togglePlugin(f.state.selected.value, false);
+  await f.state.uninstallPlugin(f.state.selected.value);
+  await f.state.installPackage({ pluginId: "io.test.theme", version: "0.1.1", source: "local", instanceIds: [], manifest: { hosts: [] } });
+  assert.equal(f.lifecycle.installs.length, 0);
+  assert.equal(f.updates.length, 0);
+  assert.equal(f.lifecycle.uninstalls.length, 0);
   f.state.selectPlugin(); assert.equal(f.state.selected.value, undefined);
   f.unmount();
 });
@@ -237,6 +275,126 @@ test("page confirms a toggle through independent owner readback and keeps errors
   assert.equal(f.state.error.value, ""); assert.equal(f.state.saving.value.size, 0);
 });
 
+
+test("a denial retires queued writes and ignores an older verification after read access returns", async () => {
+  const previews = new Map<string, unknown>();
+  const blocked = deferred<ReturnType<typeof parsePluginInstances>>();
+  let reads = 0;
+  const f = pageFixture(previews, async () => [], async () => {
+    reads++;
+    if (reads === 2) return blocked.promise;
+    if (reads === 3) throw Object.assign(Error("denied"), { status: 403 });
+    return parsePluginInstances(instancesResponse("revision-" + reads, true));
+  });
+  await f.state.refresh();
+  const owner = f.state.plugins.value[0];
+  const toggle = f.state.togglePlugin(owner, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 2);
+  const install = f.state.installPackage({ pluginId: "io.test.theme", version: "0.1.1" });
+  await f.state.refresh();
+  assert.equal(previews.size, 0);
+  assert.equal(f.state.plugins.value.length, 0);
+  await f.state.refresh();
+  assert.equal(f.state.plugins.value[0].enabled, true);
+  blocked.resolve(parsePluginInstances(instancesResponse("stale", false)));
+  await Promise.all([toggle, install]);
+  assert.equal(f.state.plugins.value[0].enabled, true);
+  assert.equal(f.updates.length, 1);
+  assert.equal(f.lifecycle.installs.length, 0);
+  assert.equal(f.state.installing.value.size, 0);
+  assert.equal(f.state.saving.value.size, 0);
+  assert.equal(reads, 4);
+  assert.equal(f.catalogRefreshes(), 0);
+  f.unmount();
+});
+
+test("a lost instance read keeps existing rows read-only and does not resume a queued removal", async () => {
+  const reply = deferred<ReturnType<typeof parsePluginInstances>>();
+  let installing = 0;
+  let online = true;
+  const f = pageFixture(new Map(), async () => [], async () => {
+    if (!online) throw Object.assign(Error("temporary"), { status: 503 });
+    return parsePluginInstances(instancesResponse());
+  }, { installManagedPlugin: () => { installing++; return reply.promise; } });
+  await f.state.refresh();
+  const pack = { pluginId: "io.test.theme", version: "0.1.1" };
+  const install = f.state.installPackage(pack);
+  await new Promise(resolve => setImmediate(resolve));
+  const owner = f.state.plugins.value[0];
+  const removal = f.state.uninstallPlugin(owner);
+  online = false;
+  await f.state.refresh();
+  assert.match(f.state.error.value, /temporary/);
+  assert.equal(f.state.plugins.value[0], owner);
+  await f.state.togglePlugin(owner, false);
+  assert.equal(f.updates.length, 0);
+  online = true;
+  await f.state.refresh();
+  reply.resolve(parsePluginInstances(instancesResponse("superseded", false)));
+  await Promise.all([install, removal]);
+  assert.equal(installing, 1);
+  assert.equal(f.lifecycle.uninstalls.length, 0);
+  assert.equal(f.state.saving.value.size, 0);
+  assert.equal(f.state.plugins.value[0].enabled, true);
+  assert.equal(f.state.packageNotice.value, "");
+  await f.state.togglePlugin(f.state.plugins.value[0], true);
+  assert.equal(f.updates.length, 1);
+  f.unmount();
+});
+
+test("the optional package list loses access independently and retires pending market imports", async () => {
+  const inspected = deferred<unknown>();
+  const pack = { pluginId: "io.test.theme", version: "0.1.1", release: { archive: "test", sha256: "example" } };
+  let access = 200, imports = 0;
+  const f = pageFixture(new Map(), async () => {
+    if (access !== 200) throw Object.assign(Error("packages unavailable"), { status: access });
+    return [pack];
+  }, undefined, {
+    inspectPluginPackageUrl: () => inspected.promise,
+    importPluginPackageUrl: () => { imports++; return [pack]; }
+  });
+  await f.state.refresh();
+  const market = f.state.applyMarketPackage(pack);
+  access = 403;
+  await f.state.refresh();
+  assert.equal(f.state.packages.value.length, 0);
+  assert.equal(f.state.plugins.value.length, 1);
+  assert.equal(f.state.packagesReady.value, false);
+  await f.state.installPackage(pack);
+  await f.state.togglePlugin(f.state.plugins.value[0], { version: "1.3.0" });
+  assert.equal(f.lifecycle.installs.length, 0);
+  assert.equal(f.updates.length, 0);
+  access = 200;
+  await f.state.refresh();
+  inspected.resolve({ archiveSha256: "example", packages: [{ id: pack.pluginId, version: pack.version, runnable: true }] });
+  await market;
+  assert.equal(imports, 0);
+  access = 503;
+  await f.state.refresh();
+  assert.equal(f.state.packages.value[0].pluginId, pack.pluginId);
+  assert.equal(f.state.packagesReady.value, false);
+  await f.state.installPackage(pack);
+  assert.equal(f.lifecycle.installs.length, 0);
+  access = 200;
+  await f.state.refresh();
+  assert.equal(f.state.packagesReady.value, true);
+  f.unmount();
+});
+
+test("an owner read denied after a write clears the preview without another write or read", async () => {
+  const previews = new Map<string, unknown>();
+  const f = pageFixture(previews);
+  await f.state.refresh();
+  f.deny();
+  await f.state.togglePlugin(f.state.plugins.value[0], false);
+  assert.equal(f.updates.length, 1);
+  assert.equal(f.fetches(), 2);
+  assert.equal(f.state.plugins.value.length, 0);
+  assert.equal(previews.size, 0);
+  assert.equal(f.state.saving.value.size, 0);
+  f.unmount();
+});
 
 test("independent plugin versions distinguish configured upgrade from retained running owner", () => {
   const configured = instancesResponse();

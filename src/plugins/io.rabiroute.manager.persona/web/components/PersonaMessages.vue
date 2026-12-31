@@ -6,7 +6,7 @@ import { registeredWebPages, onTrustedWebPageRegistrationChange } from "../../..
 import { routesForPersona } from "../persona/personaMessageRoutes";
 import { useRoute } from "vue-router";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
-import MessageEndpointEditor from "./MessageEndpointEditor.vue";
+import MessageEndpointEditor from "../../../../../ribiwebgui/src/messageServices/components/MessageEndpointEditor.vue";
 
 const props = defineProps<{ primaryOnly?: boolean; endpoint?: string }>();
 const route = useRoute();

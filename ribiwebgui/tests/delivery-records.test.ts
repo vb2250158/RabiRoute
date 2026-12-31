@@ -153,6 +153,53 @@ test("delivery page renders the selected computer cache immediately, revalidates
   } finally { f.dispose(); }
 });
 
+test("a denied list refresh invalidates the open delivery detail and ignores late reads and actions", async () => {
+  for (const pending of ["refresh", "reconcile"]) {
+    let reads = 0;
+    let actions = 0;
+    let settle!: (record: unknown) => void;
+    let signal!: AbortSignal;
+    const deferred = (requestSignal: AbortSignal) => {
+      signal = requestSignal;
+      return new Promise(resolve => { settle = resolve; });
+    };
+    const original = { id: "original", deliveryId: "original", state: "awaiting_confirmation", source: {}, target: {}, ownerScope: "node" };
+    const f = recoveryPage((_id, _action, requestSignal) => {
+      actions++;
+      return deferred(requestSignal);
+    }, (_id, requestSignal) => ++reads === 1 ? Promise.resolve(original) : deferred(requestSignal), {
+      list: async () => {
+        if (reads) throw new DeliveryRecordReadError(403);
+        return { records: [], observedAt: "fixture", coverage: {
+          scope: "node", nodeId: "node-original", includesDisconnectedNodeQueues: false
+        } };
+      }
+    });
+    try {
+      f.mount();
+      await f.page.showDetails(f.record);
+      assert.equal(f.page.canReconcile.value, true);
+      const outstanding = pending === "refresh" ? f.page.showDetails(f.record, true) : f.page.recover("reconcile");
+      const denied = f.page.load();
+      f.streams[0].dispatchEvent(new MessageEvent("rabilink_devices_changed"));
+      await denied;
+      assert.equal(signal.aborted, true);
+      assert.equal(f.page.detailOpen.value, false);
+      assert.equal(f.page.detailLoading.value, false);
+      assert.equal(f.page.detail.value, undefined);
+      assert.equal(f.page.actionBusy.value, "");
+      assert.equal(f.page.loading.value, false);
+      assert.match(f.page.error.value, /403/);
+      settle({ ...f.record, state: "received" });
+      await outstanding;
+      await f.page.recover("cancel");
+      assert.equal(f.page.detail.value, undefined);
+      assert.equal(f.page.actionNotice.value, "");
+      assert.equal(actions, pending === "refresh" ? 0 : 1);
+    } finally { f.dispose(); }
+  }
+});
+
 test("recovery UI keeps saved state on failure and adopts only readback", async () => {
   let reject = true;
   const { page, record } = recoveryPage(async () => {

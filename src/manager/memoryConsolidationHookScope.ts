@@ -13,7 +13,7 @@ export function memoryConsolidationHookScope(
   request: CodexHookContextRequest,
   roleId: string,
   runId: string | undefined,
-  targets: readonly ConsolidationHookTarget[]
+  targets: readonly (ConsolidationHookTarget | Pick<ConsolidationHookTarget, "dataDir">)[]
 ): { runId?: string; inputMemoryIds: readonly string[] } | undefined {
   const matching = targets.flatMap((target) => {
     const binding = readMemoryConsolidationAgentState(memoryConsolidationAgentStatePath(target.dataDir)).binding;
@@ -21,11 +21,12 @@ export function memoryConsolidationHookScope(
   });
   if (!matching.length) return undefined;
   // Ambiguous or mismatched route ownership must not grant role-wide recall.
-  if (matching.length !== 1 || matching[0]!.target.roleId !== roleId || !runId ||
-      matching[0]!.binding.agentAdapter !== request.agentType) {
+  const { target, binding } = matching[0]!;
+  if (matching.length !== 1 || !("roleDir" in target) || target.roleId !== roleId || !runId ||
+      binding.agentAdapter !== request.agentType) {
     return { inputMemoryIds: [] };
   }
-  const run = listConsolidationRuns(matching[0]!.target.roleDir).find((item) => item.id === runId);
+  const run = listConsolidationRuns(target.roleDir).find((item) => item.id === runId);
   if (!run || run.status !== "requested" || !run.deliveredAt) return { inputMemoryIds: [] };
   return { runId: run.id, inputMemoryIds: run.inputMemoryIds };
 }

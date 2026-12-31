@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import AutomationParameterHelp from "./AutomationParameterHelp.vue";
+import AutomationParameterHelp from "../../../../../ribiwebgui/src/automation/AutomationParameterHelp.vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { RouteLocationRaw } from "vue-router";
-import AutomationDeviceAgentPicker from "./AutomationDeviceAgentPicker.vue";
+import AutomationDeviceAgentPicker from "../../../../../ribiwebgui/src/automation/AutomationDeviceAgentPicker.vue";
 import type { GatewayDefinition } from "@shared/gatewayConfigModel";
 import type { RoleConfigurationRoute } from "@shared/roleConfiguration";
 import { agentSessionSendTiming, agentSessionSupportsSendTiming, normalizeAgentRecipients, normalizeAgentDeliveryTarget, primaryDeliveryTarget, type AgentDeliveryTarget } from "@shared/agentDeliveryTarget";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 const personaService = usePersonaService();
 import { resolvePrimaryAgentTarget, type RouteAgentTarget } from "@shared/routeAgentTargets";
 import { agentAdapterManifest, agentAdapterSupportsManagedTaskFeature } from "@shared/agentAdapterCapabilities";

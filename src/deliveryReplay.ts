@@ -145,7 +145,14 @@ async function replaySingleDeliveryAttempt(dataDir: string, attempt: DeliveryRep
   if (attempt.packets.some(packet => !activeRoutes.has(packet.routeId))) {
     return { ok: false, mode: "single", replayedAttemptIds: [], error: "The original route is unavailable; replay cannot substitute another route." };
   }
-  const result = await forwardMessageAndWait(attempt.routeKind, attempt.record, attempt.extraValues, {
+  // Older wearable receipts stored the owning role in the route selector. Only migrate those archived events.
+  let record = attempt.record;
+  if (attempt.routeKind === "wearable_health_alert" && "source" in record && record.source === "wearable-health"
+    && record.adapterType === "wearable" && !record.targetRoleId && record.routeProfileId) {
+    const { routeProfileId, ...alert } = record;
+    record = { ...alert, targetRoleId: routeProfileId };
+  }
+  const result = await forwardMessageAndWait(attempt.routeKind, record, attempt.extraValues, {
     appendRoleRecord: false, recordInbound: false, replayOfAttemptId: attempt.attemptId, replayPackets: attempt.packets,
     requireStoredReplayState
   });

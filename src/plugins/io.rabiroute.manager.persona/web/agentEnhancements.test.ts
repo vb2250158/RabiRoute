@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pluginTranslations } from "./translations";
-import { enhancementDetail } from "./agentEnhancements";
+import { enhancementDetail } from "../../../../ribiwebgui/src/agentSessions/agentEnhancements";
 
 const json = (file: string) => JSON.parse(readFileSync(new URL("../../" + file, import.meta.url), "utf8"));
 

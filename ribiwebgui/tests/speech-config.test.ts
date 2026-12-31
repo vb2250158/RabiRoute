@@ -86,7 +86,8 @@ test("speech diagnostics retains one host playback control and leaves capture to
   assert.match(source, /具体原因：/);
   assert.match(source, /处理方法：/);
   assert.doesNotMatch(source, /开启 ASR 串流|changeAsrStreamingEnabled|updateMicrophoneSettings|启停 RabiSpeech/);
-  assert.match(source, /<SpeechHostMonitor[^>]+:subscriber-count="speechSubscriberRoutes\.length"/);
+  assert.match(source, /<SpeechHostMonitor\b/);
+  assert.doesNotMatch(source, /subscriber-count|speechSubscriberRoutes|gatewayAdapterTypes|store\.gateways/);
   assert.match(controlPlane, /resolvePublishedPluginService\("manager\.speech@1"\)/);
   assert.match(controlPlane, /createPluginServicePort\(\(\) => currentSpeechService\(\)\.speechRuntimeControl\)/);
   assert.doesNotMatch(controlPlane, /host\.manager\.speech@1|let reconcileActiveSpeech/);
@@ -98,6 +99,7 @@ test("speech diagnostics retains one host playback control and leaves capture to
   assert.match(monitorSource, /主机语音链路/);
   assert.match(monitorSource, /运行日志与转写预览/);
   assert.match(monitorSource, /广播投递/);
+  assert.doesNotMatch(monitorSource, /subscriberCount|没有 Route 订阅|stats.value.submitted/);
 });
 
 test("speech plugin retirement joins accepted work before releasing its original owned runtime", () => {
@@ -179,7 +181,7 @@ test("persona route variables hide speech settings owned by dedicated controls",
   assert.doesNotMatch(routeSource, /SpeechHostMonitor|运行日志与转写预览|实时电平/);
   assert.match(routeSource, /角色语音设置/);
   assert.match(routeSource, /:to="personaConfigRoute"/);
-  const settings = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/AutomationEndpointSettings.vue", import.meta.url), "utf8");
+  const settings = fs.readFileSync(new URL("../src/automation/AutomationEndpointSettings.vue", import.meta.url), "utf8");
   assert.match(settings, /v-if="endpoint === 'speech'"/);
   assert.match(settings, /label="热投递"/);
   assert.match(settings, /label="自动播放回复"/);

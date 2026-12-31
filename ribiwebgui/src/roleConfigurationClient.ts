@@ -1,5 +1,5 @@
 import { getTimeoutMs } from "./timeoutSettingsClient";
-import { remotePersonaServicePath } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
+import { remotePersonaServicePath } from "./roleClient/remotePersonaReference";
 import { browserUuid } from "./browserUuid";
 
 export type RoleRequestFailure = {
@@ -38,25 +38,48 @@ export async function readRoleConfiguration<T>(url: string, stillCurrent: () => 
   }
 }
 
-export async function mutateRole<T>(roleId: string, action: string, body: unknown, source = ""): Promise<T> {
-  const url = `/api/roles/${encodeURIComponent(roleId)}/${action}`;
-  const key = `rabi:role-operation:${source}:${roleId}:${action}`;
-  const previous = sessionStorage.getItem(key);
-  const pending: { id: string; body: unknown } = previous ? JSON.parse(previous) : { id: browserUuid(), body };
-  sessionStorage.setItem(key, JSON.stringify(pending));
+// An editor can be unmounted and reopened while its write is still awaiting a receipt.
+// Share the request in this tab. Keep its original ID and payload across timeouts and reloads.
+const roleWrites = new Map<string, { body: string | undefined; result: Promise<unknown> }>();
+
+async function sendRoleMutation(url: string, action: string, key: string, record: string, id: string, body: string | undefined) {
+  const release = () => {
+    if (sessionStorage.getItem(key) === record) sessionStorage.removeItem(key);
+  };
   try {
-    const result = await roleRequest<T>(source ? remotePersonaServicePath(source, url) : url, {
+    const result = await roleRequest(url, {
       method: action === "configuration" ? "PUT" : "POST",
-      headers: { "content-type": "application/json", "idempotency-key": pending.id }, body: JSON.stringify(pending.body)
+      headers: { "content-type": "application/json", "idempotency-key": id }, body
     });
-    sessionStorage.removeItem(key);
-    if (previous && JSON.stringify(pending.body) !== JSON.stringify(body)) {
-      throw Object.assign(new Error("上一次角色操作已确认。当前草稿已保留，请再次保存。"), { confirmedRole: result });
-    }
+    release();
     return result;
   } catch (error) {
     const { status, uncertain, mutationOutcome } = error as RoleRequestFailure;
-    if (status && status >= 400 && status < 500 && uncertain !== true && mutationOutcome !== "unknown") sessionStorage.removeItem(key);
+    if (status && status >= 400 && status < 500 && uncertain !== true && mutationOutcome !== "unknown") release();
     throw error;
   }
+}
+
+export async function mutateRole<T>(roleId: string, action: string, body: unknown, source = ""): Promise<T> {
+  const key = `rabi:role-operation:${source}:${roleId}:${action}`;
+  const submitted = JSON.stringify(body);
+  let active = roleWrites.get(key);
+  if (!active) {
+    const url = `/api/roles/${encodeURIComponent(roleId)}/${action}`;
+    const previous = sessionStorage.getItem(key);
+    const pending: { id: string; body: unknown } = previous ? JSON.parse(previous) : { id: browserUuid(), body };
+    const record = previous || JSON.stringify(pending);
+    if (!previous) sessionStorage.setItem(key, record);
+    const payload = previous ? JSON.stringify(pending.body) : submitted;
+    const target = source ? remotePersonaServicePath(source, url) : url;
+    const result = sendRoleMutation(target, action, key, record, pending.id, payload)
+      .finally(() => { roleWrites.delete(key); });
+    active = { body: payload, result };
+    roleWrites.set(key, active);
+  }
+  const result = await active.result;
+  if (active.body !== submitted) {
+    throw Object.assign(new Error("上一次角色操作已确认。当前草稿已保留，请再次保存。"), { confirmedRole: result });
+  }
+  return result as T;
 }

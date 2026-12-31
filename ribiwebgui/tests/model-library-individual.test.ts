@@ -47,6 +47,28 @@ test("Volcengine joins Ark with its speech account while quota, search and setti
   assert.equal(legacy[2].connectionId, "saved-tts");
 });
 
+test("Ark previews retain the operation label without any account access or invocation fields", () => {
+  const inputs = [
+    { kind: "llm", model: "translate", arkOperation: "translation" },
+    { kind: "embedding", model: "image-vectors", arkOperation: "multimodal-embedding" },
+    { kind: "audio", model: "audio", arkOperation: "audio" },
+  ].map(fields => ({
+    ...fields, id: fields.model, name: "Studio", provider: "volcengine",
+    endpoint: "https://example.invalid", invocation: "invoke-ark" as const,
+    apiKey: "fixture", arkCredential: "separate" as const,
+  }));
+  const previews = apiModelServicePreviews(inputs);
+  for (const [index, preview] of previews.entries()) {
+    const source = inputs[index]!;
+    assert.equal(preview.arkOperation, source.arkOperation);
+    assert.deepEqual(apiModelLibraryCapabilities(preview, false), apiModelLibraryCapabilities(source, false));
+    assert.equal(preview.endpoint, "");
+    assert.ok(!("apiKey" in preview) && !("arkCredential" in preview) && !("invocation" in preview));
+  }
+  const unrelated = apiModelServicePreviews([{ ...inputs[0]!, provider: "compatible" }]);
+  assert.ok(!("arkOperation" in unrelated[0]!));
+});
+
 test("Volcengine lists each connected Ark operation once, with a separate group for catalog-only entries", () => {
   const ark = (model: string, kind: string, arkOperation?: string, catalogReference = false) => {
     const entry = { ...base, id: "api-" + model, name: "Ark", provider: "volcengine", providerAccountId: "owner",

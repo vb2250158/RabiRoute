@@ -212,20 +212,78 @@ export function classifyRouteChange(previous: object, next: object, declarations
   return { kind: sharedChanged ? "shared" as const : endpointTypes.length ? "endpoint" as const : "none" as const, sharedChanged, endpointTypes, restartReasons };
 }
 
-/** Metadata comes from the exact immutable bytes selected by the native package owner. */
-export async function readEndpointRouteDeclarations(packages: readonly Readonly<{instance: Readonly<{id: string}>; package: Readonly<{runtimeRoot: string; manifest: PluginManifest}>}>[]): Promise<{
-  declarations: EndpointRouteConfigDeclaration[]; diagnostics: Array<{ instanceId: string; message: string }>;
-}> {
-  const result: EndpointRouteConfigDeclaration[] = [];
+type PublishedPackages = readonly Readonly<{
+  instance: Readonly<{ id: string }>;
+  package: Readonly<{ runtimeRoot: string; manifest: PluginManifest }>;
+}>[];
+type VerifiedDeclarations = Map<PublishedPackages[number], EndpointRouteConfigDeclaration | undefined>;
+
+async function readPublishedRouteConfig(runtimeRoot: string, retainAbsence: boolean): Promise<string | undefined> {
+  try {
+    return await fs.readFile(path.join(runtimeRoot, "route-config.json"), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+    // Only a missing optional file inside an existing package can be retained.
+    if (retainAbsence && !(await fs.lstat(runtimeRoot)).isDirectory()) throw new Error("Endpoint Route package root is unavailable.");
+    return undefined;
+  }
+}
+
+/** A direct Gateway read never retains package metadata beyond this invocation. */
+export function readEndpointRouteDeclarations(packages: PublishedPackages) {
+  return readPublishedDeclarations(packages);
+}
+
+async function readPublishedDeclarations(packages: PublishedPackages, verified?: VerifiedDeclarations) {
+  const declarations: EndpointRouteConfigDeclaration[] = [];
   const diagnostics: Array<{ instanceId: string; message: string }> = [];
-  for (const item of packages) {
-    try {
-      const text = await fs.readFile(path.join(item.package.runtimeRoot, "route-config.json"), "utf8");
-      result.push(parseDeclarationJson(text, item.package.manifest));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      diagnostics.push({ instanceId: item.instance.id, message: error instanceof Error ? error.message : String(error) });
+  // Preserve profile order, including when multiple instances declare the same endpoint.
+  for (let start = 0; start < packages.length; start += 4) {
+    const batch = await Promise.all(packages.slice(start, start + 4).map(async item => {
+      try {
+        if (verified?.has(item)) return { declaration: verified.get(item) };
+        const text = await readPublishedRouteConfig(item.package.runtimeRoot, !!verified);
+        const declaration = text === undefined ? undefined : parseDeclarationJson(text, item.package.manifest);
+        verified?.set(item, declaration);
+        return { declaration };
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        const message = code ? `Endpoint Route declaration read failed (${code}).`
+          : error instanceof Error ? error.message : String(error);
+        return { diagnostic: { instanceId: item.instance.id, message } };
+      }
+    }));
+    for (const item of batch) {
+      if (item.declaration) declarations.push(item.declaration);
+      if (item.diagnostic) diagnostics.push(item.diagnostic);
     }
   }
-  return { declarations: result, diagnostics };
+  return { declarations, diagnostics };
+}
+
+/** Each publication supplies a fresh immutable list. Installed owners can change independently. */
+export function createGatewayRouteDeclarationReader(
+  active: () => PublishedPackages,
+  installed: () => readonly EndpointRouteConfigDeclaration[],
+  read = readPublishedDeclarations
+) {
+  let cache: { packages: PublishedPackages; verified: VerifiedDeclarations; reading?: ReturnType<typeof read> } | undefined;
+  return async (): Promise<EndpointRouteConfigDeclaration[]> => {
+    for (;;) {
+      const packages = active();
+      if (cache?.packages !== packages) cache = { packages, verified: new Map() };
+      const entry = cache;
+      const reading = entry.reading ??= read(packages, entry.verified);
+      try {
+        const result = await reading;
+        // Keep successful siblings. A missing package or invalid declaration retries on the next capture.
+        if (result.diagnostics.length && entry.reading === reading) entry.reading = undefined;
+        if (active() !== packages) continue;
+        return mergeEndpointRouteDeclarations(result.declarations, installed());
+      } catch (error) {
+        if (entry.reading === reading) entry.reading = undefined;
+        if (active() === packages) throw error;
+      }
+    }
+  };
 }

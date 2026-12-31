@@ -118,6 +118,33 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona (io.rabiroute.manager.persona 0.1.207) moves the Agent Services tabs into the page header and shows the destination and status alongside the conversation title. Tighter spacing fits more messages, conversations and subagents on screen. You can also preview, zoom and download images in Codex conversations and progress updates.
 
+## 0.15.273 - 2026-12-30
+
+- Windows now reads the machine identifier in the Rabi process so slow command exits no longer block startup. Existing device identities and pairings are preserved.
+
+- Voice Assistant 1.1.142 accepts Ark specialty model submissions and task queries only on the local computer. An authenticated LAN session can still list shared models. Chat access does not authorize specialty requests.
+
+- Use Agent services and Message services for standalone sessions and messaging accounts. With their plugins enabled, you can open authorized sessions and account history while Roles and personas is off. Role history bookmarks retain the specified role and source computer. Older account links can open the standalone accounts page.
+- Message connections follow the current automation rules. Cleared and disabled rules stay off. A task reply checks the original session and recipients. Switching accounts discards pending results from the previous account. Accounts with matching rule IDs keep their own templates and on/off settings after upgrade. Saving an independent account keeps its wake words. Detaching a role no longer creates a default recipient. Disabled legacy settings cannot turn on live forwarding.
+- After a temporary plugin directory outage, reopen the original page. Loading and unavailable pages have separate status messages. Revoked access clears affected account and role lists. Desktop settings and message account lookup have separate timeouts.
+- Voice Assistant, control history and message endpoint settings work independently of roles. Control history loads missing titles for visible sessions on demand. Role pickers reuse the current list. Translation updates process only changed plugins. Remote task replies require matching updates to the originating Host and Remote Agent plugin.
+- Older device bookmarks open Device link directly. Overlapping identity reads share one request, and stale responses cannot replace settings after a Manager change. Role preferences and endpoint edits preserve paused rules, filters and QQ account state.
+- On compatible versions, Message services loads connection and sign-in status with the account list. Updating status keeps the current conversation open. Late refreshes cannot overwrite saved settings. If confirmation is pending, Save checks the original receipt before submitting a change. A connection recovery keeps unsaved edits and checks the settings revision before reusing cached data.
+- Sign-in and settings recheck the selected account. Removing an account no longer opens another account’s form. Pending reconnects stop when the Manager changes. Muted automations stay off when an endpoint is added later or old rules are cleared.
+- Connected devices shows computers as soon as the list arrives. In System settings, folder paths and LAN access load and retry separately. Message account lists and chat history combine frequent updates and let you keep browsing older messages.
+- Role chat and plans can load independently of connection settings. Archived plans and memories appear separately, with totals based on the records returned. Switching access credentials clears previous plan previews.
+- The models, plugins, speech, usage and log views report read failures. When account or device status is temporarily unavailable, any retained information is read-only. Revoking access removes the affected content.
+- At startup or during plugin recovery, long local operation histories are read in batches. Narrow screens show more device control history. Runtime logs and settings can load together. A temporary refresh failure keeps the last logs visible.
+- The batch pelican test shows accounts and known quotas first. Notes and controls load once the current test and available models are confirmed. Reopening an empty Workbench canvas restores its saved position and zoom.
+- Speech diagnostics shows microphone, device and playback data as each result arrives. Delivery status uses host receipts. The identity panel subscribes to speech record changes only when you view voiceprints.
+- Usage checks this computer first and clears all date ranges from its preview cache if access to the computer directory is revoked. The publishing page shows platforms as soon as they arrive. Sign-in and publishing stay disabled until the capability check completes.
+- RabiLink stops waiting for a reverse LAN address lookup when the connection deadline expires or the Relay plugin starts shutting down. Switching plugins does not resubmit accepted device selection requests.
+- When a role gets its first configuration file, scheduled actions keep their chosen session or recipient. Disabled rules stay off.
+- Saving an Agent binding updates only its connection. If the save fails, the original settings are restored without rewriting other connections.
+- Repeated requests to stop a peer connection or delivery service now share the same result. Live updates keep the previous code available until pending operations and iterators finish cleanup.
+- Core 0.1.245 keeps CSS animation playback in Pelican tests. Selecting accounts checks both the batch and available models. Leaving the page cancels the lookup without stopping or resending a test.
+- Full builds now include compiled plugin pages in the remote Agent package. This fixes missing page assets after a clean build.
+
 ## 0.15.272 - 2026-12-30
 
 - Volcengine accounts label each model by capability. A local API now supports Ark translation, embeddings, images, audio, video and 3D models. Use the original receipt to check video and 3D jobs. Chat and voice assistant pickers only offer models that support conversation.

@@ -26,9 +26,10 @@ test("invalid remote references fail without falling back to the local persona",
 });
 
 function configProcess(environment: Record<string, string>): string {
+  // This fixture starts a fresh Node + TypeScript loader. Its process budget is independent of Manager read deadlines.
   return execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
     "const { config } = await import('./src/config.ts'); console.log(JSON.stringify({ deviceId: config.agentRoleDeviceId, roleDir: config.agentRoleDir, rolePath: config.agentRolePath, profiles: config.routeProfiles.map(p => ({deviceId:p.agentRoleDeviceId, roleId:p.agentRoleId})) }));"
-  ], { cwd: fileURLToPath(new URL("../", import.meta.url)), env: { ...process.env, ...environment }, encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  ], { cwd: fileURLToPath(new URL("../", import.meta.url)), env: { ...process.env, ...environment }, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
 }
 
 test("Gateway process environment preserves remote references without resolving local role files", () => {

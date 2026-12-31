@@ -1,10 +1,37 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPersonaService } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/personaServiceClient";
+import { createSSRApp, h } from "vue";
+import { renderToString } from "@vue/server-renderer";
+import { createPersonaService, providePersonaService, usePersonaService } from "../src/roleClient/personaServiceClient";
+import { useMessageReadSource } from "../src/messageServices/source";
 import { createPersonaAvatarClient } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/personaAvatarClient";
 import { createPersonaVoiceIdentityClient } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/personaVoiceIdentityClient";
 import { createPersonaIdentityRelationClient } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/personaIdentityRelationClient";
 import { createDesktopPetClient } from "../src/desktopPetClient";
+
+test("shared role views and message history keep the mounted source without leaking it to siblings", async () => {
+  const sources: string[] = [];
+  const Reader = {
+    setup() {
+      const role = usePersonaService();
+      const messages = useMessageReadSource();
+      assert.equal(messages.deviceId, role.deviceId);
+      if (role.deviceId) assert.equal(messages.fetch, role.fetch);
+      sources.push(role.path("/api/roles/same/chat-history"));
+      return () => null;
+    }
+  };
+  function scoped(device: string) {
+    return { setup() { providePersonaService(device); return () => h(Reader); } };
+  }
+  const app = createSSRApp({ render: () => h("main", [h(scoped("first")), h(Reader), h(scoped("second"))]) });
+  await renderToString(app);
+  assert.deepEqual(sources, [
+    "/api/rabilink/peer/http/first/manager/api/roles/same/chat-history",
+    "/api/roles/same/chat-history",
+    "/api/rabilink/peer/http/second/manager/api/roles/same/chat-history"
+  ]);
+});
 
 test("persona reads and every write method use the selected PC's full Manager transport", async () => {
   const calls: Array<{ url: string; init?: RequestInit }> = [];

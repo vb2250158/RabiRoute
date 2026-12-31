@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { execFile, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { promisify } from "node:util";
 import { acquireFileLockSync, atomicWriteFileSync, withFileLockSync } from "./filePersistence.js";
 
 const windowsOnly = { skip: process.platform !== "win32" };
@@ -283,17 +282,23 @@ test("Windows concurrent stale-lock contenders enter the critical section one at
   const root = fs.mkdtempSync(path.join(process.env.RABI_FILE_LOCK_TEST_ROOT || os.tmpdir(), "rabiroute-file-lock-contenders-"));
   const lockPath = path.join(root, "writer.lock");
   const guardPath = path.join(root, "critical-section");
-  const goPath = path.join(root, "start");
+  const stop = new AbortController();
+  const closed: Promise<void>[] = [];
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   const old = new Date(Date.now() - 86_400_000);
   const sourceMode = import.meta.url.endsWith(".ts");
   const moduleUrl = new URL(sourceMode ? "./filePersistence.ts" : "./filePersistence.js", import.meta.url);
   const child = `
     import fs from "node:fs";
-    import { setTimeout as delay } from "node:timers/promises";
     import { withFileLockSync } from ${JSON.stringify(moduleUrl.href)};
-    const [lockPath, guardPath, goPath, readyPath] = process.argv.slice(1);
-    fs.writeFileSync(readyPath, "ready");
-    while (!fs.existsSync(goPath)) await delay(10);
+    const [lockPath, guardPath] = process.argv.slice(1);
+    const start = new Promise(resolve => {
+      process.once("message", resolve);
+      process.once("disconnect", () => resolve("cancel"));
+    });
+    process.send("ready");
+    if (await start !== "start") throw new Error("Contender cancelled before start");
+    process.disconnect();
     withFileLockSync(lockPath, () => {
       const guard = fs.openSync(guardPath, "wx");
       try {
@@ -307,23 +312,44 @@ test("Windows concurrent stale-lock contenders enter the critical section one at
   try {
     fs.writeFileSync(lockPath, JSON.stringify({ owner: "previous-process", pid: process.pid, createdAt: old.getTime() }));
     fs.utimesSync(lockPath, old, old);
-    const readyPaths = Array.from({ length: 6 }, (_, index) => path.join(root, `ready-${index}`));
     const loader = sourceMode ? ["--import", import.meta.resolve("tsx")] : [];
-    const run = promisify(execFile);
-    const contenders = Promise.allSettled(readyPaths.map(readyPath => run(process.execPath,
-      [...loader, "--input-type=module", "-e", child, lockPath, guardPath, goPath, readyPath], { timeout: 15_000 })));
-    const readyDeadline = Date.now() + 8_000;
-    while (Date.now() < readyDeadline && !readyPaths.every(file => fs.existsSync(file))) {
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-    const startedTogether = readyPaths.every(file => fs.existsSync(file));
-    fs.writeFileSync(goPath, "start");
-    const results = await contenders;
-    assert.equal(startedTogether, true, results.map(result => result.status === "rejected" ? String(result.reason) : "").join("\n"));
-    for (const result of results) if (result.status === "rejected") throw result.reason;
+    const count = 6;
+    await new Promise<void>((resolve, reject) => {
+      // Loading tsx and the native helpers is separate from the lock's contention budget.
+      const ready = new Set<ReturnType<typeof spawn>>();
+      let completed = 0;
+      deadline = setTimeout(() => reject(new Error(`Only ${ready.size}/${count} contenders became ready`)), 120_000);
+      for (let index = 0; index < count; index++) {
+        const worker = spawn(process.execPath, [...loader, "--input-type=module", "-e", child, lockPath, guardPath], {
+          stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true, signal: stop.signal
+        });
+        let stderr = "";
+        worker.stderr?.on("data", chunk => { stderr += chunk; });
+        worker.on("error", reject);
+        closed.push(new Promise<void>(done => {
+          worker.once("close", (code, signal) => {
+            done();
+            if (code !== 0 || ready.size !== count) {
+              reject(new Error(`Contender ${index} exited (${signal ?? code}) at ${ready.size}/${count} ready: ${stderr}`));
+            } else if (++completed === count) resolve();
+          });
+        }));
+        worker.on("message", message => {
+          if (stop.signal.aborted || message !== "ready" || ready.has(worker)) return;
+          ready.add(worker);
+          if (ready.size !== count) return;
+          clearTimeout(deadline);
+          deadline = setTimeout(() => reject(new Error(`Only ${completed}/${count} contenders finished`)), 15_000);
+          for (const contender of ready) contender.send("start", error => { if (error) reject(error); });
+        });
+      }
+    });
     assert.equal(fs.existsSync(lockPath), false);
     assert.equal(fs.existsSync(guardPath), false);
   } finally {
+    clearTimeout(deadline);
+    stop.abort();
+    await Promise.all(closed);
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

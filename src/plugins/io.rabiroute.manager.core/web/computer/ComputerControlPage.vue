@@ -30,9 +30,16 @@ const previewRevision = ref(0);
 const settingsKey = ref<string>();
 const androidDisplays = ref<AndroidDisplayDirectoryEntry[]>([]);
 let displayRead: AbortController | undefined;
+const displayDenied = ref(false);
+const displayLoading = ref(false);
 const queriedHosts = reactive(new Map<string, ComputerTarget>());
 const hostRequests = new Map<string, AbortController>();
-const directoryRows = computed(() => withRegisteredComputerHosts(state.rows, props.hosts ?? [], queriedHosts));
+const directoryRows = computed(() => state.accessDenied ? [] : withRegisteredComputerHosts(state.rows, props.hosts ?? [], queriedHosts));
+watch(() => state.accessDenied, denied => {
+  if (!denied) return;
+  clearHostRequests();
+  if (settingsKey.value?.startsWith("computer:")) settingsKey.value = undefined;
+}, { flush: "sync" });
 const rows = computed(() => filterComputers(directoryRows.value, query.value, "all", status.value));
 const showComputers = computed(() => kind.value === "all" || kind.value === "computer");
 const showPhones = computed(() => kind.value === "all" || kind.value === "phone");
@@ -124,10 +131,26 @@ async function refreshDisplays() {
   displayRead?.abort();
   const current = new AbortController();
   displayRead = current;
+  displayLoading.value = true;
   try {
-    const rows = await readAndroidDisplayDirectory(current.signal, managerAccessToken());
-    if (!current.signal.aborted) androidDisplays.value = rows;
-  } catch { /* The existing computer and phone directories remain usable. */ }
+    const signal = AbortSignal.any([current.signal, AbortSignal.timeout(35_000)]);
+    const rows = await readAndroidDisplayDirectory(signal, managerAccessToken());
+    if (signal.aborted) return;
+    androidDisplays.value = rows;
+    displayDenied.value = false;
+  } catch (reason) {
+    if (current.signal.aborted) return;
+    const status = (reason as { status?: number } | undefined)?.status;
+    if (status === 401 || status === 403) {
+      androidDisplays.value = [];
+      displayDenied.value = true;
+    }
+  } finally {
+    if (displayRead === current) {
+      displayRead = undefined;
+      displayLoading.value = false;
+    }
+  }
 }
 watch([deviceLinkKey, linkedDeviceId, () => props.active], async ([key, id, active], [previousKey]) => {
   if (key !== previousKey) openedDeviceLink = undefined;
@@ -149,13 +172,13 @@ watch([deviceLinkKey, linkedDeviceId, () => props.active], async ([key, id, acti
   if (remote) element?.querySelector<HTMLElement>("button[data-remote-control]:enabled")?.focus({ preventScroll: true });
 }, { immediate: true });
 watch(() => props.active, active => { if (active === false) settingsKey.value = undefined; });
+function refreshComputers() {
+  clearHostRequests();
+  return controller.refresh(signal => client.list(signal), signal => client.list(signal, "local"));
+}
 async function refresh() {
   emit("refresh");
-  clearHostRequests();
-  await Promise.all([
-    controller.refresh(signal => client.list(signal), signal => client.list(signal, "local")),
-    refreshDisplays()
-  ]);
+  await Promise.all([refreshComputers(), refreshDisplays()]);
 }
 function clearHostRequests() {
   for (const request of hostRequests.values()) request.abort();
@@ -164,7 +187,7 @@ function clearHostRequests() {
 }
 async function readUnresolvedHost(target: ComputerTarget) {
   const owner = target.ownerDeviceId;
-  if (!owner || target.instanceId || target.status === "offline" || hostRequests.has(owner)) return;
+  if (state.accessDenied || !owner || target.instanceId || target.status === "offline" || hostRequests.has(owner)) return;
   const request = new AbortController();
   hostRequests.set(owner, request);
   try {
@@ -232,10 +255,20 @@ onBeforeUnmount(() => {
       {{ t('显示的设备') }} {{ filteredCount }} / {{ totalDevices }}
       <v-btn size="x-small" variant="text" color="primary" @click="clearFilters">{{ t('清除筛选') }}</v-btn>
     </p>
-    <v-alert v-if="state.error" type="warning" variant="tonal">{{ state.error }}{{ t(' · 保留最近读取的信息。') }}</v-alert>
+    <v-alert v-if="state.accessDenied" type="warning" variant="tonal" :title="t('电脑')">
+      {{ t('请检查登录状态和访问权限，然后重试。') }}
+      <v-btn size="small" variant="text" :loading="state.loading" @click="refreshComputers">{{ t('重试') }}</v-btn>
+    </v-alert>
+    <v-alert v-else-if="state.error" type="warning" variant="tonal">
+      {{ state.error }}<span v-if="state.rows.length">{{ t(' · 保留最近读取的信息。') }}</span>
+    </v-alert>
+    <v-alert v-if="displayDenied" type="warning" variant="tonal" :title="t('Android 独立屏')">
+      {{ t('请检查登录状态和访问权限，然后重试。') }}
+      <v-btn size="small" variant="text" :loading="displayLoading" @click="refreshDisplays">{{ t('重试') }}</v-btn>
+    </v-alert>
     <v-alert v-if="props.phonesError" type="warning" variant="tonal">{{ props.phonesError }}</v-alert>
     <v-progress-linear v-if="(props.phonesLoading || state.loading) && !totalDevices" indeterminate :aria-label="t('正在读取已连接设备')" />
-    <p v-if="!state.loading && !props.phonesLoading && !filteredCount" class="computer-empty" role="status">
+    <p v-if="!state.loading && !props.phonesLoading && !filteredCount && !state.error && !props.phonesError && !state.accessDenied && !displayDenied" class="computer-empty" role="status">
       {{ t(kind === 'phone' && !query && status === 'all' ? '暂无已连接的手机' : '没有匹配的设备。') }}
     </p>
     <div class="device-grid" :class="{ 'device-grid--list': listMode }">

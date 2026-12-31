@@ -16,11 +16,14 @@ type Identity = { applicationGenerationId: string; managerInstanceId: string };
 type Report = (issue: "browser" | "manager") => void;
 type History = Map<string, Stored>;
 
-// Only reclassify completed non-SVG responses, never service errors or stops.
+// A completed CSS document can mention SVG in prose or a comment.
+// Pick its scriptless preview before looking for an SVG fragment.
 export function restoreCssPreview(row: PelicanResult) {
-  if (row.phase !== "error" || !noSvg.some(reason => reason === row.reason)) return;
-  row.html = cssAnimationDocument(row.text);
-  if (row.html) row.phase = "css";
+  const html = cssAnimationDocument(row.text);
+  if (!html) return false;
+  row.phase = "css";
+  row.html = html;
+  return true;
 }
 
 // Only retain the latest terminal result per account. Names come from the live
@@ -123,10 +126,12 @@ async function localRows(names: Roster): Promise<History> {
 function present(rows: History, names: Roster) {
   const history = new Map<string, PelicanRecord>();
   for (const [account, { prompt, ...row }] of rows) {
-    const preview = row.phase === "ready" || row.phase === "recovered";
-    const html = preview ? previewDocument(row.text, row.phase === "recovered") : "";
-    const record = { ...row, html, name: names.get(account)! };
-    restoreCssPreview(record);
+    const record = { ...row, html: "", name: names.get(account)! };
+    const completed = row.phase === "ready" || (row.phase === "error" && noSvg.some(reason => reason === row.reason));
+    if (completed) restoreCssPreview(record);
+    if (record.phase === "ready" || record.phase === "recovered") {
+      record.html = previewDocument(row.text, record.phase === "recovered");
+    }
     history.set(account, record);
   }
   return history;

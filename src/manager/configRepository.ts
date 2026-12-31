@@ -7,18 +7,19 @@ import { normalizeAgentDeliveryTarget, validateAgentDeliveryTarget } from "../sh
 import path from "node:path";
 import {
   autoAssignGatewayPorts,
+  gatewayAdapterTypes,
   ensureDefaultPersonaRules,
   ensureDefaultPersonaAutomations,
-  mergePersonaAutomationRules,
   normalizeGatewayDefinition,
   validateGatewayPortConflicts,
   type GatewayConfigFile,
-  type GatewayDefinition,
-  type NotificationRuleDefinition
+  type GatewayDefinition
 } from "../shared/gatewayConfigModel.js";
+import { hasUnresolvedRoleProjection } from "../shared/legacyRoleProjection.js";
+import { ROLE_CONFIGURATION_KEYS, type RoleConfiguration } from "../shared/roleConfiguration.js";
 import { toPersistedProjectPath } from "../shared/projectPaths.js";
 import {
-  routeRuntimeParts,
+  resolveRouteIdentity,
   sanitizeConfigName,
   sanitizeRoleId
 } from "../shared/routeIdentity.js";
@@ -35,8 +36,7 @@ import {
   migrateLegacyConfigs,
   readPersonaConfigFragment,
   readPersonaConfigFragmentAsync,
-  writePersonaConfig as writePersonaConfigFile,
-  writePersonaRules
+  writePersonaConfig as writePersonaConfigFile
 } from "./configMigration.js";
 import { recordDataMutationAudit } from "../observability/dataMutationAudit.js";
 import { normalizeRemotePersonaReference, removePersonaOwnedGatewayConfig } from "../shared/remotePersonaReference.js";
@@ -77,6 +77,118 @@ export function migrateLegacyCopilotThreadName(
   return migrated;
 }
 
+// A normalized empty draft carries generated role views. An explicit [] on
+// an input command is different, even before the first adapter is connected.
+function hasDraftViews(value: GatewayDefinition): boolean {
+  return Array.isArray(value.routeProfiles) && value.roleNotificationRules !== undefined && value.roleRouteNames !== undefined;
+}
+
+export function connectorWriteDefinition(input: GatewayDefinition, normalized: GatewayDefinition): GatewayDefinition {
+  if (!normalized.messageServiceConnection || normalized.agentRoleId || normalized.agentRoleDeviceId
+    || normalized.automationRules?.length || gatewayAdapterTypes(normalized).length
+    || hasUnresolvedRoleProjection(input)) return normalized;
+  if (Array.isArray(input.automationRules) && !input.automationRules.length && !hasDraftViews(input)) {
+    if (normalized.messageAdapters?.length) return normalized;
+    // Do not attach generated role views to an explicitly muted, empty connector.
+    const { routeProfiles, roleNotificationRules, roleRouteNames, ...muted } = normalized;
+    return muted;
+  }
+  const { automationRules: _generated, ...draft } = normalized;
+  return draft;
+}
+
+type StoredConnector = Partial<GatewayDefinition & RoleConfiguration>;
+const accountLists = ["automationRules", "notificationRules", "speechTriggerKeywords", "automationDeliveryTemplates"] as const;
+const accountFields = [...accountLists, "defaultMessageDeliveryTemplate", "automationScheduleSchemaVersion"] as const;
+const legacyRoleFields = [...ROLE_CONFIGURATION_KEYS, "routeProfiles", "roleNotificationRules", "roleRouteNames"] as const;
+
+function hasAccountContent(saved: StoredConnector): boolean {
+  return (saved.defaultMessageDeliveryTemplate !== undefined && saved.defaultMessageDeliveryTemplate !== "")
+    || accountLists.some(key => {
+      const value = saved[key];
+      return value !== undefined && (!Array.isArray(value) || value.length > 0);
+    });
+}
+
+const partialRoleFields = [
+  "speechTriggerKeywords", "languageStyle", "recentMessageLimit", "recentMessageLimits", "codexHooks",
+  "automationDeliveryTemplates", "defaultMessageDeliveryTemplate", "automationScheduleSchemaVersion"
+] as const;
+
+function embeddedFields(saved: StoredConnector, role: StoredConnector) {
+  if (role.automationRules === undefined) return legacyRoleFields.filter(key => Object.hasOwn(saved, key));
+  // A role may already own the rule list while an older connector still supplies
+  // a keyword or a hook. Retire only values whose owner actually took over.
+  return partialRoleFields.filter(key => Object.hasOwn(saved, key)
+    && role[key] === undefined
+    && !(key === "recentMessageLimit" && role.recentMessageLimits !== undefined));
+}
+
+function bindingConstraint(saved: StoredConnector, role: StoredConnector): GatewayDefinition["roleBindingConstraint"] {
+  const owner = normalizeRemotePersonaReference(saved);
+  if (owner.agentRoleDeviceId) return;
+  if (owner.agentRoleId) return embeddedFields(saved, role).length ? "legacy" : undefined;
+  return hasAccountContent(saved) ? "account" : undefined;
+}
+
+/** Report a known, non-committing conflict before acquiring a role lock or starting a session. */
+export function assertConnectorRoleChange(
+  current: Pick<GatewayDefinition, "id" | "roleBindingConstraint" | "agentRoleId" | "agentRoleDeviceId"> | undefined,
+  next: GatewayDefinition
+): void {
+  if (!current?.roleBindingConstraint || (current.agentRoleId || "") === (next.agentRoleId || "")
+    && (current.agentRoleDeviceId || "") === (next.agentRoleDeviceId || "")) return;
+  const legacy = current.roleBindingConstraint === "legacy";
+  throw Object.assign(new Error(legacy
+    ? `Cannot change the role binding of ${current.id} before migrating its legacy role settings.`
+    : `Cannot bind a role to ${current.id} without losing saved account automation, templates or speech keywords. Review the account settings first.`), {
+    statusCode: 409,
+    code: legacy ? "legacy_role_settings" : "account_settings"
+  });
+}
+
+// A connection file has one durable owner. On Windows a change of case alone
+// still targets the same directory, even if the logical identifiers differ.
+function storageKey(name: string): string {
+  return process.platform === "win32" ? name.toLowerCase() : name;
+}
+
+function connectionOwnerConflict(): never {
+  throw Object.assign(new Error("This connection name conflicts with an existing connection. Keep the original name or choose a different one."), {
+    statusCode: 409, code: "connection_owner_conflict"
+  });
+}
+
+export function assertConnectorRoleChanges(
+  current: readonly GatewayDefinition[], next: readonly GatewayDefinition[], previousId?: string
+): void {
+  const byId = new Map(current.map(item => [item.id, item]));
+  const files = new Map<string, string>();
+  const roles = new Map<string, string>();
+  for (const item of current) {
+    const name = resolveRouteIdentity(item).configName;
+    files.set(storageKey(name), name);
+    if (item.roleConnection && item.agentRoleId) roles.set(storageKey(item.agentRoleId), name);
+  }
+  for (const item of next) {
+    const target = resolveRouteIdentity(item).configName;
+    const key = storageKey(target);
+    const occupied = files.get(key);
+    if (occupied && occupied !== target) connectionOwnerConflict();
+    files.set(key, target);
+    if (item.roleConnection && item.agentRoleId) {
+      const roleKey = storageKey(item.agentRoleId);
+      const owner = roles.get(roleKey);
+      if (owner && owner !== target) connectionOwnerConflict();
+      roles.set(roleKey, target);
+    }
+    const previous = byId.get(previousId || item.id);
+    const existing = byId.get(target);
+    if (existing && previous && existing !== previous) connectionOwnerConflict();
+    assertConnectorRoleChange(previous ?? existing, item);
+  }
+}
+
 export class ManagerConfigRepository {
   readonly rootDir: string;
   private currentManagerPort: number;
@@ -108,7 +220,7 @@ export class ManagerConfigRepository {
     this.rootDir = options.rootDir;
     this.resolveComputerDefinition=options.resolveComputerDefinition;
     this.currentManagerPort = options.managerPort;
-    const cfg = this.readManagerConfig();
+    const cfg = options.routeRoot == null || options.rolesRoot == null ? this.readManagerConfig() : {};
     this.routeRoot = options.routeRoot ?? cfg.routeDir ?? process.env.ROUTE_DIR ?? path.join("data", "route");
     this.rolesRoot = options.rolesRoot ?? cfg.rolesDir ?? process.env.ROLES_DIR ?? path.join("data", "roles");
   }
@@ -377,10 +489,6 @@ export class ManagerConfigRepository {
     return resolvePersonaConfigPath(this.rolesRoot, roleId);
   }
 
-  writePersonaRules(roleId: string, rules: NotificationRuleDefinition[] | undefined): void {
-    writePersonaRules(this.personaConfigPath(roleId), rules);
-  }
-
   writePersonaConfig(
     roleId: string,
     fragment: Pick<
@@ -409,16 +517,31 @@ export class ManagerConfigRepository {
     return toPersistedProjectPath(value, this.rootDir);
   }
 
-  migrateLegacyConfigs(): void {
+  migrateLegacyConfigs(embeddedConnections?: ReadonlyMap<string, string>): void {
     const explicitTargets = new Map<string, Set<string>>();
     if (fs.existsSync(this.rolesRoot)) for (const entry of fs.readdirSync(this.rolesRoot, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const file = this.personaConfigPath(entry.name);
       if (!fs.existsSync(file)) continue;
       const persona = JSON.parse(fs.readFileSync(file, "utf8"));
+      const key = Object.hasOwn(persona, "automationRules") ? "automationRules" : "notificationRules";
+      if (Object.hasOwn(persona, key) && !Array.isArray(persona[key])) {
+        throw new Error(`Invalid ${key} in personaConfig.json for ${entry.name}. Repair the rule list before upgrading.`);
+      }
       explicitTargets.set(entry.name, new Set((persona.automationRules ?? []).filter((rule: any) => rule.action?.target !== undefined).map((rule: any) => rule.id)));
     }
-    migrateLegacyConfigs({ routeRoot: this.routeRoot, rolesRoot: this.rolesRoot });
+    migrateLegacyConfigs({
+      routeRoot: this.routeRoot, rolesRoot: this.rolesRoot,
+      onImportedTarget(roleId, ruleId, sources) {
+        // A moved connection can be the only owner before personaConfig.json exists.
+        // Match its original source after rule selection and ID disambiguation.
+        const source = embeddedConnections?.get(roleId);
+        if (!source || !sources.includes(source)) return;
+        const ids = explicitTargets.get(roleId) ?? new Set<string>();
+        ids.add(ruleId);
+        explicitTargets.set(roleId, ids);
+      }
+    });
     const routesByRole = new Map<string, string[]>();
     if (fs.existsSync(this.routeRoot)) for (const entry of fs.readdirSync(this.routeRoot, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
@@ -460,13 +583,14 @@ export class ManagerConfigRepository {
 
   private projectAdapter(raw: Partial<GatewayDefinition>, configName: string): GatewayDefinition {
     const { agentRoleDeviceId } = normalizeRemotePersonaReference(raw);
-    return this.normalize({
-      ...raw,
-      ...this.readRoleMessageConfig(raw.agentRoleId, agentRoleDeviceId),
-      id: configName,
-      configName,
-      agentRoleDeviceId
+    const role = this.readRoleMessageConfig(raw.agentRoleId, agentRoleDeviceId);
+    const projected = this.normalize({
+      ...raw, ...role, id: configName, configName, agentRoleDeviceId
     } as GatewayDefinition);
+    const constraint = bindingConstraint(raw, role);
+    if (constraint) projected.roleBindingConstraint = constraint;
+    else delete projected.roleBindingConstraint;
+    return projected;
   }
 
   readLegacyConnection(configName: string): GatewayDefinition | null {
@@ -526,7 +650,7 @@ export class ManagerConfigRepository {
   ): GatewayConfigFile {
     if (!Array.isArray(config.gateways)) throw new Error("routes must be an array");
     for (const gateway of config.gateways) {
-      const configName = sanitizeConfigName(gateway.configName) || routeRuntimeParts(gateway.id).configName;
+      const configName = resolveRouteIdentity(gateway).configName;
       if (scope && configName !== scope.configName) continue;
       for (const rule of gateway.automationRules ?? []) {
         if (rule.action.type === "deliver_agent") {
@@ -536,6 +660,10 @@ export class ManagerConfigRepository {
       }
     }
     const normalized = { gateways: config.gateways.map((definition) => this.normalize(definition)) };
+    const selected = scope
+      ? normalized.gateways.filter(item => resolveRouteIdentity(item).configName === scope.configName)
+      : normalized.gateways;
+    assertConnectorRoleChanges(current, selected, scope?.previousId);
     const ownedConnections = new Map(current.filter(item => item.roleConnection).map(item => [item.id, item]));
     if (scope && scope.previousId !== scope.configName && ownedConnections.has(scope.previousId)) {
       throw new Error("A role connection's runtime ID cannot be renamed.");
@@ -557,21 +685,53 @@ export class ManagerConfigRepository {
     }
     autoAssignGatewayPorts(normalized.gateways, this.managerPort);
     validateGatewayPortConflicts(normalized.gateways);
+    const savedById = new Map(current.map(item => [item.id, item]));
     const activeConfigNames = new Set<string>();
+    // Read and validate each selected connector before writing any member of a batch.
+    const pending: Array<{
+      definition: GatewayDefinition;
+      configName: string;
+      oldConfigName?: string;
+      adapter: Partial<GatewayDefinition>;
+    }> = [];
     for (let i = 0; i < normalized.gateways.length; i += 1) {
       const definition = normalized.gateways[i];
       const raw = config.gateways[i];
-      const oldConfigName = routeRuntimeParts(raw.id).configName || sanitizeConfigName(raw.configName);
+      const previous = savedById.get(scope?.previousId || raw.id) ?? savedById.get(definition.id);
+      const oldConfigName = previous && (sanitizeConfigName(previous.configName) || previous.id);
       const configName = sanitizeConfigName(definition.configName) || definition.id;
       activeConfigNames.add(configName);
       if (scope && configName !== scope.configName) continue;
+      const settings = this.adapterConfigItem(definition);
+      // There is no previous account on creation. Without this explicit empty
+      // list the next read would generate a new delivery to the primary Agent.
+      if (!previous && definition.messageServiceConnection && !definition.agentRoleId && !definition.agentRoleDeviceId
+        && Array.isArray(raw.automationRules) && !raw.automationRules.length
+        && (definition.messageAdapters?.length || !hasDraftViews(raw))) {
+        settings.automationRules = [];
+      }
+      if (previous && oldConfigName && !previous.agentRoleDeviceId) {
+        this.keepStoredConnectorSettings(previous, oldConfigName, definition, settings);
+      }
+      // Detachment removes the role's rules. An existing endpoint must not then
+      // silently acquire the primary recipient of a brand-new account.
+      if ((definition.messageServiceConnection || previous?.messageServiceConnection)
+        && !definition.agentRoleId && !definition.agentRoleDeviceId
+        && (previous?.agentRoleId || previous?.agentRoleDeviceId)
+        && (previous.messageAdapters?.length || definition.messageAdapters?.length)) {
+        settings.automationRules = [];
+        normalized.gateways[i] = this.normalize({ ...definition, automationRules: [], speechTriggerKeywords: [] });
+      }
+      pending.push({ definition, configName, oldConfigName, adapter: settings });
+    }
+    for (const { definition, configName, oldConfigName, adapter } of pending) {
       if (definition.roleConnection) {
         const roleId = definition.agentRoleId!;
         const {
           id: _id, name: _name, routeName: _routeName, configName: _configName,
           agentRoleId: _roleId, agentRoleDeviceId: _device, roleConnection: _owner,
           ...settings
-        } = this.adapterConfigItem(definition);
+        } = adapter;
         const target = roleConnectionConfigPath(this.rolesRoot, roleId);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         atomicWriteFileSync(target, JSON.stringify({
@@ -582,24 +742,15 @@ export class ManagerConfigRepository {
         if (fs.existsSync(legacy)) fs.unlinkSync(legacy);
         continue;
       }
+      const configPath = this.adapterConfigPath(configName);
+      atomicWriteFileSync(configPath, JSON.stringify(adapter, null, 2));
       if (oldConfigName && oldConfigName !== configName) {
         const oldConfigPath = this.adapterConfigPath(oldConfigName);
-        if (fs.existsSync(oldConfigPath)) {
-          try { fs.unlinkSync(oldConfigPath); } catch { /* non-fatal */ }
-        }
+        if (path.relative(configPath, oldConfigPath) && fs.existsSync(oldConfigPath)) fs.unlinkSync(oldConfigPath);
       }
-      const configPath = this.adapterConfigPath(configName);
-      fs.mkdirSync(path.dirname(configPath), { recursive: true });
-      fs.writeFileSync(configPath, JSON.stringify(this.adapterConfigItem(definition), null, 2), "utf8");
     }
     // Role-owned data is committed only through the independent role configuration owner.
-    if (scope) {
-      const previousName = routeRuntimeParts(scope.previousId).configName || sanitizeConfigName(scope.previousId);
-      if (previousName && previousName !== scope.configName) {
-        const oldPath = this.adapterConfigPath(previousName);
-        if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
-      }
-    } else {
+    if (!scope) {
       this.removeConfigFilesMissingFrom(activeConfigNames);
       for (const [id, item] of ownedConnections) {
         if (!activeConfigNames.has(id)) fs.unlinkSync(roleConnectionConfigPath(this.rolesRoot, item.agentRoleId!));
@@ -608,8 +759,45 @@ export class ManagerConfigRepository {
     return normalized;
   }
 
+  // Check persisted ownership while preparing the whole batch. A normalized
+  // draft may contain generated defaults, stale role views or no rules at all.
+  private keepStoredConnectorSettings(
+    previous: GatewayDefinition, name: string, next: GatewayDefinition, settings: Partial<GatewayDefinition>
+  ): void {
+    const roleId = previous.agentRoleId;
+    const file = previous.roleConnection && roleId
+      ? roleConnectionConfigPath(this.rolesRoot, roleId) : this.adapterConfigPath(name);
+    const saved: StoredConnector | null = this.readAdapterFile(file);
+    if (!saved) return;
+    const storedOwner = normalizeRemotePersonaReference(saved);
+    if (storedOwner.agentRoleDeviceId) return;
+    // Recheck the original file even when a client omits or changes the read-only hint.
+    let keep: readonly (keyof StoredConnector)[] = accountFields;
+    if (roleId) {
+      if (!legacyRoleFields.some(key => Object.hasOwn(saved, key))) return;
+      keep = embeddedFields(saved, this.readRoleMessageConfig(roleId));
+      if (!keep.length) return;
+      assertConnectorRoleChange({ id: name, agentRoleId: roleId, roleBindingConstraint: "legacy" }, next);
+    } else {
+      if (storedOwner.agentRoleId) return;
+      if (next.agentRoleId || next.agentRoleDeviceId) {
+        assertConnectorRoleChange({ id: name, roleBindingConstraint: bindingConstraint(saved, {}) }, next);
+        return;
+      }
+      // Removing a stale view must not activate a former role's rules.
+      if (!Array.isArray(saved.automationRules) && hasUnresolvedRoleProjection(saved)) {
+        if (saved.automationRules !== undefined) throw new Error("Review the invalid automation list before saving this account.");
+        settings.automationRules = [];
+      }
+    }
+    for (const key of keep) {
+      if (Object.hasOwn(saved, key)) Object.assign(settings, { [key]: saved[key] });
+    }
+  }
+
   private adapterConfigItem(definition: GatewayDefinition): Partial<GatewayDefinition> {
     const {
+      roleBindingConstraint: _derivedConstraint,
       routeProfiles: _routeProfiles,
       dataDir: _dataDir,
       rabiLinkRelayEnabled: _rabiLinkRelayEnabled,

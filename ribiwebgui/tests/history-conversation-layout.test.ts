@@ -6,17 +6,18 @@ import ts from 'typescript';
 import { parse } from '@vue/compiler-sfc';
 import { computed, effectScope, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import { endpointHistoryJoins, groupAdjacentMessages, historyConversationRows, taskHistoryJoins, type HistoryConversationItem } from '../src/historyConversationPresentation';
+import { isWebPageRouteActive } from '../src/pluginPages';
 import type { PersonaChatReply } from '../../src/shared/personaChatHistory';
 import type { MessageContextRecord } from '../../src/messageContextStore';
 import { qqConfiguredRoute, qqConversationIdentity } from '../src/qqMessagePresentation';
 import { conversationListWidth, conversationPaneWidths, HISTORY_DEFAULT_WIDTH, HISTORY_DETAILS_WIDTH_KEY } from '../src/historyConversationLayout';
-import { sortAgentSessions } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionList';
-import { readSessionDirectory, directoryAgent, displayTask, agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, publishedSessionManifests } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { sortAgentSessions } from '../src/agentSessions/state/agentSessionList';
+import { readSessionDirectory, directoryAgent, displayTask, agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, publishedSessionManifests } from '../src/agentSessions/state/agentSessionClient';
 import { sessionState } from '../src/historySessionState';
-import { createWebChatOutbox } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatOutbox';
-import { agentSessionDraftKey } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatDrafts';
-import { dshWebChatEvents, mergeBySequence, sessionProgressRows, webChatHistory, webChatTimeline } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatHistory';
-import { readSessionProgress } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache';
+import { createWebChatOutbox } from '../src/agentSessions/state/agentWebChatOutbox';
+import { agentSessionDraftKey } from '../src/agentSessions/state/agentWebChatDrafts';
+import { dshWebChatEvents, mergeBySequence, sessionProgressRows, webChatHistory, webChatTimeline } from '../src/agentSessions/state/agentWebChatHistory';
+import { readSessionProgress } from '../src/agentSessions/state/agentSessionCache';
 import { agentAvatarPresentation } from '../src/agentAdapters/agentAvatarPresentation';
 import { peerManagerPath } from '../src/peerManagerTarget';
 
@@ -77,7 +78,9 @@ test('all channels reserve reading space without discarding a wider stored prefe
 
 
 const layoutRoot = new URL('../../', import.meta.url);
-const componentPath = (name:string) => new URL(`src/plugins/io.rabiroute.manager.persona/web/components/${name}.vue`,layoutRoot);
+const componentPath = (name:string) => new URL(name === "NapcatConversationHistory"
+  ? `ribiwebgui/src/messageServices/components/${name}.vue`
+  : `ribiwebgui/src/agentSessions/components/${name}.vue`,layoutRoot);
 function actualLayoutHandlers(hasDetails = () => true) {
   const mounted:(()=>void)[]=[],unmounted:(()=>void)[]=[],deactivated:(()=>void)[]=[], listeners=new Map<string,()=>void>();
   const storage=new Map<string,string>([['rabiroute.history.conversation-list-width','360']]);
@@ -133,14 +136,48 @@ test('shared session drafts and pending messages follow the member even when the
   } finally { scope.stop(); }
 });
 
+test('Agent rules follow the mounted bookmark and stop when role configuration disappears', () => {
+  const scope = effectScope(), opened: unknown[] = [];
+  const route = reactive({ params: { roleId: 'saved role' }, query: { source: 'original' } });
+  const pages = ref({ mode: 'catalog', pages: [{ routeId: 'route.persona' }] });
+  function mount() {
+    return scope.run(() => sfcSetup('../AgentSessionsPage', {
+      computed, watch, useRoute: () => route, useRouter: () => ({ push: (target: unknown) => opened.push(target) }),
+      useI18n: () => ({ t: String }), provideAgentSessionDrafts() {}, provide() {}, useSharedDirectory() {},
+      onActivated() {}, onDeactivated() {}, onScopeDispose() {}, registeredWebPages: () => [],
+      onTrustedWebPageRegistrationChange() {}, pluginCatalogStore: { pages }, isWebPageRouteActive
+    }, 'canConfigure,configureAgent,sourceDeviceId'))!;
+  }
+  try {
+    const page = mount();
+    assert.equal(page.canConfigure.value, true);
+    page.configureAgent('codex');
+    assert.deepEqual(opened, [{ path: '/roles/saved%20role/config',
+      query: { tab: 'automation', hookAgent: 'codex', source: 'original' } }]);
+    pages.value.pages = [];
+    assert.equal(page.canConfigure.value, false);
+    page.configureAgent('blocked');
+    pages.value.pages = [{ routeId: 'route.persona' }];
+    route.query.source = 'changed';
+    assert.equal(page.sourceDeviceId, 'original');
+    page.configureAgent('stale');
+    route.params.roleId = '';
+    const standalone = mount();
+    assert.equal(standalone.sourceDeviceId, 'changed');
+    assert.equal(standalone.canConfigure.value, false);
+    standalone.configureAgent('standalone');
+    assert.equal(opened.length, 1);
+  } finally { scope.stop(); }
+});
+
 test('Agent timeline keeps dates stable during side reads and offers a jump back from older messages', async () => {
   const scope = effectScope();
   const reads: Array<{ signal: AbortSignal; finish: (page: unknown) => void }> = [];
-  const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
-    reactive, computed, ref, watch, nextTick, defineProps: () => ({ roleId: 'fixture', active: false }),
+  const state = scope.run(() => sfcSetup('AgentSessions', {
+    reactive, computed, ref, watch, nextTick, defineProps: () => ({ roleId: 'fixture', sourceDeviceId: '', active: false }),
     pluginCatalogStore: { currentCatalog: () => null }, publishedSessionManifests, peerManagerPath,
     document: Object.assign(new EventTarget(), { hidden: false }), window: new EventTarget(),
-    useI18n: () => ({ t: (text: string) => text, locale: ref('en') }), usePersonaService: () => ({ deviceId: '' }),
+    useI18n: () => ({ t: (text: string) => text, locale: ref('en') }),
     writeAgentSessionSelection() {}, agentSessionMembersAvailable: () => true, userFacingError: () => 'unavailable',
     createAgentSessionClient: () => ({
       members: (_owner: unknown, _id: string, _offset: number, signal: AbortSignal) =>
@@ -184,23 +221,27 @@ test('Agent timeline keeps dates stable during side reads and offers a jump back
   } finally { scope.stop(); }
 });
 
-test('Agent sessions without a role render cached rows, coalesce changes, recover and discard denied or late results', async () => {
-  const scope = effectScope(), props = reactive({ roleId:'', active:false }), events = new EventTarget();
+for (const roleId of ['fixture', '']) test('Agent sessions render cached rows, coalesce changes, recover and discard denied or late results (' + (roleId ? 'role' : 'standalone') + ')', async () => {
+  const source = roleId ? 'original-device' : '';
+  const scope = effectScope(), props = reactive({ roleId, sourceDeviceId: source, active:false }), events = new EventTarget();
   const calls:string[] = [], pending:Array<(r:Response)=>void> = [], snapshots:unknown[] = [];
   const node = {id:'local', kind:'local', name:'local', online:true};
   const agent = {key:'local:codex', provider:'codex', id:'local:local:codex', routes:[]};
   const cached = {key:'local\u0000local:codex', node, agent, tasks:[{id:'old',title:'cached'},{id:'Untitled-42'}], nextOffset:null, readAt:Date.now()};
-  const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
+  const state = scope.run(() => sfcSetup('AgentSessions', {
     reactive, computed, ref, watch, defineProps:()=>props, onBeforeUnmount:()=>{},
     fetch:(url:string)=>{ calls.push(url); return new Promise<Response>(d=>pending.push(d)); },
-    useI18n:()=>({t:(s:string)=>s,locale:ref('zh')}), usePersonaService:()=>({deviceId:''}),
+    useI18n:()=>({t:(s:string)=>s,locale:ref('zh')}),
     managerEventSource:()=>Object.assign(events,{close(){}}), pluginCatalogStore:{currentCatalog:()=>null,agentAdapters:ref([])},
     agentAvatarPresentation, sessionState, sortAgentSessions,
     readSessionDirectory, directoryAgent, displayTask, publishedSessionManifests, agentSessionMembersAvailable,
     agentSessionRunning, agentNodeLabel, agentSessionProject, deviceSystemIcon:()=>'',
     readAgentSessionSelection:()=>undefined, writeAgentSessionSelection(){},
     readAgentSessionPins:()=>new Set(), writeAgentSessionPins(){},
-    readAgentSessionOverview:()=>({nodes:[node],pages:[cached]}),
+    readAgentSessionOverview:(device:string,owner:string)=>{
+      assert.deepEqual([device,owner],[source,props.roleId]);
+      return {nodes:[node],pages:[cached]};
+    },
     writeAgentSessionOverview:(_s:string,_r:string,v:unknown)=>snapshots.push(v),
     previewAccessDenied:(s:number)=>s===403, userFacingError:()=> 'denied',
   }, 'items,nodeLoading,nodeError,query,statusFilter,sourceFilter,visibleItems,searchLines,chooseRoot,selected,back,syncDirectory,closeDirectory'))!;
@@ -284,9 +325,9 @@ test('Agent sessions without a role render cached rows, coalesce changes, recove
 function conversationReader() {
   const scope = effectScope(), cleanup: (() => void)[] = [];
   const document = Object.assign(new EventTarget(), { hidden: false });
-  const props = reactive({ roleId: 'fixture', active: true });
+  const props = reactive({ roleId: 'fixture', sourceDeviceId: '', active: true });
   const reads: { id: string; signal: AbortSignal; resolve: (value: unknown) => void; reject: (reason: unknown) => void }[] = [];
-  const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
+  const state = scope.run(() => sfcSetup('AgentSessions', {
     reactive, computed, ref, watch, nextTick, defineProps: () => props,
     window: new EventTarget(), document,
     managerEventSource: () => Object.assign(new EventTarget(), { close() {} }),
@@ -294,7 +335,7 @@ function conversationReader() {
     readAgentSessionSelection: () => undefined, writeAgentSessionSelection() {},
     readSessionDirectory: () => new Promise(() => {}),
     onBeforeUnmount: (fn: () => void) => cleanup.push(fn), useI18n: () => ({ t: (text: string) => text }),
-    usePersonaService: () => ({ deviceId: '' }), userFacingError: () => 'denied',
+    userFacingError: () => 'denied',
     createAgentSessionClient: () => ({
       history: (_agent: unknown, id: string, _cursor: unknown, signal: AbortSignal) =>
         new Promise((resolve, reject) => reads.push({ id, signal, resolve, reject }))
@@ -473,15 +514,14 @@ test('returning from a child through its original session row keeps the new hist
   const scope = effectScope();
   const reads: { id: string; signal: AbortSignal }[] = [];
   const cleanup: (() => void)[] = [];
-  const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
-    reactive, computed, ref, watch, defineProps: () => ({ roleId: 'fixture', active: true }),
+  const state = scope.run(() => sfcSetup('AgentSessions', {
+    reactive, computed, ref, watch, defineProps: () => ({ roleId: 'fixture', sourceDeviceId: '', active: true }),
     window: new EventTarget(), document: new EventTarget(),
     managerEventSource: () => Object.assign(new EventTarget(), { close() {} }),
     readAgentSessionPins: () => new Set(), readAgentSessionOverview: () => undefined,
     readAgentSessionSelection: () => undefined,
     readSessionDirectory: () => new Promise(() => {}),
     onBeforeUnmount: (fn: () => void) => cleanup.push(fn), useI18n: () => ({ t: (text: string) => text }),
-    usePersonaService: () => ({ deviceId: '' }),
     createAgentSessionClient: () => ({
       history: (_agent: unknown, id: string, _cursor: unknown, signal: AbortSignal) => {
         reads.push({ id, signal });
@@ -601,7 +641,7 @@ test('actual QQ handlers preserve members and pane position across a canonical k
   const window={scrollY:700,addEventListener(){},removeEventListener(){},scrollTo:(_x:number,y:number)=>{scroll.push(y);window.scrollY=y;}};
   const scope=effectScope();
   const state=scope.run(()=>sfcSetup('NapcatConversationHistory',{computed,ref,watch,nextTick,onBeforeUnmount:(fn:()=>void)=>cleanup.push(fn),defineProps:()=>props,
-    useDisplay:()=>({width:ref(390)}),useI18n:()=>({t:(x:string)=>x,locale:ref('en')}),usePersonaService:()=>({fetch:async()=>{throw new Error('Unexpected read in this layout-only fixture');}}),
+    useDisplay:()=>({width:ref(390)}),useI18n:()=>({t:(x:string)=>x,locale:ref('en')}),useMessageReadSource:()=>({fetch:async()=>{throw new Error('Unexpected read in this layout-only fixture');}}),
     window,qqConfiguredRoute,qqConversationIdentity,userFacingError:String,waitForChatHistoryFrame:async(signal:AbortSignal)=>!signal.aborted},
     'conversations,selectedKey,membersOpen,detailOpen,showList,choose,conversationLayout'))!;
   const pane={scrollTop:700,addEventListener(){},removeEventListener(){}};state.conversationLayout.value={scrollElement:pane,restoreScroll:(top:number)=>{pane.scrollTop=top;}};
@@ -771,7 +811,7 @@ test('a device without defaultOpen starts folded so one PC never buries the rest
 });
 
 test('Agent sessions have flat status rows while other histories may still group by project',()=>{
-  const sessions=readFileSync(componentPath('PersonaAgentSessions'),'utf8');
+  const sessions=readFileSync(componentPath('AgentSessions'),'utf8');
   assert.doesNotMatch(sessions,/<v-menu\b/);
   assert.doesNotMatch(sessions,/<v-tabs\b/);
   assert.match(sessions,/flat-sessions/);

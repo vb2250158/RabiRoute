@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { accountCopy } from "./rabiAccountCopy";
 import { isLoopbackHostname } from "../webguiLanRedirect";
 
@@ -8,6 +8,7 @@ const props = withDefaults(defineProps<{
   language?: string;
   relay?: { url?: string; enabled?: boolean } | null;
   generation?: string;
+  managerInstanceId?: string;
   events?: () => EventSource;
   timeout?: () => number;
 }>(), { language: "zh-CN" });
@@ -56,19 +57,47 @@ let request: AbortController | undefined;
 let profileRequest: AbortController | undefined;
 let imageRevision = 0;
 let disposed = false;
+let initialOwner: { generation: string; instance: string } | undefined;
+let sourceRevision = 0;
+
+// A write may already have reached the old server. Never replay it on the new one.
+function staleWrite(revision: number) {
+  return disposed || revision !== sourceRevision;
+}
+
+function finishWrite(revision: number, refresh = false) {
+  busy.value = false;
+  if (refresh || revision !== sourceRevision) void refreshAccount();
+}
+
+function accountOwner(response: Response) {
+  try {
+    const raw = response.headers?.get("x-rabiroute-manager-context");
+    if (!raw) return;
+    const { applicationGenerationId: generation, managerInstanceId: instance } = JSON.parse(raw);
+    if (typeof generation === "string" && generation && typeof instance === "string" && instance) {
+      return { generation, instance };
+    }
+  } catch { /* A response without owner evidence still needs the metadata refresh. */ }
+}
 
 async function refreshAccount() {
   if (disposed || busy.value) return;
+  initialOwner = undefined;
   request?.abort();
   const controller = new AbortController();
   request = controller;
   try {
     const response = await fetch(accountPath, { cache: "no-store", signal: controller.signal });
-    if (!response.ok || controller.signal.aborted) return;
-    const { account: next } = await response.json();
     if (controller.signal.aborted) return;
-    if (account.value?.id !== next?.id) avatar.value = avatarUnavailable.value = "";
-    account.value = next && account.value?.id === next.id ? { ...account.value, ...next } : next ?? null;
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) account.value = undefined;
+      return;
+    }
+    const { account: next } = await response.json();
+    if (controller.signal.aborted || next === undefined) return;
+    if (!props.generation && !props.managerInstanceId) initialOwner = accountOwner(response);
+    account.value = next && account.value?.id === next.id ? { ...account.value, ...next } : next;
     if (!next) return;
     await Promise.allSettled([refreshAvatar(next.id, controller.signal), readProfile(next.id, controller.signal)]);
   } catch { /* Keep the last account snapshot when the local Manager is unavailable. */ }
@@ -155,6 +184,7 @@ async function loadProfile() {
 
 async function saveServer() {
   if (busy.value || !serverUrl.value.trim()) return;
+  const revision = sourceRevision;
   error.value = "";
   busy.value = true;
   try {
@@ -169,17 +199,19 @@ async function saveServer() {
       body: JSON.stringify({ rabiLinkRelay: { enabled: true, url: url.href } })
     });
     const body = await response.json();
+    if (staleWrite(revision)) return;
     if (!response.ok || body.code !== 0 || !body.data?.rabiLinkRelay?.enabled || !body.data.rabiLinkRelay.url) {
       throw new Error(body.message || "未能保存服务器地址，请检查后重试。");
     }
     const { token: _token, ...relay } = body.data.rabiLinkRelay;
     emit("relayChanged", relay);
     open("login");
+    await nextTick(); // Let the relay watcher run before the single account read below.
   } catch (failure) {
+    if (staleWrite(revision)) return;
     error.value = failure instanceof Error ? failure.message : "未能保存服务器地址，请重试。";
   } finally {
-    busy.value = false;
-    void refreshAccount();
+    finishWrite(revision, true);
   }
 }
 
@@ -190,7 +222,17 @@ watch(dialog, () => {
   choosingImage.value = false;
 });
 watch(() => account.value?.id, () => {
-  if (dialog.value === "profile") dialog.value = null;
+  profileRequest?.abort();
+  avatar.value = avatarUnavailable.value = "";
+  draft.value = draftNickname.value = originalNickname.value = "";
+  nameUnavailable.value = nameError.value = "";
+  nameBusy.value = choosingImage.value = uploadingAvatar.value = false;
+  imageRevision += 1;
+  menu.value = false;
+  if (dialog.value === "profile") {
+    error.value = "";
+    dialog.value = null;
+  }
 }, { flush: "sync" });
 
 async function submit(action: "login" | "register" | "logout") {
@@ -201,6 +243,7 @@ async function submit(action: "login" | "register" | "logout") {
     return;
   }
   request?.abort();
+  const revision = sourceRevision;
   const deadline = AbortSignal.timeout(props.timeout?.() ?? 30000);
   busy.value = true;
   try {
@@ -215,17 +258,17 @@ async function submit(action: "login" | "register" | "logout") {
       if (response.ok) throw failure;
       return null;
     });
+    if (staleWrite(revision)) return;
     if (!response.ok) throw new Error(data?.message || copy.value.failure);
-    if (account.value?.id !== data.account?.id) avatar.value = avatarUnavailable.value = "";
     account.value = data.account ?? null;
     dialog.value = null;
     menu.value = false;
   } catch (failure) {
+    if (staleWrite(revision)) return;
     error.value = deadline.aborted ? copy.value.timeout
       : failure instanceof Error ? failure.message : copy.value.failure;
   } finally {
-    busy.value = false;
-    if (deadline.aborted || action === "login" || action === "register") void refreshAccount();
+    finishWrite(revision, deadline.aborted || action === "login" || action === "register");
   }
 }
 
@@ -237,6 +280,7 @@ async function saveProfile() {
   const saveNickname = nicknameDirty.value;
   const uploadAvatar = Boolean(draft.value);
   if (!saveNickname && !uploadAvatar) return;
+  const revision = sourceRevision;
   request?.abort();
   busy.value = true;
   try {
@@ -248,6 +292,7 @@ async function saveProfile() {
         body: JSON.stringify({ accountId: current.id, nickname: draftNickname.value })
       });
       const data = await response.json().catch(() => null);
+      if (staleWrite(revision)) return;
       if (response.status === 404) {
         nameUnavailable.value = unavailableNickname(data?.code);
         throw new Error(nameUnavailable.value);
@@ -271,6 +316,7 @@ async function saveProfile() {
         body: JSON.stringify({ accountId: current.id, avatar: draft.value.split(",")[1] })
       });
       const data = await response.json().catch(() => null);
+      if (staleWrite(revision)) return;
       if (!response.ok) throw new Error(data?.message || copy.value.failure);
       if (data.accountId !== account.value?.id) throw new Error("账号已更改，请重试。");
       avatar.value = avatarUrl(data.avatar);
@@ -279,10 +325,11 @@ async function saveProfile() {
     }
     dialog.value = null;
   } catch (failure) {
+    if (staleWrite(revision)) return;
     error.value = failure instanceof Error ? failure.message : "保存失败，请重试。";
   } finally {
     uploadingAvatar.value = false;
-    busy.value = false;
+    finishWrite(revision);
   }
 }
 
@@ -343,7 +390,24 @@ onMounted(() => {
   window.addEventListener("focus", refreshAccount);
   void refreshAccount();
 });
-watch(() => [props.generation, props.relay?.url, props.relay?.enabled], () => void refreshAccount());
+// /meta replaces the whole object on every read. Observe the actual source,
+// and still refresh on every event-stream open to cover the subscription gap.
+watch([() => props.generation, () => props.managerInstanceId, configuredServer, () => props.relay?.enabled],
+  ([generation, instance, server, enabled], [previousGeneration, previousInstance, previousServer, wasEnabled]) => {
+    const owner = initialOwner;
+    initialOwner = undefined;
+    const matches = owner && owner.generation === generation && owner.instance === instance;
+    if (!previousGeneration && !previousInstance && !previousServer && !wasEnabled && matches) return;
+    if ((previousGeneration && previousGeneration !== generation)
+      || (previousInstance && previousInstance !== instance)
+      || (owner && (generation || instance) && !matches)
+      || (previousServer && (previousServer !== server || (wasEnabled && enabled === false)))) {
+      sourceRevision += 1;
+      request?.abort();
+      account.value = undefined;
+    }
+    void refreshAccount();
+  });
 onBeforeUnmount(() => {
   disposed = true;
   request?.abort();
@@ -385,7 +449,7 @@ onBeforeUnmount(() => {
       </v-list>
     </v-menu>
     <v-btn v-else block color="secondary" variant="tonal" prepend-icon="mdi-account-outline" class="sidebar-footer-btn rabi-account-trigger" @click="openAccount">
-      登录 Rabi 账号
+      {{ copy.loginTitle }}
     </v-btn>
 
     <v-dialog :model-value="dialog === 'login' || dialog === 'register'" max-width="448" :persistent="busy"

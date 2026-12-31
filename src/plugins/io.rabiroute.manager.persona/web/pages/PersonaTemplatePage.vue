@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import AutomationParameterHelp from "../components/AutomationParameterHelp.vue";
+import AutomationParameterHelp from "../../../../../ribiwebgui/src/automation/AutomationParameterHelp.vue";
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
@@ -17,14 +17,14 @@ import { DEFAULT_AUTOMATION_TEMPLATES, BLANK_AUTOMATION_TEMPLATE_ID, loadAutomat
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { normalizeAgentDeliveryTarget } from "@shared/agentDeliveryTarget";
 import AutomationEndpointNav from "../components/AutomationEndpointNav.vue";
-import AutomationEndpointSettings from "../components/AutomationEndpointSettings.vue";
+import AutomationEndpointSettings from "../../../../../ribiwebgui/src/automation/AutomationEndpointSettings.vue";
 import { messageEndpointCatalog } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
 import AutomationMessageFilters from "../components/AutomationMessageFilters.vue";
 import AutomationRuleTest from "../components/AutomationRuleTest.vue";
 import { personaMessagesLocation } from "../persona/personaMessageRoutes";
 import { automationEndpoint, automationEndpoints, automationTriggerOptions } from "../persona/automationEndpoints";
 import PersonaAgentHooks from "../components/PersonaAgentHooks.vue";
-import QqAvatar from "../components/QqAvatar.vue";
+import QqAvatar from "../../../../../ribiwebgui/src/messageServices/components/QqAvatar.vue";
 import type { HistoryQqRoute } from "@shared/qqConversationHistory";
 import { qqNavigationRead } from "../../../../../ribiwebgui/src/qqPreviewQueue";
 import { automationQqDirectory, automationRuleConversation, automationPrivateContactChoices, automationQqContactChoices, type AutomationQqDirectory } from "../persona/automationRuleConversation";
@@ -39,19 +39,18 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { buildWebNavigation } from "../../../../../ribiwebgui/src/pluginNavigation";
 import { createPersonaAvatarClient } from "../persona/personaAvatarClient";
-import { providePersonaService } from "../persona/personaServiceClient";
+import { providePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 import { createSpeechControlClient } from "../../../io.rabiroute.manager.speech/web/speech/speechControlClient";
 import type { SpeechPersona } from "@shared/speechControlContract";
 import { loadPersonaDocument } from "../persona/personaDocumentClient";
 import { readRoleDevices, useRoleStore } from "../../../../../ribiwebgui/src/stores/roleStore";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
-import { MESSAGE_ENDPOINT_TYPES } from "@shared/messageEndpointTypes";
 import { useRoute, useRouter } from "vue-router";
 import { isWebPageRouteActive } from "../../../../../ribiwebgui/src/pluginPages";
 import { roleKnowledgePath, roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import RoleManagementActions from "../../../../../ribiwebgui/src/components/RoleManagementActions.vue";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
-import type { CodexHookSettings, NotificationRule, NotificationScheduleDefinition, PersonaAutomationRuleDefinition } from "../../../../../ribiwebgui/src/types";
+import type { CodexHookSettings, NotificationScheduleDefinition, PersonaAutomationRuleDefinition } from "../../../../../ribiwebgui/src/types";
 import {
   DEFAULT_RECENT_MESSAGE_LIMIT,
   MAX_RECENT_MESSAGE_LIMIT,
@@ -67,25 +66,19 @@ import { createRoleSkillBrowser, type RoleSkillState } from "../../../../../ribi
 import { routesForPersona } from "../persona/personaMessageRoutes";
 import { roleServicesChatPath } from "../../../../../ribiwebgui/src/roleServicesNavigation";
 import { messageEndpointConnection } from "../../../io.rabiroute.manager.message-adapter-control/web/messageEndpointConnection";
-import { routeScopedPersonaDocumentPath } from "../../../../../ribiwebgui/src/routeScopedNavigation";
 import { openXiaomiHomeRecordings, xiaomiHomeSettingsClient, type XiaomiHomeResource } from "../../../../../ribiwebgui/src/xiaomiHomeSettingsClient";
 import {
   adapterLabel,
-  automationRulesForGateway,
   hasIncompleteDsBotTargetDraft,
   configNameFor,
   defaultHeartbeatSchedule,
   gatewayAdapterTypes,
   isNonMessageEndpoint,
-  notificationRulesForGateway,
-  routeKindDefinitionsForGateway,
   routeKindLabels,
   routeKindSummary,
-  ruleHasGroupRoute,
-  ruleTemplateSnippet,
   templateVars
 } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
-import { personaReferenceIdentity } from "../persona/remotePersonaReference";
+import { personaReferenceIdentity } from "../../../../../ribiwebgui/src/roleClient/remotePersonaReference";
 
 const store = useRoleStore();
 const routeStore = useGatewayStore();
@@ -113,7 +106,6 @@ const speech = useSpeechStore();
 const { isEnglish, locale, t } = useI18n();
 // New overview copy stays local so this page needs no shared catalog edit; the DOM localizer leaves it as rendered.
 const label = (zh: string, en: string, ja: string) => locale.value === "en" ? en : locale.value === "ja" ? ja : zh;
-const ruleDialog = ref(false);
 const automationDialog = ref(false);
 const automationCreationDialog = ref(false);
 const automationCreationEndpoint = ref("napcat");
@@ -184,11 +176,6 @@ watch(activePersonaPageTab, tab => {
   if (linked !== "messages" && linked !== "automation") delete query.route;
   void router.replace({ query });
 });
-const activeRuleIndex = ref(0);
-const ruleMatchParamsOpen = ref(true);
-const ruleRouteKindsOpen = ref(true);
-const ruleSchedulesOpen = ref(true);
-const ruleTemplateOpen = ref(true);
 const voiceProfileRefreshing = ref(false);
 const voiceProfileError = ref("");
 const voiceProfileCopyResult = ref("");
@@ -198,7 +185,6 @@ const avatarError = ref("");
 const personaMarkdownContent = ref("");
 const personaMarkdownLoading = ref(false);
 const personaMarkdownLoadError = ref("");
-let releaseSpeech: (() => void) | null = null;
 let managerEvents: EventSource | null = null;
 let managerEventsReady = false;
 let personaMarkdownRequestVersion = 0;
@@ -277,8 +263,9 @@ const roleDeviceLabel = computed(() => {
 const selectedRoleTitle = computed(() => store.catalog.find(role => role.roleId === store.selectedRoleId)?.title || store.selectedRoleId);
 const personaMarkdownSummary = computed(() => personaPreviewBlocks(personaMarkdownSource.value, selectedRoleTitle.value));
 const hasPersona = computed(() => Boolean(gateway.value?.agentRoleId));
-const rules = computed(() => gateway.value ? notificationRulesForGateway(gateway.value) : []);
-const automations = computed(() => gateway.value ? automationRulesForGateway(gateway.value) : []);
+// Drafts are projected on load and on edit. Rendering a tab must never rewrite them.
+const rules = computed(() => gateway.value?.notificationRules ?? []);
+const automations = computed(() => gateway.value?.automationRules ?? []);
 const connectorTypes = new Set(["napcat", "qqbot", "weixin", "wecom", "feishu"]);
 const connectorStateReady = ref(false);
 const personaRoutes = computed(() => routesForPersona(routeStore.gateways, store.selectedRoleId, store.sourceDeviceId));
@@ -416,6 +403,7 @@ function chatTimeLabel(time: number): string {
 const personaOverviewStats = computed(() => {
   const connectors = connectorSummary.value;
   const connectorsReady = connectorStateReady.value;
+  const connectorsFailed = Boolean(routeStore.error || routeStore.managerError);
   const voice = voiceProfile.value;
   const styleReady = Boolean(gateway.value?.languageStyle?.styleSkillUrl);
   const avatarReady = Boolean(selectedRole.value?.avatarConfigured);
@@ -428,13 +416,13 @@ const personaOverviewStats = computed(() => {
       tab: "messages" as const,
       icon: "mdi-message-outline",
       label: t("消息连接器"),
-      value: !connectorsReady ? reading
+      value: connectorsFailed ? failed : !connectorsReady ? reading
         : connectors.total === 0 ? label("未添加", "None added", "未追加")
         : connectors.attention === 0 ? counted(connectors.total, "个已连接", "connected", "件接続済み")
         : connectors.connected === 0 ? counted(connectors.total, "个未连接", "not connected", "件未接続")
         : `${connectors.connected} / ${connectors.total} ${label("已连接", "connected", "接続済み")}`,
-      note: connectorsReady && connectors.attention ? counted(connectors.attention, "个需要处理", "need attention", "件要対応") : "",
-      tone: !connectorsReady || connectors.total === 0 ? "muted" : connectors.attention ? "warn" : "ok"
+      note: connectorsReady && !connectorsFailed && connectors.attention ? counted(connectors.attention, "个需要处理", "need attention", "件要対応") : "",
+      tone: connectorsFailed ? "warn" : !connectorsReady || connectors.total === 0 ? "muted" : connectors.attention ? "warn" : "ok"
     },
     {
       tab: "expression" as const,
@@ -580,7 +568,6 @@ const automationDailyTimeIncomplete = computed(() => {
 const automationDraftIncomplete = computed(() =>
   automationDeliveryIncomplete.value || automationDsBotIncomplete.value || automationDailyTimeIncomplete.value
   || (activeAutomation.value?.action.type === "run_workflow" && !hasWorkflowAutomationTarget(activeAutomation.value.action)));
-const activeRule = computed(() => rules.value[activeRuleIndex.value] || null);
 const roleDirLabel = computed(() => runtime.value.roleInfo?.rolesDir || "./data/roles");
 const voiceProfilePath = computed(() => {
   const roleId = gateway.value?.agentRoleId || "";
@@ -591,12 +578,6 @@ const voiceProfilePath = computed(() => {
   const roleDir = lastSeparator >= 0 ? personaPath.slice(0, lastSeparator) : personaPath;
   return `${roleDir}${separator}voice${separator}voice-profile.json`;
 });
-const routeKindQuery = ref("");
-const routeKindDefinitions = computed(() => routeKindDefinitionsForGateway(gateway.value ? { ...gateway.value, messageAdapters: [...MESSAGE_ENDPOINT_TYPES] } : undefined));
-const selectedRouteKindCount = computed(() => activeRule.value?.routeKinds?.length || 0);
-const activeRuleDiagnostics = computed(() => activeRule.value ? ruleDiagnostics(activeRule.value) : []);
-const activeRuleNotes = computed(() => activeRule.value ? ruleNotes(activeRule.value) : []);
-const ruleDiagnosticsCount = computed(() => rules.value.reduce((count, rule) => count + ruleDiagnostics(rule).length, 0));
 const scheduleTypeOptions = [
   { title: "每隔一段时间", value: "interval" },
   { title: "每天指定时间", value: "daily_time" },
@@ -684,118 +665,6 @@ const visibleRuleWarnings = computed(() => new Map(visibleAutomations.value.map(
 const selectedAutomationEndpointTitle = computed(() => configurableAutomationEndpoint.value?.title
   ?? automationEndpoints.find(option => option.value === selectedAutomationEndpoint.value)?.title ?? "消息规则");
 const canCreateAutomationForEndpoint = computed(() => automationTriggerKeys.value.includes(selectedAutomationEndpoint.value));
-const activeRuleHasHeartbeat = computed(() => activeRule.value?.routeKinds?.includes("heartbeat") === true);
-const visibleRouteKindDefinitions = computed(() => {
-  const query = routeKindQuery.value.trim().toLowerCase();
-  if (!query) return routeKindDefinitions.value;
-  return routeKindDefinitions.value
-    .map(definition => ({
-      ...definition,
-      groups: definition.groups
-        .map(group => ({
-          ...group,
-          routeKinds: group.routeKinds.filter(kind => {
-            return [
-              definition.title,
-              definition.note,
-              group.title,
-              kind,
-              routeKindLabels[kind] || ""
-            ].join(" ").toLowerCase().includes(query);
-          })
-        }))
-        .filter(group => group.routeKinds.length > 0)
-    }))
-    .filter(definition => definition.groups.length > 0);
-});
-
-function openRule(index: number): void {
-  activeRuleIndex.value = index;
-  ruleMatchParamsOpen.value = true;
-  ruleRouteKindsOpen.value = true;
-  ruleSchedulesOpen.value = true;
-  ruleTemplateOpen.value = true;
-  ruleDialog.value = true;
-}
-
-function patchRule(patch: Partial<NotificationRule>): void {
-  store.updateRule(activeRuleIndex.value, patch);
-}
-
-function ruleDiagnostics(rule: NotificationRule): string[] {
-  const issues: string[] = [];
-  if (!Array.isArray(rule.routeKinds) || rule.routeKinds.length === 0) {
-    issues.push("未选择触发场景时匹配常规消息。截图等采集事件需选择对应场景。");
-  }
-  if (rule.regex && !/\{[a-zA-Z0-9_]+\}/.test(rule.regex)) {
-    try {
-      new RegExp(rule.regex);
-    } catch {
-      issues.push("消息匹配正则无法解析，保存后可能导致匹配失败。");
-    }
-  }
-  if (rule.routeKinds?.includes("heartbeat") && (!Array.isArray(rule.schedules) || rule.schedules.length === 0)) {
-    issues.push("包含 heartbeat 但没有定时计划，只能通过手动触发验证。");
-  }
-  return issues;
-}
-
-function ruleNotes(rule: NotificationRule): string[] {
-  const notes: string[] = [];
-  if (!String(rule.template || "").trim()) {
-    notes.push("模板为空时仍会发送基础 AgentPacket，只是不追加自定义模板正文。");
-  }
-  if (rule.regex && /\{[a-zA-Z0-9_]+\}/.test(rule.regex)) {
-    notes.push("正则包含路由变量，保存后会按运行时变量展开再匹配。");
-  }
-  return notes;
-}
-
-function toggleRouteKind(kind: string, checked: boolean): void {
-  if (!activeRule.value) return;
-  const next = new Set(activeRule.value.routeKinds || []);
-  if (checked) next.add(kind);
-  else next.delete(kind);
-  patchRule({ routeKinds: [...next] });
-}
-
-function setRouteKinds(kinds: string[], checked: boolean): void {
-  if (!activeRule.value) return;
-  const next = new Set(activeRule.value.routeKinds || []);
-  kinds.forEach(kind => {
-    if (checked) next.add(kind);
-    else next.delete(kind);
-  });
-  patchRule({ routeKinds: [...next] });
-}
-
-function addSchedule(): void {
-  if (!activeRule.value || !gateway.value) return;
-  const schedules = Array.isArray(activeRule.value.schedules) ? [...activeRule.value.schedules] : [];
-  const schedule = defaultHeartbeatSchedule(gateway.value, `计划 ${schedules.length + 1}`);
-  patchRule({ schedules: [...schedules, schedule] });
-}
-
-function updateSchedule(index: number, patch: Partial<NotificationScheduleDefinition>): void {
-  if (!activeRule.value) return;
-  const schedules = Array.isArray(activeRule.value.schedules) ? [...activeRule.value.schedules] : [];
-  const current = schedules[index];
-  if (!current) return;
-  schedules[index] = { ...current, ...patch };
-  patchRule({ schedules });
-}
-
-function setScheduleType(index: number, type: string): void {
-  if (type !== "interval" && type !== "daily_time" && type !== "once_at") return;
-  updateSchedule(index, { type });
-}
-
-function removeSchedule(index: number): void {
-  if (!activeRule.value) return;
-  const schedules = Array.isArray(activeRule.value.schedules) ? [...activeRule.value.schedules] : [];
-  schedules.splice(index, 1);
-  patchRule({ schedules });
-}
 
 const xiaomiResources = ref<readonly XiaomiHomeResource[]>([]);
 const loadingXiaomiResources = ref(false);
@@ -1054,37 +923,6 @@ async function openRecordingsFolder(): Promise<void> {
   }
 }
 
-const candidateXiaomiEntities = computed(() => {
-  const res = xiaomiResources.value;
-  if (!res || res.length === 0) return [];
-  return res
-    .filter(item => {
-      const kind = item.kind.toLowerCase();
-      const id = item.entityId.toLowerCase();
-      const name = item.displayName.toLowerCase();
-      const isCamera = kind === "camera" || id.startsWith("camera.");
-      const isEvent = kind === "event" || id.startsWith("event.");
-      const isBinary = kind === "binary_sensor" || id.startsWith("binary_sensor.");
-      const isSensor = kind === "sensor" || id.startsWith("sensor.");
-      const hasKeywords =
-        id.includes("motion")
-        || id.includes("video")
-        || id.includes("camera")
-        || name.includes("移动")
-        || name.includes("人体")
-        || name.includes("有人")
-        || name.includes("事件")
-        || name.includes("门铃")
-        || name.includes("哭声")
-        || name.includes("摄像");
-      return isCamera || ((isEvent || isBinary || isSensor) && hasKeywords);
-    })
-    .map(item => ({
-      title: `${item.displayName} (${item.entityId})`,
-      value: item.entityId
-    }));
-});
-
 const selectedEndpoint = computed({
   get() {
     return activeAutomation.value ? automationEndpoint(activeAutomation.value) : "napcat";
@@ -1140,7 +978,6 @@ function openAutomation(ruleId: string): void {
     automationEdit.value = JSON.parse(JSON.stringify(rule));
   }
   automationDialog.value = true;
-  routeKindQuery.value = "";
   if (selectedEndpoint.value === "xiaomiHome") {
     void loadXiaomiResources();
   }
@@ -1220,8 +1057,10 @@ async function previewFromTemplate(): Promise<void> {
 }
 
 function confirmAutomation(): void {
-  const rule = activeAutomation.value;
-  if (!automationDialog.value || !rule || !store.ready || automationTemplateLoading.value || automationDraftIncomplete.value) return;
+  const draft = activeAutomation.value;
+  if (!automationDialog.value || !draft || !store.ready || automationTemplateLoading.value || automationDraftIncomplete.value) return;
+  // A workflow runs once per role. Keep the route selection until the user confirms that action.
+  const rule = draft.action.type === "run_workflow" ? { ...draft, sourceRouteIds: [] } : draft;
   if (automationPreview.value) {
     if (!store.insertAutomation(rule)) return;
   } else {
@@ -1349,10 +1188,7 @@ function setAutomationTriggerType(type: "message" | "schedule"): void {
 
 function setAutomationActionType(type: PersonaAutomationRuleDefinition["action"]["type"]): void {
   if (!activeAutomation.value || activeAutomation.value.action.type === type) return;
-  patchAutomation({
-    action: newAutomationAction(type),
-    ...(type === "run_workflow" ? { sourceRouteIds: [] } : {})
-  });
+  patchAutomation({ action: newAutomationAction(type) });
 }
 
 function patchAutomationMessageTrigger(patch: Record<string, unknown>): void {
@@ -1742,12 +1578,12 @@ watch(
   { immediate: true }
 );
 
-onMounted(async () => {
+onMounted(() => {
   // The summary rows carry no adapter state, so connector status waits for the full runtime rows.
   void routeStore.ensureRouteConfig()
-    .then(() => routeStore.ensureDiagnostics())
+    .then(() => { if (!routeStore.error) return routeStore.ensureDiagnostics(); })
     .finally(() => { connectorStateReady.value = true; });
-  if (!personaService.deviceId) releaseSpeech = await speech.acquire();
+  // The role watcher reads voice profiles directly. This page needs no runtime audio subscription.
   startPersonaEvents();
 });
 
@@ -1756,8 +1592,6 @@ onBeforeUnmount(() => {
   overviewShortcutRequest?.abort();
   roleChatRequest?.abort();
   overviewSkillBrowser.dispose();
-  releaseSpeech?.();
-  releaseSpeech = null;
   managerEvents?.close();
   managerEvents = null;
   managerEventsReady = false;

@@ -10,7 +10,7 @@ import { isDshSessionId } from "@rabiroute/host-api/shared/dshSessionIdentity";
 import { beginRoleWork } from "@rabiroute/host-api/roleLifecycle";
 import type { ApiOperationContract, ApiOperationDefinition, ApiOperationInput, ApiOperationResult } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { GatewayRuntime } from "@rabiroute/host-api/manager/runtimeRegistry";
-import type { RolePanelDelivery } from "./rolePanelDelivery.js";
+import { roleMessageTargetCurrent, type RolePanelDelivery } from "./rolePanelDelivery.js";
 import { preparePersonaResourceAdmission, type PersonaResourceIdentity } from "./personaResourceAdmission.js";
 
 type Owner = {
@@ -101,7 +101,7 @@ export function createRoleChatOperations(owner: Owner): ApiOperationDefinition[]
         responses: { "200": output, "400": json, "403": json, "404": json, "409": json, "413": json, "503": json },
         effects: { mode: method === "GET" ? "read" : "role-chat", description: "Use the selected role directory and its original authorization." },
         recovery: { strategy: method === "GET" ? "repeatable-read" : "stable-message-id", description: "A repeated message ID returns its committed chat row without redispatching an Agent turn." },
-        validators: [{ id: "role-chat-owner", description: "Bind role identity and connection before accessing chat messages or role-owned media." }]
+        validators: [{ id: "role-chat-owner", description: "Bind role identity and connection before accessing chat messages or role-owned media. Check the original recipient before recording a new message." }]
       },
       prepare: bind,
       handler: async input => {
@@ -158,6 +158,7 @@ export function createRoleChatOperations(owner: Owner): ApiOperationDefinition[]
       const text = typeof input.text === "string" ? input.text.trim() : "";
       const files = Array.isArray(input.attachments) ? input.attachments : [];
       if ((!text && !files.length) || files.length > 8) return { status: 400, body: { code: -1, message: "Provide text or up to eight attachments." } };
+      const captured = { ...runtime, definition: structuredClone(runtime.definition) };
       const attachments = await Promise.all(files.map(async (item: { id?: unknown; name?: unknown; kind?: unknown }) => {
         if (!item || typeof item.id !== "string" || !mediaId.test(item.id) || typeof item.name !== "string" || !item.name.trim() || item.name.length > 255) {
           throw Object.assign(new Error("Invalid attachment."), { statusCode: 400 });
@@ -170,7 +171,9 @@ export function createRoleChatOperations(owner: Owner): ApiOperationDefinition[]
         return { kind: kind as "image" | "voice" | "file", name: item.name, size: info.size, url, path: file };
       }));
       assertCurrent();
-      if (owner.route(roleId) !== runtime) return { status: 409, body: { code: -1, message: "The role's Route changed." } };
+      if (owner.route(roleId) !== runtime || !roleMessageTargetCurrent(captured, runtime, true)) {
+        return { status: 409, body: { code: -1, message: "The role's Route or primary Agent changed." } };
+      }
       const message: RoleChatMessage = { id: input.id, time: Date.now(), direction: "user", text,
         attachments: attachments.map(({ path: _localPath, ...attachment }) => attachment) };
       const { row, inserted } = appendRoleChat(directory, message);

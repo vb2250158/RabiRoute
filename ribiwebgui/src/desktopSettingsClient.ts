@@ -1,3 +1,4 @@
+import { getTimeoutMs } from "./timeoutSettingsClient";
 import type { DesktopSettings } from "@shared/desktopSettingsContract";
 
 async function request<T>(init: RequestInit = {}): Promise<T> {
@@ -26,7 +27,8 @@ let readFlight: Promise<DesktopSettings> | undefined;
 
 function readDesktopSettings(): Promise<DesktopSettings> {
   if (readFlight) return readFlight;
-  const flight = request<DesktopSettings>().finally(() => { if (readFlight === flight) readFlight = undefined; });
+  const signal = AbortSignal.timeout(getTimeoutMs("webgui.desktopSettings.read", 15000));
+  const flight = request<DesktopSettings>({ signal }).finally(() => { if (readFlight === flight) readFlight = undefined; });
   readFlight = flight;
   return readFlight;
 }

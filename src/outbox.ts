@@ -38,6 +38,7 @@ import { recordDataMutationAudit } from "./observability/dataMutationAudit.js";
 import { renderMarkdownToPngPages, mermaidDiagramSource, markdownImageSettings, checkMarkdownQuota } from "./markdownImage.js";
 import { QQ_STICKER_ID } from "./shared/qqStickerContract.js";
 import type { AgentSendVariant } from "./agentSendVariant.js";
+import { resolveAgentSendRoute, type AgentSendRoute as ResolvedRoute } from "./agentSendRoute.js";
 
 export type AgentReplyRequest = {
   questionOptions?: import("./agentSend.js").AgentQuestionOption[];
@@ -258,11 +259,6 @@ type SourceRecord = {
   messageType?: string;
   sessionId?: string;
   raw?: Record<string, unknown>;
-};
-
-type ResolvedRoute = {
-  runtime: AgentReplyRuntime;
-  profile?: AgentReplyRouteProfile;
 };
 
 type ResolvedReplyRoute = ResolvedRoute & {
@@ -774,10 +770,6 @@ function rabiLinkConversationSplitAfterMs(route: ResolvedRoute): number {
     : DEFAULT_RABILINK_CONVERSATION_SPLIT_AFTER_MS;
 }
 
-function idMatches(value: unknown, expected?: string): boolean {
-  return Boolean(expected && value != null && String(value) === expected);
-}
-
 function routeCandidates(options: AgentReplyOptions): ResolvedRoute[] {
   return options.runtimes.flatMap((runtime) => {
     const profiles = runtime.routeProfiles ?? [];
@@ -922,42 +914,15 @@ function resolveExplicitTargetRoute(options: AgentReplyOptions, contextTarget?: 
 }
 
 function resolveRouteById(options: AgentReplyOptions, routeProfileId?: string, runtimeRouteId?: string): ResolvedRoute | undefined {
-  if (routeProfileId || runtimeRouteId) {
-    for (const runtime of options.runtimes) {
-      const runtimeMatched = idMatches(runtime.id, runtimeRouteId)
-        || idMatches(runtime.configName, runtimeRouteId)
-        || idMatches(runtime.name, runtimeRouteId)
-        || idMatches(runtime.id, routeProfileId)
-        || idMatches(runtime.configName, routeProfileId)
-        || idMatches(runtime.name, routeProfileId)
-        || (!runtime.agentRoleDeviceId && idMatches(runtime.agentRoleId, routeProfileId));
-      const profile = runtime.routeProfiles?.find((item) =>
-        idMatches(item.id, routeProfileId)
-        || idMatches(item.name, routeProfileId)
-        || (!(item.agentRoleDeviceId ?? runtime.agentRoleDeviceId) && idMatches(item.agentRoleId, routeProfileId))
-      );
-      if (profile) return { runtime, profile };
-      if (runtimeMatched) return { runtime, profile: runtime.routeProfiles?.[0] };
-    }
+  if (runtimeRouteId) {
+    const runtime = options.runtimes.find(item => item.id === runtimeRouteId || item.configName === runtimeRouteId);
+    if (!runtime) return undefined;
+    // Earlier voice replies supplied a gateway ID even when the gateway had no profiles.
+    return resolveAgentSendRoute([runtime], runtime.routeProfiles?.length && routeProfileId ? routeProfileId : runtimeRouteId);
   }
+  if (routeProfileId) return resolveAgentSendRoute(options.runtimes, routeProfileId);
   if (options.runtimes.length === 1) {
     return { runtime: options.runtimes[0], profile: options.runtimes[0].routeProfiles?.[0] };
-  }
-  return undefined;
-}
-
-function resolveExplicitSendRoute(options: AgentReplyOptions, routeId?: string): ResolvedRoute | undefined {
-  if (!routeId) return undefined;
-  for (const runtime of options.runtimes) {
-    if (runtime.enabled === false) continue;
-    const profile = runtime.routeProfiles?.find(item => item.id === routeId && item.enabled !== false);
-    if (profile) return { runtime, profile };
-    if (runtime.id === routeId || runtime.configName === routeId) {
-      if ((runtime.routeProfiles?.length ?? 0) > 1) return undefined;
-      const onlyProfile = runtime.routeProfiles?.[0];
-      if (onlyProfile?.enabled === false) return undefined;
-      return { runtime, profile: onlyProfile };
-    }
   }
   return undefined;
 }
@@ -1071,7 +1036,7 @@ function qqBindingForRoute(route: ResolvedRoute, groupId: string, instanceId?: s
  * Optional instanceId must select that same instance. No source-history/default route fallback.
  * Undefined means the current binding cannot be proved, not a new feature permission denial. */
 export function agentReplyCurrentQqBinding(request: AgentReplyRequest, options: AgentReplyOptions): AgentReplyCurrentQqBinding | undefined {
-  const route = resolveExplicitSendRoute(options, requestField(request, "routeProfileId"));
+  const route = resolveAgentSendRoute(options.runtimes, requestField(request, "routeProfileId"));
   const groupId = requestField(request, "groupId");
   return route && groupId ? qqBindingForRoute(route, groupId, requestField(request, "instanceId")) : undefined;
 }
@@ -1230,7 +1195,7 @@ export function projectAgentReplyHistoryResult(data: Readonly<Record<string, unk
 
 /** Select only the same explicit-route log used by this owner; never scan other routes. */
 export function agentReplyHistorySource(request: AgentReplyRequest, options: AgentReplyOptions) {
-  const route = resolveExplicitSendRoute(options, requestField(request, "routeProfileId"));
+  const route = resolveAgentSendRoute(options.runtimes, requestField(request, "routeProfileId"));
   if (!route) throw new Error("Original Outbox route is unavailable.");
   return { logPath: path.join(agentReplyDataDirsForRoute(options, route)[0], "outbox-adapter.log.jsonl"),
     traceReplyRequest: agentReplyDeliveryTrace, projectResult: projectAgentReplyHistoryResult };
@@ -1248,7 +1213,7 @@ export async function inspectAgentReplyDelivery(
   if (!trace.deliveryId || !trace.deliveryRequestDigest) {
     return { state: "uncertain", reason: "Delivery readback requires a stable deliveryId." };
   }
-  const route = resolveExplicitSendRoute(options, requestField(request, "routeProfileId"));
+  const route = resolveAgentSendRoute(options.runtimes, requestField(request, "routeProfileId"));
   if (!route) {
     return { state: "uncertain", reason: "The explicit route cannot be resolved for authoritative Outbox readback." };
   }
@@ -1807,8 +1772,11 @@ async function handleAgentReplyWithEgress(request: AgentReplyRequest, options: A
       || requestField(request, "weixinMessageType"),
     sessionId: requestField(request, "weixinSessionId") || requestField(request, "sessionId")
   };
+  // Platform message IDs are not identities for role-panel or plan feedback records.
+  const internalTarget = contextTarget.targetType === "role_panel" || contextTarget.targetType === "plan_feedback";
   const route = explicitTarget
-    ? resolveExplicitSendRoute(options, routeProfileId)
+    ? resolveAgentSendRoute(options.runtimes, routeProfileId)
+    : internalTarget ? resolveRouteById(options, routeProfileId, runtimeRouteId)
     : resolveRoute(options, routeProfileId, messageId, contextTarget, runtimeRouteId);
   const withConversation = (data: Record<string, unknown>): Record<string, unknown> => route
     ? outboundConversationData(route, contextTarget, context, text, data)
@@ -1922,15 +1890,13 @@ async function handleAgentReplyWithEgress(request: AgentReplyRequest, options: A
       return result;
     }
   }
-  const loggedTarget = routeSourceRecord ?? findSourceRecord(options, route, messageId);
+  const loggedTarget = internalTarget ? undefined : routeSourceRecord ?? findSourceRecord(options, route, messageId);
   const definedContextTarget = Object.fromEntries(
     Object.entries(contextTarget).filter(([, value]) => value !== undefined)
   ) as SourceRecord;
   const target = explicitTarget
     ? { ...loggedTarget, ...definedContextTarget }
-    : contextTarget.targetType === "plan_feedback"
-      ? { ...loggedTarget, ...contextTarget }
-      : { ...contextTarget, ...loggedTarget };
+    : { ...contextTarget, ...loggedTarget };
   if (!explicitTarget && target.targetType === "group" && !target.groupId && route.runtime.targetGroupId) {
     target.groupId = String(route.runtime.targetGroupId);
   }

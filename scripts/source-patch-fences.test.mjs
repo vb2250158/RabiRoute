@@ -535,3 +535,63 @@ test("a catalog receipt cannot disappear behind an unchanged baseline without it
   assert.deepEqual(JSON.parse(await fs.readFile(f.files[0], "utf8")), active);
   assert.deepEqual(JSON.parse(await fs.readFile(f.files[1], "utf8")), { operationId: "other-publication" });
 });
+
+test("large read-only catalog scans keep directory order, fail closed and join the reader", async t => {
+  const f = await heldCatalog(t), before = await f.records();
+  const operations = path.join(f.stateRoot, "operations");
+  const settled = { moduleId: catalogModule, state: "failed", commitState: "not_started" };
+  const names = [path.basename(f.files[2])];
+  for (let i = 0; i < 130; i++) {
+    const operationId = "past-" + i;
+    names.push(operationId + ".json");
+    await f.write(path.join(operations, names.at(-1)), { ...settled, operationId });
+  }
+  const tail = path.join(operations, names.at(-1));
+  const original = fs.readdir;
+  t.mock.method(fs, "readdir", (dir, ...args) => dir === operations ? Promise.resolve([...names]) : original(dir, ...args));
+  const readFile = fs.readFile;
+  t.mock.method(fs, "readFile", (file, ...args) => {
+    if (typeof file === "string" && path.dirname(file) === operations) {
+      assert.equal(file, f.files[2], "only the individual pending proof belongs on the Manager event loop");
+    }
+    return readFile(file, ...args);
+  });
+  const workers = [];
+  const capture = worker => workers.push(worker);
+  process.on("worker", capture);
+  t.after(() => process.off("worker", capture));
+  const controller = new AbortController();
+  const check = (beforeBatch = () => {}) => ManagerSourcePatchService.validateBaselineUpgrade(
+    f.stateRoot, catalogModule, f.originals[0], f.entry.contract, false, beforeBatch,
+    { phase: "startup", baselineRoot: f.baselineRoot, sha256: f.entry.sha256, symbol: catalogSymbol,
+      current: () => f.identity, shutdown: controller.signal },
+  );
+  assert.equal((await check()).operationId, f.receipt.operationId);
+  await f.write(tail, { operationId: "other", moduleId: "__bundle__", state: "indeterminate",
+    commitState: "unknown", proof: { bundleEntries: [{ moduleId: catalogModule }] } });
+  await assert.rejects(check(), /unresolved receipt/);
+  await f.write(tail, f.receipt);
+  await assert.rejects(check(), /Conflicting pending/);
+  await fs.writeFile(tail, "{");
+  names.push("removed.json");
+  await assert.rejects(check(), SyntaxError);
+  await f.write(tail, { ...settled, operationId: "past-129" });
+  await assert.rejects(check(), error => error.code === "ENOENT" && error.path === path.join(operations, "removed.json"));
+  names.pop();
+  let visits = 0;
+  await assert.rejects(check(() => {
+    if (++visits === 3) controller.abort();
+    controller.signal.throwIfAborted();
+  }), { name: "AbortError" });
+  // Startup alone tolerates vanished files, and still restores all bundle fences.
+  await f.write(f.catalog, { schemaVersion: 1, modules: [] });
+  await f.write(tail, { operationId: "held-bundle", state: "indeterminate", proof: { bundleModuleIds: ["a", "b"] } });
+  names.unshift("removed.json");
+  const startup = f.start();
+  await startup.ready;
+  assert.deepEqual([...startup.bundleFences], [["a", "held-bundle"], ["b", "held-bundle"]]);
+  await startup.stop();
+  assert.equal(workers.length, 7);
+  assert.ok(workers.every(worker => worker.threadId === -1));
+  assert.deepEqual(await f.records(), before);
+});

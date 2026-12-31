@@ -1,5 +1,17 @@
 import { getTimeoutMs } from "../shared/timeoutSettings.js";
+
+export type StorageChildPhase = "starting" | "awaiting_result" | "awaiting_close";
+export type StorageItemFailure = Readonly<{
+  kind: "read_failed" | "item_timeout" | "batch_timeout" | "batch_expired";
+  phase?: StorageChildPhase;
+}>;
+
+class StorageItemTimeout extends Error {
+  constructor(readonly issue: StorageItemFailure) { super("Storage startup item timed out."); }
+}
+
 export type StorageAttempt<Value> = Readonly<{
+  phase?: StorageChildPhase;
   result: Promise<Value>;
   cancel(): Promise<void>;
   waitForExit?(): Promise<void>;
@@ -34,7 +46,7 @@ export class BoundedStorageStartup {
     items: readonly Item[],
     create: (item: Item) => StorageAttempt<Value>,
     publish: (item: Item, value: Value) => void | Promise<void>,
-    failed: (item: Item) => void | Promise<void>
+    failed: (item: Item, issue: StorageItemFailure) => void | Promise<void>
   ): Promise<void> {
     const concurrency = Math.min(positive(this.limits.concurrency, 2), 4);
     const batchSize = Math.min(positive(this.limits.batchSize, 4), 16);
@@ -48,18 +60,18 @@ export class BoundedStorageStartup {
           const item = batch[cursor++];
           try {
             if (Date.now() >= deadline) {
-              await failed(item);
+              await failed(item, { kind: "batch_expired" });
               continue;
             }
             let value: Value;
             try {
-              value = await this.read(create(item), Math.min(
-                positive(this.limits.itemTimeoutMs, getTimeoutMs("startup.storageItem", 10_000)),
-                Math.max(1, deadline - Date.now())
-              ));
+              const attempt = create(item);
+              const limit = positive(this.limits.itemTimeoutMs, getTimeoutMs("startup.storageItem", 10_000));
+              const remaining = Math.max(1, deadline - Date.now());
+              value = await this.read(attempt, Math.min(limit, remaining), remaining <= limit);
             } catch (error) {
               if (error instanceof StorageTerminationError) throw error;
-              if (!this.stopped) await failed(item);
+              if (!this.stopped) await failed(item, error instanceof StorageItemTimeout ? error.issue : { kind: "read_failed" });
               continue;
             }
             if (!this.stopped) await publish(item, value);
@@ -96,12 +108,14 @@ export class BoundedStorageStartup {
     return this.stopFlight;
   }
 
-  private async read<Value>(attempt: StorageAttempt<Value>, timeoutMs: number): Promise<Value> {
+  private async read<Value>(attempt: StorageAttempt<Value>, timeoutMs: number, batchLimited: boolean): Promise<Value> {
     let timer: NodeJS.Timeout | undefined;
     const interrupted = new Promise<never>((_resolve, reject) => {
-      const interrupt = (): void => reject(new Error("Storage startup item timed out or stopped."));
-      this.active.set(attempt, interrupt);
-      timer = setTimeout(interrupt, timeoutMs);
+      this.active.set(attempt, () => reject(new Error("Storage startup item stopped.")));
+      timer = setTimeout(() => reject(new StorageItemTimeout({
+        kind: batchLimited ? "batch_timeout" : "item_timeout",
+        phase: attempt.phase
+      })), timeoutMs);
     });
     try {
       return await Promise.race([attempt.result, interrupted]);

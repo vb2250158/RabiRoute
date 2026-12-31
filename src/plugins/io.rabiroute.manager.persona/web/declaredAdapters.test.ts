@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { WebPluginCatalog } from "../../../../ribiwebgui/src/pluginCatalogClient";
-import { declaredAdapters } from "./declaredAdapters";
+import { declaredAdapters } from "../../../../ribiwebgui/src/agentSessions/declaredAdapters";
 
 const pluginId = "io.rabiroute.agent.codex";
-const prefix = "../../../" + pluginId + "/";
+const prefix = "../../../../src/plugins/" + pluginId + "/";
 const descriptor = JSON.parse(readFileSync(new URL("../../" + pluginId + "/" + "agent-adapter.json", import.meta.url), "utf8"));
 const instanceId = "adapter";
 const plugin = { instanceId, pluginId, status: "inactive", manifest: { id: pluginId, version: "1", capabilities: [descriptor.capability], hosts: ["manager"] } } as const;
@@ -35,6 +35,17 @@ test("external module declarations require a matching catalog owner and capabili
 });
 
 test("the support dialog never starts a device check or reads the directory cache", () => {
-  const source = readFileSync(new URL("./components/AgentAdapterCapabilitiesDialog.vue", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../../../../ribiwebgui/src/agentSessions/components/AgentAdapterCapabilitiesDialog.vue", import.meta.url), "utf8");
   assert.doesNotMatch(source, /agentEndSetup|agentEndPreview|agent-adapters\/setup|installedOnly|仅看本机|stateControlEnabled|usageEnabled/);
+});
+
+test("the shared capability dialog reads the matching adapter descriptor and plugin version", () => {
+  const dialog = new URL("../../../../ribiwebgui/src/agentSessions/components/AgentAdapterCapabilitiesDialog.vue", import.meta.url);
+  const source = readFileSync(dialog, "utf8");
+  for (const name of ["agent-adapter.json", "rabi.plugin.json"]) {
+    const pattern = prefix + name;
+    assert.ok(source.includes(pattern.replace(pluginId, "*")), name);
+    assert.equal(new URL(pattern, dialog).href, new URL("../../" + pluginId + "/" + name, import.meta.url).href);
+  }
+  assert.deepEqual(declaredAdapters(catalog, declarations, { [prefix + "rabi.plugin.json"]: "other" }).unavailable, [pluginId]);
 });

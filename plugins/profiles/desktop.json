@@ -16,7 +16,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.237",
+      "version": "0.2.238",
       "enabled": true,
       "config": {},
       "grants": [],
@@ -30,7 +30,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.244",
+      "version": "0.1.245",
       "enabled": true,
       "config": {},
       "grants": []
@@ -38,7 +38,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.216",
+      "version": "0.1.217",
       "enabled": true,
       "config": {},
       "grants": []
@@ -46,7 +46,7 @@
     {
       "id": "manager:speech",
       "package": "io.rabiroute.manager.speech",
-      "version": "0.1.28",
+      "version": "0.1.29",
       "enabled": true,
       "config": {},
       "grants": []
@@ -54,7 +54,7 @@
     {
       "id": "manager:performance",
       "package": "io.rabiroute.manager.performance",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "enabled": true,
       "config": {},
       "grants": []
@@ -86,7 +86,7 @@
     {
       "id": "manager:social-media",
       "package": "io.rabiroute.manager.social-media",
-      "version": "0.1.33",
+      "version": "0.1.34",
       "enabled": true,
       "config": {},
       "grants": []
@@ -186,7 +186,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.56",
+      "version": "0.1.57",
       "enabled": true,
       "config": {},
       "grants": []
@@ -210,7 +210,7 @@
     {
       "id": "manager:agent-thread-control",
       "package": "io.rabiroute.manager.agent-thread-control",
-      "version": "0.1.29",
+      "version": "0.1.30",
       "enabled": true,
       "config": {},
       "grants": []
@@ -218,7 +218,7 @@
     {
       "id": "manager:remote-agent",
       "package": "io.rabiroute.manager.remote-agent",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "enabled": true,
       "config": {},
       "grants": []
@@ -226,7 +226,7 @@
     {
       "id": "manager:diagnostics",
       "package": "io.rabiroute.manager.diagnostics",
-      "version": "0.1.29",
+      "version": "0.1.30",
       "enabled": true,
       "config": {},
       "grants": []
@@ -234,7 +234,7 @@
     {
       "id": "manager:agent-usage",
       "package": "io.rabiroute.manager.agent-usage",
-      "version": "0.1.12",
+      "version": "0.1.13",
       "enabled": true,
       "config": {},
       "grants": []
@@ -449,7 +449,7 @@
     {
       "id": "manager:voice-assistant",
       "package": "io.rabiroute.manager.voice-assistant",
-      "version": "1.1.141",
+      "version": "1.1.142",
       "enabled": true,
       "config": {},
       "grants": []

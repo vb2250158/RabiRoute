@@ -7,6 +7,7 @@ type JsonRecord = Record<string, unknown>;
 const webHostCapabilities = new Set([
   "web.navigation",
   "web.page",
+  "web.agent-sessions",
   "web.command",
   "web.theme",
   "web.settings.renderer",
@@ -60,6 +61,23 @@ export function activeWebPlugins(catalog: WebPluginCatalog): ReadonlyMap<string,
     plugins.set(instanceId, plugin);
   }
   return plugins;
+}
+
+export function matchesWebPluginModuleCatalog(catalog: Awaited<ReturnType<typeof import("./pluginModules").prefetchWebPluginModuleCatalog>>["catalog"], presentation?: WebPluginCatalog | null): boolean {
+  const snapshot = catalog.snapshot;
+  if (!snapshot || !presentation || snapshot.generation !== presentation.generation
+    || snapshot.revision.plugins !== presentation.revision.plugins
+    || snapshot.revision.contributions !== presentation.revision.contributions) return false;
+  const active = activeWebPlugins(presentation);
+  const seen = new Set<string>();
+  for (const descriptor of catalog.modules) {
+    for (const { instanceId } of descriptor.instances) {
+      const plugin = active.get(instanceId);
+      if (!plugin || seen.has(instanceId) || plugin.pluginId !== descriptor.pluginId || plugin.manifest.version !== descriptor.version) return false;
+      seen.add(instanceId);
+    }
+  }
+  return active.size === seen.size;
 }
 
 export function availableWebContributions(catalog: WebPluginCatalog): readonly unknown[] {

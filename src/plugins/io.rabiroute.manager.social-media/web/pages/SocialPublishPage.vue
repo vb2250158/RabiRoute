@@ -2,6 +2,7 @@
 import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+import { readRequiredPair } from "../../../../../ribiwebgui/src/readWithinDeadline";
 
 /**
  * One page for every platform the publishing tool actually serves.
@@ -22,7 +23,7 @@ type LoginState = { state: string; qrCodeDataUrl?: string; scanned?: boolean; hi
 const { t } = useI18n();
 const loading = ref(true);
 const error = ref("");
-const installed = ref(false);
+const catalogError = ref("");
 const route = useRoute();
 const platforms = ref<Platform[]>([]);
 const capabilities = ref<Capability[]>([]);
@@ -128,8 +129,8 @@ const validAlias = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9\p{Script=Han}][a-zA-Z0-9\p{Script=Han}_-]{0,63}$/u.test(value);
 const studio = computed(() => selected.value === "youtube" && capability.value?.publishing.loginMethod === "chrome-profile");
 const validAccount = computed(() => singleSession.value || (requiresStrictAlias(selected.value) ? validAlias(account.value) : !!account.value.trim()));
-const toolAvailable = computed(() => !!current.value && !loading.value && (capability.value?.publishing.toolAvailable ?? installed.value));
-const ready = computed(() => !!current.value && !loading.value && validAccount.value && !publishing.value && !loggingIn.value && !checking.value &&
+const toolAvailable = computed(() => !!current.value && !loading.value && !catalogError.value && capability.value?.publishing.toolAvailable === true);
+const ready = computed(() => !!current.value && !!capability.value && !loading.value && !catalogError.value && validAccount.value && !publishing.value && !loggingIn.value && !checking.value &&
   !removal.value?.busy && removal.value?.stage !== "confirm");
 const canAct = computed(() => ready.value && toolAvailable.value);
 const canLogin = computed(() => ready.value && (capability.value?.publishing.loginAvailable ?? toolAvailable.value));
@@ -159,7 +160,12 @@ function clearTarget() {
 }
 watch(selected, () => { account.value = ""; }, { flush: "sync" });
 watch([selected, account], clearTarget, { flush: "sync" });
-onScopeDispose(clearTarget);
+let catalogRead: AbortController | undefined;
+onScopeDispose(() => {
+  catalogRead?.abort();
+  catalogRead = undefined;
+  clearTarget();
+});
 
 // Reject malformed or repeated query values as a pair. Never attach a URL alias to the default platform.
 function openTarget() {
@@ -181,28 +187,69 @@ function openTarget() {
 }
 watch([() => route.query.platform, () => route.query.account], openTarget);
 
-async function request(path: string, init?: RequestInit) {
+async function request(path: string, init?: RequestInit, denied?: Error) {
   const response = await fetch(path, { redirect: "error", ...init });
+  if (denied && (response.status === 401 || response.status === 403)) throw denied;
   const body = await response.json().catch(() => null);
   if (!response.ok || body?.code !== 0) throw new Error(body?.error || t("请求未完成。"));
   return body;
 }
 
+const canRefresh = computed(() => !publishing.value && !removal.value?.busy && removal.value?.stage !== "confirm");
+
 async function load() {
+  if (catalogRead || !canRefresh.value) return;
   const first = !platforms.value.length;
+  const control = new AbortController();
+  catalogRead = control;
+  const { signal } = control;
+  const unavailable = t("无法读取社媒发布能力。");
+  const denied = new Error(unavailable);
+  const deadline = setTimeout(() => control.abort(), 15_000);
   loading.value = true;
-  error.value = "";
+  catalogError.value = error.value = "";
   try {
-    const [status, caps] = await Promise.all([
-      request("/api/social-media/status"), request("/api/social-media/capabilities")
+    // Show the platform list as soon as it arrives. Actions still require both
+    // current responses, and a retry must not reapply the URL over a draft.
+    const readStatus = async (signal: AbortSignal) => {
+      const status = await request("/api/social-media/status", { signal }, denied);
+      if (!Array.isArray(status.platforms)) throw new Error(unavailable);
+      if (first && catalogRead === control && !signal.aborted) {
+        platforms.value = status.platforms;
+        openTarget();
+      }
+      return status;
+    };
+    const [status, caps] = await Promise.race([
+      readRequiredPair(signal, readStatus,
+        requestSignal => request("/api/social-media/capabilities", { signal: requestSignal }, denied),
+        cause => cause === denied
+      ),
+      new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(new Error(unavailable)), { once: true });
+      })
     ]);
-    installed.value = status.installed;
-    platforms.value = status.platforms;
+    if (catalogRead !== control || signal.aborted) return;
+    if (!Array.isArray(caps.platforms)) throw new Error(unavailable);
+    if (!first) platforms.value = status.platforms;
     capabilities.value = caps.platforms;
-    if (first) openTarget();
   } catch (problem) {
-    error.value = problem instanceof Error ? problem.message : t("无法读取社媒发布能力。");
-  } finally { loading.value = false; }
+    if (catalogRead !== control) return;
+    if (problem === denied) {
+      platforms.value = [];
+      capabilities.value = [];
+      selected.value = account.value = "";
+      clearTarget();
+    }
+    catalogError.value = problem instanceof Error && problem.message ? problem.message : unavailable;
+  } finally {
+    clearTimeout(deadline);
+    if (catalogRead === control) {
+      catalogRead = undefined;
+      loading.value = false;
+    }
+    control.abort();
+  }
 }
 
 function closeStream() { stopStream?.(); stopStream = undefined; }
@@ -418,18 +465,18 @@ onMounted(load);
       <h1 class="text-h5">{{ t("社媒投稿") }}</h1>
       <div class="actions">
         <v-btn variant="text" prepend-icon="mdi-arrow-left" to="/message-services" :disabled="publishing">{{ t("消息服务") }}</v-btn>
-        <v-btn variant="text" :loading="loading" @click="load">{{ t("刷新") }}</v-btn>
+        <v-btn variant="text" :loading="loading" :disabled="!canRefresh" @click="load">{{ t("刷新") }}</v-btn>
       </div>
     </header>
 
-    <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-    <v-alert v-if="!toolAvailable && !loading && current" type="warning" variant="tonal" density="compact" class="mb-3">
+    <v-alert v-if="catalogError || error" type="error" variant="tonal" density="compact" class="mb-3">{{ catalogError || error }}</v-alert>
+    <v-alert v-if="!toolAvailable && !loading && !catalogError && current" type="warning" variant="tonal" density="compact" class="mb-3">
       {{ isX ? t("请启用浏览器登录插件。") : selected === "bilibili" ? t("请检查本机 B 站投稿组件。") : t("未找到发布工具。安装后刷新本页即可投稿。") }}
     </v-alert>
 
     <div class="grid">
       <v-autocomplete v-model="selected" :disabled="publishing || removal?.busy" :items="platformItems" :custom-filter="matchesPlatform"
-        :label="t('平台')" density="compact" hide-details :loading="loading" />
+        :label="t('平台')" density="compact" hide-details :loading="loading && !platforms.length" />
 
       <p v-if="singleSession" class="text-body-2 text-medium-emphasis">{{ t('使用本机最近登录的账号，投稿前请检查登录态。') }}</p>
       <v-combobox v-else :key="selected" :model-value="account" :items="savedAccounts" :return-object="false"

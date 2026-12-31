@@ -6,11 +6,11 @@ import type { MessageHistoryChannelCatalog } from '@shared/personaHistoryChannel
 import { automationHistoryGroup, historyChannels, historyChannelTabs } from '../../../../../ribiwebgui/src/personaHistoryChannels';
 import { messageEndpointCatalog } from '../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog';
 import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogStore';
-import { usePersonaService } from '../persona/personaServiceClient';
+import { usePersonaService } from '../../../../../ribiwebgui/src/roleClient/personaServiceClient';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { userFacingError } from '../../../../../ribiwebgui/src/userFacingError';
 import { previewAccessDenied, readPreview, writePreview } from '../../../../../ribiwebgui/src/readPreviewCache';
-import EndpointConversationHistory from './EndpointConversationHistory.vue';
+import EndpointConversationHistory from '../../../../../ribiwebgui/src/messageServices/components/EndpointConversationHistory.vue';
 import PersonaTaskHistory from './PersonaTaskHistory.vue';
 import PersonaSearchTestDialog from './PersonaSearchTestDialog.vue';
 import PersonaRoleTimeline from './PersonaRoleTimeline.vue';

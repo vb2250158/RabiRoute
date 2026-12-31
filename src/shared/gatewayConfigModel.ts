@@ -3,6 +3,9 @@ export { normalizeDailyScheduleTimes } from "./dailyScheduleTimes.js";
 import { type AgentInstanceBinding } from "./agentInstance.js";
 import { normalizeAgentDeliveryTarget, normalizeAgentRecipients, type AgentDeliveryTarget, type AgentDsBotDestination, type AgentRecipientDefinition } from "./agentDeliveryTarget.js";
 import { normalizeRemotePersonaReference } from "./remotePersonaReference.js";
+import { hasUnresolvedRoleProjection } from "./legacyRoleProjection.js";
+import { requiresExplicitEventRule } from "./personaEventTypes.js";
+import { hasMalformedMessageFilter, messageFilterValues } from "./messageRuleFilters.js";
 import { configuredRouteAgentTarget, normalizeRouteAgentTargets, resolvePrimaryAgentTarget, type RemoteAgentTarget } from "./routeAgentTargets.js";
 import { normalizeAgentCompletionDeliveries, type AgentCompletionDeliveryRule } from "./agentHookAutomation.js";
 export { normalizeAgentCompletionDeliveries, type AgentCompletionDeliveryRule } from "./agentHookAutomation.js";
@@ -19,6 +22,7 @@ export {
 } from "./routeIdentity.js";
 
 import {
+  builtinRolePanelRouteKind,
   createBuiltinRolePanelRule,
   ensureBuiltinPersonaRules,
   isBuiltinRolePanelRule as sharedIsBuiltinRolePanelRule
@@ -309,6 +313,7 @@ export type PersonaAutomationRuleDefinition = {
 
 export type RouteProfileDefinition = {
   id: string;
+  messageServiceConnection?: boolean;
   name?: string;
   enabled?: boolean;
   recentMessageLimit?: number;
@@ -358,6 +363,8 @@ export type ResolvedNapCatInstances = {
 };
 
 export type GatewayDefinition = {
+  /** Derived from the stored connector, never accepted from a connector draft. */
+  roleBindingConstraint?: "account" | "legacy";
   agentRecipients?: AgentRecipientDefinition[];
   id: string;
   roleConnection?: boolean;
@@ -828,7 +835,7 @@ function notificationRuleExtensions(raw: Partial<NotificationRuleDefinition>) {
     schedules: _schedules, template: _template,
     ...extensions
   } = raw;
-  return extensions;
+  return copyRuleFields(extensions);
 }
 
 export function normalizeRuleDefinitions(rules: unknown): NotificationRuleDefinition[] | undefined {
@@ -837,17 +844,18 @@ export function normalizeRuleDefinitions(rules: unknown): NotificationRuleDefini
   }
 
   return rules.map((rule, index) => {
-    const raw = rule && typeof rule === "object" ? rule as Partial<NotificationRuleDefinition> : {};
+    const isRecord = !!rule && typeof rule === "object" && !Array.isArray(rule);
+    const raw = isRecord ? rule as Partial<NotificationRuleDefinition> : {};
     return {
       ...notificationRuleExtensions(raw),
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id : `rule-${index + 1}`,
       ...(raw.recentMessageLimit == null ? {} : { recentMessageLimit: normalizeRecentMessageLimit(raw.recentMessageLimit) }),
       ...(raw.agentTarget === undefined ? {} : { agentTarget: normalizeAgentDeliveryTarget(raw.agentTarget) }),
-      ...(raw.sourceRouteIds ? { sourceRouteIds: raw.sourceRouteIds } : {}),
-      ...(raw.triggerIds ? { triggerIds: raw.triggerIds } : {}),
+      ...(raw.sourceRouteIds ? { sourceRouteIds: messageFilterValues(raw.sourceRouteIds) } : {}),
+      ...(raw.triggerIds ? { triggerIds: messageFilterValues(raw.triggerIds) } : {}),
       name: raw.name,
-      enabled: raw.enabled !== false,
-      routeKinds: Array.isArray(raw.routeKinds) ? raw.routeKinds.map(String) : [],
+      enabled: isRecord && raw.enabled !== false && !hasMalformedMessageFilter(raw),
+      routeKinds: messageFilterValues(raw.routeKinds),
       targetGroupId: typeof raw.targetGroupId === "string" ? raw.targetGroupId : "",
       targetUserId: typeof raw.targetUserId === "string" ? raw.targetUserId.trim() : "",
       allowedSpeakerNames: Array.isArray(raw.allowedSpeakerNames)
@@ -925,26 +933,22 @@ export function ensureMessageAdapterNotificationRules(
   adapters: MessageEndpointType[]
 ): NotificationRuleDefinition[] {
   const next = normalizeRuleDefinitions(rules) ?? [];
+  // A paused or restricted wildcard still owns the events it covers. Creating
+  // an unrestricted fallback would bypass both its filters and its pause.
+  const coversOrdinaryMessages = next.some(rule => !rule.routeKinds?.length);
   const coveredRouteKinds = new Set(next.flatMap((rule) => rule.routeKinds ?? []));
   const existingRuleIds = new Set(next.map((rule) => rule.id));
 
   for (const fallback of defaultMessageAdapterNotificationRules(adapters)) {
     if (existingRuleIds.has(fallback.id)) continue;
-    const missingRouteKinds = (fallback.routeKinds ?? []).filter((routeKind) => !coveredRouteKinds.has(routeKind));
+    const missingRouteKinds = (fallback.routeKinds ?? []).filter(kind =>
+      !coveredRouteKinds.has(kind) && (!coversOrdinaryMessages || requiresExplicitEventRule(kind)));
     if (missingRouteKinds.length === 0) continue;
     next.push({ ...fallback, routeKinds: missingRouteKinds });
     existingRuleIds.add(fallback.id);
     for (const routeKind of missingRouteKinds) coveredRouteKinds.add(routeKind);
   }
   return next;
-}
-
-export function ensureSpeechRouteNotificationRule(rules: NotificationRuleDefinition[]): NotificationRuleDefinition[] {
-  if (rules.some((rule) => rule.enabled !== false && (rule.routeKinds ?? []).includes("voice_transcript"))) {
-    return rules;
-  }
-  const [speechRule] = defaultMessageAdapterNotificationRules(["speech"]);
-  return speechRule ? [...rules, speechRule] : rules;
 }
 
 export function ensureDefaultPersonaRules(rules: NotificationRuleDefinition[] | undefined): NotificationRuleDefinition[] {
@@ -979,7 +983,7 @@ export function normalizeScheduleDefinitions(schedules: unknown): NotificationSc
       ...extensions
     } = raw;
     return {
-      ...extensions,
+      ...copyRuleFields(extensions),
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `schedule-${index + 1}`,
       name: typeof raw.name === "string" ? raw.name : undefined,
       enabled: raw.enabled !== false,
@@ -1004,7 +1008,7 @@ function normalizeAutomationAction(value: unknown): PersonaAutomationActionDefin
     target: _target, recentMessageLimit: _recentMessageLimit, message: _message, template: _template,
     ...extensions
   } = raw;
-  if (raw.type === "record_history") return { ...extensions, type: "record_history" };
+  if (raw.type === "record_history") return { ...copyRuleFields(extensions), type: "record_history" };
   if (raw.type === "run_workflow") {
     const { projectId, canvasId, ...metadata } = extensions;
     return {
@@ -1015,7 +1019,7 @@ function normalizeAutomationAction(value: unknown): PersonaAutomationActionDefin
   }
   if (raw.type === "run_script") {
     return {
-      ...extensions,
+      ...copyRuleFields(extensions),
       type: "run_script",
       scriptPath: typeof raw.scriptPath === "string" ? raw.scriptPath.trim() : "",
       arguments: Array.isArray(raw.arguments) ? raw.arguments.map(String) : [],
@@ -1023,7 +1027,7 @@ function normalizeAutomationAction(value: unknown): PersonaAutomationActionDefin
     };
   }
   return {
-    ...extensions,
+    ...copyRuleFields(extensions),
     type: "deliver_agent",
     target: raw.target === undefined ? undefined : normalizeAgentDeliveryTarget(raw.target),
     ...(raw.recentMessageLimit == null ? {} : { recentMessageLimit: normalizeRecentMessageLimit(raw.recentMessageLimit) }),
@@ -1044,7 +1048,7 @@ function normalizeAutomationTrigger(value: unknown, index: number): PersonaAutom
   if (raw.type === "schedule") {
     const schedule = normalizeScheduleDefinitions([raw.schedule])?.[0];
     return {
-      ...extensions,
+      ...copyRuleFields(extensions),
       type: "schedule",
       schedule: schedule ?? {
         id: `schedule-${index + 1}`,
@@ -1055,10 +1059,10 @@ function normalizeAutomationTrigger(value: unknown, index: number): PersonaAutom
     };
   }
   return {
-    ...extensions,
+    ...copyRuleFields(extensions),
     type: "message",
-    ...(Array.isArray(raw.triggerIds) ? { triggerIds: raw.triggerIds.map(String) } : {}),
-    routeKinds: Array.isArray(raw.routeKinds) ? raw.routeKinds.map(String) : [],
+    ...(raw.triggerIds ? { triggerIds: messageFilterValues(raw.triggerIds) } : {}),
+    routeKinds: messageFilterValues(raw.routeKinds),
     targetGroupId: typeof raw.targetGroupId === "string" ? raw.targetGroupId : "",
     targetUserId: typeof raw.targetUserId === "string" ? raw.targetUserId.trim() : "",
     allowedSpeakerNames: Array.isArray(raw.allowedSpeakerNames)
@@ -1074,7 +1078,7 @@ function personaAutomationRuleExtensions(raw: Partial<PersonaAutomationRuleDefin
     trigger: _trigger, action: _action,
     ...extensions
   } = raw;
-  return extensions;
+  return copyRuleFields(extensions);
 }
 
 /** The Manager role scheduler owns Workbench runs and scheduled DSBot deliveries. */
@@ -1097,9 +1101,12 @@ export function normalizePersonaAutomationRules(value: unknown): PersonaAutomati
     return {
       ...personaAutomationRuleExtensions(raw),
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `automation-${index + 1}`,
-      ...(raw.sourceRouteIds ? { sourceRouteIds: raw.sourceRouteIds.map(String) } : {}),
+      ...(raw.sourceRouteIds ? { sourceRouteIds: messageFilterValues(raw.sourceRouteIds) } : {}),
       name: typeof raw.name === "string" ? raw.name : undefined,
-      enabled: raw.enabled !== false,
+      enabled: raw.enabled !== false && !hasMalformedMessageFilter(raw)
+        && (raw.trigger?.type === "schedule" || (raw.trigger?.type === "message" && !hasMalformedMessageFilter(raw.trigger)))
+        && (raw.action?.type === "deliver_agent" || raw.action?.type === "run_script"
+          || raw.action?.type === "run_workflow" || raw.action?.type === "record_history"),
       trigger: normalizeAutomationTrigger(raw.trigger, index),
       action: normalizeAutomationAction(raw.action)
     };
@@ -1188,24 +1195,44 @@ export function personaAutomationRulesFromNotificationRules(
 export function notificationRulesFromPersonaAutomations(
   automations: PersonaAutomationRuleDefinition[] | undefined
 ): NotificationRuleDefinition[] {
+  return projectNormalizedNotifications(normalizePersonaAutomationRules(automations));
+}
+
+// These JSON records may originate in reactive drafts. Keep edits to a
+// compatibility view local, including fields owned by extension packages.
+function copyRuleData<T>(value: T): T {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(copyRuleData) as T;
+  return copyRuleFields({ ...value });
+}
+
+// The caller supplies a fresh rest or spread object. Copy mutable fields only.
+function copyRuleFields<T extends object>(copy: T): T {
+  for (const key of Object.keys(copy) as Array<keyof T>) {
+    if (typeof copy[key] === "object") copy[key] = copyRuleData(copy[key]);
+  }
+  return copy;
+}
+
+function projectNormalizedNotifications(automations: PersonaAutomationRuleDefinition[]): NotificationRuleDefinition[] {
   const rules: NotificationRuleDefinition[] = [];
-  for (const automation of normalizePersonaAutomationRules(automations)) {
+  for (const automation of automations) {
     if (automation.trigger.type !== "message" || automation.action.type !== "deliver_agent") continue;
     rules.push({
       ...personaAutomationRuleExtensions(automation),
       id: automation.id,
       name: automation.name,
       enabled: automation.enabled !== false,
-      routeKinds: automation.trigger.routeKinds ?? [],
+      routeKinds: automation.trigger.routeKinds?.slice() ?? [],
       targetGroupId: automation.trigger.targetGroupId ?? "",
       targetUserId: automation.trigger.targetUserId ?? "",
-      allowedSpeakerNames: automation.trigger.allowedSpeakerNames ?? [],
+      allowedSpeakerNames: automation.trigger.allowedSpeakerNames?.slice() ?? [],
       regex: automation.trigger.regex ?? "",
-      triggerIds: automation.trigger.triggerIds,
+      triggerIds: automation.trigger.triggerIds?.slice(),
       template: automation.action.template ?? "",
       agentTarget: automation.action.target === undefined ? undefined : normalizeAgentDeliveryTarget(automation.action.target),
       ...(automation.action.recentMessageLimit == null ? {} : { recentMessageLimit: automation.action.recentMessageLimit }),
-      sourceRouteIds: automation.sourceRouteIds
+      sourceRouteIds: automation.sourceRouteIds?.slice()
     });
   }
   return rules;
@@ -1348,11 +1375,12 @@ export function hasBuiltinRabiLinkChat(gateway: GatewayDefinition): boolean {
 
 /** Built-in workers are independent of message connector membership. */
 export function gatewayRuntimeAdapterTypes(gateway: GatewayDefinition, relayConfigured = false): MessageEndpointType[] {
-  const adapters = gatewayAdapterTypes(gateway).filter(type => type !== "heartbeat");
+  const enabled = gatewayAdapterTypes(gateway);
+  const adapters = enabled.filter(type => type !== "heartbeat");
   if (relayConfigured && hasBuiltinRabiLinkChat(gateway) && !adapters.includes("rabilink")) adapters.push("rabilink");
   const profiles = Array.isArray(gateway.routeProfiles) ? gateway.routeProfiles : [gateway];
   const schedulingMigrated = gateway.automationScheduleSchemaVersion === 1;
-  const legacyEnabled = gatewayAdapterTypes(gateway).includes("heartbeat");
+  const legacyEnabled = enabled.includes("heartbeat");
   const scheduled = (schedulingMigrated || legacyEnabled) && profiles.some(profile => profile.enabled !== false && !profile.agentRoleDeviceId
     && (profile.automationRules ?? gateway.automationRules ?? []).some(rule => rule.enabled !== false
       && rule.trigger.type === "schedule" && rule.trigger.schedule.enabled !== false
@@ -1681,50 +1709,41 @@ function normalizePipelineFallback(pipeline: PipelineDefinition | undefined): Pi
   };
 }
 
-function normalizeRouteProfile(
-  profile: RouteProfileDefinition,
-  index: number,
+function gatewayAutomations(
   definition: GatewayDefinition,
-  dataDir: string,
-  rolesDir: string,
-  options: GatewayConfigModelOptions
-): RouteProfileDefinition | null {
-  const { agentRoleId: roleId, agentRoleDeviceId } = normalizeRemotePersonaReference(profile);
-  const id = sanitizeRoleId(profile.id) || roleId || `route-${index + 1}`;
-  const profileAutomations = normalizePersonaAutomationRules(projectGatewayAutomationRules(profile.automationRules ?? definition.automationRules));
-  const baseRules = Array.isArray(profile.automationRules ?? definition.automationRules)
-    ? notificationRulesFromPersonaAutomations(profileAutomations)
-    : normalizeRuleDefinitions(profile.notificationRules) ?? [];
-  const rules = !Array.isArray(profile.automationRules ?? definition.automationRules) && gatewayAdapterTypes(definition).includes("speech")
-    ? ensureSpeechRouteNotificationRule(baseRules)
-    : baseRules;
-  if (rules.length === 0 && profileAutomations.length === 0) {
-    return null;
+  roleId: string,
+  activeAdapters: MessageEndpointType[]
+): PersonaAutomationRuleDefinition[] {
+  // An explicit list (including []) is authoritative. Reading an obsolete
+  // projection here can resurrect removed rules or reject unrelated drafts.
+  if (definition.automationRules !== undefined) {
+    return normalizePersonaAutomationRules(projectGatewayAutomationRules(definition.automationRules));
   }
-
-  const normalizePipeline = options.normalizePipeline ?? normalizePipelineFallback;
-  return {
-    id,
-    name: profile.name?.trim() || id,
-    enabled: profile.enabled !== false,
-    recentMessageLimit: undefined,
-    recentMessageLimits: normalizeRecentMessageLimits(profile.recentMessageLimits ?? definition.recentMessageLimits, profile.recentMessageLimit ?? definition.recentMessageLimit),
-    speechPushMode: normalizeSpeechPushMode(profile.speechPushMode ?? definition.speechPushMode),
-    speechTriggerKeywords: normalizeSpeechTriggerKeywords(profile.speechTriggerKeywords ?? definition.speechTriggerKeywords),
-    pipelinePreset: typeof profile.pipelinePreset === "string" && profile.pipelinePreset.trim()
-      ? profile.pipelinePreset.trim()
-      : definition.pipelinePreset,
-    pipeline: normalizePipeline(profile.pipeline) ?? normalizePipeline(definition.pipeline),
-    agentRoleId: roleId,
-    agentRoleDeviceId,
-    agentRoleFile: profile.agentRoleFile?.trim() || definition.agentRoleFile || "persona.md",
-    rolesDir: profile.rolesDir?.trim() || rolesDir,
-    dataDir: profile.dataDir?.trim() || dataDir,
-    routeVariables: profile.routeVariables ?? definition.routeVariables ?? {},
-    automationRules: profileAutomations,
-    personaAutomationScriptsEnabled: true,
-    notificationRules: rules
-  };
+  if (definition.notificationRules !== undefined && !Array.isArray(definition.notificationRules)) return [];
+  // A removed role can leave both copies behind. An uncertain owner must not
+  // supply the account with an active rule or trigger a new default recipient.
+  if (!roleId && hasUnresolvedRoleProjection(definition)) return [];
+  const saved = normalizeRuleDefinitions(definition.notificationRules) ?? [];
+  let rules = saved;
+  if (!roleId && saved.some(sharedIsBuiltinRolePanelRule)) {
+    if (!definition.messageServiceConnection) return [];
+    rules = saved.flatMap(rule => {
+      if (!sharedIsBuiltinRolePanelRule(rule)) return [rule];
+      const routeKinds = rule.routeKinds?.filter(kind => kind !== builtinRolePanelRouteKind);
+      return routeKinds?.length ? [{ ...rule, routeKinds }] : [];
+    });
+  }
+  // The connector's prior coverage is unknown. Keep valid explicit rules, but
+  // do not manufacture a default delivery alongside the invalid filter.
+  const invalidScope = Array.isArray(definition.notificationRules)
+    && definition.notificationRules.some(hasMalformedMessageFilter);
+  if (invalidScope) return personaAutomationRulesFromNotificationRules(rules, normalizePositiveNumber(definition.heartbeatIntervalSeconds, 900));
+  if (!roleId && !rules.length) rules = defaultMessageAdapterNotificationRules(activeAdapters);
+  return ensureMessageAdapterAutomationRules(
+    personaAutomationRulesFromNotificationRules(rules, normalizePositiveNumber(definition.heartbeatIntervalSeconds, 900)),
+    activeAdapters,
+    { includeRolePanel: false }
+  );
 }
 
 export function normalizeGatewayDefinition(definition: GatewayDefinition, options: GatewayConfigModelOptions = {}): GatewayDefinition {
@@ -1801,22 +1820,8 @@ export function normalizeGatewayDefinition(definition: GatewayDefinition, option
   const routeVariables = activeMessageAdapters.includes("speech")
     ? applySpeechRouteVariableDefaults(definition.routeVariables, agentRoleId || "Rabi")
     : definition.routeVariables;
-  const configuredNotificationRules = normalizeRuleDefinitions(definition.notificationRules) ?? [];
-  const configuredAutomations = normalizePersonaAutomationRules(projectGatewayAutomationRules(definition.automationRules));
-  const hasPersonaOnlyRules = !agentRoleId && configuredNotificationRules.some(sharedIsBuiltinRolePanelRule);
-  const baseNotificationRules = (configuredNotificationRules.length > 0 && !hasPersonaOnlyRules) || agentRoleId
-    ? configuredNotificationRules
-    : defaultMessageAdapterNotificationRules(activeMessageAdapters);
-  const baseAutomations = Array.isArray(definition.automationRules)
-    ? configuredAutomations
-    : personaAutomationRulesFromNotificationRules(
-      baseNotificationRules,
-      normalizePositiveNumber(definition.heartbeatIntervalSeconds, 900)
-    );
-  const automationRules = Array.isArray(definition.automationRules) ? baseAutomations : ensureMessageAdapterAutomationRules(baseAutomations, activeMessageAdapters, {
-    includeRolePanel: false
-  });
-  const notificationRules = notificationRulesFromPersonaAutomations(automationRules);
+  const automationRules = gatewayAutomations(definition, agentRoleId, activeMessageAdapters);
+  const notificationRules = projectNormalizedNotifications(automationRules);
   const recentMessageLimits = normalizeRecentMessageLimits(definition.recentMessageLimits, definition.recentMessageLimit);
   const speechPushMode = normalizeSpeechPushMode(definition.speechPushMode);
   const speechTriggerKeywords = normalizeSpeechTriggerKeywords(definition.speechTriggerKeywords);
@@ -1967,15 +1972,17 @@ export function normalizeGatewayDefinition(definition: GatewayDefinition, option
     agentRoleId,
     agentRoleDeviceId,
     agentRoleFile: definition.agentRoleFile ?? "persona.md",
-    roleNotificationRules: agentRoleId ? { [runtimeId]: notificationRules } : {},
+    roleNotificationRules: agentRoleId ? { [runtimeId]: copyRuleData(notificationRules) } : {},
     roleRouteNames: { [runtimeId]: routeName },
-    routeProfiles: [normalizeRouteProfile({
+    // The compatibility profile is a view of this connector, never another rule owner.
+    routeProfiles: automationRules.length ? [{
       id: runtimeId,
+      ...(definition.messageServiceConnection === true ? { messageServiceConnection: true } : {}),
       name: routeName,
       enabled: definition.enabled !== false,
       agentRoleId,
       agentRoleDeviceId,
-      agentRoleFile: definition.agentRoleFile ?? "persona.md",
+      agentRoleFile: definition.agentRoleFile?.trim() || "persona.md",
       rolesDir,
       dataDir,
       recentMessageLimit: undefined,
@@ -1986,10 +1993,10 @@ export function normalizeGatewayDefinition(definition: GatewayDefinition, option
       pipelinePreset,
       pipeline,
       routeVariables,
-      automationRules,
+      automationRules: copyRuleData(automationRules),
       personaAutomationScriptsEnabled: true,
-      notificationRules
-    }, 0, definition, dataDir, rolesDir, options)].filter((profile): profile is RouteProfileDefinition => Boolean(profile))
+      notificationRules: copyRuleData(notificationRules)
+    }] : []
   };
 }
 

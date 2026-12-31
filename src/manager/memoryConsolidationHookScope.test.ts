@@ -40,5 +40,9 @@ test("dedicated hook resolves only an explicitly identified delivered run from i
   assert.deepEqual(scope(request, "Other", "run-two"), { inputMemoryIds: [] });
   assert.deepEqual(scope({ ...request, agentType: "codex" }, "Example", "run-two"), { inputMemoryIds: [] });
   assert.deepEqual(scope(request, "Example", "run-two", [target, target]), { inputMemoryIds: [] });
+  const retired = { dataDir: target.dataDir };
+  assert.deepEqual(memoryConsolidationHookScope(request, "Example", "run-two", [retired]), { inputMemoryIds: [] });
+  assert.deepEqual(memoryConsolidationHookScope(request, "Example", "run-two", [target, retired]), { inputMemoryIds: [] });
+  assert.equal(memoryConsolidationHookScope(request, "Example", "run-two", [{ dataDir: other.dataDir }]), undefined);
   assert.equal(scope({ ...request, sessionId: "session-ordinary" }, "Example", "run-two"), undefined);
 });

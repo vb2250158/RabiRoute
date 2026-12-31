@@ -50,7 +50,7 @@ const props = defineProps<{ kind: string; search: string; deviceId: string; libr
 const emit = defineEmits<{ saved: []; modelFocusHandled: [id: string] }>();
 defineSlots<{
   navigation?(): unknown;
-  toolbar?(props: { canAddApi: boolean; addApi: () => void; importApi: () => void; openAccounts: (provider?: LoginProvider, accountId?: string) => void }): unknown;
+  toolbar?(props: { canManage: boolean; canAddApi: boolean; addApi: () => void; importApi: () => void; openAccounts: (provider?: LoginProvider, accountId?: string) => void }): unknown;
   default(props: { apiRows: ApiModelLibraryRow[]; serviceRows: ApiModelLibraryRow[]; apiLoading: boolean; subscriptionsLoading: boolean; apiFailed: boolean;
     editApiModel: (id: string, modelId?: string) => void;
     openAccounts: (provider?: LoginProvider, accountId?: string) => void;
@@ -62,7 +62,8 @@ const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const catalog = ref(props.deviceId ? undefined : cachedCatalog ?? readPersistentPreview<Catalog>(catalogPreviewKey));
 const subscriptionRows = ref<Service[]>(props.deviceId ? [] : readPersistentPreview<Service[]>(subscriptionsPreviewKey) ?? []);
-const shared = ref(props.deviceId ? readPersistentPreview<SharedApiModelService[]>(sharedPreviewKey(props.deviceId, props.kind)) : undefined);
+// The shared endpoint provides no account scope. Retain previews only within this device and authority lifetime.
+const shared = ref<SharedApiModelService[]>();
 const sharedDetail = ref<SharedApiModelService>();
 const detailId = ref("");
 const pendingModel = ref(props.focusedModelService);
@@ -211,7 +212,8 @@ const hasKey = computed(() => Boolean(original.value?.configured && original.val
 const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
 const usesKey = computed(() => Boolean(provider.value && (!provider.value.credentialMode || isAutoDl.value)));
 const generic = computed(() => draft.value?.provider === "http-api");
-const canAddApi = computed(() => !props.deviceId && catalogConfirmed.value && protocols.value.length > 0 && !saving.value);
+const canManage = computed(() => !props.deviceId && catalogConfirmed.value && !saving.value);
+const canAddApi = computed(() => canManage.value && protocols.value.length > 0);
 const subscriptionsLoading = computed(() => showSubscriptions.value && subscriptionLoading.value);
 const apiLoading = computed(() => loading.value || subscriptionsLoading.value);
 const apiFailed = computed(() => Boolean(error.value || (showSubscriptions.value && subscriptionError.value)));
@@ -251,8 +253,55 @@ function savedServiceMatches(row: Service, saved: Service) {
     && row.recognitionMode === saved.recognitionMode && row.resourceId === saved.resourceId;
 }
 
+function catalogAccessDenied(cause: unknown) {
+  const failure = cause as { status?: number; message?: string } | undefined;
+  return previewAccessDenied(failure?.status) || failure?.message === "MODEL_SERVICE_ACCESS_DENIED" ||
+    failure?.message === "MODEL_SERVICE_MANAGER_CHANGED";
+}
+
+function closeDetail() {
+  detailId.value = "";
+  catalogModelId.value = "";
+  linkedDetail.value = false;
+  accountError.value = "";
+}
+
+function clearSubscriptionAccess() {
+  const models = catalogDetail.value?.catalog?.allModels;
+  if (models?.length) {
+    const subscriptions = new Set(subscriptionRows.value.map(row => row.id));
+    if (models.some(model => subscriptions.has(model.serviceId))) closeDetail();
+  }
+  subscriptionsConfirmed.value = false;
+  volcengineCatalogs.value = [];
+  subscriptionLoading.value = false;
+  subscriptionRows.value = [];
+  subscriptionError.value = "";
+  desktop.value = undefined;
+  workBuddyIssue.value = undefined;
+  accountsOpen.value = undefined;
+  delete pendingReads.subscriptions;
+  writePersistentPreview(subscriptionsPreviewKey, undefined);
+}
+
+function revokeCatalog() {
+  catalogConfirmed.value = false;
+  cachedCatalog = undefined;
+  catalog.value = undefined;
+  closeDetail();
+  pendingModel.value = undefined;
+  saveNotice.value = "";
+  importOpen.value = false;
+  importResult.value = "";
+  discardDraft();
+  subscriptionRevision++;
+  clearSubscriptionAccess();
+  delete pendingReads.configured;
+  writePersistentPreview(catalogPreviewKey, undefined);
+}
+
 async function load(refresh = false, report = false, saved?: Service): Promise<PageRefreshResult | undefined> {
-  if (loading.value && !refresh) return;
+  if (controller.signal.aborted || (loading.value && !refresh)) return;
   const revision = ++loadRevision;
   const deviceId = props.deviceId;
   const kind = props.kind;
@@ -263,26 +312,59 @@ async function load(refresh = false, report = false, saved?: Service): Promise<P
     if (deviceId) {
       const kinds = allServices.value ? modelLibraryTabs.map(item => item.value) : [kind];
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
-      const results = await Promise.allSettled(kinds.map(category => readSharedApiModels(deviceId, category, signal)));
+      const groups = kinds.map(category => (shared.value ?? []).filter(service => service.kind === category));
+      function publish(index: number, services: SharedApiModelService[]) {
+        if (!current()) return;
+        groups[index] = services;
+        const detail = catalogDetail.value;
+        shared.value = groups.flat();
+        const category = kinds[index];
+        const selected = sharedDetail.value;
+        if (selected && selected.kind === category) sharedDetail.value = services.find(row => row.id === selected.id);
+        if (detail?.catalog?.allModels.some(model => model.kind === category)) {
+          if (!catalogDetail.value?.catalog) closeDetail();
+          else if (!selectedCatalogModel.value) catalogModelId.value = "";
+        }
+      }
+      // Publish each category as soon as it settles. Only the final refresh receipt waits for all reads.
+      const results = await Promise.allSettled(kinds.map(async (category, index) => {
+        try {
+          const { services } = await readSharedApiModels(deviceId, category, signal);
+          publish(index, services.filter(row => row?.kind === category));
+        } catch (cause) {
+          if (current() && catalogAccessDenied(cause)) {
+            publish(index, []);
+            writePersistentPreview(sharedPreviewKey(deviceId, category), undefined);
+            writePersistentPreview(sharedPreviewKey(deviceId, "all"), undefined);
+          }
+          throw cause;
+        }
+      }));
       if (!current()) return;
       const failures = results.filter(result => result.status === "rejected");
-      const previous = shared.value ?? [];
-      shared.value = results.flatMap((result, index) => {
-        if (result.status === "fulfilled") return result.value.services;
-        if (previewAccessDenied(result.reason?.status)) return [];
-        return previous.filter(service => service.kind === kinds[index]);
-      });
       if (failures.length) error.value = failures.length === results.length ? serviceError(failures[0].reason)
         : label("部分模型类别未能刷新，请重试。", "Some model categories could not be refreshed. Try again.");
-      writePersistentPreview(sharedPreviewKey(deviceId, kind), shared.value);
     } else {
+      // Previews and the prior live result remain readable while permission is rechecked.
+      catalogConfirmed.value = false;
+      subscriptionsConfirmed.value = false;
+      subscriptionRevision++;
+      subscriptionLoading.value = false;
       const configured = readCatalog("configured", refresh);
       // Start both independent reads now. Only publish subscriptions once access to this catalog is confirmed.
       const initial = kind === "search" ? undefined : readCatalog("subscriptions", refresh);
       void initial?.catch(() => {}); // Also observed when the configured view fails or the component closes.
       const value = await configured;
       if (!current()) return;
+      const preview = apiModelCatalogPreview(value);
+      if (value.view && value.view !== "configured") throw Error("MODEL_SERVICE_INVALID");
       if (saved && !value.services.some(row => savedServiceMatches(row, saved))) return;
+      const editing = original.value;
+      if (!saved && editing && !value.services.some(row => row.id === editing.id && row.kind === editing.kind &&
+          row.provider === editing.provider && row.endpoint === editing.endpoint && row.providerAccountId === editing.providerAccountId)) {
+        discardDraft();
+        error.value = label("原服务已变更，编辑已关闭，请重新选择。", "The original service changed. Select it again to edit.");
+      }
       catalog.value = cachedCatalog = value;
       catalogConfirmed.value = true;
       saveNotice.value = "";
@@ -292,7 +374,7 @@ async function load(refresh = false, report = false, saved?: Service): Promise<P
         writePersistentPreview(subscriptionsPreviewKey, apiModelServicePreviews(subscriptionRows.value));
       }
       if (value.volcengineCatalogs || value.view !== "configured") volcengineCatalogs.value = value.volcengineCatalogs ?? [];
-      writePersistentPreview(catalogPreviewKey, apiModelCatalogPreview(value));
+      writePersistentPreview(catalogPreviewKey, preview);
       const subscriptions = loadSubscriptions(refresh, initial);
       if (saved) return { updated: true, message: "" };
       if (report) {
@@ -304,22 +386,14 @@ async function load(refresh = false, report = false, saved?: Service): Promise<P
   }
   catch (cause) {
     if (!current()) return;
-    if (previewAccessDenied((cause as { status?: number })?.status)) {
+    if (catalogAccessDenied(cause)) {
       if (deviceId) {
         shared.value = undefined;
+        sharedDetail.value = undefined;
+        closeDetail();
         writePersistentPreview(sharedPreviewKey(deviceId, kind), undefined);
       }
-      else {
-        cachedCatalog = undefined;
-        catalog.value = undefined;
-        catalogConfirmed.value = false;
-        subscriptionRevision += 1;
-        subscriptionLoading.value = false;
-        subscriptionRows.value = [];
-        volcengineCatalogs.value = [];
-        writePersistentPreview(catalogPreviewKey, undefined);
-        writePersistentPreview(subscriptionsPreviewKey, undefined);
-      }
+      else revokeCatalog();
     }
     error.value = serviceError(cause);
   }
@@ -335,6 +409,7 @@ async function loadSubscriptions(force = false, initial?: Promise<Catalog>, refr
   if (!showSubscriptions.value || !catalogConfirmed.value || (subscriptionLoading.value && !force) || controller.signal.aborted) return;
   const revision = ++subscriptionRevision;
   const current = () => !controller.signal.aborted && revision === subscriptionRevision;
+  subscriptionsConfirmed.value = false;
   subscriptionLoading.value = true;
   subscriptionError.value = '';
   try {
@@ -364,10 +439,7 @@ async function loadSubscriptions(force = false, initial?: Promise<Catalog>, refr
   } catch (cause) {
     if (!current()) return;
     volcengineCatalogs.value = catalog.value?.volcengineCatalogs?.filter(item => item.status === "unconfigured") ?? [];
-    if (previewAccessDenied((cause as { status?: number })?.status)) {
-      subscriptionRows.value = [];
-      writePersistentPreview(subscriptionsPreviewKey, undefined);
-    }
+    if (catalogAccessDenied(cause)) clearSubscriptionAccess();
     subscriptionError.value = serviceError(cause);
   } finally {
     if (current()) subscriptionLoading.value = false;
@@ -375,11 +447,13 @@ async function loadSubscriptions(force = false, initial?: Promise<Catalog>, refr
 }
 
 function importApi() {
+  if (!canManage.value || controller.signal.aborted) return;
   importResult.value = "";
   importOpen.value = true;
 }
 
 async function imported(count: number) {
+  if (!importOpen.value || props.deviceId || controller.signal.aborted) return;
   importOpen.value = false;
   importResult.value = count ? label("已导入本机，可独立使用。", "Imported for use on this computer.")
     : label("本机已有该服务，原配置已保留。", "Already on this computer. Your settings were kept.");
@@ -387,12 +461,12 @@ async function imported(count: number) {
   writePersistentPreview(catalogPreviewKey, undefined);
   codexQuotaRevision.value++;
   await load(true);
-  emit("saved");
+  if (!controller.signal.aborted && !props.deviceId && catalogConfirmed.value) emit("saved");
 }
 
 function openAccounts(provider?: LoginProvider, accountId?: string, signIn = false) {
-  if (props.deviceId) return;
-  detailId.value = "";
+  if (!canManage.value || controller.signal.aborted) return;
+  closeDetail();
   accountsOpen.value = { provider, accountId, signIn };
 }
 
@@ -401,6 +475,7 @@ function openQuotaAccounts(provider?: LoginProvider, accountId?: string) {
 }
 
 function codexRemoved(empty: boolean) {
+  if (props.deviceId || controller.signal.aborted || !catalog.value) return;
   if (empty) return accountsChanged("codex", true);
   // Keep the quota dialog and its scroll position while refreshing the model list.
   writePersistentPreview(subscriptionsPreviewKey, undefined);
@@ -408,6 +483,7 @@ function codexRemoved(empty: boolean) {
 }
 
 function accountsChanged(provider: LoginProvider, removed: boolean) {
+  if (props.deviceId || controller.signal.aborted || !catalog.value) return;
   codexQuotaRevision.value += 1;
   if (removed || provider === "workbuddy") {
     const source = provider === "codex" ? "codex-subscription" : "workbuddy-http";
@@ -515,25 +591,29 @@ watch([pendingModel, () => props.focusedService, catalogConfirmed, subscriptions
 });
 
 function openService(id: string) {
-  if (!providerAccount.value) detailId.value = "";
+  if (!providerAccount.value) closeDetail();
   if (props.deviceId) {
     sharedDetail.value = shared.value?.find(row => row.id === id);
     return;
   }
   const row = catalog.value?.services.find(row => (allServices.value || row.kind === props.kind) && row.id === id);
   if (providerAccount.value && (!row || row.providerAccountId !== providerAccount.value.providerAccountId || !["asr", "tts"].includes(row.kind))) return;
-  if (row && catalogConfirmed.value && !saving.value) edit(row);
+  if (row && canManage.value) edit(row);
 }
 
-function cancel() {
-  if (saving.value) return;
+function discardDraft() {
   draft.value = undefined;
   original.value = undefined;
   key.value = "";
+  formError.value = "";
+}
+
+function cancel() {
+  if (!saving.value) discardDraft();
 }
 
 async function save() {
-  if (!draft.value || saving.value) return;
+  if (!draft.value || !canManage.value || controller.signal.aborted) return;
   if (addingAccount.value) {
     if (!key.value.trim()) {
       formError.value = label("请输入 API Key。", "Enter an API key.");
@@ -557,46 +637,82 @@ async function save() {
 }
 
 async function persist(value: { id?: string; kind: string; provider: string }) {
-  if (saving.value || props.deviceId || !catalogConfirmed.value) return;
+  if (!canManage.value || controller.signal.aborted) return;
   const accountEdit = value.kind === "provider" && Boolean(value.id);
-  if (accountEdit && providerAccount.value?.providerAccountId !== value.id) return;
+  const editor = draft.value;
+  const accountDetail = detailId.value;
+  if (accountEdit) {
+    if (editor || !accountDetail || providerAccount.value?.providerAccountId !== value.id) return;
+  } else if (!editor) return;
+  const revision = loadRevision;
+  const currentEditor = () => !controller.signal.aborted && !props.deviceId &&
+    (accountEdit ? detailId.value === accountDetail : draft.value === editor);
   saving.value = true;
   const warning = accountEdit ? accountError : formError;
   warning.value = "";
   if (value.provider === "volcengine") key.value = "";
+  let sent = false;
   try {
-    const response = await fetch("/meta", { signal: controller.signal });
+    const response = await fetch("/meta", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), cache: "no-store" });
+    if (!response.ok) throw Object.assign(Error(response.status === 401 || response.status === 403 ?
+      "MODEL_SERVICE_ACCESS_DENIED" : "HTTP_" + response.status), { status: response.status });
     const identity = await response.json();
-    if (!response.ok || !identity.applicationGenerationId || !identity.managerInstanceId) throw Error("MODEL_SERVICE_MANAGER_CHANGED");
+    if (!currentEditor()) return;
+    if (!catalogConfirmed.value || revision !== loadRevision || (accountEdit && providerAccount.value?.providerAccountId !== value.id)) {
+      warning.value = label("服务列表已刷新，请核对后再保存。", "The catalog refreshed. Check the service before saving.");
+      return;
+    }
+    if (!identity?.applicationGenerationId || !identity.managerInstanceId) throw Error("MODEL_SERVICE_MANAGER_CHANGED");
+    sent = true;
     const saved = await request<Service>("/api/model-services/api-models", { method: "POST", signal: controller.signal, headers: {
       "content-type": "application/json",
       "x-rabiroute-expected-application-generation-id": identity.applicationGenerationId,
       "x-rabiroute-expected-manager-instance-id": identity.managerInstanceId,
     }, body: JSON.stringify(value) });
+    if (!currentEditor()) return;
     cachedCatalog = undefined;
     writePersistentPreview(catalogPreviewKey, undefined);
     const confirmed = saved?.id && (!value.id || value.id === saved.id) && (await load(true, false, saved))?.updated;
-    if (controller.signal.aborted) return;
-    draft.value = undefined;
-    original.value = undefined;
-    key.value = "";
-    if (accountEdit || !confirmed) detailId.value = "";
-    if (confirmed) emit("saved");
+    if (!currentEditor()) return;
+    discardDraft();
+    if (accountEdit || !confirmed) closeDetail();
+    if (confirmed && catalogConfirmed.value) emit("saved");
     else {
       catalogConfirmed.value = false;
       saveNotice.value = label("服务已提交，暂未确认最新配置。请刷新列表后核对，避免重复添加。",
         "The service was submitted, but its settings could not be confirmed. Refresh the list before adding it again.");
     }
   } catch (cause) {
-    if (!controller.signal.aborted) warning.value = value.provider === "volcengine" && !(cause instanceof Error && /^(MODEL_SERVICE|SPEECH)_[A-Z0-9_]+$/.test(cause.message))
-      ? label("无法确认保存结果。请刷新并核对火山引擎账号。", "Could not confirm the save. Refresh and check this Volcengine account.") : serviceError(cause);
+    if (!currentEditor()) return;
+    const status = (cause as { status?: number })?.status;
+    const redact = value.provider === "volcengine" && !(cause instanceof Error && /^(MODEL_SERVICE|SPEECH)_[A-Z0-9_]+$/.test(cause.message));
+    if (catalogAccessDenied(cause)) {
+      // A denial during the write must also invalidate a concurrent catalog read.
+      loadRevision++;
+      loading.value = false;
+      revokeCatalog();
+      error.value = serviceError(redact ? Error("MODEL_SERVICE_ACCESS_DENIED") : cause);
+      return;
+    }
+    const message = redact
+      ? label("无法确认保存结果。请刷新并核对火山引擎账号。", "Could not confirm the save. Refresh and check this Volcengine account.")
+      : serviceError(cause);
+    if (!sent || !status || status === 408 || status === 409 || status >= 500) {
+      catalogConfirmed.value = false;
+      if (accountEdit) closeDetail();
+      error.value = warning.value = sent && !redact
+        ? label("保存结果未确认，请刷新并核对服务列表。", "Save not confirmed. Refresh and check the service list.")
+        : message;
+    } else warning.value = message;
   }
   finally { saving.value = false; }
 }
 
 watch(() => [props.kind, props.deviceId] as const, ([kind, deviceId], [previousKind, previousDeviceId]) => {
-  cancel();
-  detailId.value = "";
+  discardDraft();
+  importOpen.value = false;
+  importResult.value = "";
+  closeDetail();
   saveNotice.value = "";
   sharedDetail.value = undefined;
   accountsOpen.value = undefined;
@@ -611,7 +727,7 @@ watch(() => [props.kind, props.deviceId] as const, ([kind, deviceId], [previousK
     catalog.value = deviceId ? undefined : cachedCatalog ?? readPersistentPreview<Catalog>(catalogPreviewKey);
     catalogConfirmed.value = false;
     subscriptionRows.value = deviceId ? [] : readPersistentPreview<Service[]>(subscriptionsPreviewKey) ?? [];
-    shared.value = deviceId ? readPersistentPreview<SharedApiModelService[]>(sharedPreviewKey(deviceId, kind)) : undefined;
+    shared.value = undefined;
     void load(true);
   } else {
     void loadSubscriptions();
@@ -636,8 +752,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", checkDesktopOnReturn);
   document.removeEventListener("visibilitychange", checkDesktopOnReturn);
   window.removeEventListener(pageRefreshEvent, refreshServices);
-  key.value = "";
   controller.abort();
+  discardDraft();
 });
 </script>
 
@@ -647,7 +763,7 @@ onBeforeUnmount(() => {
     <ModelServiceImport v-if="importOpen" :kind="kind" @close="importOpen = false" @imported="imported" />
     <v-alert v-if="importResult" type="success" variant="tonal" density="compact" closable @click:close="importResult = ''">{{ importResult }}</v-alert>
     <div v-if="$slots.toolbar || $slots['add-model']" class="model-library-toolbar">
-      <slot name="toolbar" v-bind="{ canAddApi, addApi, importApi, openAccounts }" />
+      <slot name="toolbar" v-bind="{ canManage, canAddApi, addApi, importApi, openAccounts }" />
       <slot name="add-model" :can-add-api="canAddApi" :add-api="addApi" />
     </div>
     <v-progress-linear v-if="apiLoading && !rows.length" indeterminate />
@@ -659,7 +775,7 @@ onBeforeUnmount(() => {
       {{ workBuddyIssue === "unavailable" ? label("模型读取失败。", "Could not load models.")
         : workBuddyIssue === "signin" ? label("模型服务授权已失效。", "Model access has expired.")
         : subscriptionsLoading ? label("正在检查模型授权…", "Checking model access…") : label("模型服务尚未授权。", "Model access requires authorization.") }}
-      <v-btn variant="tonal" size="small" @click="openAccounts('workbuddy')">{{ label("连接账号", "Connect account") }}</v-btn>
+      <v-btn variant="tonal" size="small" :disabled="!canManage" @click="openAccounts('workbuddy')">{{ label("连接账号", "Connect account") }}</v-btn>
       <v-btn variant="text" size="small" :loading="subscriptionsLoading" @click="loadSubscriptions(true)">{{ label("重新扫描", "Rescan") }}</v-btn>
     </v-alert>
     <v-alert v-if="saveNotice" type="warning" variant="tonal" density="compact">
@@ -673,10 +789,10 @@ onBeforeUnmount(() => {
     <SubscriptionAccounts v-if="accountsOpen" :initial="accountsOpen.provider" :account-id="accountsOpen.accountId"
       :sign-in="accountsOpen.signIn" @close="accountsOpen = undefined" @changed="accountsChanged" />
     <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable :persistent="saving" :close-on-back="saving || !linkedDetail"
-      :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) detailId = '' }">
+      :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) closeDetail() }">
       <VolcengineAccount v-if="catalogDetail && providerAccount" :key="providerAccount.id" :group="catalogDetail" :account="providerAccount"
         :selected-id="catalogModelId" :status="arkStatus" :saving="saving" :loading="apiLoading" :error="accountError"
-        :commit="persist" @close="detailId = ''" @settings="openService"
+        :commit="persist" @close="closeDetail" @settings="openService"
         @refresh="showSubscriptions ? loadSubscriptions(true, undefined, providerAccount?.providerAccountId) : load(true)" />
       <v-card v-else-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">
         <v-card-text>
@@ -709,11 +825,11 @@ onBeforeUnmount(() => {
         </v-card-text>
         <v-card-actions>
           <v-btn v-if="(catalogDetail.quotaSource === 'codex-subscription' || catalogDetail.quotaSource === 'workbuddy-http') && !deviceId" variant="text"
-            prepend-icon="mdi-account-cog-outline" @click="openAccounts(catalogDetail.quotaSource === 'workbuddy-http' ? 'workbuddy' : 'codex')">{{ label('管理账号', 'Manage accounts') }}</v-btn>
+            prepend-icon="mdi-account-cog-outline" :disabled="!canManage" @click="openAccounts(catalogDetail.quotaSource === 'workbuddy-http' ? 'workbuddy' : 'codex')">{{ label('管理账号', 'Manage accounts') }}</v-btn>
           <v-btn v-if="catalogDetail.connectionId && !catalogDetail.providerAccountId && !deviceId" variant="text" @click="openService(catalogDetail.connectionId)">
             {{ label('编辑连接', 'Edit connection') }}
           </v-btn>
-          <v-spacer /><v-btn variant="text" @click="detailId = ''">{{ label('关闭', 'Close') }}</v-btn>
+          <v-spacer /><v-btn variant="text" @click="closeDetail">{{ label('关闭', 'Close') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -730,7 +846,13 @@ onBeforeUnmount(() => {
     <v-dialog :model-value="Boolean(draft)" :persistent="saving" max-width="660" @update:model-value="open => { if (!open) cancel(); }">
       <v-card v-if="draft" :title="speechSettings ? categoryLabel(draft.kind) : original?.name || (draft.kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model'))">
         <form @submit.prevent="save">
-          <v-card-text class="api-form" :class="{ 'speech-form': speechCatalog }">
+          <v-card-text v-if="!catalogConfirmed" class="pb-0">
+            <v-alert type="warning" variant="tonal" density="compact">
+              {{ formError || error || label("正在核对服务列表，暂时只读。", "Checking the service list. Read-only for now.") }}
+              <v-btn type="button" variant="text" size="small" :loading="loading" :disabled="saving" @click="load(true)">{{ label("刷新列表", "Refresh list") }}</v-btn>
+            </v-alert>
+          </v-card-text>
+          <v-card-text class="api-form" :inert="!catalogConfirmed || undefined" :class="{ 'speech-form': speechCatalog }">
             <ModelUsage v-if="original?.id && !speechSettings" :kind="original.kind" :model-id="original.id" />
             <p v-if="generic" class="api-note">{{ label('此类别的 API 需要支持相应协议的功能才能调用。', 'Calling this API requires a feature that supports its protocol.') }}</p>
             <v-autocomplete v-if="!speechSettings" :model-value="draft.kind + ':' + draft.provider" :items="protocols" :label="label('接口协议', 'API protocol')" :disabled="saving" @update:model-value="chooseProtocol" />
@@ -778,13 +900,13 @@ onBeforeUnmount(() => {
                   @click="(draft.models ??= []).push({ kind: 'llm', model: '' })">{{ label('补充模型', 'Add another model') }}</v-btn>
               </section>
             </template>
-            <v-alert v-if="formError" type="error" variant="tonal" density="compact">{{ formError }}</v-alert>
+            <v-alert v-if="catalogConfirmed && formError" type="error" variant="tonal" density="compact">{{ formError }}</v-alert>
           </v-card-text>
           <v-card-actions>
             <v-spacer />
             <v-btn :disabled="saving" @click="cancel">{{ label('取消', 'Cancel') }}</v-btn>
             <v-btn type="submit" variant="tonal" color="primary" :loading="saving"
-              :disabled="Boolean(speechIssue) || Boolean(speechCatalog && draft.kind === 'tts' && !draft.voice?.trim())">{{ label('保存', 'Save') }}</v-btn>
+              :disabled="!catalogConfirmed || Boolean(speechIssue) || Boolean(speechCatalog && draft.kind === 'tts' && !draft.voice?.trim())">{{ label('保存', 'Save') }}</v-btn>
           </v-card-actions>
         </form>
       </v-card>

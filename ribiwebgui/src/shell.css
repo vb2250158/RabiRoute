@@ -652,7 +652,8 @@
    tree so cached pages retain their bindings, focus and scroll state. */
 .page-bar .page-tabs-slot {
   display: none;
-  flex: 1 1 0;
+  order: 2;
+  flex: 1 1 100%;
   min-width: 0;
   align-items: center;
   height: 42px;
@@ -713,6 +714,7 @@
   }
 }
 @media (min-width: 1181px) {
+  .page-bar .page-tabs-slot { order: 0; flex-basis: 0; }
   .page-bar:has(.page-tabs-slot > *) .topbar-page-controls { flex: 0 1 auto; }
   /* The device toolbar has inline-size containment, so it needs an explicit basis. */
   .page-bar .topbar-page-controls:has(> .device-workspace-actions) {
@@ -723,7 +725,4 @@
   .page-bar .topbar-page-controls:has(> .device-workspace-actions) {
     flex-basis: 390px;
   }
-}
-@media (max-width: 1180px) {
-  .page-bar .page-tabs-slot { order: 2; flex-basis: 100%; }
 }

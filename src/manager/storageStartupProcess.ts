@@ -1,7 +1,7 @@
 import { getTimeoutMs } from "../shared/timeoutSettings.js";
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import type { StorageAttempt } from "./boundedStorageStartup.js";
+import type { StorageAttempt, StorageChildPhase } from "./boundedStorageStartup.js";
 import type { RouteCatalogTransactionInput } from "./routeCatalogTransaction.js";
 
 export type StorageStartupTask =
@@ -30,6 +30,8 @@ export function createStorageStartupProcess<Value>(
     stdio: ["ignore", "pipe", "pipe", "ipc"],
     serialization: "json"
   });
+  let spawned = false;
+  child.once("spawn", () => { spawned = true; });
   let diagnosticBytes = 0;
   let message: { ok: boolean; value?: Value } | undefined;
   const capture = (chunk: Buffer): void => { diagnosticBytes += chunk.byteLength; };
@@ -61,6 +63,7 @@ export function createStorageStartupProcess<Value>(
   let cancellation: Promise<void> | undefined;
   return {
     result,
+    get phase(): StorageChildPhase { return message ? "awaiting_close" : spawned ? "awaiting_result" : "starting"; },
     cancel() {
       if (closed) return Promise.resolve();
       cancellation ??= (async () => {

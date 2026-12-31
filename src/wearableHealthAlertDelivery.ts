@@ -36,7 +36,7 @@ export function buildWearableHealthAlertRecord(
     identityNamespace: context.sourceDeviceId ? "relay:rabilink" : undefined,
     senderStableId: context.sourceDeviceId,
     senderIdentityTrusted: Boolean(context.sourceDeviceId),
-    routeProfileId: context.agentRoleId
+    targetRoleId: context.agentRoleId
   };
 }
 

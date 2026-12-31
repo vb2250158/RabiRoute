@@ -4,12 +4,23 @@ import { fileURLToPath } from "node:url";
 import { sanitizeRoleId, sanitizeConfigName } from "../shared/routeIdentity.js";
 import type { StorageStartupTask } from "./storageStartupProcess.js";
 
+// A child serves one task. Keep a single retention check and retry queue
+// across its stage boundaries, while still flushing every stage immediately.
+let diagnostics: { stateRoot: string; log: import("./operationalLog.js").ManagerOperationalLog } | undefined;
+async function startupDiagnostics() {
+  if (!diagnostics) {
+    const [{ resolveRuntimeLayout }, { createManagerOperationalLog }] = await Promise.all([
+      import("../shared/runtimeLayout.js"), import("./operationalLog.js")
+    ]);
+    const { stateRoot } = resolveRuntimeLayout(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".."));
+    diagnostics = { stateRoot, log: createManagerOperationalLog({ rootDir: stateRoot }) };
+  }
+  return diagnostics;
+}
+
 async function recordPlanStage(task: Extract<StorageStartupTask, { kind: "plan" }>, action: string, outcome: string, durationMs?: number): Promise<void> {
   try {
-    const { resolveRuntimeLayout } = await import("../shared/runtimeLayout.js");
-    const { createManagerOperationalLog } = await import("./operationalLog.js");
-    const { stateRoot } = resolveRuntimeLayout(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".."));
-    const log = createManagerOperationalLog({ rootDir: stateRoot });
+    const { log } = await startupDiagnostics();
     log.record("info", "plan_storage_startup_stage", {
       group: "storage", action, outcome, durationMs, owner: "storage_startup_child",
       target: { type: "role", id: task.roleId }
@@ -49,10 +60,9 @@ async function execute(task: StorageStartupTask): Promise<unknown> {
     }
     case "directories": {
       try {
-        return fs.readdirSync(task.root, { withFileTypes: true })
-          .filter(entry => entry.isDirectory() && !entry.isSymbolicLink()
-            && (task.catalog === "routes" ? sanitizeConfigName(entry.name) : sanitizeRoleId(entry.name)) === entry.name)
-          .map(entry => entry.name).sort((left, right) => left.localeCompare(right));
+        const { startupDirectoryNames } = await import("./startupDirectoryNames.js");
+        return startupDirectoryNames(fs.readdirSync(task.root, { withFileTypes: true }),
+          task.catalog === "routes" ? sanitizeConfigName : sanitizeRoleId);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
         throw error;
@@ -64,17 +74,21 @@ async function execute(task: StorageStartupTask): Promise<unknown> {
       return true;
     }
     case "route": {
-      const { readRouteCatalogDefinition } = await import("./routeCatalogTransaction.js");
-      const { ManagerConfigRepository } = await import("./configRepository.js");
-      return readRouteCatalogDefinition(new ManagerConfigRepository(task.input), task.configName);
+      const { readStartupRoute } = await import("./routeCatalogConnection.js");
+      return readStartupRoute(task.input, task.configName);
     }
     case "persona": {
-      const { readRouteCatalogPersona } = await import("./routeCatalogTransaction.js");
-      const persona = readRouteCatalogPersona(task.rolesRoot, task.roleId, task.roleFiles);
-      if (!task.connection) return persona;
-      const { ManagerConfigRepository } = await import("./configRepository.js");
-      const connection = new ManagerConfigRepository(task.connection).readRoleConnection(task.roleId);
-      return { ...persona, connection };
+      const { readRouteCatalogPersona } = await import("./routeCatalogPersona.js");
+      if (!task.connection) return readRouteCatalogPersona(task.rolesRoot, task.roleId, task.roleFiles);
+      const root = path.resolve(task.connection.rootDir, task.connection.rolesRoot);
+      if (!task.roleId || sanitizeRoleId(task.roleId) !== task.roleId || path.relative(root, task.rolesRoot)) {
+        throw new Error("Invalid startup role connection identity.");
+      }
+      const { readStartupRoleConnection } = await import("./routeCatalogConnection.js");
+      const connection = await readStartupRoleConnection(task.connection, task.roleId);
+      // Use the repository's local projection, never a second scan or a raw connection path.
+      const files = connection ? [...task.roleFiles, connection.agentRoleFile ?? "persona.md"] : task.roleFiles;
+      return { ...readRouteCatalogPersona(task.rolesRoot, task.roleId, files), connection };
     }
     case "plan": {
       const roleId = sanitizeRoleId(task.roleId);
@@ -109,10 +123,8 @@ try {
   process.send({ ok: true, value }, () => { process.disconnect(); process.exit(0); });
 } catch (error) {
   try {
-    const { resolveRuntimeLayout } = await import("../shared/runtimeLayout.js");
-    const { createManagerOperationalLog, managerOperationalError } = await import("./operationalLog.js");
-    const { stateRoot } = resolveRuntimeLayout(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".."));
-    const log = createManagerOperationalLog({ rootDir: stateRoot });
+    const { stateRoot, log } = await startupDiagnostics();
+    const { managerOperationalError } = await import("./operationalLog.js");
     log.record("error", "plan_storage_startup_child_failed", {
       group: "storage", action: startupTask?.kind, owner: "storage_startup_child",
       ...(startupTask?.kind === "plan" ? { target: { type: "role", id: startupTask.roleId } } : {}),

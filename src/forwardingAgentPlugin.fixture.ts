@@ -40,6 +40,13 @@ export async function mountForwardingAgentFixture(types: readonly string[], conf
           return options.deliver(descriptor.type, payload);
         }
       } });
+      // The real Gateway also declares the desktop service for the shared
+      // manifest. Account switching stays unavailable in this isolated host.
+      if (manifest.provides.includes("manager.codex.desktop@1")) {
+        context.services.provide("manager.codex.desktop@1", Object.freeze({
+          async restartForAccountSwitch() { throw new Error("MODEL_SERVICE_CODEX_DESKTOP_UNAVAILABLE"); }
+        }));
+      }
     } });
     candidates.push(candidate);
   }
@@ -48,9 +55,11 @@ export async function mountForwardingAgentFixture(types: readonly string[], conf
   const registry = new AgentAdapterRegistry();
   registry.bindGeneration(() => runtime.current());
   await runtime.switch(candidates);
-  if (types.some(type => !registry.listManifests().some(manifest => manifest.type === type))) {
+  const active = new Set(registry.listManifests().map(manifest => manifest.type));
+  const missing = types.filter(type => !active.has(type));
+  if (missing.length) {
     await runtime.shutdown();
-    throw new Error("The isolated forwarding fixture failed to publish every requested native Agent.");
+    throw new Error("Missing native Agents in the forwarding fixture: " + missing.join(", "));
   }
   const restoreGeneration = options.installReaders ? installAgentAdapterGenerationReader(() => runtime.current()) : () => {};
   const restoreManifests = options.installReaders ? installAgentAdapterManifestReader(() => registry.listManifests()) : () => {};

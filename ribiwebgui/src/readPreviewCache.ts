@@ -1,6 +1,7 @@
 import { WEBGUI_TOKEN_SESSION_KEY } from "./webguiAccessToken";
 
 const sessionKey = "rabiroute:read-previews:v1";
+export const focusedPlanSessionPrefix = "rabi:focused-plans:";
 const persistentKey = "rabiroute:persistent-read-previews:v1";
 const retentionMs = 24 * 60 * 60 * 1000;
 const maxEntryChars = 120_000;
@@ -67,14 +68,28 @@ export function writePreview(parts: PreviewKey, value: unknown): void {
   write("sessionStorage", sessionKey, parts, value);
 }
 
-export function clearPreviewPrefix(parts: PreviewKey): void {
+function clearPrefix(kind: StorageKind, storageKey: string, keys: PreviewKey[]): void {
   try {
-    const storage = window.sessionStorage;
-    const prefix = keyFor(parts).slice(0, -1);
-    const remaining = readEntries(storage, sessionKey).filter(entry =>
-      entry.key !== prefix + "]" && !entry.key.startsWith(prefix + ","));
-    if (remaining.length) storage.setItem(sessionKey, JSON.stringify(remaining));
-    else storage.removeItem(sessionKey);
+    const storage = window[kind];
+    const prefixes = keys.map(key => keyFor(key).slice(0, -1));
+    const entries = readEntries(storage, storageKey);
+    const remaining = entries.filter(entry =>
+      !prefixes.some(prefix => entry.key === prefix + "]" || entry.key.startsWith(prefix + ",")));
+    if (remaining.length === entries.length) return;
+    if (remaining.length) storage.setItem(storageKey, JSON.stringify(remaining));
+    else storage.removeItem(storageKey);
+  } catch { /* Storage is unavailable. */ }
+}
+
+export function clearPreviewPrefix(parts: PreviewKey, ...additional: PreviewKey[]): void {
+  clearPrefix("sessionStorage", sessionKey, [parts, ...additional]);
+}
+
+/** Revoke related dates or filters without clearing unrelated pages or Manager origins. */
+export function clearPersistentPreviewPrefix(parts: readonly string[]): void {
+  try {
+    if (window.sessionStorage.getItem(WEBGUI_TOKEN_SESSION_KEY)) clearPreviewPrefix(parts);
+    else clearPrefix("localStorage", persistentKey, [parts]);
   } catch { /* Storage is unavailable. */ }
 }
 
@@ -97,6 +112,13 @@ export function clearReadPreviews(): void {
   try {
     window.sessionStorage.removeItem(sessionKey);
     window.sessionStorage.removeItem("rabiroute:device-preview-session");
+    // Plan bodies live in a separate, larger session cache. Revoke all sources,
+    // including older keys, when the browser switches access credentials.
+    const storage = window.sessionStorage;
+    for (let i = storage.length - 1; i >= 0; i--) {
+      const key = storage.key(i);
+      if (key?.startsWith(focusedPlanSessionPrefix)) storage.removeItem(key);
+    }
   }
   catch { /* Storage is unavailable. */ }
   try { window.localStorage.removeItem(persistentKey); }

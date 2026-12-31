@@ -38,7 +38,8 @@ test("wearable health alert delivery targets the configured role without leaking
     sourceDeviceKind: "band",
     transport: "manager-local"
   });
-  assert.equal(record.routeProfileId, "YeYu");
+  assert.equal(record.targetRoleId, "YeYu");
+  assert.equal(record.routeProfileId, undefined);
   assert.equal(record.adapterType, "wearable");
   assert.equal(record.identityNamespace, "relay:rabilink");
   assert.equal(record.senderStableId, "watch-1");

@@ -1,11 +1,48 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import vm from "node:vm";
+import { parse } from "@vue/compiler-sfc";
+import ts from "typescript";
+import { routeScopedPageFromPath } from "../src/routeScopedNavigation";
 import { rabiLinkDraftFromMeta, rabiLinkIdentityPatch, rabiLinkManagementUrl, rabiLinkTab, rabiLinkTabs } from "../src/rabiLinkPresentation";
 import type { MetaPayload } from "../src/types";
 import { createRabiLinkRefreshFence } from "../src/rabiLinkRefreshFence";
 
 const source = (file: string) => fs.readFileSync(new URL(`../../src/plugins/io.rabiroute.manager.core/web/${file}`, import.meta.url), "utf8");
+test("a label save finishing after an account switch cannot close or unlock the new form", async () => {
+  const page = source("pages/RabiLinkPage.vue").replaceAll("\r\n", "\n");
+  const save = page.slice(page.indexOf("async function saveLabels()"), page.indexOf("\nlet managerEvents"));
+  for (const failure of [false, true]) {
+    let finish!: () => void;
+    let writes = 0;
+    let reads = 0;
+    const fields = {
+      labelDevice: { value: { labelRevision: "old" } }, savingLabels: { value: false },
+      computerRevision: { value: 1 }, labelError: { value: "" }, disposed: false,
+      tags: { value: "" }, alias: { value: "old" }, refreshHome() { reads++; },
+      saveRabiLinkDeviceLabels: () => {
+        writes++;
+        return new Promise<void>((resolve, reject) => {
+          finish = () => failure ? reject(new Error("old error")) : resolve();
+        });
+      }
+    };
+    const request = vm.runInNewContext(save + "\nsaveLabels()", fields);
+    fields.computerRevision.value++;
+    fields.labelDevice.value = { labelRevision: "new" };
+    fields.labelError.value = "current";
+    fields.savingLabels.value = true;
+    finish();
+    await request;
+    assert.equal(fields.labelDevice.value.labelRevision, "new");
+    assert.equal(fields.labelError.value, "current");
+    assert.equal(fields.savingLabels.value, true);
+    assert.equal(writes, 1);
+    assert.equal(reads, 0);
+  }
+});
+
 test("deferred pre-save read cannot replace the successful identity snapshot", async () => {
   const fence = createRabiLinkRefreshFence();
   let snapshot = "initial";
@@ -47,7 +84,7 @@ test("identity draft never echoes stored tokens; blank token preserves server cr
   assert.equal(draft.claimWaitMs, 0);
   const patch = rabiLinkIdentityPatch(draft);
   assert.equal("token" in patch.rabiLinkRelay, false);
-  assert.equal(patch.agentUploads.maxFileMiB, 128);
+  assert.equal(patch.agentUploads?.maxFileMiB, 128);
   assert.equal(patch.rabiLinkRelay.speechServiceUrl, "http://localhost:8081");
   assert.equal("speechProxyEnabled" in draft, false);
   assert.equal("speechProxyEnabled" in patch.rabiLinkRelay, false);
@@ -114,7 +151,16 @@ test("device list replaces the old directory and keeps administration an indepen
   const page = source("pages/RabiLinkPage.vue");
   assert.match(page, /rel="noopener noreferrer"/);
   assert.doesNotMatch(page, /rabilink-home|rabilink-devices/);
-  assert.match(page, /home\.phase === 'error'/);
+  assert.match(page, /:phones-error="homeNotice"/);
+  const expression = page.slice(page.indexOf("const homeNotice ="), page.indexOf("const devices = computed"));
+  const notice = (value: unknown) => vm.runInNewContext(expression + "; homeNotice", {
+    computed: (read: () => string) => read(), home: { value }, t: String, locale: { value: "zh-CN" },
+    rabiLinkDeviceDisplayName: (device: { name: string }) => device.name
+  });
+  assert.equal(notice({ phase: "loading" }), "");
+  assert.equal(notice({ phase: "error", error: "unavailable" }), "unavailable");
+  assert.equal(notice({ phase: "error", error: "offline", previous: { devices: [{ name: "Laptop" }] } }),
+    "offline 上次读取的设备 Laptop");
   assert.match(page, /homeLoader\.dispose\(\)/);
   assert.match(page, /homeLoader\.invalidate\(\)/);
   assert.doesNotMatch(page, /iframe|frameAllowed|frameLoaded|setInterval|token=|authenticated\s*=/i);
@@ -158,4 +204,38 @@ test("the Agent delivery setting defaults to steer and sends only the changed pr
   assert.equal(rabiLinkIdentityPatch({ ...baseline, agentDeliveryMode: "queue" }, baseline).agentDeliveryMode, "queue");
   assert.equal(rabiLinkDraftFromMeta({ ...meta, agentDeliveryMode: "queue" }).agentDeliveryMode, "queue");
   assert.match(source("components/RabiLinkSettings.vue"), /v-show="section === 'agent-delivery'"[\s\S]*<v-autocomplete[^>]*draft.agentDeliveryMode/);
+});
+
+test("the device page and its bookmark never open the full route editor", () => {
+  const shell = fs.readFileSync(new URL("../src/App.vue", import.meta.url), "utf8");
+  const setup = parse(shell).descriptor.scriptSetup!.content;
+  const script = ts.createSourceFile("App.ts", setup, ts.ScriptTarget.ES2022);
+  const declarations = ["legacyRoleLink", "pageNeedsRouteConfig"].map(name => {
+    const declaration = script.statements.find(statement => ts.isVariableStatement(statement)
+      && statement.declarationList.declarations.some(item => item.name.getText(script) === name));
+    assert.ok(declaration, "App.vue should declare " + name);
+    return declaration.getText(script);
+  });
+  const expression = ts.transpileModule(declarations.join("\n"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 }
+  }).outputText;
+  const gate = new vm.Script(expression + "\npageNeedsRouteConfig.value");
+  const needed = (path: string) => gate.runInNewContext({
+    computed: (evaluate: () => unknown) => ({ value: evaluate() }), route: { path }, routeScopedPageFromPath
+  });
+  for (const path of ["/rabilink", "/device-link", "/lan-agents", "/agent-sessions", "/roles/agent-sessions",
+    "/settings", "/settings/archived-roles", "/overview/chat", "/persona", "/knowledge", "/speech",
+    "/routes/example/speech", "/automation"]) assert.equal(needed(path), false, path);
+  for (const path of ["/overview", "/routes", "/runtime", "/routes/example/adapters/", "/roles/Example/config"]) {
+    assert.equal(needed(path), true, path);
+  }
+  assert.equal(needed("/routes/example/persona"), true, "the scoped bookmark resolves the original role");
+});
+
+test("the device screen uses the shell's metadata owner across reconnect and save", () => {
+  const page = source("pages/RabiLinkPage.vue");
+  assert.match(page, /await store\.loadMeta\(fresh\)/);
+  assert.doesNotMatch(page, /fetch\(["']\/meta["']|store\.meta\s*=/);
+  assert.match(page, /if \(!value\) void refresh\(true\)/);
+  assert.match(source("components/RabiLinkSettings.vue"), /beginIdentityEdit/);
 });

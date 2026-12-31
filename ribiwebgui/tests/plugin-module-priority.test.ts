@@ -5,7 +5,13 @@ import { installWebRuntime } from "../src/webRuntime";
 import type { WebPluginCatalog } from "../src/pluginCatalogClient";
 
 register(new URL("./fixtures/web-module-lifecycle-loader.mjs", import.meta.url));
-const { refreshWebPluginModules, disposeWebPluginModules } = await import("../src/pluginModules");
+const api = await import("../src/pluginModules");
+const { refreshWebPluginModules, disposeWebPluginModules } = api;
+const { webPluginRecoverySnapshot } = await import("../src/pluginCatalogRecovery");
+
+test("the recovery snapshot stays out of the public plugin runtime", () => {
+  assert.equal("webPluginRecoverySnapshot" in api, false);
+});
 
 const snapshot = { generation: "current", revision: { plugins: 3, contributions: 4 } };
 const ids = ["adapter", "page", "theme", "tools"];
@@ -51,11 +57,15 @@ for (const mode of ["match", "different generation", "different contributions", 
       assert.deepEqual(calls, mode === "match"
         ? [["theme", "high"], ["page", "high"], ["adapter", "low"], ["tools", "low"]]
         : ids.map(id => [id, undefined]));
+      assert.equal(webPluginRecoverySnapshot.value?.retained.size ?? 0, 0, "first activation uses the registration event");
       await refreshWebPluginModules({ presentation });
+      assert.deepEqual([...(webPluginRecoverySnapshot.value?.retained ?? [])], mode === "match" || mode === "no hints" ? ["page"] : [],
+        "only an unchanged owner confirmed by both snapshots can resume a page");
       assert.equal(calls.length, ids.length);
       assert.deepEqual(owners.sort(), [...ids].sort());
     } finally {
       await disposeWebPluginModules();
+      assert.equal(webPluginRecoverySnapshot.value, undefined);
       delete scope.__webModuleLifecycleTest;
     }
   });

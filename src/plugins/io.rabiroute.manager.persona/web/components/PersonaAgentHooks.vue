@@ -14,13 +14,13 @@ import { personaMessagesLocation } from "../persona/personaMessageRoutes";
 import { createAgentCompletionRule, createTtsCompletionRule } from "../persona/agentCompletionRules";
 import { completionTargetChoices, completionTargetPresentation } from "../persona/agentCompletionTargets";
 import MessageEndpointIcon from "../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointIcon.vue";
-import QqAvatar from "./QqAvatar.vue";
+import QqAvatar from "../../../../../ribiwebgui/src/messageServices/components/QqAvatar.vue";
 import type { AutomationQqDirectory } from "../persona/automationRuleConversation";
 import AutomationEndpointNav from "./AutomationEndpointNav.vue";
 import PlanFollowupSettings from "./PlanFollowupSettings.vue";
 import AgentCompletionDeliveryRules from "./AgentCompletionDeliveryRules.vue";
 import { automationAgentDirectory, automationDeviceKey, automationDirectoryTargets, type AutomationDeviceAgent } from "./automationAgentTargetModel";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 
 const props = defineProps<{ initialAgent?: string; modelValue?: CodexHookSettings; gateways: GatewayDefinition[]; gateway: GatewayDefinition;
   messageRules: readonly PersonaAutomationRuleDefinition[]; qqDirectories: readonly AutomationQqDirectory[] }>();

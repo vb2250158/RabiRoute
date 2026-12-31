@@ -22,11 +22,11 @@ function evaluate(source: string, exposed: string, context: Record<string, unkno
     managerAccessToken: () => "fixture-fallback", userFacingError: String, ...context
   });
 }
-function requests(responses: Reply[]) {
+function requests(responses: Reply[], nodeReplies: Reply[] = []) {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   return { calls, fetch: async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
-    if (url.endsWith("/api/lan-agent/nodes")) return Response.json({ code: 0, nodes: [], tasks: [] });
+    if (url.endsWith("/api/lan-agent/nodes")) return nodeReplies.shift() ?? Response.json({ code: 0, nodes: [], tasks: [] });
     if (url.endsWith("/meta")) return Response.json({});
     if (url === "/api/rabilink/peer/servers") return Response.json({ peers: [] });
     const response = responses.shift();
@@ -44,9 +44,9 @@ function settings(responses: Reply[], local = false, agentId = "agent-fixture") 
   });
   return { state, ...transport, agent, instance, events };
 }
-function page(responses: Reply[], deviceId = "") {
-  const transport = requests(responses);
-  const state = evaluate(pageSource, "instances, error, connectionToken, refresh, prepareEnrollment, enrollmentError", {
+function page(responses: Reply[], deviceId = "", nodeReplies: Reply[] = []) {
+  const transport = requests(responses, nodeReplies);
+  const state = evaluate(pageSource, "instances, error, connectionToken, refresh, prepareEnrollment, enrollmentError, nodes, hasNodeCatalog, tasks, hasTaskCatalog, releasePublicKeySha256, requestUpdate", {
     ...transport, defineExpose: (actions: { openEnrollment: unknown }) => assert.equal(typeof actions.openEnrollment, "function"),
     window: { location: { origin: "https://manager.test", hostname: "manager.test" } }, useGatewayStore: () => ({ gateways: [], meta: {} }),
     readPersistentPreview: () => undefined, writePersistentPreview: () => {},
@@ -118,6 +118,67 @@ test("connected host catalog loads through Peer even when local LAN enrollment i
   await state.prepareEnrollment("script");
   assert.match(state.enrollmentError.value, /接入信息不完整/);
   assert.equal(calls.filter(call => call.init?.method === "POST").length, 0);
+});
+
+test("node denial clears earlier tasks and update eligibility before a slow instance read completes", async () => {
+  let release!: (reply: Response) => void;
+  const slow = new Promise<Response>(resolve => { release = resolve; });
+  const rows = () => json({ code: 0, nodes: [{ nodeId: "node:fixture", connected: true }],
+    tasks: [{ taskId: "t1", nodeId: "node:fixture", result: "previous result" }], releasePublicKeySha256: "old-key" });
+  const denied = () => json({ code: -1, message: "nodes forbidden" }, 403);
+  const { state, calls } = page([access(), catalog(true), access(), slow, access(), catalog(true)], "pc-b",
+    [rows(), denied(), denied(), rows()]);
+  await state.refresh();
+  assert.equal(state.hasNodeCatalog.value, true);
+  assert.equal(state.tasks.value.length, 1);
+  const pending = state.refresh();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.match(state.error.value, /nodes forbidden/);
+  assert.equal(state.nodes.value.length, 0);
+  assert.equal(state.tasks.value.length, 0);
+  assert.equal(state.hasTaskCatalog.value, false);
+  assert.equal(state.releasePublicKeySha256.value, "");
+  release(catalog(true));
+  await pending;
+  assert.equal(state.hasNodeCatalog.value, false);
+  assert.equal(state.instances.value[0].ownerDeviceId, "pc-b");
+  await state.refresh();
+  assert.equal(state.hasNodeCatalog.value, true);
+  assert.equal(state.error.value, "");
+  assert.equal(calls.some(call => call.init?.method === "POST"), false);
+});
+
+test("a temporary node failure keeps previous rows read-only and allows a fresh read while access is pending", async () => {
+  let release!: (reply: Response) => void;
+  const slowAccess = new Promise<Response>(resolve => { release = resolve; });
+  const rows = () => json({ code: 0, nodes: [{ nodeId: "node:fixture", connected: true }], tasks: [] });
+  const { state, calls } = page([access(), catalog(true), slowAccess, catalog(true), access(), catalog(true)], "",
+    [rows(), json({ code: -1, message: "nodes unavailable" }, 503), rows()]);
+  await state.refresh();
+  await state.refresh();
+  assert.match(state.error.value, /nodes unavailable/);
+  assert.equal(state.nodes.value.length, 1);
+  assert.equal(state.hasNodeCatalog.value, false);
+  await state.requestUpdate("node:fixture");
+  assert.equal(calls.some(call => call.init?.method === "POST"), false);
+  await state.refresh();
+  release(access());
+  assert.equal(state.hasNodeCatalog.value, true);
+  assert.equal(state.error.value, "");
+  assert.equal(calls.filter(call => call.url.endsWith("/api/lan-agent/nodes")).length, 3);
+});
+
+test("an instance read failure is visible before the independent node request settles", async () => {
+  let release!: (reply: Response) => void;
+  const slowNodes = new Promise<Response>(resolve => { release = resolve; });
+  const { state } = page([access(), json({ code: -1, message: "instance unavailable" }, 503)], "", [slowNodes]);
+  const pending = state.refresh();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.match(state.error.value, /instance unavailable/);
+  release(json({ code: 0, nodes: [], tasks: [{ taskId: "t2", nodeId: "node:fixture" }] }));
+  await pending;
+  assert.equal(state.tasks.value[0].taskId, "t2");
+  assert.match(state.error.value, /instance unavailable/);
 });
 
 // Screenshot ordering now runs against the actual Core ComputerControlRow SFC in computer-control-ui.test.ts.

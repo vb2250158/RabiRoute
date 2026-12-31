@@ -30,6 +30,7 @@ import type {
 import { normalizeSpeechRecognitionMetadata } from "@shared/speechRecognitionMetadata";
 import { normalizeSpeechTranscriptSegment } from "@shared/speechTranscript";
 import type { SelectionSpeechSettings } from "@shared/selectionSpeechContract";
+import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
 
 export type SpeechRecordsQuery = {
   signal?: AbortSignal;
@@ -116,8 +117,11 @@ async function readManagerData<T>(pathname: string, init: RequestInit, fetchImpl
 
 export function createSpeechControlClient(fetchImpl: typeof fetch = (...args) => fetch(...args)) {
   const managerData = <T>(pathname: string, init: RequestInit = {}) => readManagerData<T>(pathname, init, fetchImpl);
+  // Initial diagnostics need a deadline even when no page owns the shared store request.
+  const diagnosticData = <T>(pathname: string, signal?: AbortSignal) =>
+    managerData<T>(pathname, { signal: signal ?? AbortSignal.timeout(getTimeoutMs("webgui.plugins.read", 15000)) });
   return {
-  status: (): Promise<SpeechRuntimeStatus> => managerData("/api/speech/status"),
+  status: (): Promise<SpeechRuntimeStatus> => diagnosticData("/api/speech/status"),
   startRuntime: (): Promise<SpeechRuntimeControlResult> => managerData(
     "/api/speech/runtime/start",
     { method: "POST" }
@@ -128,7 +132,7 @@ export function createSpeechControlClient(fetchImpl: typeof fetch = (...args) =>
   ),
   models: ({ computeDeviceId, signal }: { computeDeviceId?: string; signal?: AbortSignal } = {}): Promise<SpeechModelsPayload> => {
     const query = computeDeviceId === undefined ? "" : `?computeDeviceId=${encodeURIComponent(computeDeviceId)}`;
-    return managerData(`/api/speech/models${query}`, { signal });
+    return diagnosticData(`/api/speech/models${query}`, signal);
   },
   selectionReaderSettings: (): Promise<SelectionSpeechSettings> => managerData(
     "/api/speech/selection-reader/settings"
@@ -141,7 +145,7 @@ export function createSpeechControlClient(fetchImpl: typeof fetch = (...args) =>
       body: JSON.stringify(settings)
     }
   ),
-  personas: (): Promise<SpeechPersonasPayload> => managerData("/api/speech/personas"),
+  personas: (): Promise<SpeechPersonasPayload> => diagnosticData("/api/speech/personas"),
   records: (query: SpeechRecordsQuery = {}): Promise<SpeechRecordsPayload> => {
     const search = new URLSearchParams();
     if (query.limit != null) search.set("limit", String(query.limit));
@@ -196,7 +200,7 @@ export function createSpeechControlClient(fetchImpl: typeof fetch = (...args) =>
     const search = new URLSearchParams({ sessionId, recordId, speakerLabel });
     return managerData(`/api/speech/speaker-bindings?${search.toString()}`, { method: "DELETE" });
   },
-  playbackStatus: (): Promise<SpeechPlaybackStatus> => managerData("/api/speech/playback/status"),
+  playbackStatus: (): Promise<SpeechPlaybackStatus> => diagnosticData("/api/speech/playback/status"),
   setPlaybackVolume: (command: SpeechPlaybackVolumeCommand): Promise<SpeechPlaybackStatus> => managerData(
     "/api/speech/playback/volume",
     {
@@ -205,9 +209,9 @@ export function createSpeechControlClient(fetchImpl: typeof fetch = (...args) =>
       body: JSON.stringify(command)
     }
   ),
-  microphoneStatus: (signal?: AbortSignal): Promise<SpeechMicrophoneStatus> => managerData("/api/speech/microphone/status", { signal }),
-  microphoneDevices: (): Promise<SpeechAudioInputsPayload> => managerData("/api/speech/microphone/devices"),
-  audioStreams: (): Promise<SpeechAudioStreamsPayload> => managerData("/api/speech/audio-streams"),
+  microphoneStatus: (signal?: AbortSignal): Promise<SpeechMicrophoneStatus> => diagnosticData("/api/speech/microphone/status", signal),
+  microphoneDevices: (): Promise<SpeechAudioInputsPayload> => diagnosticData("/api/speech/microphone/devices"),
+  audioStreams: (): Promise<SpeechAudioStreamsPayload> => diagnosticData("/api/speech/audio-streams"),
   audioStreamEvents: (query: SpeechAudioStreamEventsQuery = {}): Promise<SpeechAudioStreamEventsPayload> => {
     const search = new URLSearchParams();
     if (query.limit != null) search.set("limit", String(query.limit));

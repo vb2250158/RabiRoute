@@ -112,6 +112,16 @@ function commaSeparatedSet(value: string | undefined): Set<string> | undefined {
   return items.length > 0 ? new Set(items) : undefined;
 }
 
+// Independent storage workers share the log directory. A sibling can finish
+// rotating a shard after this worker enumerates it.
+async function allowRemovedShard<T>(operation: Promise<T>): Promise<T | undefined> {
+  try { return await operation; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return undefined;
+  }
+}
+
 async function enforceOperationalLogRetention(
   logDirectory: string,
   currentDate: string,
@@ -123,15 +133,17 @@ async function enforceOperationalLogRetention(
     const match = entry.isFile() ? entry.name.match(/^manager-operations-(\d{4}-\d{2}-\d{2})\.jsonl$/) : null;
     if (!match) return [];
     const filePath = path.join(logDirectory, entry.name);
-    return [fs.promises.stat(filePath).then(stat => ({ filePath, name: entry.name, date: match[1]!, size: stat.size }))];
+    return [allowRemovedShard(fs.promises.stat(filePath))
+      .then(stat => stat && { filePath, name: entry.name, date: match[1]!, size: stat.size })];
   }));
   const currentTime = Date.parse(`${currentDate}T00:00:00.000Z`);
   const cutoff = currentTime - (retentionDays - 1) * 24 * 60 * 60 * 1_000;
-  const retained: typeof files = [];
+  const retained: NonNullable<(typeof files)[number]>[] = [];
   for (const file of files) {
+    if (!file) continue;
     const fileTime = Date.parse(`${file.date}T00:00:00.000Z`);
     if (file.date !== currentDate && Number.isFinite(fileTime) && fileTime < cutoff) {
-      await fs.promises.unlink(file.filePath);
+      await allowRemovedShard(fs.promises.unlink(file.filePath));
     } else {
       retained.push(file);
     }
@@ -140,7 +152,7 @@ async function enforceOperationalLogRetention(
   for (const file of retained.sort((left, right) => left.date.localeCompare(right.date) || left.name.localeCompare(right.name))) {
     if (totalBytes <= maxTotalBytes) break;
     if (file.date === currentDate) continue;
-    await fs.promises.unlink(file.filePath);
+    await allowRemovedShard(fs.promises.unlink(file.filePath));
     totalBytes -= file.size;
   }
 }

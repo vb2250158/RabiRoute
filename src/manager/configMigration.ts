@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import {
   ensureDefaultPersonaRules,
+  normalizeGatewayDefinition,
   ensureDefaultPersonaAutomations,
   mergePersonaAutomationRules,
   normalizeOptionalTemplate,
@@ -21,7 +22,6 @@ import {
 } from "../shared/gatewayConfigModel.js";
 import { normalizeLanguageStyleBinding } from "../shared/languageStyle.js";
 import {
-  routeRuntimeParts,
   sanitizeConfigName,
   sanitizeRoleId
 } from "../shared/routeIdentity.js";
@@ -37,6 +37,7 @@ import { normalizeAgentRoleDeviceId } from "../shared/remotePersonaReference.js"
 export type ConfigMigrationOptions = {
   routeRoot: string;
   rolesRoot: string;
+  onImportedTarget?(roleId: string, ruleId: string, sources: readonly string[]): void;
 };
 
 type JsonObject = Record<string, unknown>;
@@ -69,8 +70,9 @@ export async function readJsonFileAsync(filePath: string): Promise<unknown> {
 
 export function extractNotificationRules(value: unknown): NotificationRuleDefinition[] | undefined {
   if (!isJsonObject(value)) return undefined;
-  if (Array.isArray(value.notificationRules) && value.notificationRules.length > 0) {
-    return value.notificationRules as NotificationRuleDefinition[];
+  // A top-level list, including [], supersedes old per-connection copies.
+  if (value.notificationRules !== undefined) {
+    return Array.isArray(value.notificationRules) ? value.notificationRules as NotificationRuleDefinition[] : [];
   }
 
   const configs = Array.isArray(value.configs) ? value.configs : [];
@@ -87,7 +89,7 @@ export function mergeNotificationRules(...ruleSets: Array<NotificationRuleDefini
   const seen = new Set<string>();
   for (const rules of ruleSets) {
     for (const rule of rules ?? []) {
-      const key = rule.id || `${(rule.routeKinds ?? []).join(",")}:${rule.name ?? ""}:${rule.regex ?? ""}`;
+      const key = rule.id || JSON.stringify([rule.routeKinds ?? [], rule.name ?? "", rule.regex ?? ""]);
       if (seen.has(key)) continue;
       seen.add(key);
       merged.push(rule);
@@ -106,31 +108,20 @@ function defaultPersonaRules(rules: NotificationRuleDefinition[] | undefined): N
   return next;
 }
 
-export function readPersonaRules(personaConfigPath: string): NotificationRuleDefinition[] | undefined {
-  const parsed = readJsonFile(personaConfigPath);
-  return personaRulesFromValue(parsed);
-}
-
-function personaRulesFromValue(parsed: unknown): NotificationRuleDefinition[] | undefined {
-  if (isJsonObject(parsed) && Array.isArray(parsed.automationRules)) {
-    return notificationRulesFromPersonaAutomations(normalizePersonaAutomationRules(parsed.automationRules));
-  }
-  return extractNotificationRules(parsed);
-}
-
 export function personaConfigFragmentFromValue(parsed: unknown, options: { gatewayProjection?: boolean } = {}): Partial<GatewayDefinition> {
   if (options.gatewayProjection && isJsonObject(parsed)) parsed = { ...parsed, automationRules: projectGatewayAutomationRules(parsed.automationRules) };
-  const rules = personaRulesFromValue(parsed);
+  const hasAutomations = isJsonObject(parsed) && parsed.automationRules !== undefined;
+  const rules = hasAutomations ? undefined : extractNotificationRules(parsed);
   const fragment: Partial<GatewayDefinition> = {};
   const defaultMessageTemplate = options.gatewayProjection && isJsonObject(parsed)
     ? normalizeOptionalTemplate(parsed.defaultMessageDeliveryTemplate)?.trim()
     : undefined;
   if (isJsonObject(parsed)) {
     if (parsed.automationScheduleSchemaVersion === 1) fragment.automationScheduleSchemaVersion = 1;
-    const configuredAutomations = normalizePersonaAutomationRules(parsed.automationRules);
-    fragment.automationRules = Array.isArray(parsed.automationRules)
-      ? ensureDefaultPersonaAutomations(configuredAutomations)
-      : ensureDefaultPersonaAutomations(personaAutomationRulesFromNotificationRules(rules));
+    const configured = hasAutomations
+      ? (Array.isArray(parsed.automationRules) ? parsed.automationRules : [])
+      : personaAutomationRulesFromNotificationRules(rules);
+    fragment.automationRules = ensureDefaultPersonaAutomations(configured);
     // Resolve inheritance only when building the gateway's executable rules.
     // Editable role rules keep their original (possibly empty) template.
     if (defaultMessageTemplate) {
@@ -155,10 +146,10 @@ export function personaConfigFragmentFromValue(parsed: unknown, options: { gatew
       fragment.languageStyle = normalizeLanguageStyleBinding(parsed.languageStyle);
     }
   }
-  if (rules) {
-    fragment.notificationRules = defaultMessageTemplate && fragment.automationRules
-      ? notificationRulesFromPersonaAutomations(fragment.automationRules)
-      : isJsonObject(parsed) && Array.isArray(parsed.automationRules) ? rules : defaultPersonaRules(rules);
+  if (hasAutomations || rules) {
+    fragment.notificationRules = !defaultMessageTemplate && rules?.length
+      ? defaultPersonaRules(rules)
+      : notificationRulesFromPersonaAutomations(fragment.automationRules);
   }
   return fragment;
 }
@@ -273,12 +264,14 @@ export function writePersonaConfig(
   writePersonaConfigValue(personaConfigPath, fragment, options);
 }
 
-export function writePersonaRules(personaConfigPath: string, rules: NotificationRuleDefinition[] | undefined): void {
-  writePersonaConfig(personaConfigPath, { notificationRules: rules });
-}
-
 function sameJson(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+// Use the same owner for the actual upgrade and for the earlier schedule
+// capture. Once a role has its own list, older files are only backups.
+function hasRoleRuleList(value: unknown): boolean {
+  return isJsonObject(value) && (value.automationRules !== undefined || value.notificationRules !== undefined);
 }
 
 function legacyRoleRules(rolesRoot: string, roleId: string): NotificationRuleDefinition[] | undefined {
@@ -288,57 +281,141 @@ function legacyRoleRules(rolesRoot: string, roleId: string): NotificationRuleDef
   );
 }
 
-function routeProfileFragmentsByRole(raw: JsonObject): Array<{ roleId: string; fragment: PersonaConfigFragment }> {
-  if (!Array.isArray(raw.routeProfiles)) return [];
-  const fallbackRoleId = sanitizeRoleId(typeof raw.agentRoleId === "string" ? raw.agentRoleId : undefined);
-  const result: Array<{ roleId: string; fragment: PersonaConfigFragment }> = [];
-  for (const profile of raw.routeProfiles) {
-    if (!isJsonObject(profile)) continue;
-    if (normalizeAgentRoleDeviceId(profile.agentRoleDeviceId)) continue;
-    const roleId = sanitizeRoleId(typeof profile.agentRoleId === "string" ? profile.agentRoleId : undefined) || fallbackRoleId;
-    if (!roleId) continue;
-    result.push({
-      roleId,
-      fragment: {
-        automationRules: Array.isArray(profile.automationRules)
-          ? normalizePersonaAutomationRules(profile.automationRules)
-          : undefined,
-        notificationRules: Array.isArray(profile.notificationRules)
-          ? profile.notificationRules as NotificationRuleDefinition[]
-          : undefined,
-        recentMessageLimit: profile.recentMessageLimit == null
-          ? undefined
-          : Number(profile.recentMessageLimit),
-        recentMessageLimits: isJsonObject(profile.recentMessageLimits)
-          ? profile.recentMessageLimits as RecentMessageLimits
-          : undefined,
-        speechTriggerKeywords: Array.isArray(profile.speechTriggerKeywords)
-          ? profile.speechTriggerKeywords.map(String)
-          : undefined
-      }
-    });
-  }
-  return result;
+function profileOwner(profile: JsonObject, fallback: string): string {
+  if (normalizeAgentRoleDeviceId(profile.agentRoleDeviceId) || (profile.messageServiceConnection === true && !profile.agentRoleId)) return "";
+  return typeof profile.agentRoleId === "string" ? sanitizeRoleId(profile.agentRoleId) : fallback;
 }
 
-function roleNotificationRulesByRole(raw: JsonObject): Array<{ roleId: string; rules: NotificationRuleDefinition[] }> {
-  if (!isJsonObject(raw.roleNotificationRules)) return [];
-  const fallbackRoleId = sanitizeRoleId(typeof raw.agentRoleId === "string" ? raw.agentRoleId : undefined);
-  const result: Array<{ roleId: string; rules: NotificationRuleDefinition[] }> = [];
-  for (const [key, value] of Object.entries(raw.roleNotificationRules)) {
-    if (!Array.isArray(value)) continue;
-    const roleId = routeRuntimeParts(key).roleId || fallbackRoleId || sanitizeRoleId(key);
-    if (!roleId) continue;
-    result.push({ roleId, rules: value as NotificationRuleDefinition[] });
-  }
-  return result;
+type LegacyConnectorFragment = { roleId: string; fragment: PersonaConfigFragment };
+
+function legacySchedulesEnabled(raw: JsonObject, source: string): boolean {
+  return raw.automationScheduleSchemaVersion === 1
+    || gatewayAdapterTypes({ ...raw, id: source } as GatewayDefinition).includes("heartbeat");
 }
 
-function mergeIntoPersona(rolesRoot: string, roleId: string, fragment: PersonaConfigFragment, legacyIntervalSeconds = 900): void {
+function assertConnectorRuleList(value: JsonObject, source: string): void {
+  const key = value.automationRules !== undefined ? "automationRules" : "notificationRules";
+  if (value[key] !== undefined && !Array.isArray(value[key])) {
+    throw new Error(`Invalid ${key} in connection ${source}. Repair the rule list before upgrading.`);
+  }
+}
+
+/** Read each connector once. Its old display maps do not establish ownership. */
+function connectorFragments(raw: JsonObject, source: string) {
+  const fallback = sanitizeRoleId(raw.agentRoleId);
+  const interval = Number(raw.heartbeatIntervalSeconds) || 900;
+  const result: LegacyConnectorFragment[] = [];
+  const profiles = (Array.isArray(raw.routeProfiles) ? raw.routeProfiles : []).filter(isJsonObject).map(profile => {
+    const owner = profileOwner(profile, fallback);
+    const id = sanitizeConfigName(profile.id) || source;
+    // Compare an exact configured ID first. A real account name may contain "__".
+    const local = owner && id !== source && id.startsWith(owner + "__") ? id.slice(owner.length + 2) : id;
+    const names = new Set([id, local]);
+    if (owner) {
+      names.add(owner + "__" + local);
+      if (local === source) names.add(owner);
+    }
+    return { profile, owner, names, primary: owner === fallback && local === source };
+  });
+  // Flattening a local owner consumes the root and every embedded profile.
+  // A malformed list must not fall back to a retired notification projection.
+  if (fallback || profiles.some(({ owner }) => owner)) {
+    assertConnectorRuleList(raw, source);
+    for (const { profile } of profiles) assertConnectorRuleList(profile, `${source}.routeProfiles`);
+  }
+  const speech = legacyConnectorSpeech(raw, fallback, source, profiles);
+  const rootExplicit = Array.isArray(raw.automationRules);
+  const mirrorManaged = profiles.some(({ profile, primary }) => primary
+    && (Array.isArray(profile.automationRules) || profile.enabled === false));
+  const claimed = new Map<string, Set<string>>();
+  let scheduleAllowed: boolean | undefined;
+  function add(roleId: string, value: JsonObject, settings: PersonaConfigFragment,
+    options: { disabled?: boolean; mirror?: boolean; skipLegacy?: boolean } = {}) {
+    if (!roleId) return;
+    const explicit = Array.isArray(value.automationRules);
+    const rules = explicit ? normalizePersonaAutomationRules(value.automationRules)
+      : options.skipLegacy || !Array.isArray(value.notificationRules) ? []
+      : personaAutomationRulesFromNotificationRules(value.notificationRules as NotificationRuleDefinition[], interval);
+    const ids = claimed.get(roleId) ?? new Set<string>();
+    claimed.set(roleId, ids);
+    const automationRules: PersonaAutomationRuleDefinition[] = [];
+    for (const rule of rules) {
+      if (ids.has(rule.id)) continue;
+      const enabled = !options.disabled && rule.enabled !== false;
+      // The root list owns this connection. Preserve an explicitly paused standalone
+      // entry for editing, without reviving active copies of removed rules.
+      if (options.mirror && rootExplicit && (!explicit || enabled)) continue;
+      ids.add(rule.id);
+      const matches = !rule.sourceRouteIds?.length || rule.sourceRouteIds.includes(source);
+      const allowed = rule.trigger.type !== "schedule" || (scheduleAllowed ??= legacySchedulesEnabled(raw, source));
+      automationRules.push({ ...rule, enabled: enabled && matches && allowed,
+        sourceRouteIds: matches ? [source] : rule.sourceRouteIds });
+    }
+    result.push({ roleId, fragment: { ...settings, automationRules } });
+  }
+  add(fallback, raw, {
+    languageStyle: raw.languageStyle != null ? normalizeLanguageStyleBinding(raw.languageStyle) : undefined,
+    codexHooks: raw.codexHooks != null ? normalizeCodexHookSettings(raw.codexHooks) : undefined,
+    ...connectorSettings(raw)
+  }, { skipLegacy: mirrorManaged });
+  for (const { profile, owner, primary } of profiles) {
+    add(owner, profile, connectorSettings(profile), { disabled: profile.enabled === false, mirror: primary });
+  }
+  if (isJsonObject(raw.roleNotificationRules)) {
+    for (const [key, value] of Object.entries(raw.roleNotificationRules)) {
+      if (!Array.isArray(value)) continue;
+      const matches = profiles.filter(p => p.names.has(key));
+      if (matches.some(({ profile }) => profile.enabled === false || Array.isArray(profile.automationRules))) continue;
+      if (matches.length && new Set(matches.map(p => p.owner)).size !== 1) continue;
+      const owner = matches[0]?.owner ?? fallback;
+      if (!owner || (owner === fallback && rootExplicit)) continue;
+      if (!matches.length && key !== source && key !== owner && key !== owner + "__" + source) continue;
+      add(owner, { notificationRules: value }, {});
+    }
+  }
+  return { fragments: result, speech };
+}
+
+function connectorSettings(raw: JsonObject): PersonaConfigFragment {
+  return {
+    recentMessageLimit: raw.recentMessageLimit == null ? undefined : Number(raw.recentMessageLimit),
+    recentMessageLimits: isJsonObject(raw.recentMessageLimits) ? raw.recentMessageLimits as RecentMessageLimits : undefined
+  };
+}
+
+type LegacySpeech = { mode?: "hot" | "keyword"; keywordLists: string[][] };
+
+function legacyConnectorSpeech(raw: JsonObject, owner: string, source: string,
+  profiles: Array<{ profile: JsonObject; primary: boolean }>): LegacySpeech {
+  if (raw.speechPushMode !== "keyword" && !Array.isArray(raw.speechTriggerKeywords) && !profiles.some(({ profile }) =>
+    profile.speechPushMode != null || Array.isArray(profile.speechTriggerKeywords))) return { keywordLists: [] };
+
+  // An unowned or disabled projection cannot switch an active connection to hot delivery.
+  const active = owner && (raw.enabled == null || raw.enabled === true)
+    && gatewayAdapterTypes({ ...raw, id: source } as GatewayDefinition).includes("speech");
+  const local = active ? profiles.filter(({ profile, primary }) => primary && (profile.enabled == null || profile.enabled === true)
+    && (profile.configName == null || profile.configName === source)
+    && (profile.id === source || (profile.id == null && profile.configName === source)
+      || (profile.messageServiceConnection !== true && profile.id === owner + "__" + source)))
+    .map(({ profile }) => profile) : [];
+  const modes = local.map(item => item.speechPushMode ?? (Array.isArray(item.speechTriggerKeywords) ? "keyword" : undefined))
+    .filter(mode => mode != null);
+  const mode = raw.speechPushMode === "hot" || raw.speechPushMode === "keyword" ? raw.speechPushMode
+    : modes.length && modes.every(value => value === "hot") ? "hot" : "keyword";
+  const lists = !active ? [] : Array.isArray(raw.speechTriggerKeywords) ? [raw.speechTriggerKeywords]
+    : local.flatMap(item => (mode !== "keyword" || item.speechPushMode !== "hot") && Array.isArray(item.speechTriggerKeywords)
+        ? [item.speechTriggerKeywords] : []);
+  // A live keyword connector with no words is silent. A dormant hot-mode
+  // list from another connector may not supply new trigger words.
+  if (active && mode === "keyword" && !lists.length) lists.push([]);
+  return { mode, keywordLists: lists.map(normalizeSpeechTriggerKeywords) };
+}
+
+function mergeIntoPersona(rolesRoot: string, roleId: string, fragment: PersonaConfigFragment): void {
   if (!roleId) return;
   const filePath = personaConfigPath(rolesRoot, roleId);
   const existing = readJsonFile(filePath);
-  const current = readPersonaConfigFragment(filePath);
+  const current = personaConfigFragmentFromValue(existing);
   const raw = isJsonObject(existing) ? existing : {};
   const hasCurrentLimits = isJsonObject(raw.recentMessageLimits) || raw.recentMessageLimit != null;
   const hasCurrentKeywords = Array.isArray(raw.speechTriggerKeywords);
@@ -346,7 +423,6 @@ function mergeIntoPersona(rolesRoot: string, roleId: string, fragment: PersonaCo
     automationRules: mergePersonaAutomationRules(
       current.automationRules,
       fragment.automationRules,
-      personaAutomationRulesFromNotificationRules(fragment.notificationRules, legacyIntervalSeconds),
       existing === undefined ? ensureDefaultPersonaAutomations(undefined) : []
     ),
     codexHooks: current.codexHooks ?? fragment.codexHooks,
@@ -360,14 +436,19 @@ function mergeIntoPersona(rolesRoot: string, roleId: string, fragment: PersonaCo
 function migrateRoleConfig(rolesRoot: string, roleId: string, materializeDefaults: boolean): void {
   const filePath = personaConfigPath(rolesRoot, roleId);
   const raw = readJsonFile(filePath);
-  const current = readPersonaConfigFragment(filePath);
-  const legacy = legacyRoleRules(rolesRoot, roleId);
+  const current = personaConfigFragmentFromValue(raw);
+  const owned = hasRoleRuleList(raw);
+  const legacy = owned ? undefined : legacyRoleRules(rolesRoot, roleId);
+  // Earlier notification-only roles had a built-in panel entry. Keep it when
+  // migrating a populated list, without seeding an explicitly empty owner.
+  const includePanel = !owned || (isJsonObject(raw) && raw.automationRules === undefined
+    && Array.isArray(raw.notificationRules) && raw.notificationRules.length > 0);
   writePersonaConfigValue(filePath, {
     ...current,
     automationRules: mergePersonaAutomationRules(
       current.automationRules,
       personaAutomationRulesFromNotificationRules(legacy),
-      !isJsonObject(raw) || !Array.isArray(raw.automationRules) ? ensureDefaultPersonaAutomations(undefined) : []
+      includePanel ? ensureDefaultPersonaAutomations(undefined) : []
     )
   }, { materializeDefaults });
   for (const legacyPath of [roleMessageConfigPath(rolesRoot, roleId), routesConfigPath(rolesRoot, roleId)]) {
@@ -400,43 +481,15 @@ function migrateRoleConfig(rolesRoot: string, roleId: string, materializeDefault
   }
 }
 
-function migrateAdapterConfig(options: ConfigMigrationOptions, configName: string): void {
-  const configPath = adapterConfigPath(options.routeRoot, configName);
-  const parsed = readJsonFile(configPath);
-  if (!isJsonObject(parsed)) return;
-  // Remote persona references own no local persona configuration to migrate.
-  if (normalizeAgentRoleDeviceId(parsed.agentRoleDeviceId)) return;
+type LegacyAdapter = {
+  configName: string;
+  parsed: JsonObject;
+  fragments: LegacyConnectorFragment[];
+  speechPushMode?: LegacySpeech["mode"];
+};
 
-  const fallbackRoleId = sanitizeRoleId(typeof parsed.agentRoleId === "string" ? parsed.agentRoleId : undefined);
-  if (fallbackRoleId) {
-    mergeIntoPersona(options.rolesRoot, fallbackRoleId, {
-      languageStyle: parsed.languageStyle != null ? normalizeLanguageStyleBinding(parsed.languageStyle) : undefined,
-      codexHooks: parsed.codexHooks != null ? normalizeCodexHookSettings(parsed.codexHooks) : undefined,
-      automationRules: Array.isArray(parsed.automationRules)
-        ? normalizePersonaAutomationRules(parsed.automationRules)
-        : undefined,
-      notificationRules: Array.isArray(parsed.notificationRules)
-        ? parsed.notificationRules as NotificationRuleDefinition[]
-        : undefined,
-      recentMessageLimit: parsed.recentMessageLimit == null
-        ? undefined
-        : Number(parsed.recentMessageLimit),
-      recentMessageLimits: isJsonObject(parsed.recentMessageLimits)
-        ? parsed.recentMessageLimits as RecentMessageLimits
-        : undefined,
-      speechTriggerKeywords: Array.isArray(parsed.speechTriggerKeywords)
-        ? parsed.speechTriggerKeywords.map(String)
-        : undefined
-    }, Number(parsed.heartbeatIntervalSeconds) || 900);
-  }
-  for (const item of routeProfileFragmentsByRole(parsed)) {
-    mergeIntoPersona(options.rolesRoot, item.roleId, item.fragment, Number(parsed.heartbeatIntervalSeconds) || 900);
-  }
-  for (const item of roleNotificationRulesByRole(parsed)) {
-    mergeIntoPersona(options.rolesRoot, item.roleId, { notificationRules: item.rules });
-  }
-
-  const hasLegacyRuleFields = (fallbackRoleId && parsed.codexHooks != null)
+function hasLegacyFields(parsed: JsonObject, fallbackRoleId: string): boolean {
+  return (fallbackRoleId && parsed.codexHooks != null)
     || (fallbackRoleId && parsed.languageStyle != null)
     || Array.isArray(parsed.automationRules)
     || Array.isArray(parsed.notificationRules)
@@ -446,7 +499,13 @@ function migrateAdapterConfig(options: ConfigMigrationOptions, configName: strin
     || parsed.recentMessageLimit != null
     || parsed.recentMessageLimits != null
     || parsed.speechTriggerKeywords != null;
-  if (!hasLegacyRuleFields || (!fallbackRoleId && !Array.isArray(parsed.routeProfiles))) return;
+}
+
+function migrateAdapterConfig(options: ConfigMigrationOptions, { configName, parsed, fragments, speechPushMode }: LegacyAdapter): void {
+  const configPath = adapterConfigPath(options.routeRoot, configName);
+  if (!sameJson(readJsonFile(configPath), parsed)) throw new Error("Connection changed during migration: " + configName);
+  const fallbackRoleId = sanitizeRoleId(parsed.agentRoleId);
+  for (const { roleId, fragment } of fragments) mergeIntoPersona(options.rolesRoot, roleId, fragment);
 
   const {
     automationRules: _automationRules,
@@ -461,15 +520,7 @@ function migrateAdapterConfig(options: ConfigMigrationOptions, configName: strin
   } = parsed;
   if (fallbackRoleId) delete adapterOnly.codexHooks;
   if (fallbackRoleId) delete adapterOnly.languageStyle;
-  const legacySpeechPushMode = Array.isArray(parsed.routeProfiles)
-    ? parsed.routeProfiles
-        .filter(isJsonObject)
-        .map((profile) => profile.speechPushMode)
-        .find((value) => value === "hot" || value === "keyword")
-    : undefined;
-  if (adapterOnly.speechPushMode == null && legacySpeechPushMode != null) {
-    adapterOnly.speechPushMode = legacySpeechPushMode;
-  }
+  if (speechPushMode !== undefined) adapterOnly.speechPushMode = speechPushMode;
   try {
     fs.writeFileSync(configPath, JSON.stringify(adapterOnly, null, 2), "utf8");
     recordDataMutationAudit({
@@ -509,7 +560,9 @@ export function migrateScheduledAutomationConnector(options: ConfigMigrationOpti
     const value = readJsonFile(file);
     if (isJsonObject(value)) routes.push({ id: sanitizeConfigName(entry.name), value, file });
   }
-  const enabledRoutes = routes.filter(route => gatewayAdapterTypes({ ...route.value, id: route.id } as GatewayDefinition).includes("heartbeat"));
+  // Keep the same opt-in as gatewayRuntimeAdapterTypes when the connector
+  // already retired heartbeat before the role's schedule marker was written.
+  const enabledRoutes = routes.filter(route => legacySchedulesEnabled(route.value, route.id));
   const knownRouteIds = new Set(routes.map(route => route.id));
   function migrateRules(value: JsonObject, candidates: LegacyScheduleRoute[]): JsonObject {
     if (value.automationScheduleSchemaVersion === 1) return value;
@@ -573,9 +626,22 @@ export function migrateScheduledAutomationConnector(options: ConfigMigrationOpti
       ...(languageStyle !== undefined ? { languageStyle } : {}), automationRules });
   }
   for (const route of routes) {
-    const value = !sanitizeRoleId(route.value.agentRoleId) && !normalizeAgentRoleDeviceId(route.value.agentRoleDeviceId)
-      ? migrateRules(route.value, enabledRoutes.filter(candidate => candidate.id === route.id)) : { ...route.value };
-    const configured = Array.isArray(value.messageAdapters) ? value.messageAdapters : [value.messageAdapterType ?? "napcat"];
+    const raw = route.value;
+    const configured = Array.isArray(raw.messageAdapters) ? raw.messageAdapters : [raw.messageAdapterType ?? "napcat"];
+    const standalone = raw.messageServiceConnection === true && !raw.agentRoleId && !raw.agentRoleDeviceId;
+    const timed = Array.isArray(raw.automationRules) && raw.automationRules.some(item =>
+      isJsonObject(item) && isJsonObject(item.trigger) && item.trigger.type === "schedule");
+    // Do not materialize [] on a message-only account: [] would mute its defaults.
+    if (standalone && !configured.includes("heartbeat") && !timed) continue;
+    const ownsRules = !sanitizeRoleId(raw.agentRoleId) && !normalizeAgentRoleDeviceId(raw.agentRoleDeviceId);
+    if (ownsRules && (standalone || raw.automationScheduleSchemaVersion !== 1)) assertConnectorRuleList(raw, route.id);
+    // A retiring heartbeat connector can own implicit schedules and adapter defaults.
+    // Resolve its existing projection before removing the old adapter declaration.
+    const source = standalone && !Array.isArray(raw.automationRules)
+      ? { ...raw, automationRules: normalizeGatewayDefinition({ ...raw, id: route.id } as GatewayDefinition).automationRules }
+      : raw;
+    const value = ownsRules
+      ? migrateRules(source, enabledRoutes.filter(candidate => candidate.id === route.id)) : { ...raw };
     if (!configured.includes("heartbeat")) { commit(route.file, route.value, value); continue; }
     const messageAdapters = configured.filter(type => type !== "heartbeat");
     const policies = isJsonObject(value.messageAdapterPolicies) ? { ...value.messageAdapterPolicies } : undefined;
@@ -590,11 +656,12 @@ export function migrateScheduledAutomationConnector(options: ConfigMigrationOpti
   }
 }
 
-/** Capture raw Route intervals before the older role split materializes a shared 900-second default. */
-function captureLegacyScheduleRules(options: ConfigMigrationOptions): Map<string, Map<string, PersonaAutomationRuleDefinition[]>> {
+/** Retain original connector ownership before flattening profiles into a shared role. */
+function planConnectorMigration(options: ConfigMigrationOptions) {
+  const adapters: LegacyAdapter[] = [];
   const groups = new Map<string, Map<string, Map<string, PersonaAutomationRuleDefinition>>>();
   function capture(roleId: string, routeId: string, rule: PersonaAutomationRuleDefinition): void {
-    if (rule.trigger.type !== "schedule" || (rule.sourceRouteIds?.length && !rule.sourceRouteIds.includes(routeId))) return;
+    if (rule.sourceRouteIds?.length && !rule.sourceRouteIds.includes(routeId)) return;
     const byId = groups.get(roleId) ?? new Map<string, Map<string, PersonaAutomationRuleDefinition>>(); groups.set(roleId, byId);
     const variants = byId.get(rule.id) ?? new Map<string, PersonaAutomationRuleDefinition>(); byId.set(rule.id, variants);
     const { sourceRouteIds: _source, ...content } = rule;
@@ -603,61 +670,98 @@ function captureLegacyScheduleRules(options: ConfigMigrationOptions): Map<string
     if (existing) existing.sourceRouteIds = [...new Set([...existing.sourceRouteIds ?? [], routeId])];
     else variants.set(signature, { ...rule, sourceRouteIds: [routeId] });
   }
-  if (!fs.existsSync(options.routeRoot)) return new Map();
-  for (const entry of fs.readdirSync(options.routeRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  const owners = new Map<string, { legacy: NotificationRuleDefinition[]; dedicated: boolean; owned: Set<string>; hasKeywords: boolean }>();
+  function initialOwner(roleId: string) {
+    const cached = owners.get(roleId);
+    if (cached) return cached;
+    const persona = readJsonFile(personaConfigPath(options.rolesRoot, roleId));
+    const explicit = isJsonObject(persona) && Array.isArray(persona.automationRules)
+      ? normalizePersonaAutomationRules(persona.automationRules) : undefined;
+    const legacy = explicit ? [] : mergeNotificationRules(extractNotificationRules(persona),
+      hasRoleRuleList(persona) ? undefined : legacyRoleRules(options.rolesRoot, roleId));
+    const owner = { legacy, dedicated: isJsonObject(persona) && persona.automationScheduleSchemaVersion === 1,
+      hasKeywords: isJsonObject(persona) && Array.isArray(persona.speechTriggerKeywords),
+      owned: new Set((explicit ?? legacy).map(rule => rule.id)) };
+    owners.set(roleId, owner);
+    return owner;
+  }
+  // Keywords are shared by a role. Resolve them before any writes or generated empty lists.
+  const keywords = new Map<string, { words: string[]; signature: string; required: boolean }>();
+  function captureSpeech(roleId: string, speech: LegacySpeech) {
+    if (!speech.keywordLists.length || initialOwner(roleId).hasKeywords) return;
+    const required = speech.mode === "keyword";
+    for (const words of speech.keywordLists) {
+      const previous = keywords.get(roleId);
+      const signature = JSON.stringify(words.map(word => word.toLocaleLowerCase()).sort());
+      if (required && previous?.required && previous.signature !== signature) {
+        throw new Error("Conflicting speech keyword lists for " + roleId + ". Set the role's speech keywords before upgrading.");
+      }
+      if (!previous || (required && !previous.required)) keywords.set(roleId, { words, signature, required });
+    }
+  }
+  const entries = fs.existsSync(options.routeRoot) ? fs.readdirSync(options.routeRoot, { withFileTypes: true }) : [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory() || !sanitizeConfigName(entry.name)) continue;
     const route = readJsonFile(adapterConfigPath(options.routeRoot, entry.name));
     if (!isJsonObject(route) || normalizeAgentRoleDeviceId(route.agentRoleDeviceId)) continue;
     const roleId = sanitizeRoleId(route.agentRoleId);
-    // Profiles may belong to another local role, and their own rules override the Route defaults.
-    if (Array.isArray(route.routeProfiles)) for (const profile of route.routeProfiles) {
-      if (!isJsonObject(profile) || normalizeAgentRoleDeviceId(profile.agentRoleDeviceId)) continue;
-      const profileRoleId = sanitizeRoleId(profile.agentRoleId) || roleId;
-      if (!profileRoleId) continue;
-      const owner = readJsonFile(personaConfigPath(options.rolesRoot, profileRoleId));
-      if (isJsonObject(owner) && owner.automationScheduleSchemaVersion === 1) continue;
-      const explicitIds = new Set(isJsonObject(owner) && Array.isArray(owner.automationRules)
-        ? normalizePersonaAutomationRules(owner.automationRules).map(rule => rule.id) : []);
-      const profileRules = Array.isArray(profile.automationRules) ? normalizePersonaAutomationRules(profile.automationRules)
-        : personaAutomationRulesFromNotificationRules(profile.notificationRules as NotificationRuleDefinition[] | undefined,
-          Number(route.heartbeatIntervalSeconds) || 900);
-      for (const rule of profileRules) if (!explicitIds.has(rule.id)) capture(profileRoleId, entry.name,
-        { ...rule, enabled: rule.enabled !== false && profile.enabled !== false });
+    if (!roleId && (route.messageServiceConnection === true || !Array.isArray(route.routeProfiles))) continue;
+    const legacyFields = hasLegacyFields(route, roleId);
+    if (!legacyFields && roleId && route.speechPushMode === "keyword") {
+      captureSpeech(roleId, legacyConnectorSpeech(route, roleId, entry.name, []));
+    }
+    if (legacyFields) {
+      const { fragments, speech } = connectorFragments(route, entry.name);
+      captureSpeech(roleId, speech);
+      if (fragments.length) adapters.push({ configName: entry.name, parsed: route, fragments, speechPushMode: speech.mode });
+      for (const item of fragments) {
+        const { owned } = initialOwner(item.roleId);
+        for (const rule of item.fragment.automationRules ?? []) {
+          if (!owned.has(rule.id)) capture(item.roleId, entry.name, rule);
+        }
+      }
     }
     if (!roleId) continue;
-    const persona = readJsonFile(personaConfigPath(options.rolesRoot, roleId));
-    if (isJsonObject(persona) && persona.automationScheduleSchemaVersion === 1) continue;
-    const explicitRules = isJsonObject(persona) && Array.isArray(persona.automationRules)
-      ? normalizePersonaAutomationRules(persona.automationRules) : [];
-    const legacyRules = mergeNotificationRules(
-      isJsonObject(persona) && !Array.isArray(persona.automationRules) ? extractNotificationRules(persona) : undefined,
-      legacyRoleRules(options.rolesRoot, roleId),
-      !Array.isArray(route.automationRules) && Array.isArray(route.notificationRules) ? route.notificationRules as NotificationRuleDefinition[] : undefined
-    );
-    for (const rule of personaAutomationRulesFromNotificationRules(legacyRules, Number(route.heartbeatIntervalSeconds) || 900)) {
-      if (rule.trigger.type !== "schedule" || explicitRules.some(existing => existing.id === rule.id)) continue;
-      capture(roleId, entry.name, rule);
+    const { legacy, dedicated, owned } = initialOwner(roleId);
+    if (dedicated || !legacy.length) continue;
+    for (const rule of personaAutomationRulesFromNotificationRules(legacy, Number(route.heartbeatIntervalSeconds) || 900)) {
+      if (rule.trigger.type === "schedule" && !owned.has(rule.id)) capture(roleId, entry.name, rule);
     }
   }
-  return new Map([...groups].map(([roleId, byId]) => [roleId, new Map([...byId].map(([id, variants]) => [id,
-    [...variants].map(([signature, rule], index) => ({ ...rule, id: index === 0 ? id : `${id}-schedule-${createHash("sha256").update(signature).digest("hex").slice(0, 10)}` }))
+  const captured = new Map([...groups].map(([roleId, byId]) => [roleId, new Map([...byId].map(([id, variants]) => [id,
+    [...variants].map(([signature, rule], index) => ({ ...rule, id: index === 0 ? id : `${id}-${rule.trigger.type}-${createHash("sha256").update(signature).digest("hex").slice(0, 10)}` }))
   ]))]));
+  for (const { fragments } of adapters) for (const { roleId, fragment } of fragments) {
+    const selected = keywords.get(roleId);
+    if (!selected) continue;
+    fragment.speechTriggerKeywords = selected.words;
+    keywords.delete(roleId);
+  }
+  return { adapters, captured };
 }
 
-function restoreCapturedLegacySchedules(options: ConfigMigrationOptions, captured: Map<string, Map<string, PersonaAutomationRuleDefinition[]>>): void {
+function restoreCapturedConnectorRules(options: ConfigMigrationOptions, captured: Map<string, Map<string, PersonaAutomationRuleDefinition[]>>): void {
   for (const [roleId, replacements] of captured) {
     const file = personaConfigPath(options.rolesRoot, roleId);
     const value = readPersonaConfigFragment(file);
     const existing = normalizePersonaAutomationRules(value.automationRules);
-    const rules = existing.flatMap(rule => rule.trigger.type === "schedule" && replacements.has(rule.id)
-      ? replacements.get(rule.id)! : [rule]);
-    for (const [id, variants] of replacements) if (!existing.some(rule => rule.id === id)) rules.push(...variants);
+    const imported = (variants: PersonaAutomationRuleDefinition[]) => {
+      for (const rule of variants) {
+        if (rule.action.type === "deliver_agent" && rule.action.target) {
+          options.onImportedTarget?.(roleId, rule.id, rule.sourceRouteIds ?? []);
+        }
+      }
+      return variants;
+    };
+    const rules = existing.flatMap(rule => replacements.get(rule.id)?.[0]?.trigger.type === rule.trigger.type
+      ? imported(replacements.get(rule.id)!) : [rule]);
+    for (const [id, variants] of replacements) if (!existing.some(rule => rule.id === id)) rules.push(...imported(variants));
     writePersonaConfigValue(file, { ...value, automationRules: rules }, { materializeDefaults: false });
   }
 }
 
 export function migrateLegacyConfigs(options: ConfigMigrationOptions): void {
-  const legacySchedules = captureLegacyScheduleRules(options);
+  const { adapters, captured } = planConnectorMigration(options);
   if (fs.existsSync(options.rolesRoot)) {
     for (const entry of fs.readdirSync(options.rolesRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const roleId = sanitizeRoleId(entry.name);
@@ -667,14 +771,7 @@ export function migrateLegacyConfigs(options: ConfigMigrationOptions): void {
     }
   }
 
-  if (fs.existsSync(options.routeRoot)) {
-    for (const entry of fs.readdirSync(options.routeRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      const configName = sanitizeConfigName(entry.name);
-      if (entry.isDirectory() && configName && fs.existsSync(adapterConfigPath(options.routeRoot, configName))) {
-        migrateAdapterConfig(options, configName);
-      }
-    }
-  }
+  for (const adapter of adapters) migrateAdapterConfig(options, adapter);
 
   if (fs.existsSync(options.rolesRoot)) {
     for (const entry of fs.readdirSync(options.rolesRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -684,6 +781,6 @@ export function migrateLegacyConfigs(options: ConfigMigrationOptions): void {
       }
     }
   }
-  restoreCapturedLegacySchedules(options, legacySchedules);
+  restoreCapturedConnectorRules(options, captured);
   migrateScheduledAutomationConnector(options);
 }

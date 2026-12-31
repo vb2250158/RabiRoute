@@ -6,6 +6,7 @@ export type RouteRuntimeParts = {
 export type RouteIdentityInput = {
   id?: unknown;
   agentRoleId?: unknown;
+  messageServiceConnection?: boolean;
   configName?: unknown;
   fallbackRoleId?: unknown;
   fallbackConfigName?: unknown;
@@ -52,11 +53,14 @@ export function routeRuntimeParts(id: unknown): RouteRuntimeParts {
 }
 
 export function resolveRouteIdentity(input: RouteIdentityInput): RouteIdentity {
-  const parts = routeRuntimeParts(input.id);
+  // Independent message accounts never used the legacy role__route convention.
+  const parts = input.messageServiceConnection
+    ? { roleId: "", configName: sanitizeConfigName(input.id) || "default" }
+    : routeRuntimeParts(input.id);
   const hasRuntimeId = Boolean(text(input.id));
   const roleId = typeof input.agentRoleId === "string"
     ? sanitizeRoleId(input.agentRoleId)
-    : parts.roleId || sanitizeRoleId(input.fallbackRoleId);
+    : input.messageServiceConnection ? "" : parts.roleId || sanitizeRoleId(input.fallbackRoleId);
   const configName = sanitizeConfigName(input.configName)
     || (hasRuntimeId ? parts.configName : "")
     || sanitizeConfigName(input.fallbackConfigName)

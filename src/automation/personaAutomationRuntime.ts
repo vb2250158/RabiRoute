@@ -216,11 +216,21 @@ function isInside(parent: string, candidate: string): boolean {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
+function scriptRoleDirectory(route: RouteProfile): string {
+  if (route.agentRoleDeviceId) throw new Error("Remote persona scripts must execute on their owning PC.");
+  if (route.enabled === false) throw new Error("路由已停用，脚本未运行。");
+  const owner = route.agentRoleId?.trim();
+  if (!owner) throw new Error("当前账号未绑定本机角色，无法确定授权的 scripts 目录，脚本未运行。");
+  const { roleDir, roleId } = rolePathsForRoute(route);
+  if (!roleDir || roleId !== owner) throw new Error("脚本目录与当前角色不一致，脚本未运行。");
+  return roleDir;
+}
+
 export function resolvePersonaScript(
   route: RouteProfile,
   configuredPath: string
 ): { scriptPath: string; command: string; argsPrefix: string[]; cwd: string } {
-  if (route.agentRoleDeviceId) throw new Error("Remote persona scripts must execute on their owning PC.");
+  const roleDir = scriptRoleDirectory(route);
   const relativeInput = String(configuredPath || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
   if (!relativeInput || path.isAbsolute(relativeInput) || relativeInput.split("/").includes("..")) {
     throw new Error("脚本路径必须是角色 scripts 目录内的相对路径。");
@@ -228,7 +238,6 @@ export function resolvePersonaScript(
   const relativeScript = relativeInput.toLowerCase().startsWith("scripts/")
     ? relativeInput.slice("scripts/".length)
     : relativeInput;
-  const roleDir = rolePathsForRoute(route).roleDir;
   const scriptsDir = path.resolve(roleDir, "scripts");
   const candidate = path.resolve(scriptsDir, relativeScript);
   if (!isInside(scriptsDir, candidate) || !fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
@@ -298,8 +307,9 @@ export async function executeScriptAutomation(task: ScriptAutomationTask, messag
   const startedAt = Date.now();
   let releaseRoleWork: (() => Promise<void>) | undefined;
   try {
-    const { roleDir } = rolePathsForRoute(task.route);
+    const roleDir = scriptRoleDirectory(task.route);
     releaseRoleWork = await beginRoleWork(roleDir);
+    if (scriptRoleDirectory(task.route) !== roleDir) throw new Error("脚本所属角色已变更，脚本未运行。");
     if (message) {
       recordPersonaAutomationMessage(roleDir, message);
     } else if (task.rule.trigger.type === "schedule") {

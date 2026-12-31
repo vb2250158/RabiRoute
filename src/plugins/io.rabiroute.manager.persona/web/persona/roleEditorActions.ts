@@ -1,4 +1,4 @@
-import type { GatewayDefinition, NotificationRule, PersonaAutomationRuleDefinition } from "../../../../../ribiwebgui/src/types";
+import type { GatewayDefinition, PersonaAutomationRuleDefinition } from "../../../../../ribiwebgui/src/types";
 import { automationRulesForGateway, defaultHeartbeatSchedule, syncAutomationRuleProjection } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 
@@ -38,42 +38,12 @@ export function applyAutomationPatch(current: PersonaAutomationRuleDefinition, p
   };
 }
 
-export function createRoleEditorActions(read: () => GatewayDefinition | null, touch: () => void, onChange?: (gateway: GatewayDefinition) => void) {
+export function createRoleEditorActions(read: () => GatewayDefinition | null, touch: () => void) {
   const selectedGateway = { get value() { return read(); } };
-  function updateRule(ruleIndex: number, patch: Partial<NotificationRule>): void {
-    const gateway = selectedGateway.value;
-    if (!gateway) return;
-    const automations = automationRulesForGateway(gateway);
-    const entry = automations
-      .map((rule, index) => ({ rule, index }))
-      .filter(({ rule }) => rule.trigger.type === "message" && rule.action.type === "deliver_agent")[ruleIndex];
-    if (!entry || entry.rule.trigger.type !== "message" || entry.rule.action.type !== "deliver_agent") return;
-    entry.rule = {
-      ...entry.rule,
-      name: patch.name ?? entry.rule.name,
-      enabled: patch.enabled ?? entry.rule.enabled,
-      trigger: {
-        ...entry.rule.trigger,
-        routeKinds: patch.routeKinds ?? entry.rule.trigger.routeKinds,
-        targetGroupId: patch.targetGroupId ?? entry.rule.trigger.targetGroupId,
-        allowedSpeakerNames: patch.allowedSpeakerNames ?? entry.rule.trigger.allowedSpeakerNames,
-        regex: patch.regex ?? entry.rule.trigger.regex
-      },
-      action: {
-        ...entry.rule.action,
-        template: patch.template ?? entry.rule.action.template
-      }
-    };
-    automations[entry.index] = entry.rule;
-    syncAutomationRuleProjection(gateway);
-    onChange?.(gateway);
-    touch();
-  }
-
   function insertAutomation(draft: PersonaAutomationRuleDefinition): string | undefined {
     const gateway = selectedGateway.value;
     if (!gateway) return undefined;
-    const automations = automationRulesForGateway(gateway);
+    const automations = gateway.automationRules ?? automationRulesForGateway(gateway);
     if (automations.some(rule => rule.id === draft.id)) return draft.id;
     automations.push(draft);
     syncAutomationRuleProjection(gateway);
@@ -89,7 +59,7 @@ export function createRoleEditorActions(read: () => GatewayDefinition | null, to
   function updateAutomation(ruleId: string, patch: Partial<PersonaAutomationRuleDefinition>): void {
     const gateway = selectedGateway.value;
     if (!gateway) return;
-    const automations = automationRulesForGateway(gateway);
+    const automations = gateway.automationRules ?? automationRulesForGateway(gateway);
     const index = automations.findIndex(rule => rule.id === ruleId);
     if (index < 0) return;
     automations[index] = applyAutomationPatch(automations[index], patch);
@@ -100,7 +70,7 @@ export function createRoleEditorActions(read: () => GatewayDefinition | null, to
   function removeAutomation(ruleId: string): void {
     const gateway = selectedGateway.value;
     if (!gateway) return;
-    const automations = automationRulesForGateway(gateway);
+    const automations = gateway.automationRules ?? automationRulesForGateway(gateway);
     const index = automations.findIndex(rule => rule.id === ruleId);
     if (index < 0) return;
     automations.splice(index, 1);
@@ -108,5 +78,5 @@ export function createRoleEditorActions(read: () => GatewayDefinition | null, to
     touch();
   }
 
-  return { updateRule, addAutomation, insertAutomation, updateAutomation, removeAutomation };
+  return { addAutomation, insertAutomation, updateAutomation, removeAutomation };
 }

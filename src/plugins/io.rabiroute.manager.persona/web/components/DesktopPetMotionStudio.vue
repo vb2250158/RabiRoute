@@ -11,7 +11,7 @@ import {
   type DesktopPetLibraryConfig, type DesktopPetLibrarySnapshot, type DesktopPetLibraryState
 } from "../../../../../ribiwebgui/src/desktopPetLibrary";
 import { desktopPetModeName } from "../../../../../ribiwebgui/src/desktopPetActions";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 import { providePetDrag } from "./pet/petDrag";
 import {
   petAnimationName, petRandomRule, petRandomRulePatch, petSlot, petSlotAccepts, petSlotAdd, petSlotKey, petSlotMove,

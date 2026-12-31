@@ -30,7 +30,7 @@ test("sidebar renders only catalog navigation backed by activated pages", () => 
   assert.ok(footerRenderIndex > sidebarRenderIndex);
   assert.ok(configDirectoryIndex > footerRenderIndex);
   assert.match(mainSource, /void refreshWebPluginCatalog\(\)/);
-  assert.match(pluginCatalogStoreSource, /pluginCatalogClient\.readWeb\(\)/);
+  assert.match(pluginCatalogStoreSource, /pluginCatalogClient\.readWeb\(signal\)/);
   assert.match(pluginCatalogStoreSource, /resolveWebPageCatalog/);
   assert.match(pluginCatalogStoreSource, /resolveWebThemeCatalog/);
   assert.match(pluginNavigationSource, /isWebNavigationPageActive/);

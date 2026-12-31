@@ -62,6 +62,14 @@ This slot runs the desktop control overlay. The Qt tray loads desktop pet playba
 
 A lost commit acknowledgement is reconciled from the original selection. Report adoption only when committed; restore the old worker only when not committed. Unknown readback retains the original candidate and facts, affecting only the desktop channel. Receipts and independent functions remain available. Rollback constructs a new worker from the old resource instead of resetting a closed instance.
 
+## Message services and roles have separate lifecycles
+
+When the Host supplies `messageAccountHistory`, Message input discovery registers `global.message-accounts` and three read operations under `/api/message-accounts/{instances,conversations,messages}`. Older hosts retain connector settings and scans. Persona continues to serve clients pinned to `/api/message-services/`. Both owners share query and access checks. Each registers and retires its own operations. Pending requests keep their original owner.
+
+Compatible hosts include `accountStates` alongside `instances`. Account cards read the published in-memory snapshot and match sign-in state by connection, endpoint and account. A status change leaves the open conversation in place. Pagination checks the account identity and history sources independently of sign-in state. When older hosts omit the field, the page loads diagnostics after it has read the account directory successfully.
+
+The sidebar shows one Message services entry and keeps the existing menu preference. An existing bookmark uses its original page while available. The independent account page can reopen account links when the original page is unavailable. Role history retains its role and source. An access denial clears affected data and ends the read. Retire the older API once pinned clients have migrated and sign-in, pagination, retirement and rollback have been verified with the new API alone.
+
 ## Agent sessions and desktop connectors
 
 Build, import, and select compatible platform updates through the existing per-plugin delivery path. The Profile selects the configured version and the native runtime reports the active version. Accepted requests finish under the original lease, and uncertain results are reconciled by their original ID. Verify the switch, rollback, and request results with the same Manager generation and external client process.

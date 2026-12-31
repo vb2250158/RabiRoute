@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {qqMessageParts,qqStructuredMessageParts,storedQqParts} from '../../src/shared/qqMessageParts';
 import {qqPartsPreview} from '../src/qqMessagePresentation';
-import {qqForwardDisplayParts as qqDisplayParts,qqForwardPath,qqForwardUrl,qqForwardNodeUrl} from '../../src/plugins/io.rabiroute.manager.persona/web/persona/qqForwardPresentation';
+import {qqForwardDisplayParts as qqDisplayParts,qqForwardPath,qqForwardUrl,qqForwardNodeUrl} from '../src/messageServices/model/qqForwardPresentation';
 const selection={routeId:'route-a',kind:'group' as const,target:'10001'};
 test('merged forwards keep independent segment ordinals without exposing provider IDs or URLs',()=>{
  const value=[{type:'forward',data:{id:'provider-private-resource',url:'https://private.invalid/key'}},{type:'text',data:{text:'literal [CQ:forward,id=not-a-command]'}},{type:'image',data:{file:'private-path'}},{type:'forward',data:{id:'provider-private-resource'}}];

@@ -19,7 +19,7 @@ test("role cards order across every computer by the newest saved activity", () =
 });
 
 test("cards without a persona follow the role cards and keep the device order among equals", () => {
-  const cards = [
+  const cards: Array<{ device: string; key: string; role?: ReturnType<typeof card>["role"] }> = [
     { device: "本机", key: "route-only" },
     card("本机", "Active", 500),
     card("公司电脑", "Twin", 500)
@@ -27,6 +27,13 @@ test("cards without a persona follow the role cards and keep the device order am
   assert.deepEqual(sortRoleCardsByLastActive(cards).map(item => item.key), ["Active", "Twin", "route-only"]);
   const stable = sortRoleCardsByLastActive(cards, item => [item.device, item.key]);
   assert.deepEqual(stable.map(item => item.key), ["Active", "Twin", "route-only"]);
+});
+
+test("an unbound connection stays after roles even if none have saved conversations", () => {
+  const rows = [card("A", "route", undefined, false), card("C", "guest"), card("B", "idle", 0)];
+  assert.deepEqual(sortRoleCardsByLastActive(rows, row => [row.device]).map(row => row.key),
+    ["idle", "guest", "route"]);
+  assert.deepEqual(rows.map(row => row.key), ["route", "guest", "idle"]);
 });
 
 test("unknown activity never outranks a saved conversation", () => {

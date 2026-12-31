@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { MessageEndpointCatalogEntry } from '../src/messageEndpoints/messageEndpointCatalog';
 import {
   matchingPlatforms, platformPickerEntries, readSocialPlatforms, socialChoices
-} from '../../src/plugins/io.rabiroute.manager.persona/web/persona/socialPlatforms';
+} from '../src/messageServices/model/socialPlatforms';
 
 function endpoint(type: string, title: string, group = 'social') {
   return { type, title, note: title, icon: 'icon', group: { id: group, title: '社媒平台', note: '', order: 15 } } as MessageEndpointCatalogEntry;

@@ -1,5 +1,5 @@
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
-import { remotePersonaClient } from "./remotePersonaReference";
+import { remotePersonaClient } from "../../../../../ribiwebgui/src/roleClient/remotePersonaReference";
 
 export async function loadPersonaDocument(roleId: string, fileName = "persona.md", deviceId = ""): Promise<string> {
   if (deviceId) return (await remotePersonaClient.reference(deviceId, roleId, fileName)).document;

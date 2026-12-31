@@ -7,7 +7,48 @@ export const activate = definePlugin({
         await shared.prepareModules(hostModules);
         const runtime = createImplementation(shared).createOwnedRuntime(shared);
         context.services.provide("manager.agent-thread-control@1", Object.freeze({ instanceId: context.identity.instanceId }));
-        for (const contribution of [])
+        for (const contribution of [
+            {
+                "kind": "page",
+                "id": "thread-agent-sessions-page",
+                "value": {
+                    "surface": "web.pages",
+                    "label": {
+                        "fallback": "Agent会话"
+                    },
+                    "routeId": "global.agent-sessions",
+                    "rendererId": "builtin.web-page.agent-directory.v1",
+                    "slot": "route",
+                    "hosts": [
+                        "web"
+                    ],
+                    "order": 34,
+                    "requiredCapabilities": [
+                        "web.agent-sessions"
+                    ]
+                }
+            },
+            {
+                "kind": "navigation",
+                "id": "thread-agent-sessions",
+                "value": {
+                    "surface": "web.navigation",
+                    "label": {
+                        "fallback": "Agent服务"
+                    },
+                    "routeId": "global.agent-sessions",
+                    "slot": "route-primary",
+                    "hosts": [
+                        "web"
+                    ],
+                    "order": 34,
+                    "icon": "mdi-forum-outline",
+                    "requiredCapabilities": [
+                        "web.agent-sessions"
+                    ]
+                }
+            }
+        ])
             context.contributions.register(contribution);
         context.effects.add(async () => {
             const pendingEffects = [];

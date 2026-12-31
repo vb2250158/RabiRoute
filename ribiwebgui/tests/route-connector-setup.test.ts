@@ -16,13 +16,17 @@ const script = transformSync(compileScript(descriptor, { id: "route-connector-se
 
 function fixture(t: test.TestContext, roleSection?: "messages" | "primary", fetcher: typeof fetch = fetch) {
   const route = vue.reactive<GatewayDefinition>({
-    id: "fixture", configName: "fixture", agentRoleId: "test-role", messageAdapters: [], agentAdapters: ["codex"], primaryAgentTarget: "local:codex"
-  } as GatewayDefinition);
+    id: "fixture", configName: "fixture", gatewayPort: 23001, agentRoleId: "test-role", messageAdapters: [], agentAdapters: ["codex"], primaryAgentTarget: "local:codex"
+  });
   const saves: GatewayDefinition[] = [];
   const navigations: unknown[] = [];
   let saveError = "";
   let xiaomiAuthorization = "authorization_required";
+  const starts: string[] = [];
   const store = vue.reactive({
+    managerError: "", managerConnected: true, meta: { applicationGenerationId: "one", managerInstanceId: "one" },
+    async ensureDiagnostics() {},
+    async actionGateway(id: string, action: string) { assert.equal(action, "start"); starts.push(id); },
     selectedGateway: route, selectedRuntime: {}, saving: false, dirty: false, error: "", diagnosticsLoaded: true,
     runtimeFor() { return store.selectedRuntime; },
     touch() { store.dirty = true; },
@@ -34,6 +38,7 @@ function fixture(t: test.TestContext, roleSection?: "messages" | "primary", fetc
     }
   });
   const catalog = {
+    pages: vue.ref({ mode: "catalog", pages: [{ routeId: "route.persona" }] }),
     status: vue.ref("ready"),
     settingsRenderers: vue.ref(["weixin", "webhook", "xiaomiHome"].map(endpointType => ({
       endpointType, catalog: { title: endpointType, order: 1, group: { id: "chat", title: "Chat", order: 1 } }
@@ -62,8 +67,48 @@ function fixture(t: test.TestContext, roleSection?: "messages" | "primary", fetc
   const scope = vue.effectScope();
   t.after(() => scope.stop());
   const model = scope.run(() => module.exports.default.setup({ embedded: true, roleSection }, { expose() {} }));
-  return { model, route, saves, catalog, navigations, failSave(message: string) { saveError = message; }, authorizeXiaomi() { xiaomiAuthorization = "ready"; } };
+  return { model, route, saves, catalog, navigations, store, starts, failSave(message: string) { saveError = message; }, authorizeXiaomi() { xiaomiAuthorization = "ready"; } };
 }
+
+
+test("a saved role never forces the endpoint dialog to open an unavailable Persona page", async t => {
+  const { model, route, catalog, saves, navigations } = fixture(t);
+  catalog.pages.value.pages = [];
+  model.openEndpointSettings("webhook");
+  assert.equal(model.endpointSettingsOpen.value, true);
+  assert.equal(model.endpointDraft.value.agentRoleId, "test-role");
+  assert.deepEqual(navigations, []);
+  model.endpointDraft.value.name = "draft";
+  route.name = "outside";
+  await model.saveEndpoint();
+  assert.equal(route.name, "outside");
+  assert.match(model.endpointDialogError.value, /配置已更改/);
+  assert.equal(saves.length, 0);
+  assert.equal(model.endpointDraft.value.name, "draft");
+  model.closeEndpoint();
+  catalog.pages.value.pages = [{ routeId: "route.persona" }];
+  model.openEndpointSettings("webhook");
+  assert.deepEqual(navigations, [{ path: "/routes/fixture/persona",
+    query: { tab: "automation", endpoint: "webhook", endpointSettings: "1", route: "fixture" } }]);
+});
+
+test("standalone endpoint edits stay on their original gateway while an old binding is unavailable", async t => {
+  const { model, route, catalog, saves, navigations } = fixture(t);
+  catalog.pages.value.pages = [];
+  model.openEndpointSettings("webhook");
+  model.endpointDraft.value.name = "new settings";
+  await model.saveEndpoint();
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0]!.agentRoleId, "test-role");
+  assert.equal(saves[0]!.name, "new settings");
+  model.openEndpointSettings("webhook");
+  model.endpointDraft.value.name = "never apply";
+  route.id = "other";
+  await model.saveEndpoint();
+  assert.equal(route.name, "new settings");
+  assert.equal(saves.length, 1);
+  assert.deepEqual(navigations, []);
+});
 
 test("a disabled Xiaomi endpoint opens setup and resumes activation only after authorization", async t => {
   const { model, route, saves, authorizeXiaomi } = fixture(t);
@@ -269,4 +314,38 @@ test("role connector checks and refreshes leave Agent probes and recovery to Age
   await model.reconnectLocalAgent("codex");
   await model.reconnectRemoteAgent("unknown");
   assert.deepEqual(requests, ["/api/scan/message-adapters?gatewayId=fixture"]);
+});
+
+for (const field of ["applicationGenerationId", "managerInstanceId"] as const) {
+  test("a pending recovery cannot start a same-named connection after changing " + field, async t => {
+    const { model, store, starts } = fixture(t);
+    store.managerError = "Refresh";
+    store.ensureDiagnostics = async () => {
+      store.managerError = "";
+      store.meta[field] = "next";
+    };
+    assert.equal(await model.recoverGatewayConnection(true), false);
+    assert.deepEqual(starts, []);
+    assert.equal(model.startingGateway.value, false);
+  });
+}
+
+test("recovery still starts the expected stopped connection on the original Manager", async t => {
+  const { model, store, starts } = fixture(t);
+  store.managerError = "Refresh";
+  store.ensureDiagnostics = async () => { store.managerError = ""; };
+  assert.equal(await model.recoverGatewayConnection(true), false);
+  assert.deepEqual(starts, ["fixture"]);
+  assert.equal(model.startingGateway.value, false);
+});
+
+test("a superseded diagnostic cannot restart a connection from a compact row", async t => {
+  const { model, store, starts } = fixture(t);
+  store.managerError = "Pending";
+  store.ensureDiagnostics = async () => {
+    store.managerError = "";
+    store.diagnosticsLoaded = false;
+  };
+  assert.equal(await model.recoverGatewayConnection(true), false);
+  assert.deepEqual(starts, []);
 });

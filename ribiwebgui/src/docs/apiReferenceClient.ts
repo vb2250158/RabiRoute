@@ -28,8 +28,21 @@ export type ApiReferenceCatalog = {
 
 type CatalogPage = ApiReferenceCatalog & { nextCursor: string };
 
+function apiReferenceReadSignal(signal: AbortSignal): AbortSignal {
+  return AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("webgui.apiReference.read", 15000))]);
+}
+
+export async function readOpenApiSpecification(signal: AbortSignal, fetcher: typeof fetch = fetch): Promise<unknown> {
+  const requestSignal = apiReferenceReadSignal(signal);
+  const response = await fetcher("/api/agent/openapi", { signal: requestSignal });
+  if (!response.ok) throw new Error(`OpenAPI: HTTP ${response.status}`);
+  const specification: unknown = await response.json();
+  requestSignal.throwIfAborted();
+  return specification;
+}
+
 export async function readApiReference(signal: AbortSignal, fetcher: typeof fetch = fetch): Promise<ApiReferenceCatalog> {
-  const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("webgui.apiReference.read", 15000))]);
+  const requestSignal = apiReferenceReadSignal(signal);
   const operations: ApiReferenceOperation[] = [];
   let cursor = "";
   let page: CatalogPage;

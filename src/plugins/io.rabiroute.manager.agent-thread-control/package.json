@@ -1,6 +1,6 @@
 {
   "name": "io.rabiroute.manager.agent-thread-control",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "type": "module",
   "license": "MIT",
   "files": [
@@ -24,7 +24,8 @@
   },
   "rabi": {
     "manifest": "rabi.plugin.json",
-    "sourceLayout": 1
+    "sourceLayout": 1,
+    "webSource": "web/entry.ts"
   },
   "devDependencies": {
     "@rabiroute/plugin-sdk": "^1.1.0",

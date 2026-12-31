@@ -6,7 +6,7 @@ import test from "node:test";
 import { appendRolePanelTimelineMessageIfAbsent, readRolePanelTimeline } from "../../../../rolePanelTimeline.js";
 import type { GatewayDefinition } from "../../../../shared/gatewayConfigModel.js";
 import type { GatewayRuntime } from "../../../../manager/runtimeRegistry.js";
-import { deliverRolePanelMessage, RolePanelDeliveryError } from "./rolePanelDelivery.js";
+import { deliverRolePanelMessage, RolePanelDeliveryError, roleMessageTargetCurrent } from "./rolePanelDelivery.js";
 
 function runtime(): GatewayRuntime {
   const definition: GatewayDefinition = {
@@ -30,6 +30,23 @@ function runtime(): GatewayRuntime {
     log: []
   };
 }
+
+test("role chat checks the primary session while ignoring unrelated message rules", () => {
+  const current = runtime();
+  current.definition.codexThreadId = "original";
+  const captured = structuredClone(current);
+  current.definition.name = "Renamed";
+  current.definition.notificationRules = [{ id: "private", routeKinds: ["private"], enabled: true, template: "changed" }];
+  assert.equal(roleMessageTargetCurrent(captured, current), true);
+  current.definition.notificationRules.push({ id: "panel", routeKinds: ["role_panel_message"], enabled: true, template: "changed" });
+  assert.equal(roleMessageTargetCurrent(captured, current), false);
+  assert.equal(roleMessageTargetCurrent(captured, current, true), true);
+  current.definition.codexThreadId = "replacement";
+  assert.equal(roleMessageTargetCurrent(captured, current, true), false);
+  current.definition.codexThreadId = "original";
+  current.agentStateGeneration = "replacement";
+  assert.equal(roleMessageTargetCurrent(captured, current, true), false);
+});
 
 test("role-panel delivery records sent only after the handler accepts it", async (t) => {
   const roleDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-role-panel-delivery-"));

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "io.rabiroute.manager.remote-agent",
+  "version": "0.1.7",
+  "host": ">=0.15.269 <0.16.0"
+}

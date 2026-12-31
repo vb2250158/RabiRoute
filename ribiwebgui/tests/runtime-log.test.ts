@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterRuntimeLogs, napcatPlugin, parseRuntimeLog, unmarkedPlugin } from "../../src/plugins/io.rabiroute.manager.diagnostics/web/runtimeLog";
+import { filterRuntimeLogs, napcatPlugin, parseRuntimeLog, runtimeLogPlaceholder, unmarkedPlugin } from "../../src/plugins/io.rabiroute.manager.diagnostics/web/runtimeLog";
+
+test("diagnostic failures do not imply an empty log and refresh keeps a known filter result", () => {
+  const empty = { total: 0, hasFilters: false, loading: false, error: "" };
+  assert.equal(runtimeLogPlaceholder(empty), "empty");
+  const failed = { ...empty, error: "unavailable" };
+  assert.equal(runtimeLogPlaceholder(failed), "failed");
+  assert.equal(runtimeLogPlaceholder({ ...failed, hasFilters: true }), "failed");
+  assert.equal(runtimeLogPlaceholder({ ...failed, loading: true }), "loading");
+
+  const logs = [parseRuntimeLog("[Gateway] Connected")];
+  assert.equal(filterRuntimeLogs(logs, [], [], "attention").length, 0);
+  const filtered = { ...empty, total: logs.length, hasFilters: true };
+  assert.equal(runtimeLogPlaceholder({ ...filtered, loading: true }), "filtered");
+  assert.equal(runtimeLogPlaceholder({ ...filtered, error: "timeout" }), "filtered");
+  assert.equal(runtimeLogPlaceholder({ ...filtered, total: 0, error: "denied" }), "failed");
+});
 
 test("runtime log modules group adapter instances and preserve error output", () => {
   const log = parseRuntimeLog("[2026/12/8 01:57:01] ERR [QQ 2] Connection failed");

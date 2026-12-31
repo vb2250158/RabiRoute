@@ -169,6 +169,8 @@ export type VoiceTranscriptEventRecord = {
   transport?: string;
   sourceArea?: string;
   sessionId?: string;
+  /** Local owner of an internal recording, received-voice or wearable event. */
+  targetRoleId?: string;
   /** Explicit mobile message-endpoint target; absent keeps rule-based fan-out. */
   routeProfileId?: string;
   configurationRequested?: boolean;

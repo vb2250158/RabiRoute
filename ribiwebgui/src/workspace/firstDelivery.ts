@@ -7,9 +7,12 @@ export const firstDeliverySteps = [
   { title: "测试投递", detail: "在「通道检查」中点击「投递测试」，\n到原 Codex 会话核对测试编号。" }
 ] as const;
 
-export function canStartSetup(meta: MetaPayload, catalog: Readonly<RoleCatalog>): boolean {
+export function canOfferRoleDelivery(meta: MetaPayload): boolean {
   const { health, routeLifecycle } = meta;
   return health?.live === true && health.businessReady === true && (health.state === "healthy" || health.state === "degraded")
-    && routeLifecycle?.catalog?.state === "ready" && !!routeLifecycle.catalog.routeConfigHash
-    && catalog.loaded && !catalog.loading && !catalog.partial && !catalog.cached && !catalog.error && catalog.items.length === 0;
+    && routeLifecycle?.catalog?.state === "ready" && !!routeLifecycle.catalog.routeConfigHash;
+}
+
+export function canStartSetup(meta: MetaPayload, catalog: Readonly<RoleCatalog>): boolean {
+  return canOfferRoleDelivery(meta) && catalog.loaded && !catalog.loading && !catalog.partial && !catalog.cached && !catalog.error && catalog.items.length === 0;
 }

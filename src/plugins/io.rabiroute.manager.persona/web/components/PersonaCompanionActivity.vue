@@ -4,7 +4,7 @@ import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClien
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { CompanionSession, CompanionSnapshot } from "@shared/companionActivity";
 import { companionRequest as requestCompanion, setCompanionMode as changeCompanionMode } from "../../../../../ribiwebgui/src/companionActivityClient";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 import { createSpeechControlClient } from "../../../io.rabiroute.manager.speech/web/speech/speechControlClient";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";

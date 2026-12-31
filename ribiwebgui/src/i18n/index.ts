@@ -61,8 +61,8 @@ export function setLocale(locale: AppLocale): void {
 }
 
 export function translateText(source: string, locale: AppLocale = activeLocale.value): string {
-  void translationRevision.value;
   if (locale === "zh-CN" || !source) return source;
+  void translationRevision.value;
   const leading = source.match(/^\s*/)?.[0] || "";
   const trailing = source.match(/\s*$/)?.[0] || "";
   const text = source.slice(leading.length, source.length - trailing.length || undefined);

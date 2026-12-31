@@ -5,7 +5,7 @@ import { parse } from '@vue/compiler-sfc';
 import { h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { agentHistoryEvents } from '../src/agentSessionHistory';
-import { sessionProgressRows, webChatHistory, webChatTimeline } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatHistory';
+import { sessionProgressRows, webChatHistory, webChatTimeline } from '../src/agentSessions/state/agentWebChatHistory';
 
 const envelope = (body: unknown) =>
   `<send_user_message_question_reply> ${JSON.stringify(body)} </send_user_message_question_reply>`;
@@ -28,7 +28,7 @@ test('Codex renders each native question next to its answer once, with or withou
       phase: 'commentary', content: 'Preparing' } } }
   ];
   const events = agentHistoryEvents('codex', { includesProgress: true, entries });
-  const source = new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/SessionQuestionReply.vue', import.meta.url);
+  const source = new URL('../src/agentSessions/components/SessionQuestionReply.vue', import.meta.url);
   const { descriptor } = parse(readFileSync(source, 'utf8'));
   for (const progress of [false, true]) {
     const timeline = webChatTimeline(webChatHistory('codex', events, [], progress), []);

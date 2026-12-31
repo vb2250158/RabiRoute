@@ -25,7 +25,7 @@ function record(value: unknown): value is Record<string, unknown> {
 /** Only the local Manager reads the stored application credential. */
 export async function readRabiLinkHome(signal: AbortSignal, request: typeof fetch = fetch): Promise<RabiLinkHomeData> {
   const response = await request("/api/rabi/link-home", { method: "GET", cache: "no-store", signal });
-  if (!response.ok) throw new Error("暂时无法读取已连接设备，请检查服务器连接后重试。");
+  if (!response.ok) throw Object.assign(new Error("暂时无法读取已连接设备，请检查服务器连接后重试。"), { status: response.status });
   const payload: unknown = await response.json();
   if (!record(payload) || payload.code !== 0 || !record(payload.data)) throw new Error("服务器返回的数据不完整，请刷新重试。");
   const { devices, checkedAt } = payload.data;
@@ -120,11 +120,14 @@ export type AndroidDisplayTarget = { kind: "android-display"; bridgeId: string; 
 type DeviceScreenTarget = { kind: "phone"; deviceId: string; guid: string } | AndroidDisplayTarget;
 export type AndroidDisplayDirectoryEntry = { target: AndroidDisplayTarget; name: string; online: boolean; capabilities: string[]; phoneDeviceId?: string };
 
-export async function readAndroidDisplayDirectory(signal: AbortSignal, accessToken?: string): Promise<AndroidDisplayDirectoryEntry[]> {
-  const response = await fetch("/api/device-control/targets?kind=android-display", {
-    signal, headers: accessToken ? { authorization: `Bearer ${accessToken}` } : {}
+export async function readAndroidDisplayDirectory(signal: AbortSignal, accessToken?: string, request: typeof fetch = fetch): Promise<AndroidDisplayDirectoryEntry[]> {
+  const response = await request("/api/device-control/targets?kind=android-display", {
+    signal, cache: "no-store", headers: accessToken ? { authorization: `Bearer ${accessToken}` } : {}
   });
   if (response.status === 404) return [];
+  if (response.status === 401 || response.status === 403) {
+    throw Object.assign(new Error("请检查登录状态和访问权限，然后重试。"), { status: response.status });
+  }
   const payload = await readPhoneOperationResult(response, "ANDROID_DISPLAY_DIRECTORY_UNAVAILABLE");
   return Array.isArray(payload.targets) ? payload.targets.filter((entry): entry is AndroidDisplayDirectoryEntry =>
     entry?.target?.kind === "android-display" && typeof entry.target.bridgeId === "string" &&

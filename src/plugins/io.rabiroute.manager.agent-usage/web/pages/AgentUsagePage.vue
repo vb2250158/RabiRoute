@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { translateText as t, useI18n } from "../../../../../ribiwebgui/src/i18n/index";
-import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { clearPersistentPreviewPrefix, previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import UsageTrendChart from "./UsageTrendChart.vue";
 import { createModelUsageReader, uniqueModelCalls, type ModelUsageResult } from "../model-service-usage";
 import RrDataTable from "../../../../../ribiwebgui/src/components/ui/RrDataTable.vue";
@@ -31,7 +31,8 @@ const calendar = new Intl.DateTimeFormat("en-CA", {
 });
 const calendarToday = ref(calendar.format(new Date()));
 const range = ref<DateRange>({ from: shiftDay(calendarToday.value, -6), to: calendarToday.value });
-const readModelUsage = createModelUsageReader();
+let readModelUsage = createModelUsageReader();
+let directoryDenied = false;
 const from = ref(range.value.from);
 const to = ref(range.value.to);
 const deviceFilter = ref("");
@@ -40,7 +41,15 @@ const modelFilter = ref("");
 const chosenDay = ref("");
 const page = ref(1);
 const usagePreviewKey = () => ["agent-usage", timeZone, range.value.from, range.value.to];
-const results = ref<DeviceResult[]>(readPersistentPreview<DeviceResult[]>(usagePreviewKey()) ?? []);
+const deviceKey = (device: UsageDevice) => JSON.stringify([device.id, device.instanceId, device.ownerDeviceId, device.local, device.kind]);
+let lastCompleteDirectory: Set<string> | undefined;
+function previewForRange(): DeviceResult[] {
+  if (directoryDenied) return [];
+  const saved = readPersistentPreview<DeviceResult[]>(usagePreviewKey());
+  if (!Array.isArray(saved)) return [];
+  return saved.filter(result => result?.device?.id && (!lastCompleteDirectory || lastCompleteDirectory.has(deviceKey(result.device))));
+}
+const results = ref<DeviceResult[]>(previewForRange());
 const loading = ref(false);
 const directoryError = ref(false);
 const dateError = ref(false);
@@ -160,25 +169,49 @@ async function refresh(force = false) {
   const selectedRange = range.value;
   const previewKey = usagePreviewKey();
   loading.value = true;
+  let previewsRevoked = false;
+  function revokeCachedRanges() {
+    if (previewsRevoked) return;
+    previewsRevoked = true;
+    clearPersistentPreviewPrefix(["agent-usage"]);
+  }
   try {
     let devices = results.value.map(result => result.device);
     try {
       const directory = await readDevices(signal);
       if (signal.aborted) return;
+      if (!Array.isArray(directory.computers) || directory.computers.some(d => !d || typeof d.id !== "string" || !d.id)) {
+        throw new Error("Invalid computer directory");
+      }
+      directoryDenied = false;
       devices = directory.computers;
       directoryError.value = Boolean(directory.sourceErrors?.length);
+      if (!directoryError.value) {
+        const visible = new Set(devices.map(deviceKey));
+        const prior = lastCompleteDirectory ?? new Set(results.value.map(row => deviceKey(row.device)));
+        if ([...prior].some(key => !visible.has(key))) {
+          revokeCachedRanges();
+          readModelUsage = createModelUsageReader();
+          if (deviceFilter.value && !devices.some(device => device.id === deviceFilter.value)) deviceFilter.value = "";
+        }
+        lastCompleteDirectory = visible;
+      }
     } catch (error) {
       if (signal.aborted) return;
       directoryError.value = true;
       if (error instanceof UsageRequestError && previewAccessDenied(error.status)) {
         results.value = [];
-        writePersistentPreview(previewKey, undefined);
+        directoryDenied = true;
+        lastCompleteDirectory = undefined;
+        revokeCachedRanges();
+        readModelUsage = createModelUsageReader();
+        deviceFilter.value = agentFilter.value = modelFilter.value = chosenDay.value = "";
         return;
       }
+      if (directoryDenied) return;
       if (!devices.length) devices = [{ id: "local", instanceId: "local", local: true, status: "online", kind: "host" }];
     }
     if (signal.aborted) return;
-    const deviceKey = (device: UsageDevice) => JSON.stringify([device.id, device.instanceId, device.ownerDeviceId]);
     const previous = new Map(results.value.map(result => [deviceKey(result.device), result]));
     results.value = devices.map(device => {
       const saved = previous.get(deviceKey(device));
@@ -187,31 +220,43 @@ async function refresh(force = false) {
       return { device, state: "collecting", snapshot: saved?.snapshot, modelUsage: saved?.modelUsage };
     });
     const indices = results.value.flatMap((result, index) => result.state === "collecting" ? [index] : []);
-    await Promise.all(Array.from({ length: Math.min(4, indices.length) }, async () => {
-      for (let index = indices.shift(); index !== undefined && !signal.aborted; index = indices.shift()) {
-        const device = devices[index];
-        const prior = previous.get(deviceKey(device));
-        const recheck = force || prior?.state === "offline";
-        const agentRead = readSnapshot(device, selectedRange, timeZone, signal, recheck, snapshot => {
+    // Give this computer a slot first without changing the order displayed by the directory.
+    indices.sort((a, b) => Number(!!devices[b].local) - Number(!!devices[a].local));
+    // Four reads per source. Slow model histories must not occupy the other computers' snapshot slots.
+    async function collect(read: (index: number, device: UsageDevice, prior: DeviceResult | undefined, recheck: boolean) => Promise<void>) {
+      let cursor = 0;
+      await Promise.all(Array.from({ length: Math.min(4, indices.length) }, async () => {
+        while (cursor < indices.length && !signal.aborted) {
+          const index = indices[cursor++];
+          const device = devices[index];
+          const prior = previous.get(deviceKey(device));
+          await read(index, device, prior, force || prior?.state === "offline");
+        }
+      }));
+    }
+    await Promise.all([
+      collect(async (index, device, _prior, recheck) => {
+        const reply = await readSnapshot(device, selectedRange, timeZone, signal, recheck, snapshot => {
           if (!signal.aborted) results.value[index] = { ...results.value[index], snapshot };
-        }).then(reply => {
-          if (signal.aborted) return;
-          results.value[index] = {
-            ...results.value[index], state: reply.state,
-            snapshot: reply.snapshot?.indexedAt ? reply.snapshot : reply.discardPreview ? undefined : results.value[index].snapshot
-          };
         });
-        const modelRead = readModelUsage(device, selectedRange, timeZone, signal, recheck).then(modelUsage => {
-          if (signal.aborted) return;
-          const saved = prior?.modelUsage;
-          if (saved && modelUsage.state === "unavailable" && !modelUsage.accessDenied && !modelUsage.rows.length) {
-            modelUsage = { ...saved, state: "unavailable" };
-          }
-          results.value[index] = { ...results.value[index], modelUsage };
-        });
-        await Promise.all([agentRead, modelRead]);
-      }
-    }));
+        if (signal.aborted) return;
+        if (reply.discardPreview) revokeCachedRanges();
+        results.value[index] = {
+          ...results.value[index], state: reply.state,
+          snapshot: reply.snapshot?.indexedAt ? reply.snapshot : reply.discardPreview ? undefined : results.value[index].snapshot
+        };
+      }),
+      collect(async (index, device, prior, recheck) => {
+        let modelUsage = await readModelUsage(device, selectedRange, timeZone, signal, recheck);
+        if (signal.aborted) return;
+        if (modelUsage.accessDenied || modelUsage.state === "uninstalled") revokeCachedRanges();
+        const saved = prior?.modelUsage;
+        if (saved && modelUsage.state === "unavailable" && !modelUsage.accessDenied && !modelUsage.rows.length) {
+          modelUsage = { ...saved, state: "unavailable" };
+        }
+        results.value[index] = { ...results.value[index], modelUsage };
+      })
+    ]);
     if (!signal.aborted) {
       const saved = results.value.filter(result => result.snapshot?.indexedAt || result.modelUsage?.rows.length);
       writePersistentPreview(previewKey, saved.length ? saved : undefined);
@@ -227,7 +272,7 @@ function applyRange() {
   if (dateError.value) return;
   if (next.from !== range.value.from || next.to !== range.value.to) {
     range.value = next;
-    results.value = readPersistentPreview<DeviceResult[]>(usagePreviewKey()) ?? [];
+    results.value = previewForRange();
     chosenDay.value = "";
     agentFilter.value = "";
     modelFilter.value = "";

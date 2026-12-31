@@ -1,13 +1,13 @@
 import path from "node:path";
 import { beginRoleWork, RoleLifecycleError } from "./roleLifecycle.js";
 import { getTimeoutMs } from "./shared/timeoutSettings.js";
-import { executeAgentDelivery } from "./automation/agentDelivery.js";
+import { executeAgentDelivery, resolveSessionDeliveryOwner } from "./automation/agentDelivery.js";
 import { deliverSessionOnce, pendingSessionReceiptId, resolvePrimarySessionOnce, sessionDeliveryWasNotStarted, SessionDeliveryStateUnavailableError, type SessionDeliveryTurnOptions } from "./automation/sessionDelivery.js";
 import { resolveAgentDeliveryExecutor, type AgentSessionDestination, type AgentDsBotDestination } from "./shared/agentDeliveryTarget.js";
 import { getPlan } from "./roleKnowledge.js";
 import { createAgentAdapter } from "./agentAdapters/agentAdapter.js";
 import { requestInstanceThread, instanceWorkerStateDirectory } from "./agentAdapters/instanceClient.js";
-import { isRouteAgentTargetEnabled, resolvePrimaryAgentTarget, peerRouteAgentSession, type RouteAgentTarget } from "./shared/routeAgentTargets.js";
+import { resolvePrimaryAgentTarget, peerRouteAgentSession, type RouteAgentTarget } from "./shared/routeAgentTargets.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import type { AgentAdapterType } from "./agentAdapters/types.js";
@@ -822,12 +822,13 @@ async function deliverPacketToSession(
   envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], turnOptions?: SessionDeliveryTurnOptions, originalChat?: OriginalChat, replay = false,
   scheduledAt?: string, recoverySignal?: AbortSignal, requireStoredState?: boolean, mobileReplyReadIndex?: string
 ): Promise<ForwardAdapterOutcome[]> {
-  if (target.kind === "session" && !isRouteAgentTargetEnabled(config, target.agentTargetId)) throw new Error("The selected Agent is disabled for this route.");
-  const configuredRemote = config.remoteAgentTargets.find(item => item.id === target.agentTargetId);
-  if (target.kind === "session" && !target.instanceBinding && (configuredRemote ? configuredRemote.provider !== target.agentAdapter : target.agentTargetId !== `local:${target.agentAdapter}`
-    || !config.agentAdapters.includes(target.agentAdapter))) throw new Error("The selected Agent instance is unavailable or mismatched.");
-  if (target.kind === "session" && configuredRemote && configuredRemote.provider !== target.agentAdapter) throw new Error("The selected Agent instance is unavailable or mismatched.");
-  const remote = target.instanceBinding ?? (target.kind === "session" ? configuredRemote : undefined);
+  let remote = target.instanceBinding;
+  if (target.kind === "session") {
+    const owner = resolveSessionDeliveryOwner(config, target);
+    if (owner.status === "disabled") throw new Error("The selected Agent is disabled for this route.");
+    if (owner.status !== "ready") throw new Error("The selected Agent instance is unavailable or mismatched.");
+    remote = owner.binding;
+  }
   const deliveryId = `automation-${createHash("sha256").update(JSON.stringify([routeId, ruleId, envelope.deliveryId ?? messageId, target])).digest("hex")}`;
   const statePath = path.join(config.dataDir, "automation-deliveries", `${deliveryId}.json`);
   const originalChatDirectory = path.join(runtimeLayout.stateRoot, "data", "automation-original-chat");
@@ -941,10 +942,14 @@ function activeRouteProfiles(): RouteProfile[] {
   return config.routeProfiles.filter((route) => route.enabled !== false);
 }
 
-function routeProfilesForRecord(record: ForwardRecord): RouteProfile[] {
-  const requestedRoute = "routeProfileId" in record ? String(record.routeProfileId || "").trim().toLowerCase() : "";
-  return activeRouteProfiles().filter((route) => !requestedRoute || [route.id, route.name, route.agentRoleId]
-    .some((value) => String(value || "").trim().toLowerCase() === requestedRoute));
+function routeProfilesForRecord(routeKind: ForwardRouteKind, record: ForwardRecord, requireRoute = false): RouteProfile[] {
+  const routeId = "routeProfileId" in record ? String(record.routeProfileId ?? "").trim() : undefined;
+  if (requireRoute && !routeId) return [];
+  const roleEvent = requiresExplicitEventRule(routeKind) || routeKind === "wearable_health_alert";
+  const roleId = roleEvent && "targetRoleId" in record && typeof record.targetRoleId === "string" ? record.targetRoleId.trim() : undefined;
+  if (roleEvent && !roleId) return [];
+  return activeRouteProfiles().filter(route => (!routeId || route.id === routeId)
+    && (!roleId || (!route.agentRoleDeviceId && route.agentRoleId === roleId)));
 }
 
 function recordId(record: ForwardRecord): string {
@@ -1163,7 +1168,7 @@ export async function recordMessageContextOnly(
   record: ForwardRecord,
   options: ForwardMessageOptions = {}
 ): Promise<number> {
-  const routes = routeProfilesForRecord(record);
+  const routes = routeProfilesForRecord(routeKind, record);
   return recordInboundForRoutes(routes, routeKind, record, options);
 }
 
@@ -1440,10 +1445,12 @@ async function forwardMessageToRouteInternal(
         const configuredSession: AgentSessionDestination | undefined = binding ? { kind: "session", agentTargetId: config.primaryAgentTarget,
           agentAdapter: binding.agentAdapter, sessionId: binding.sessionId, sessionName: binding.sessionName, workspace: binding.workspace } : undefined;
         const primary = resolvePrimaryAgentTarget(config);
-        const resolved = primary && !primary.binding && projectionIdentity.capability
+        const recoveryCapability = projectionIdentity.capability
+          || (!config.agentRoleId && !config.agentRoleDeviceId ? String(process.env.RABIROUTE_PRIMARY_AGENT_SESSION_CAPABILITY || "").trim() : "");
+        const resolved = primary && !primary.binding && recoveryCapability
           ? await resolvePrimarySessionOnce(path.join(config.dataDir, "automation-deliveries", "primary-sessions", `${deliveryId}.json`), async () => {
               try {
-                return await fetchPrimaryAgentSession({ ...projectionIdentity, signal: options.signal,
+                return await fetchPrimaryAgentSession({ ...projectionIdentity, capability: recoveryCapability, signal: options.signal,
                   ...(ownsRecovery ? { timeoutMs: getTimeoutMs("agent.configuredSessionRecovery", 120_000) } : {}) }) ?? configuredSession;
               } catch (error) {
                 options.signal?.throwIfAborted();
@@ -1552,13 +1559,9 @@ async function forwardMessageAndWaitInternal(
 ): Promise<ForwardDeliveryResult> {
   const builtinChat = options.builtinRabiLinkChat === true && routeKind === "rabilink";
   const roleChat = options.builtinRoleChat === true && routeKind === "role_panel_message";
-  const candidates = builtinChat || roleChat
-    ? activeRouteProfiles().filter(route => "routeProfileId" in record && route.id.toLowerCase() === record.routeProfileId?.trim().toLowerCase())
-    : routeProfilesForRecord(record);
+  const candidates = routeProfilesForRecord(routeKind, record, builtinChat || roleChat);
   const routes = options.scheduledAutomation ? [options.scheduledAutomation.route] : roleChat
-    ? candidates.filter(route => !route.agentRoleDeviceId && "roleId" in record && rolePathsForRoute(route).roleId === record.roleId)
-    : requiresExplicitEventRule(routeKind)
-    ? candidates.filter(route => !route.agentRoleDeviceId && "routeProfileId" in record && rolePathsForRoute(route).roleId === record.routeProfileId)
+    ? candidates.filter(route => !route.agentRoleDeviceId && "roleId" in record && record.roleId && route.agentRoleId === record.roleId)
     : candidates;
   const packets: DeliveryReplayPacket[] = [];
   if (routes.length === 0) {
@@ -1672,7 +1675,7 @@ export function forwardMessageWithCompletion(
 ): Promise<void> {
   const groupingPolicy = options.builtinRabiLinkChat ? undefined : groupingPolicyForRecord(routeKind, record);
   const matchingRules = groupingPolicy
-    ? routeProfilesForRecord(record).flatMap(route => createRouteDecision(route, routeKind, record, extraValues)?.matchedRules ?? [])
+    ? routeProfilesForRecord(routeKind, record).flatMap(route => createRouteDecision(route, routeKind, record, extraValues)?.matchedRules ?? [])
     : [];
   const groupSelected = groupingPolicy?.mode === "all" || (matchingRules.length > 0 && matchingRules.every(rule => {
     try { return rule.agentTarget && resolveAgentDeliveryExecutor(rule.agentTarget, config.agentRecipients) === "message_pool"; }

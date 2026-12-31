@@ -8,22 +8,38 @@ import { pageRefreshEvent, requestPageRefresh, trackPageRefresh, type PageRefres
 
 function mountRefresh() {
   const source = readFileSync(new URL("../src/App.vue", import.meta.url), "utf8");
-  const fragment = source.slice(source.indexOf("let metadataRead:"), source.indexOf("let roleNavigationVersion"))
+  const fragment = source.slice(source.indexOf("async function refreshManagementMetadata("), source.indexOf("let roleNavigationVersion"))
     + source.slice(source.indexOf("const refreshing ="), source.indexOf("function beforeUnload("));
   const code = ts.transpileModule(fragment, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const window = new EventTarget();
   const router = { currentRoute: shallowRef({ path: "/device-link", meta: {} }) };
-  const store = { loadMeta: async () => {} };
+  const store = { loadMeta: async () => "test-generation" };
   const messages: string[] = [];
+  const refreshes: string[] = [];
   const view = vm.runInNewContext(`(function(){${code}\nreturn { refresh, refreshing };})()`, {
-    ref, watch, router, store, window, requestPageRefresh, bootstrapManagerConnected: ref(false),
-    routeScopedPageFromPath: () => "", showRoleSwitcher: ref(false), pageNeedsRouteConfig: ref(false),
+    ref, watch, router, store, window, requestPageRefresh,
+    showRoleSwitcher: ref(false), pageNeedsRouteConfig: ref(false),
+    roles: { requestCatalogRefresh: () => refreshes.push("roles") },
+    isWebPageRouteActive: () => true, webPageDataRequirements: () => [],
     refreshWebPluginCatalog: async () => {}, ensurePageDiagnostics: async () => {},
-    pluginCatalogStore: { status: ref("ready"), lastRefreshError: ref("") },
+    pluginCatalogStore: { pages: ref({}), status: ref("ready"), lastRefreshError: ref("") },
     showToast: (message: string) => messages.push(message), t: String, userFacingError: String
   });
-  return { ...view, router, window, store, messages };
+  return { ...view, router, window, store, messages, refreshes };
 }
+
+test("toolbar refresh reaches both role chat bookmarks without reloading unrelated catalogs", async () => {
+  const view = mountRefresh();
+  for (const path of ["/overview", "/overview/chat", "/routes/old/overview/chat"]) {
+    view.router.currentRoute.value = { path, meta: { pluginRouteId: "route.overview" } };
+    await view.refresh();
+    assert.deepEqual(view.refreshes.splice(0), ["roles"], path);
+  }
+  view.router.currentRoute.value = { path: "/agent-sessions", meta: { pluginRouteId: "role.agent-sessions" } };
+  await view.refresh();
+  assert.deepEqual(view.refreshes, []);
+  assert.deepEqual(view.messages, []);
+});
 
 test("toolbar only acknowledges completed page reads and keeps failures visible", async () => {
   const view = mountRefresh();
@@ -40,7 +56,7 @@ test("toolbar only acknowledges completed page reads and keeps failures visible"
   pending.shift()!({ updated: false, message: "node failure" });
   await first;
   assert.deepEqual(view.messages, ["node failure"]);
-  view.store.loadMeta = async () => { throw new Error("metadata unavailable"); };
+  view.store.loadMeta = async () => "";
   const partial = view.refresh();
   pending.shift()!({ updated: true, message: "nodes updated" });
   await partial;

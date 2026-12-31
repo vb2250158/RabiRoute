@@ -23,9 +23,45 @@ export const activate = definePlugin({
                     ],
                     "order": 40
                 }
+            },
+            {
+                "kind": "page",
+                "id": "message-accounts-page",
+                "value": {
+                    "surface": "web.pages",
+                    "label": {
+                        "fallback": "消息服务"
+                    },
+                    "routeId": "global.message-accounts",
+                    "rendererId": "builtin.web-page.message-accounts.v1",
+                    "slot": "route",
+                    "hosts": [
+                        "web"
+                    ],
+                    "order": 33
+                }
+            },
+            {
+                "kind": "navigation",
+                "id": "message-accounts",
+                "value": {
+                    "surface": "web.navigation",
+                    "label": {
+                        "fallback": "消息服务"
+                    },
+                    "routeId": "global.message-accounts",
+                    "slot": "route-primary",
+                    "hosts": [
+                        "web"
+                    ],
+                    "order": 33,
+                    "icon": "mdi-message-text-outline"
+                }
             }
-        ])
+        ]) {
+            if (contribution.value.routeId === "global.message-accounts" && !runtime.messageAccountOperations) continue;
             context.contributions.register(contribution);
+        }
         context.effects.add(async () => {
             const pendingEffects = [];
             const disposers = [];
@@ -65,7 +101,7 @@ export const activate = definePlugin({
                     gatewayPayload: () => runtime.standaloneGatewayPayload()
                 });
                 registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId,
-                    [...scanOperations, ...runtime.createConnectorStatusPreviewOperations()], context.lifecycle.signal);
+                    [...scanOperations, ...runtime.createConnectorStatusPreviewOperations(), ...(runtime.messageAccountOperations ?? [])], context.lifecycle.signal);
                 return retire;
             } catch (error) {
                 await retire().catch(() => {});

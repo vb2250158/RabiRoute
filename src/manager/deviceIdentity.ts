@@ -2,6 +2,7 @@ import { getTimeoutMs } from "../shared/timeoutSettings.js";
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { loadTunnelIdentity } from "../peerTunnel/security.js";
 import { atomicWriteFileSync, withFileLockSync } from "../shared/filePersistence.js";
@@ -60,25 +61,67 @@ function bindingFrom(value: unknown): Binding {
   return { schemaVersion: 1, rabiGuid: binding.rabiGuid, machineOwner: binding.machineOwner, tunnelPublicKeyDigest: binding.tunnelPublicKeyDigest };
 }
 
-export function readOsMachineIdentity(): string {
+type RegistryRead = (key: number, subkey: string, name: string, flags: number,
+  type: Buffer, value: Buffer, size: Buffer) => number;
+
+function loadWindowsRegistryReader(): RegistryRead | undefined {
+  const require = createRequire(import.meta.url);
   try {
-    if (process.platform === "win32") {
-      const registryTool = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe");
-      let output = "";
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        try {
-          output = execFileSync(registryTool, ["query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid", "/reg:64"],
-            { encoding: "utf8", windowsHide: true, timeout: getTimeoutMs("backend.manager.deviceIdentity.readOsMachineIdentity.execFileSync.timeout", 5000), maxBuffer: 16_384, stdio: ["ignore", "pipe", "pipe"] });
-          break;
-        } catch (error) {
-          // Retry only a cold-start timeout. Access denial and invalid identity
-          // still fail closed; never substitute a hostname or random identity.
-          if (attempt !== 0 || (error as NodeJS.ErrnoException).code !== "ETIMEDOUT") throw error;
-        }
+    require.resolve("koffi");
+  } catch (error) {
+    // Standalone source tools may omit the native dependency. A broken installation,
+    // DLL binding failure or registry failure must not trigger a second identity read.
+    const failure = error as NodeJS.ErrnoException;
+    if (failure.code === "MODULE_NOT_FOUND" && !failure.path) return undefined;
+    throw error;
+  }
+  const koffi = require("koffi") as typeof import("koffi");
+  return koffi.load("advapi32.dll").func("__stdcall", "RegGetValueW", "int32",
+    ["intptr_t", "str16", "str16", "uint32", "void *", "void *", "void *"]);
+}
+
+const cryptographyKey = "SOFTWARE\\Microsoft\\Cryptography";
+
+function queryRegistryTool(): string {
+  const registryTool = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe");
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return execFileSync(registryTool, ["query", "HKLM\\" + cryptographyKey, "/v", "MachineGuid", "/reg:64"],
+        { encoding: "utf8", windowsHide: true, timeout: getTimeoutMs("backend.manager.deviceIdentity.readOsMachineIdentity.execFileSync.timeout", 5000), maxBuffer: 16_384, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) {
+      if (attempt !== 0 || (error as NodeJS.ErrnoException).code !== "ETIMEDOUT") throw error;
+    }
+  }
+}
+
+/** @internal Injected transports keep the Windows boundary testable without querying a real device. */
+export function readWindowsMachineIdentity(load: () => RegistryRead | undefined, legacyQuery: () => string): string {
+  try {
+    const read = load();
+    let guid: string | undefined;
+    if (read === undefined) {
+      guid = /^\s*MachineGuid\s+REG_SZ\s+(\S+)\s*$/im.exec(legacyQuery())?.[1];
+    } else {
+      // HKEY_LOCAL_MACHINE is a sign-extended LONG, including on 64-bit Windows.
+      const hklm = -2147483646;
+      const flags = 0x00010000 | 0x00000002 | 0x10000000; // WOW6464KEY | RT_REG_SZ | NOEXPAND
+      const type = Buffer.alloc(4), size = Buffer.alloc(4), value = Buffer.alloc(74); // 36 UTF-16 units and NUL
+      size.writeUInt32LE(value.length);
+      const status = read(hklm, cryptographyKey, "MachineGuid", flags, type, value, size);
+      if (status === 0 && type.readUInt32LE() === 1 && size.readUInt32LE() === value.length &&
+          value.readUInt16LE(value.length - 2) === 0) {
+        guid = value.toString("utf16le", 0, value.length - 2);
       }
-      const match = /MachineGuid\s+REG_SZ\s+([a-f0-9-]{36})/i.exec(output);
-      if (match && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(match[1])) return `win32:${match[1].toLowerCase()}`;
-    } else if (process.platform === "linux") {
+    }
+    if (guid && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(guid)) return "win32:" + guid.toLowerCase();
+  } catch { /* Never expose native errors, command output or the machine identifier. */ }
+  return denied("identity_machine_owner_unavailable");
+}
+
+export function readOsMachineIdentity(): string {
+  if (process.platform === "win32") return readWindowsMachineIdentity(loadWindowsRegistryReader, queryRegistryTool);
+  try {
+    if (process.platform === "linux") {
       const id = fs.readFileSync("/etc/machine-id", "utf8").trim();
       if (/^[a-f0-9]{32}$/i.test(id)) return `linux:${id.toLowerCase()}`;
     } else if (process.platform === "darwin") {
@@ -87,7 +130,7 @@ export function readOsMachineIdentity(): string {
       const match = /"IOPlatformUUID"\s*=\s*"([a-f0-9-]{36})"/i.exec(output);
       if (match) return `darwin:${match[1].toLowerCase()}`;
     }
-  } catch { /* Do not include registry or command output in diagnostics. */ }
+  } catch { /* Do not include OS identifiers or command output in diagnostics. */ }
   return denied("identity_machine_owner_unavailable");
 }
 

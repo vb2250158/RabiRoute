@@ -8,7 +8,7 @@ import TimeoutSettings from "../components/TimeoutSettings.vue";
 import ResourceCacheSettings from "../components/ResourceCacheSettings.vue";
 import SelectionSpeechSettings from "../components/SelectionSpeechSettings.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { routeScopedKnowledgeUrl, routeScopedOverviewUrl } from "../../../../../ribiwebgui/src/routeScopedNavigation";
 import { configNameFor } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
@@ -64,6 +64,8 @@ const desktopSections = computed(() => desktopRenderers.value.map(renderer => ({
   } : undefined
 })));
 const widgetsVisited = ref(false);
+const interactionVisited = ref(false);
+const systemVisited = ref(false);
 watch(active, tab => { if (tab === "widgets") widgetsVisited.value = true; }, { immediate: true });
 
 const content = ref<HTMLElement>();
@@ -187,6 +189,7 @@ const directoryPreview = readPreview<{ routeDir: string; rolesDir: string }>(dir
 const routeDir = ref(directoryPreview?.routeDir ?? "");
 const rolesDir = ref(directoryPreview?.rolesDir ?? "");
 const dirSaving = ref(false);
+const dirReading = ref(false);
 const dirError = ref("");
 const directoriesLoaded = ref(false);
 const readDirectories = () => ({ routeDir: routeDir.value, rolesDir: rolesDir.value });
@@ -207,11 +210,11 @@ type WebguiLanAccess = {
   hostManagedByEnvironment: boolean;
   urls: WebguiLanUrl[];
 };
-const webguiLanAccess = ref<WebguiLanAccess>({
+const emptyLanAccess = (): WebguiLanAccess => ({
   enabled: false,
   tokenConfigured: false,
   token: "",
-  canManage: true,
+  canManage: false,
   managerHost: "127.0.0.1",
   managerPort: 0,
   listeningOnLan: false,
@@ -219,27 +222,51 @@ const webguiLanAccess = ref<WebguiLanAccess>({
   hostManagedByEnvironment: false,
   urls: []
 });
+const webguiLanAccess = ref<WebguiLanAccess>(emptyLanAccess());
 const webguiLanSaving = ref(false);
 const lanLoaded = ref(false);
+const lanPage = new AbortController();
+let lanReading = false;
+const tokenReady = computed(() => lanLoaded.value && webguiLanAccess.value.canManage && !webguiLanSaving.value);
 const requestedLan = ref<boolean | null>(null);
 const lanDirty = computed(() => requestedLan.value !== null && requestedLan.value !== webguiLanAccess.value.enabled);
 const lanReady = computed(() => lanLoaded.value && webguiLanAccess.value.canManage && !webguiLanAccess.value.hostManagedByEnvironment);
 const webguiLanError = ref("");
 const webguiLanNotice = ref("");
 
+function checkedLanAccess(ok: boolean, body: { code?: number; data?: WebguiLanAccess; message?: string } | null): WebguiLanAccess {
+  const access = body?.data;
+  if (!ok || body?.code !== 0 || typeof access?.canManage !== "boolean" ||
+      typeof access.tokenConfigured !== "boolean" || typeof access.token !== "string" ||
+      (!access.tokenConfigured && access.token) || typeof access.enabled !== "boolean" ||
+      typeof access.hostManagedByEnvironment !== "boolean" || !Array.isArray(access.urls) ||
+      access.urls.some(row => typeof row?.url !== "string" || typeof row.address !== "string")) {
+    throw new Error(body?.message || "读取局域网 WebGUI 配置失败");
+  }
+  return access;
+}
+
 async function loadDirConfig() {
+  if (dirReading.value || directoriesLoaded.value || lanPage.signal.aborted) return;
+  dirReading.value = true;
+  dirError.value = "";
   try {
-    const res = await fetch("/manager-config");
+    const signal = AbortSignal.any([lanPage.signal, AbortSignal.timeout(15_000)]);
+    const res = await fetch("/manager-config", { cache: "no-store", signal });
+    signal.throwIfAborted();
+    if (previewAccessDenied(res.status)) {
+      writePreview(directoryPreviewKey, undefined);
+      routeDir.value = "";
+      rolesDir.value = "";
+      requestedDirectories.value = readDirectories();
+      savedDirectories.value = directorySnapshot.value;
+      throw new Error("读取目录配置失败");
+    }
     const data = await res.json();
-    if (!res.ok || data.code !== 0) {
-      if (previewAccessDenied(res.status)) {
-        writePreview(directoryPreviewKey, undefined);
-        routeDir.value = "";
-        rolesDir.value = "";
-        requestedDirectories.value = readDirectories();
-        savedDirectories.value = directorySnapshot.value;
-      }
-      throw new Error(data.message || "读取目录配置失败");
+    signal.throwIfAborted();
+    if (!res.ok || data?.code !== 0 || typeof (data.routeDir ?? "") !== "string" ||
+        typeof (data.rolesDir ?? "") !== "string") {
+      throw new Error(data?.message || "读取目录配置失败");
     }
     routeDir.value = data.routeDir ?? "";
     rolesDir.value = data.rolesDir ?? "";
@@ -247,19 +274,28 @@ async function loadDirConfig() {
     savedDirectories.value = directorySnapshot.value;
     directoriesLoaded.value = true;
     writePreview(directoryPreviewKey, requestedDirectories.value);
-  } catch (error) { dirError.value = userFacingError(error); }
+  } catch (error) {
+    if (!lanPage.signal.aborted) dirError.value = userFacingError(error);
+  } finally {
+    dirReading.value = false;
+  }
 }
 
 async function loadWebguiLanAccess(): Promise<void> {
+  if (lanReading || lanLoaded.value || lanPage.signal.aborted) return;
+  lanReading = true;
+  webguiLanError.value = "";
   try {
-    const response = await fetch("/api/webgui-access");
+    const signal = AbortSignal.any([lanPage.signal, AbortSignal.timeout(15_000)]);
+    const response = await fetch("/api/webgui-access", { signal, cache: "no-store" });
     const body = await response.json();
-    if (!response.ok || body.code !== 0 || !body.data) throw new Error(body.message || "读取局域网 WebGUI 配置失败");
-    webguiLanAccess.value = body.data as WebguiLanAccess;
+    signal.throwIfAborted();
+    webguiLanAccess.value = checkedLanAccess(response.ok, body);
     lanLoaded.value = true;
-    webguiLanError.value = "";
   } catch (error) {
-    webguiLanError.value = userFacingError(error);
+    if (!lanPage.signal.aborted) webguiLanError.value = userFacingError(error);
+  } finally {
+    lanReading = false;
   }
 }
 
@@ -267,7 +303,7 @@ async function updateWebguiLanAccess(
   patch: { enabled?: boolean; regenerateToken?: boolean },
   redirectCurrent = true
 ): Promise<void> {
-  if (webguiLanSaving.value || !webguiLanAccess.value.canManage) throw new Error("局域网 WebGUI 配置当前无法保存。");
+  if (lanPage.signal.aborted || !lanLoaded.value || webguiLanSaving.value || !webguiLanAccess.value.canManage) throw new Error("局域网 WebGUI 配置当前无法保存。");
   webguiLanSaving.value = true;
   webguiLanError.value = "";
   webguiLanNotice.value = "";
@@ -278,14 +314,18 @@ async function updateWebguiLanAccess(
       body: JSON.stringify(patch)
     });
     const body = await response.json();
-    if (!response.ok || body.code !== 0 || !body.data) throw new Error(body.message || "保存局域网 WebGUI 配置失败");
-    webguiLanAccess.value = body.data as WebguiLanAccess;
+    const access = checkedLanAccess(response.ok, body);
+    if (lanPage.signal.aborted) return;
+    webguiLanAccess.value = access;
     if (redirectCurrent && redirectCurrentWebguiToLan(webguiLanAccess.value)) return;
     webguiLanNotice.value = webguiLanAccess.value.restartRequired
       ? "配置已保存；重启 Manager 后监听范围才会改变。"
       : "局域网 WebGUI 配置已更新。";
   } catch (error) {
-    webguiLanError.value = userFacingError(error);
+    // Even a lost response can mean the key changed. Only a fresh GET can enable another edit.
+    lanLoaded.value = false;
+    webguiLanAccess.value = emptyLanAccess();
+    if (!lanPage.signal.aborted) webguiLanError.value = userFacingError(error);
     throw error;
   } finally {
     webguiLanSaving.value = false;
@@ -298,13 +338,16 @@ function toggleWebguiLanAccess(enabled: boolean | null): void {
 }
 
 async function regenerateWebguiLanToken(): Promise<void> {
-  if (webguiLanAccess.value.tokenConfigured && !(await confirmDialog({
+  if (!tokenReady.value || lanPage.signal.aborted) return;
+  const access = webguiLanAccess.value;
+  if (access.tokenConfigured && !(await confirmDialog({
     tone: "danger",
     title: translateText("轮换访问密钥？"),
     message: translateText("轮换访问密钥会立即使旧链接失效。确定继续吗？"),
     confirmText: translateText("轮换密钥"),
     cancelText: translateText("取消")
   }))) return;
+  if (lanPage.signal.aborted || !tokenReady.value || access !== webguiLanAccess.value) return;
   try {
     await updateWebguiLanAccess({ regenerateToken: true });
   } catch {
@@ -387,8 +430,16 @@ const stopLanSave = registerPageSaveAction({
   }
 }, 0, requestedLan);
 
-onMounted(() => { void Promise.all([loadDirConfig(), loadWebguiLanAccess()]); });
-onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
+// First visits start only the selected group. Hidden sections retain their pending drafts.
+watch([active, () => currentSettingsRoute.path], ([tab, path]) => {
+  if (path === "/settings/archived-roles") return;
+  if (tab === "interaction") interactionVisited.value = true;
+  if (tab !== "system" || systemVisited.value) return;
+  systemVisited.value = true;
+  void loadDirConfig();
+  void loadWebguiLanAccess();
+}, { immediate: true });
+onBeforeUnmount(() => { lanPage.abort(); stopDirectorySave(); stopLanSave(); });
 </script>
 
 <template>
@@ -434,7 +485,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
         </section>
         <section v-show="group === 'interaction'" data-group="interaction" id="settings-panel-selection"
           data-settings-anchor="selection" data-label="划词与朗读" data-icon="mdi-format-color-highlight">
-          <SelectionSpeechSettings />
+          <SelectionSpeechSettings v-if="interactionVisited" />
         </section>
 
         <section v-show="group === 'interaction'" data-group="interaction" id="settings-panel-chat"
@@ -457,7 +508,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
         <section v-show="group === 'system'" data-group="system" id="settings-panel-storage"
           data-settings-anchor="storage" data-label="存储与目录" data-icon="mdi-folder-cog-outline">
           <div class="settings-stack">
-            <ResourceCacheSettings />
+            <ResourceCacheSettings v-if="systemVisited" />
             <v-card class="app-card glass-card section-card app-card--flat">
               <div class="section-title-row">
                 <div>
@@ -465,7 +516,11 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
                   <div class="section-note">{{ translateText('全局目录设置，影响所有路由。修改后重启 Manager 生效。') }}</div>
                 </div>
               </div>
-              <v-alert v-if="dirError" type="error" variant="tonal" density="compact" class="mb-3">{{ dirError }}</v-alert>
+              <v-alert v-if="dirError" type="error" variant="tonal" density="compact" class="mb-3">
+                {{ dirError }}
+                <v-btn v-if="!directoriesLoaded" variant="text" size="small" @click="loadDirConfig">{{ translateText('重试') }}</v-btn>
+              </v-alert>
+              <div v-else-if="dirReading" role="status" class="section-note">{{ translateText('正在读取设置…') }}</div>
               <div class="form-grid">
                 <v-text-field v-model="routeDir" :disabled="!directoriesLoaded" @blur="requestedDirectories = readDirectories()" :label="translateText('路由数据目录')" placeholder="data/route" density="compact" hide-details />
                 <v-text-field v-model="rolesDir" :disabled="!directoriesLoaded" @blur="requestedDirectories = readDirectories()" :label="translateText('角色目录')" placeholder="data/roles" density="compact" hide-details />
@@ -482,7 +537,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
                 <div class="section-title">{{ translateText('局域网访问 WebGUI') }}</div>
                 <div class="section-note">{{ translateText('让同一局域网中的手机或电脑直接访问这台 Rabi PC；访问密钥由 Manager 统一校验。') }}</div>
               </div>
-              <v-switch
+              <v-switch v-if="lanLoaded"
                 :model-value="requestedLan ?? webguiLanAccess.enabled"
                 :label="translateText('允许局域网访问')"
                 color="success"
@@ -494,7 +549,12 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
                 @update:model-value="toggleWebguiLanAccess"
               />
             </div>
-            <v-alert v-if="webguiLanError" type="error" variant="tonal" density="compact" class="mb-3">{{ webguiLanError }}</v-alert>
+            <v-alert v-if="webguiLanError" type="error" variant="tonal" density="compact" class="mb-3">
+              {{ webguiLanError }}
+              <v-btn v-if="!lanLoaded" variant="text" size="small" @click="loadWebguiLanAccess">{{ translateText('重试') }}</v-btn>
+            </v-alert>
+            <div v-else-if="!lanLoaded" role="status" class="section-note">{{ translateText('正在读取设置…') }}</div>
+            <template v-if="lanLoaded">
             <v-alert v-if="webguiLanNotice" type="success" variant="tonal" density="compact" class="mb-3">{{ webguiLanNotice }}</v-alert>
             <v-alert
               :type="webguiLanAccess.restartRequired ? 'warning' : webguiLanAccess.listeningOnLan ? 'success' : 'info'"
@@ -525,10 +585,10 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
                 readonly
                 hide-details
               />
-              <v-text-field
+              <v-text-field v-if="store.selectedGateway"
                 :model-value="selectedRouteKnowledgeLanUrl"
-                :label="store.selectedGateway ? `${translateText('当前 Route 知识库链接')} · ${configNameFor(store.selectedGateway)}` : translateText('当前 Route 知识库链接')"
-                :placeholder="translateText('请先选择 Route')"
+                :label="`${translateText('当前 Route 知识库链接')} · ${configNameFor(store.selectedGateway)}`"
+                :placeholder="translateText('启用并生成密钥后显示')"
                 density="compact"
                 readonly
                 hide-details
@@ -540,7 +600,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
                 variant="tonal"
                 color="primary"
                 :loading="webguiLanSaving"
-                :disabled="!webguiLanAccess.canManage"
+                :disabled="!tokenReady"
                 @click="regenerateWebguiLanToken"
               >
                 {{ webguiLanAccess.tokenConfigured ? translateText("轮换访问密钥") : translateText("生成访问密钥") }}
@@ -561,7 +621,7 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
               >
                 {{ translateText("复制密钥") }}
               </v-btn>
-              <v-btn
+              <v-btn v-if="store.selectedGateway"
                 prepend-icon="mdi-notebook-check-outline"
                 variant="tonal"
                 :disabled="!selectedRouteKnowledgeLanUrl || !webguiLanAccess.token"
@@ -573,12 +633,13 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
             <div class="section-note mt-3">
               {{ translateText('其他设备必须使用这台 Rabi PC 的局域网 IP，不能使用 127.0.0.1。若重启后仍无法连接，请确认 RabiRouteHost.exe 正在运行，并按 Host READY 当前发布的动态 Manager 地址检查 Windows 防火墙。') }}
             </div>
+            </template>
           </v-card>
         </section>
 
         <section v-show="group === 'system'" data-group="system" id="settings-panel-timeouts"
           data-settings-anchor="timeouts" data-label="超时设置" data-icon="mdi-timer-sand">
-          <TimeoutSettings />
+          <TimeoutSettings v-if="systemVisited" />
         </section>
       </div>
     </div>

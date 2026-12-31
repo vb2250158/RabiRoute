@@ -51,6 +51,27 @@ async function optionalJson(file: string, maxBytes = 0): Promise<Record<string, 
   } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}; throw error; }
 }
 
+function hasNotificationRules(value: Record<string, unknown>): boolean {
+  if (Object.hasOwn(value, "notificationRules")) return Array.isArray(value.notificationRules) && value.notificationRules.length > 0;
+  return Array.isArray(value.configs)
+    && value.configs.some(item => Array.isArray(item?.notificationRules) && item.notificationRules.length > 0);
+}
+
+// Only removal of the last owning list can expose pre-migration files.
+// Check the same two sources as the upgrade without following external links.
+async function hasPreviousRoleRules(directory: string): Promise<boolean> {
+  for (const name of ["roleMessageConfig.json", "routes.json"]) {
+    const file = path.join(directory, name);
+    const stat = await fs.lstat(file).catch(error => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!stat) continue;
+    if (!stat.isFile() || hasNotificationRules(await optionalJson(file, personaReadSettings.configBytes))) return true;
+  }
+  return false;
+}
+
 async function roleRevision(directory: string): Promise<string> {
   const [metadata, config] = await Promise.all([readRoleMetadata(directory), optionalJson(path.join(directory, "personaConfig.json"), personaReadSettings.configBytes)]);
   return createHash("sha256").update(JSON.stringify([metadata, config])).digest("hex");
@@ -281,6 +302,15 @@ async function command(context: Context, roleId: string, action: string, body: C
         await context.step(() => assertRoleAcceptsWork(directory));
         const current = await context.step(() => optionalJson(path.join(directory, "personaConfig.json"), personaReadSettings.configBytes));
         const fragment = action === "config-patch" ? { ...(body.config || {}) } : roleConfigurationOf(transformConfig ? transformConfig(roleConfigurationOf(current)) : body.config || {});
+        const keepsRules = action === "config" && !Object.hasOwn(fragment, "automationRules")
+          && (!Object.hasOwn(fragment, "notificationRules") || Object.hasOwn(current, "automationRules"));
+        if (keepsRules && Object.hasOwn(fragment, "notificationRules")
+          && JSON.stringify(fragment.notificationRules) !== JSON.stringify(current.notificationRules)) {
+          throw new RoleLifecycleError("ROLE_CONFIG_INVALID", "此角色已使用自动化。请重新读取配置并修改 automationRules，原有规则已保留。", 400);
+        }
+        if (action === "config" && Object.hasOwn(fragment, "automationRules") && !Array.isArray(fragment.automationRules)) {
+          throw new RoleLifecycleError("ROLE_CONFIG_INVALID", "automationRules 必须是数组。", 400);
+        }
         if (action === "config-patch" && Object.hasOwn(fragment, "automationRules") && fragment.automationRules !== null) {
           if (!Array.isArray(fragment.automationRules)) throw new RoleLifecycleError("ROLE_CONFIG_INVALID", "automationRules 必须是数组。", 400);
           const unchanged = new Map<string, number>();
@@ -321,12 +351,27 @@ async function command(context: Context, roleId: string, action: string, body: C
         // retains this version; only creation and the explicit upgrade advance it.
         const scheduleSchemaVersion = current.automationScheduleSchemaVersion;
         if (action === "config") for (const key of ROLE_CONFIGURATION_KEYS) {
+          // A preferences-only update must preserve the authoritative list and
+          // its projection together, including a deliberate empty list.
+          if (keepsRules && (key === "automationRules" || key === "notificationRules")) continue;
           // Older editors omit template settings. Empty values explicitly clear them.
           if ((key !== "automationDeliveryTemplates" && key !== "defaultMessageDeliveryTemplate")
             || Object.hasOwn(fragment, key)) delete current[key];
         }
         const value: Record<string, unknown> = { ...current, ...fragment };
         if (action === "config-patch") for (const [key, valuePart] of Object.entries(fragment)) if (valuePart === null) delete value[key];
+        if (action === "config-patch" && !Object.hasOwn(value, "automationRules")) {
+          // Check the winning source after PATCH, including a root [] that still
+          // masks nested per-connection notifications when automations are removed.
+          const removedAutomations = fragment.automationRules === null && Object.hasOwn(current, "automationRules");
+          const removedNotifications = fragment.notificationRules === null && Object.hasOwn(current, "notificationRules");
+          const restoresRules = (removedAutomations || removedNotifications)
+            && (hasNotificationRules(value) || (!Object.hasOwn(value, "notificationRules")
+              && await context.step(() => hasPreviousRoleRules(directory))));
+          if (restoresRules) {
+            throw new RoleLifecycleError("ROLE_CONFIG_INVALID", "移除此字段会恢复旧的消息规则。要停用全部自动化，请将 automationRules 设为 []。", 400);
+          }
+        }
         if (scheduleSchemaVersion === undefined) delete value.automationScheduleSchemaVersion;
         else value.automationScheduleSchemaVersion = scheduleSchemaVersion;
         const configQuota = personaReadSettings.configBytes;

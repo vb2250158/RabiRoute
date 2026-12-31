@@ -208,3 +208,42 @@ test("reserved metadata case follows the host filesystem platform without skippi
   else assert.throws(() => upgradePersonaMessageConfig({ root: f.root }), /Configuration directory name requires review: .ROLE-STATE/);
   assert.equal(fs.readFileSync(file, "utf8"), "{not role configuration");
 });
+
+test("a role's own notifications supersede earlier local files in preview, migration and restore", t => {
+  const f = fixture(t);
+  const notification = (id: string) => ({ id, enabled: true, routeKinds: ["private", "heartbeat"],
+    agentTarget: { kind: "recipient", recipientId: "primary" }, template: "same role" });
+  const files = [f.persona, f.route, f.legacy];
+  for (const notificationRules of [[], [notification("current")]]) {
+    fs.writeFileSync(f.persona, JSON.stringify({ notificationRules, agentDeliveryConfigurationVersion: 1, custom: true }));
+    fs.writeFileSync(f.legacy, JSON.stringify({ notificationRules: [notification("obsolete")] }));
+    fs.writeFileSync(f.route, JSON.stringify({ id: "main", enabled: true, agentRoleId: "Example",
+      gatewayPort: 9000, messageAdapters: ["wecom", "heartbeat"], heartbeatIntervalSeconds: 71 }));
+    const before = files.map(file => fs.readFileSync(file));
+    const preview = upgradePersonaMessageConfig({ root: f.root });
+    assert.equal(preview.applied, false);
+    files.forEach((file, index) => assert.deepEqual(fs.readFileSync(file), before[index]));
+    const upgrade = upgradePersonaMessageConfig({ root: f.root, apply: true, offline: true });
+    const stored = JSON.parse(fs.readFileSync(f.persona, "utf8"));
+    assert.equal(stored.custom, true);
+    assert.doesNotMatch(JSON.stringify(stored.automationRules), /obsolete/);
+    if (notificationRules.length) {
+      assert.ok(stored.automationRules.some((rule: any) => rule.id === "current"));
+      assert.ok(stored.automationRules.some((rule: any) => rule.trigger?.schedule?.intervalSeconds === 71));
+    } else assert.deepEqual(stored.automationRules, []);
+    assert.equal(upgradePersonaMessageConfig({ root: f.root }).changedFiles, 0);
+    restorePersonaMessageConfig(upgrade.snapshot!, true);
+    files.forEach((file, index) => assert.deepEqual(fs.readFileSync(file), before[index]));
+  }
+});
+
+test("an unreadable authoritative role list stops an upgrade before any file changes", t => {
+  const f = fixture(t);
+  for (const key of ["automationRules", "notificationRules"]) {
+    fs.writeFileSync(f.persona, JSON.stringify({ [key]: { damaged: true }, agentDeliveryConfigurationVersion: 1 }));
+    const files = [f.persona, f.route, f.legacy];
+    const before = files.map(file => fs.readFileSync(file));
+    assert.throws(() => upgradePersonaMessageConfig({ root: f.root, apply: true, offline: true }), /automationRules|notificationRules/);
+    files.forEach((file, index) => assert.deepEqual(fs.readFileSync(file), before[index]));
+  }
+});

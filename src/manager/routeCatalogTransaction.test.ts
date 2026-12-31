@@ -165,14 +165,15 @@ test("a failed in-place Route save preserves a concurrent edit to unrelated role
   ] } } });
   const target = path.join(input.routeRoot, "example", "adapterConfig.json");
   const previous = fs.readFileSync(target, "utf8");
-  const write = fs.writeFileSync;
+  const rename = fs.renameSync;
   const concurrent = '{"example":"edited concurrently"}';
   let fail = true;
-  t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof fs.writeFileSync>) => {
-    write(...args);
-    if (fail && args[0] === target) {
+  t.mock.method(fs, "renameSync", (...args: Parameters<typeof fs.renameSync>) => {
+    rename(...args);
+    // Inject failure after the replacement is visible, so rollback must restore the file.
+    if (fail && args[1] === target) {
       fail = false;
-      write(otherConfig, concurrent);
+      fs.writeFileSync(otherConfig, concurrent);
       throw new Error("Simulated Route write failure");
     }
   });
@@ -182,6 +183,40 @@ test("a failed in-place Route save preserves a concurrent edit to unrelated role
   })), /Simulated Route write failure/);
   assert.equal(fs.readFileSync(target, "utf8"), previous);
   assert.equal(fs.readFileSync(otherConfig, "utf8"), concurrent);
+});
+
+test("an Agent binding upsert without previousId writes only its journaled route on failure and retry", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-binding-rollback-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const input = transaction(rootDir, "read", "read", { kind: "capture" });
+  const other = path.join(input.routeRoot, "alpha", "adapterConfig.json");
+  const target = path.join(input.routeRoot, "beta", "adapterConfig.json");
+  for (const file of [other, target]) fs.mkdirSync(path.dirname(file), { recursive: true });
+  // A batch rewrite would normalize alpha before beta fails, outside beta's journal.
+  const untouched = '{"gatewayPort":23001,"messageAdapters":["speech"]}';
+  const original = '{"gatewayPort":23002,"agentAdapters":["codex","dsh"],"primaryAgentTarget":"local:codex"}';
+  fs.writeFileSync(other, untouched);
+  fs.utimesSync(other, 1, 1);
+  fs.writeFileSync(target, original);
+  const current = executeRouteCatalogTransaction(input).gateways.find(item => item.id === "beta")!;
+  const save = transaction(rootDir, "bind", "attempt", {
+    kind: "upsert", definition: { ...current, primaryAgentTarget: "local:dsh" }
+  });
+  const rename = fs.renameSync;
+  let fail = true;
+  t.mock.method(fs, "renameSync", (...args: Parameters<typeof fs.renameSync>) => {
+    rename(...args);
+    if (fail && args[1] === target) {
+      fail = false;
+      throw new Error("Simulated binding write failure");
+    }
+  });
+  assert.throws(() => executeRouteCatalogTransaction(save), /Simulated binding write failure/);
+  assert.equal(fs.readFileSync(target, "utf8"), original);
+  assert.equal(fs.readFileSync(other, "utf8"), untouched);
+  const saved = executeRouteCatalogTransaction(save);
+  assert.equal(saved.gateways.find(item => item.id === "beta")?.primaryAgentTarget, "local:dsh");
+  assert.equal(fs.statSync(other).mtimeMs, 1000, "alpha was never replaced, even during recovery");
 });
 
 test("saving a role connection moves its legacy settings and retains its runtime identity", t => {
@@ -619,4 +654,159 @@ test("route catalog identities survive child-process JSON serialization", () => 
   };
   const transported = JSON.parse(JSON.stringify(source));
   assert.deepEqual(routeCatalogSnapshotIdentities(source), routeCatalogSnapshotIdentities(transported));
+});
+
+test("a connector with stored settings refuses a binding before a journal, even if the client omits the constraint", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "connector-binding-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const input = transaction(rootDir, "before", "one", { kind: "capture" });
+  const file = path.join(input.routeRoot, "inbox", "adapterConfig.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const original = JSON.stringify({
+    messageServiceConnection: true, messageAdapters: ["wecom"], gatewayPort: 23001,
+    automationRules: { retained: "review" }, notificationRules: [], roleBindingConstraint: "legacy"
+  });
+  fs.writeFileSync(file, original);
+  fs.utimesSync(file, 1, 1);
+  const snapshot = executeRouteCatalogTransaction(input);
+  const current = snapshot.gateways[0]!;
+  assert.equal(current.roleBindingConstraint, "account", "the constraint comes from the original settings");
+  const next = { ...current, roleBindingConstraint: undefined, agentRoleId: "Example" };
+  for (const kind of ["one", "no-id", "all"] as const) {
+    const expectedContentHash = snapshot.routeConfigHash;
+    const operation: RouteCatalogTransactionOperation = kind === "all"
+      ? { kind: "replace", config: { gateways: [next] }, expectedContentHash }
+      : { kind: "upsert", definition: next, previousId: kind === "one" ? "inbox" : undefined, expectedContentHash };
+    const request = transaction(rootDir, "bind-" + kind, "attempt", operation);
+    assert.throws(() => executeRouteCatalogTransaction(request), { statusCode: 409, code: "account_settings" });
+    const checked = executeRouteCatalogTransaction(transaction(rootDir, "receipt-" + kind, "read", {
+      kind: "capture", resolveOperationId: request.operationId
+    }));
+    assert.equal(checked.resolvedMutation?.state, "not_committed");
+    assert.equal(checked.routeConfigHash, snapshot.routeConfigHash);
+    assert.equal(fs.readFileSync(file, "utf8"), original);
+    assert.equal(fs.statSync(file).mtimeMs, 1000, "the original was never replaced");
+  }
+  const changed = executeRouteCatalogTransaction(transaction(rootDir, "port", "attempt", {
+    kind: "upsert", previousId: "inbox", definition: { ...current, gatewayPort: 23002 },
+    expectedContentHash: snapshot.routeConfigHash
+  }));
+  assert.equal(changed.gateways[0]?.roleBindingConstraint, "account");
+  assert.equal(changed.gateways[0]?.gatewayPort, 23002);
+  const stored = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(stored.roleBindingConstraint, undefined);
+  assert.deepEqual(stored.automationRules, { retained: "review" });
+});
+
+test("a bulk save cannot re-key a role-owned file and then retire its original path", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "role-storage-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const input = transaction(rootDir, "before-owner", "snapshot", { kind: "capture" });
+  const file = path.join(input.rolesRoot, "Example", "connections.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const bytes = JSON.stringify({ runtimeId: "old", gatewayPort: 23001, messageAdapters: ["wecom"], automationRules: [] });
+  fs.writeFileSync(file, bytes);
+  const initial = executeRouteCatalogTransaction(input);
+  const renamed = { ...initial.gateways[0]!, id: "new", configName: "new" };
+  assert.throws(() => executeRouteCatalogTransaction(transaction(rootDir, "rename-owner", "attempt", {
+    kind: "replace", config: { gateways: [renamed] }, expectedContentHash: initial.routeConfigHash
+  })), { code: "connection_owner_conflict", statusCode: 409 });
+  assert.equal(fs.readFileSync(file, "utf8"), bytes);
+  const next = executeRouteCatalogTransaction(transaction(rootDir, "read-owner", "snapshot", {
+    kind: "capture", resolveOperationId: "rename-owner"
+  }));
+  assert.equal(next.resolvedMutation?.state, "not_committed");
+  assert.equal(next.gateways[0]?.id, "old");
+});
+
+test("a second spelling of an existing Windows account cannot replace or erase it", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "mail-storage-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const seed = transaction(rootDir, "mail-read", "snapshot", { kind: "capture" });
+  const file = path.join(seed.routeRoot, "mail", "adapterConfig.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const bytes = JSON.stringify({ gatewayPort: 23001, messageServiceConnection: true, messageAdapters: ["wecom"],
+    automationRules: [], defaultMessageDeliveryTemplate: "protected" });
+  fs.writeFileSync(file, bytes);
+  const original = executeRouteCatalogTransaction(seed);
+  const alias = { ...original.gateways[0]!, id: "MAIL", configName: "MAIL", gatewayPort: 23002, agentRoleId: "Example" };
+  const distinct = process.platform !== "win32" && !fs.existsSync(path.join(seed.routeRoot, "MAIL", "adapterConfig.json"));
+  if (distinct) {
+    const separate = executeRouteCatalogTransaction(transaction(rootDir, "mail-distinct", "attempt", {
+      kind: "upsert", definition: alias, expectedContentHash: original.routeConfigHash
+    }));
+    assert.equal(separate.gateways.length, 2);
+  } else if (process.platform === "win32") {
+    for (const kind of ["upsert", "replace"] as const) {
+      assert.throws(() => executeRouteCatalogTransaction(transaction(rootDir, "mail-" + kind, "attempt", kind === "upsert"
+        ? { kind, definition: alias, expectedContentHash: original.routeConfigHash }
+        : { kind, config: { gateways: [alias] }, expectedContentHash: original.routeConfigHash }
+      )), { code: "connection_owner_conflict" });
+      assert.equal(fs.readFileSync(file, "utf8"), bytes);
+    }
+  }
+  assert.equal(fs.readFileSync(file, "utf8"), bytes);
+});
+
+test("linking an independent message account never makes it a legacy role connector", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-independent-account-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const input = transaction(rootDir, "linked", "attempt", { kind: "capture" });
+  const role = path.join(input.rolesRoot, "Example");
+  const account = path.join(input.routeRoot, "inbox", "adapterConfig.json");
+  const legacy = path.join(input.routeRoot, "primary", "adapterConfig.json");
+  for (const dir of [role, path.dirname(account), path.dirname(legacy)]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(role, "persona.md"), "# Example");
+  const bytes = JSON.stringify({ agentRoleId: "Example", gatewayPort: 23001, messageServiceConnection: true, messageAdapters: ["wecom"] });
+  fs.writeFileSync(account, bytes);
+  assert.deepEqual(discoverRoleConnectionUpgrades(input), []);
+  fs.writeFileSync(legacy, JSON.stringify({ agentRoleId: "Example", gatewayPort: 23002, messageAdapters: ["speech"] }));
+  const candidates = discoverRoleConnectionUpgrades(input);
+  assert.equal(candidates.length, 1);
+  const result = executeRouteCatalogTransaction({ ...input, operation: {
+    kind: "migrate_role_connection", roleId: "Example", inputFingerprint: candidates[0].inputFingerprint!
+  } });
+  assert.equal(fs.readFileSync(account, "utf8"), bytes);
+  assert.equal(fs.existsSync(legacy), false);
+  assert.ok(result.gateways.some(g => g.id === "primary" && g.roleConnection && !g.messageServiceConnection));
+  assert.ok(result.gateways.some(g => g.id === "inbox" && !g.roleConnection && g.messageServiceConnection));
+  assert.deepEqual(discoverRoleConnectionUpgrades(input), []);
+});
+
+test("an ID-only independent account update commits its own directory and reloads the requested change", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rr-independent-edit-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const account = { id: "Team__inbox", messageServiceConnection: true, gatewayPort: 23_001, messageAdapters: ["wecom"] };
+  const seed = executeRouteCatalogTransaction(transaction(rootDir, "seed", "seed", {
+    kind: "replace", config: { gateways: [account] }
+  }));
+  const request = transaction(rootDir, "edit", "edit", {
+    kind: "upsert", previousId: account.id, expectedContentHash: seed.routeConfigHash,
+    definition: { ...account, gatewayPort: 23_002 }
+  });
+  const saved = executeRouteCatalogTransaction(request);
+  assert.equal(saved.gateways[0]?.gatewayPort, 23_002);
+  assert.notEqual(saved.routeConfigHash, seed.routeConfigHash);
+  assert.equal(executeRouteCatalogTransaction(request).routeConfigHash, saved.routeConfigHash);
+  const disk = executeRouteCatalogTransaction({ ...transaction(rootDir, "read", "read", { kind: "capture" }), readOnly: true });
+  assert.deepEqual(disk.gateways.map(g => [g.id, g.gatewayPort]), [[account.id, 23_002]]);
+  assert.equal(disk.routeConfigHash, saved.routeConfigHash);
+});
+
+test("adding an independent account keeps an existing connector named after its suffix", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rr-independent-add-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const other = { id: "inbox", messageServiceConnection: true, gatewayPort: 23_001, messageAdapters: ["wecom"] };
+  const seed = executeRouteCatalogTransaction(transaction(rootDir, "seed", "seed", {
+    kind: "replace", config: { gateways: [other] }
+  }));
+  const file = path.join(rootDir, "data", "route", other.id, "adapterConfig.json");
+  const saved = executeRouteCatalogTransaction(transaction(rootDir, "add", "add", {
+    kind: "upsert", expectedContentHash: seed.routeConfigHash,
+    definition: { ...other, id: "Team__inbox", gatewayPort: 23_002 }
+  }));
+  assert.deepEqual(new Map(saved.gateways.map(g => [g.id, g.gatewayPort])), new Map([["inbox", 23_001], ["Team__inbox", 23_002]]));
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).gatewayPort, 23_001);
+  const disk = executeRouteCatalogTransaction({ ...transaction(rootDir, "read", "read", { kind: "capture" }), readOnly: true });
+  assert.equal(disk.routeConfigHash, saved.routeConfigHash);
 });

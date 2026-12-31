@@ -1,5 +1,6 @@
 import { h, ref, type Component } from "vue";
 import { webReleaseQuery } from "./webRelease";
+import { webPluginRecoverySnapshot } from "./pluginCatalogRecovery";
 import { checkWebRuntime } from "./webRuntime";
 import { managerResourceUrl } from "./managerApi";
 import { getTimeoutMs } from "./timeoutSettingsClient";
@@ -25,7 +26,7 @@ import {
 import { registerTrustedWebCommand, type TrustedWebCommandRegistration } from "./pluginCommands";
 import { registerPluginTranslations, type PluginTranslationCatalogs } from "./i18n/translationRegistry";
 import { pluginCatalogClient, readWebPluginJson, WebPluginCatalogRequestError, type WebPluginCatalog, type WebPluginCatalogRevision } from "./pluginCatalogClient";
-import { availableWebContributions } from "./pluginContributions";
+import { availableWebContributions, matchesWebPluginModuleCatalog } from "./pluginContributions";
 
 type WebPluginModuleInstanceDescriptor = Readonly<{
   instanceId: string;
@@ -75,6 +76,9 @@ type ModuleOwner = {
   lifetime: AbortController;
   registrations: Set<() => void>;
   startup: Promise<void>;
+  loading?: AbortSignal;
+  activating?: AbortSignal;
+  evaluating?: Promise<WebPluginModule>;
   ready: boolean;
   cleanup?: () => void | Promise<void>;
   cleanupDone: boolean;
@@ -89,6 +93,8 @@ type ModuleSlot = {
   processed: number;
   work?: Promise<void>;
   preparation?: AbortController;
+  initialWindow?: ReturnType<typeof initialManifestWindow>;
+  foregroundStarted?: () => void;
   failure?: Readonly<{ error: unknown }>;
   retiringPeers?: readonly { id: string; slot: ModuleSlot; owner?: ModuleOwner }[];
 };
@@ -238,21 +244,63 @@ function moduleResourceUrl(descriptor: WebPluginModuleDescriptor, filename: stri
   const pathname = `/api/plugins/modules/${encodeURIComponent(descriptor.id)}/${descriptor.rev}/${filename.split("/").map(encodeURIComponent).join("/")}`;
   return typeof window === "undefined" ? pathname : managerResourceUrl(pathname);
 }
-async function preparePackageWeb(slot: ModuleSlot, descriptor: WebPluginModuleDescriptor, priority?: RequestPriority): Promise<PackageWebManifest | undefined> {
-  if (descriptor.resourceMode !== "package") return undefined;
+function packageReadSignal(controller: AbortController): AbortSignal {
   // A cold package can take longer than the catalog list. Honor an explicit Web read limit.
   const limit = getTimeoutMs("webgui.plugins.read", getTimeoutMs("plugin.packageLoad", 60_000));
-  const controller = new AbortController();
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(limit)]);
-  slot.preparation = controller;
-  // Bound both headers and body even if a transport settles after cancellation.
+  return AbortSignal.any([controller.signal, AbortSignal.timeout(limit)]);
+}
+function interruption(signal: AbortSignal) {
   let abort!: () => void;
   const interrupted = new Promise<never>((_, reject) => {
     abort = () => reject(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
   });
+  return { interrupted, detach: () => signal.removeEventListener("abort", abort) };
+}
+/** Keep resource slots available for page styles and scripts during a cold start.
+ * Only background metadata waits here. An import, activation or cleanup never holds a permit. */
+function initialManifestWindow(foreground: number) {
+  const maxBackground = 3;
+  let busy = 0;
+  const queue = new Map<ModuleSlot, (priority?: RequestPriority) => void>();
+  const release = () => { if (--busy < maxBackground) queue.values().next().value?.(); };
+  return {
+    finish() { if (--foreground === 0) for (const resume of queue.values()) resume(); },
+    promote(slot: ModuleSlot) { queue.get(slot)?.("high"); },
+    enter(slot: ModuleSlot, signal: AbortSignal) {
+      return new Promise<{ release: () => void; priority: RequestPriority }>((resolve, reject) => {
+        const cancel = () => { queue.delete(slot); reject(signal.reason); };
+        const resume = (priority: RequestPriority = "low") => {
+          queue.delete(slot);
+          signal.removeEventListener("abort", cancel);
+          busy++;
+          resolve({ release, priority });
+        };
+        if (!foreground || busy < maxBackground) resume();
+        else { queue.set(slot, resume); signal.addEventListener("abort", cancel, { once: true }); }
+      });
+    }
+  };
+}
+
+async function preparePackageWeb(slot: ModuleSlot, descriptor: WebPluginModuleDescriptor, priority?: RequestPriority): Promise<PackageWebManifest | undefined> {
+  if (descriptor.resourceMode !== "package") return undefined;
+  const controller = new AbortController();
+  slot.preparation = controller;
+  const initial = slot.initialWindow;
+  let release: (() => void) | undefined;
+  let detach: (() => void) | undefined;
   try {
+    if (initial) {
+      const grant = await initial.enter(slot, controller.signal);
+      release = grant.release;
+      priority = grant.priority;
+    }
+    const signal = packageReadSignal(controller);
     signal.throwIfAborted();
+    const read = interruption(signal);
+    const { interrupted } = read;
+    detach = read.detach;
     const request = fetch(moduleResourceUrl(descriptor, "web/module.json"), { cache: "force-cache", priority, signal });
     const response = await Promise.race([request, interrupted]);
     signal.throwIfAborted();
@@ -265,7 +313,9 @@ async function preparePackageWeb(slot: ModuleSlot, descriptor: WebPluginModuleDe
     checkWebRuntime(manifest.runtime);
     return manifest;
   } finally {
-    signal.removeEventListener("abort", abort);
+    detach?.();
+    release?.();
+    slot.initialWindow = undefined;
     slot.preparation = undefined;
   }
 }
@@ -314,6 +364,11 @@ function cancelOwner(owner: ModuleOwner): void {
   moduleActivity.value++;
 }
 
+function acknowledgeForeground(slot: ModuleSlot): void {
+  slot.foregroundStarted?.();
+  slot.foregroundStarted = undefined;
+}
+
 function createOwner(slot: ModuleSlot, descriptor: WebPluginModuleDescriptor, prepared?: PackageWebManifest): ModuleOwner {
   const owner: ModuleOwner = { descriptor, lifetime: new AbortController(), registrations: new Set(),
     startup: Promise.resolve(), ready: false, cleanupDone: false };
@@ -331,13 +386,31 @@ function createOwner(slot: ModuleSlot, descriptor: WebPluginModuleDescriptor, pr
   owner.startup = (async () => {
     const manifest = prepared ?? await preparePackageWeb(slot, descriptor);
     owner.lifetime.signal.throwIfAborted();
-    if (manifest) await installPackageStyles(owner, manifest);
-    owner.lifetime.signal.throwIfAborted();
-    const module = await importModule(descriptor);
-    owner.lifetime.signal.throwIfAborted();
+    const signal = owner.loading = packageReadSignal(owner.lifetime);
+    const { interrupted, detach } = interruption(signal);
+    let module: WebPluginModule;
+    try {
+      if (manifest) await Promise.race([installPackageStyles(owner, manifest), interrupted]);
+      signal.throwIfAborted();
+      owner.evaluating = importModule(descriptor);
+      acknowledgeForeground(slot);
+      module = await Promise.race([owner.evaluating, interrupted]);
+      signal.throwIfAborted();
+      owner.evaluating = undefined;
+      owner.loading = undefined;
+    } finally { detach(); }
     if (typeof module.activate !== "function") throw new Error(`Web plugin module does not export activate(): ${descriptor.id}.`);
-    const cleanup = await module.activate(registrationApi(descriptor, track));
-    if (typeof cleanup === "function") owner.cleanup = cleanup;
+    // A slow activation remains owned until its own cleanup. Its read deadline only reveals recovery controls.
+    const notify = () => { moduleActivity.value++; };
+    owner.activating = signal;
+    signal.addEventListener("abort", notify, { once: true });
+    try {
+      const cleanup = await module.activate(registrationApi(descriptor, track));
+      if (typeof cleanup === "function") owner.cleanup = cleanup;
+    } finally {
+      signal.removeEventListener("abort", notify);
+      owner.activating = undefined;
+    }
     owner.lifetime.signal.throwIfAborted();
     owner.ready = true; moduleActivity.value++;
   })();
@@ -353,6 +426,8 @@ function stopOwner(owner: ModuleOwner): Promise<void> {
     // Activation failure is an execution result, not failed retirement. It can
     // still return late cleanup after cancellation, which this same owner joins.
     await owner.startup.catch(() => {});
+    // A deadline ends readiness, not native import(). Never overlap its evaluation with a successor.
+    if (owner.evaluating) await owner.evaluating.catch(() => {});
     const failures = [...early];
     if (owner.cleanup && !owner.cleanupDone) {
       try { await owner.cleanup(); owner.cleanupDone = true; } catch (error) { failures.push(error); }
@@ -370,14 +445,19 @@ function sameDescriptor(left: WebPluginModuleDescriptor, right: WebPluginModuleD
   return left.rev === right.rev && sameWebPluginModuleInstances(left.instances, right.instances);
 }
 
+function sameModuleTarget(previous: WebPluginModuleDescriptor, target: WebPluginModuleDescriptor): boolean {
+  return previous.id === target.id && previous.pluginId === target.pluginId
+    && previous.version === target.version && previous.entryPath === target.entryPath
+    && previous.resourceMode === target.resourceMode && sameDescriptor(previous, target);
+}
+
 function setModuleTarget(slot: ModuleSlot, target?: WebPluginModuleDescriptor): void {
   const previous = slot.desired;
   // Duplicate catalog notices join the same read and its original deadline.
-  if (slot.work && previous && target && previous.id === target.id && previous.pluginId === target.pluginId
-    && previous.version === target.version && previous.entryPath === target.entryPath
-    && previous.resourceMode === target.resourceMode && sameDescriptor(previous, target)) return;
+  if (slot.work && previous && target && sameModuleTarget(previous, target)) return;
   slot.desired = target; slot.intent++; slot.failure = undefined;
   slot.preparation?.abort();
+  if (slot.owner?.loading) cancelOwner(slot.owner);
 }
 
 async function driveModule(slot: ModuleSlot, initialPriority?: RequestPriority): Promise<void> {
@@ -461,6 +541,7 @@ function startModuleWork(id: string, slot: ModuleSlot, priority?: RequestPriorit
   if (slot.work) return slot.work;
   const work = driveModule(slot, priority); slot.work = work;
   const finished = (failed: boolean, error?: unknown) => {
+    acknowledgeForeground(slot);
     if (failed) {
       slot.failure = { error };
       console.warn(`Web plugin module lifecycle failed; unrelated modules remain available: ${id}.`, error);
@@ -518,6 +599,19 @@ async function syncIntent(epoch: number, prefetched?: PrefetchedModuleCatalog, p
   }
   if (epoch !== metadataEpoch) throw new Error('Web module catalog intent was revoked.');
   const desired = new Map(catalog.modules.map(item => [item.id, item]));
+  const visible = new Set<string>();
+  const retained = new Set<string>();
+  let pageHint: typeof webPluginRecoverySnapshot.value;
+  if (presentation && !presentation.partial && !catalog.unidentified && !catalog.invalidIds.size
+    && matchesWebPluginModuleCatalog(catalog, presentation)) {
+    const instances = new Set<string>();
+    for (const entry of availableWebContributions(presentation)) {
+      const value = entry as { instanceId: string; kind?: string };
+      if (value.kind === "page") instances.add(value.instanceId);
+      if (value.kind === "page" || value.kind === "theme") visible.add(value.instanceId);
+    }
+    pageHint = { presentation, instances, retained };
+  }
   const work: Promise<void>[] = [];
   deferredReplacement = false;
   const groups = new Map<string, { target: WebPluginModuleDescriptor; previous: { id: string; slot: ModuleSlot }[] }>();
@@ -549,7 +643,13 @@ async function syncIntent(epoch: number, prefetched?: PrefetchedModuleCatalog, p
     }
     const primary = previous.find(entry => entry.id === target.id) ?? previous[0]!;
     const { id, slot } = primary;
+    const owner = slot.owner;
+    if (pageHint && owner?.ready && !owner.lifetime.signal.aborted && sameModuleTarget(owner.descriptor, target)) {
+      for (const { instanceId } of target.instances) if (pageHint.instances.has(instanceId)) retained.add(instanceId);
+    }
     setModuleTarget(slot, target);
+    // A publication can expose a page without changing its package revision.
+    if (slot.initialWindow && target.instances.some(item => visible.has(item.instanceId))) slot.initialWindow.promote(slot);
     slot.retiringPeers = previous.filter(entry => entry !== primary).map(entry => ({ ...entry, owner: entry.slot.owner }));
     if (slot.owner) {
       const revoked = slot.owner.descriptor.instances.some(instance => !target.instances.some(next => next.instanceId === instance.instanceId));
@@ -557,19 +657,29 @@ async function syncIntent(epoch: number, prefetched?: PrefetchedModuleCatalog, p
     }
     work.push(startModuleWork(id, slot));
   }
-  for (const { descriptor, priority } of startupOrder(desired, catalog.snapshot, presentation)) {
+  const startup = startupOrder(desired, catalog.snapshot, presentation);
+  const initial = pageHint && startup.some(item => item.priority === "low")
+    ? initialManifestWindow(startup.filter(item => item.priority === "high").length) : undefined;
+  for (const { descriptor, priority } of startup) {
     const id = descriptor.id;
     const slot: ModuleSlot = { desired: descriptor, intent: 1, processed: 0 };
+    if (initial && priority === "low" && descriptor.resourceMode === "package") slot.initialWindow = initial;
+    if (initial && priority === "high") slot.foregroundStarted = initial.finish;
     modules.set(id, slot); work.push(startModuleWork(id, slot, priority));
   }
+  webPluginRecoverySnapshot.value = pageHint;
   moduleActivity.value++;
   return { work, failures: catalog.failures };
 }
 
 /** Reactive intent state only; removed owners remain joined but cannot hold a healthy page loading. */
-export function webPluginModulesPending(): boolean {
+export function webPluginModulesPending(presentation?: WebPluginCatalog | null): boolean {
   void moduleActivity.value;
-  return [...modules.values()].some(slot => !!slot.desired && !!slot.work && !slot.failure
+  const pageHint = webPluginRecoverySnapshot.value;
+  const pages = presentation && pageHint?.presentation === presentation ? pageHint.instances : undefined;
+  return [...modules.values()].some(slot => !!slot.desired && !!slot.work && !slot.failure && !slot.owner?.loading?.aborted
+    && (!pages || slot.desired.instances.some(item => pages.has(item.instanceId)))
+    && (!presentation || !slot.owner?.activating?.aborted)
     && (!slot.owner?.ready || slot.owner.lifetime.signal.aborted || !sameDescriptor(slot.owner.descriptor, slot.desired)));
 }
 
@@ -589,6 +699,7 @@ export async function refreshWebPluginModules(options: Readonly<{ initialization
 /** Revoke this snapshot immediately; later explicit catalogs can start independent new owners. */
 export function disposeWebPluginModules(): Promise<void> {
   disposing = true; deferredReplacement = false; metadataEpoch++;
+  webPluginRecoverySnapshot.value = undefined;
   catalogRead?.abort(new Error('Web module catalog intent was revoked.'));
   const work: Promise<unknown>[] = [syncQueue];
   try {

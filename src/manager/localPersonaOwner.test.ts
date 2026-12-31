@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
-import { assertLocalPersonaOwner, localPersonaMessageDirectories, localPersonaRoleForAgentTask, localPersonaRoleForHooks, localPersonaRuntimeForDelivery, routeHasLocalPersonaBinding } from "./localPersonaOwner.js";
+import { assertLocalPersonaOwner, localPersonaMessageDirectories, localPersonaRoleForAgentTask, localPersonaRuntimeForDelivery, routeHasLocalPersonaBinding } from "./localPersonaOwner.js";
 
 const local = { id: "local-route", agentRoleId: "Shared" };
 const remote = { id: "remote-route", agentRoleId: "Shared", agentRoleDeviceId: "source-pc" };
@@ -37,19 +37,21 @@ test("local plan deliveries select the local owner and reject explicit remote Ro
   assert.throws(() => localPersonaRuntimeForDelivery([localRuntime, { definition: { ...local, id: "second-local" } }], "Shared", "", roleId), /gatewayId is required/);
 });
 
-test("remote and mixed-owner Agent Hooks cannot bind the local namesake", () => {
-  assert.equal(localPersonaRoleForHooks([local], roleId), "Shared");
-  assert.throws(() => localPersonaRoleForHooks([remote], roleId), /REMOTE_PERSONA_OWNER_REQUIRED/);
-  assert.throws(() => localPersonaRoleForHooks([local, remote], roleId), /REMOTE_PERSONA_OWNER_REQUIRED/);
-  assert.throws(() => localPersonaRoleForHooks([local, { ...local, agentRoleId: "Other" }], roleId), /one local persona/);
-  assert.throws(() => assertLocalPersonaOwner(remote, "Role panel messages"), /REMOTE_PERSONA_OWNER_REQUIRED/);
+test("Agent task history never assigns a default local role to an unbound account", () => {
+  const account = { id: "Old__name", messageServiceConnection: true, agentRoleId: "" };
+  assert.equal(localPersonaRoleForAgentTask([account]), undefined);
+  assert.equal(localPersonaRoleForAgentTask([{ agentRoleId: " " }]), undefined);
+  assert.equal(localPersonaRoleForAgentTask([account], "Explicit"), "Explicit");
+  assert.equal(localPersonaRoleForAgentTask([local, account]), "Shared");
+  assert.equal(localPersonaRoleForAgentTask([local, { ...account, agentRoleId: "Other" }]), undefined);
 });
 
 test("Agent delivery history rejects remote and mixed owners even with a matching old local Hook binding", () => {
-  assert.equal(localPersonaRoleForAgentTask([remote], roleId, "Shared"), undefined);
-  assert.equal(localPersonaRoleForAgentTask([local, remote], roleId, "Shared"), undefined);
-  assert.equal(localPersonaRoleForAgentTask([local], roleId, "Shared"), "Shared");
-  assert.equal(localPersonaRoleForAgentTask([], roleId, "Shared"), "Shared");
-  assert.equal(localPersonaRoleForAgentTask([local], roleId, "Other"), undefined);
-  assert.equal(localPersonaRoleForAgentTask([], roleId), undefined);
+  assert.throws(() => assertLocalPersonaOwner(remote, "Role panel messages"), /REMOTE_PERSONA_OWNER_REQUIRED/);
+  assert.equal(localPersonaRoleForAgentTask([remote], "Shared"), undefined);
+  assert.equal(localPersonaRoleForAgentTask([local, remote], "Shared"), undefined);
+  assert.equal(localPersonaRoleForAgentTask([local], "Shared"), "Shared");
+  assert.equal(localPersonaRoleForAgentTask([], "Shared"), "Shared");
+  assert.equal(localPersonaRoleForAgentTask([local], "Other"), undefined);
+  assert.equal(localPersonaRoleForAgentTask([]), undefined);
 });

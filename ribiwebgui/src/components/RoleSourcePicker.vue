@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
-import { useRoleStore, roleForDisplay, roleRequest, type RoleSummary } from "../stores/roleStore";
-import { sortRolesByLastActive } from "../roleCatalogOrdering";
+import { useRoleStore, type RoleSummary } from "../stores/roleStore";
 import { useI18n } from "../i18n/index";
-import { RemotePersonaReferenceBrowser, bootstrapRemotePersonaService, remotePersonaServicePath } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
-import { personaSourceOptions as buildPersonaSourceOptions, personaSourceKey } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/personaSourcePresentation";
-import { userFacingError } from "../userFacingError";
+import { RemotePersonaReferenceBrowser } from "../roleClient/remotePersonaReference";
+import { personaSourceOptions as buildPersonaSourceOptions, personaSourceKey } from "../roleClient/personaSourcePresentation";
 import PersonaAvatar from "./PersonaAvatar.vue";
 
 const emit = defineEmits<{ select: [roleId: string, source: string] }>();
@@ -15,11 +13,12 @@ const remotePersona = reactive(new RemotePersonaReferenceBrowser());
 const open = ref(false);
 const query = ref("");
 const source = ref("");
-const items = ref<RoleSummary[]>([]);
-const loading = ref(false);
-const error = ref("");
-const partial = ref(false);
-let epoch = 0;
+const catalog = computed(() => store.catalogFor(source.value));
+const items = computed(() => catalog.value.items);
+const loading = computed(() => catalog.value.loading);
+const error = computed(() => catalog.value.error);
+const partial = computed(() => catalog.value.partial);
+let browsing: AbortController | undefined;
 const sources = computed(() => buildPersonaSourceOptions(store.meta, remotePersona.devices, store.sourceDeviceId, t));
 const selectedSource = computed(() => personaSourceKey(store.meta, store.sourceDeviceId));
 const selectedRole = computed(() => {
@@ -44,56 +43,50 @@ const visibleItems = computed(() => {
   return items.value.filter(role => `${role.title ?? ""} ${role.roleId} ${role.error ?? ""}`.toLowerCase().includes(keyword));
 });
 
-async function browse(value: string): Promise<void> {
-  value = personaSourceKey(store.meta, value);
-  const current = ++epoch;
-  const previous = value === source.value && items.value.length ? [...items.value] : value === selectedSource.value ? [...store.catalog] : [];
-  source.value = value;
-  items.value = previous;
-  error.value = "";
-  partial.value = false;
-  loading.value = true;
-  try {
-    if (value) await bootstrapRemotePersonaService(value);
-    let cursor = "";
-    const collected: RoleSummary[] = [];
-    do {
-      const path = `/api/roles?limit=25&activity=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-      const page = await roleRequest<{ roles: RoleSummary[]; nextCursor: string | null }>(value ? remotePersonaServicePath(value, path) : path);
-      if (current !== epoch) return;
-      collected.push(...page.roles.map(role => roleForDisplay(role, value)));
-      cursor = page.nextCursor || "";
-      const received = new Set(collected.map(role => role.roleId));
-      items.value = sortRolesByLastActive(cursor ? [...collected, ...previous.filter(role => !received.has(role.roleId))] : collected);
-      partial.value = Boolean(cursor);
-    } while (cursor);
-  } catch (failure) {
-    if (current === epoch) {
-      const status = (failure as { status?: number }).status;
-      if (status === 401 || status === 403) { items.value = []; partial.value = false; }
-      else partial.value = items.value.length > 0;
-      error.value = userFacingError(failure);
-    }
-  } finally {
-    if (current === epoch) loading.value = false;
-  }
+function stopBrowsing(): void {
+  browsing?.abort();
+  browsing = undefined;
+}
+function browse(value: string, refresh = false): void {
+  if (!open.value) return;
+  const key = personaSourceKey(store.meta, value);
+  if (key !== source.value) stopBrowsing();
+  source.value = key;
+  const state = store.catalogFor(key);
+  if (state.loading && browsing && !browsing.signal.aborted) return;
+  // The active role page owns its own read. Browsing a second computer may be
+  // cancelled without invalidating that page or starting a parallel catalog.
+  const controller = key !== selectedSource.value ? new AbortController() : undefined;
+  browsing = controller;
+  const options = controller ? { signal: controller.signal } : undefined;
+  const load = !state.loading && (refresh || !!key)
+    ? store.loadCatalog(key, options)
+    : store.ensureCatalog(key, options);
+  // Errors, partial results and authorization revocations belong to this catalog.
+  void load.catch(() => {}).finally(() => { if (browsing === controller) browsing = undefined; });
 }
 function toggle(value: boolean): void {
+  if (open.value === value) return;
   open.value = value;
-  if (value) {
-    query.value = "";
-    void remotePersona.refreshDevices();
-    void browse(store.sourceDeviceId);
-  } else ++epoch;
+  if (!value) { stopBrowsing(); return; }
+  query.value = "";
+  if (!remotePersona.devicesLoading) void remotePersona.refreshDevices();
+  browse(store.sourceDeviceId);
 }
-function choose(roleId: string): void {
+function choose(role: RoleSummary): void {
+  if (!open.value || role.error || !items.value.includes(role)) return;
+  const { roleId } = role;
   emit("select", roleId, source.value);
   toggle(false);
 }
-watch(() => store.sourceDeviceId, deviceId => {
-  if (deviceId && !open.value) void remotePersona.refreshDevices();
-}, { immediate: true });
-onBeforeUnmount(() => { ++epoch; remotePersona.invalidate(); });
+watch(() => store.meta.managerInstanceId, () => {
+  toggle(false);
+  remotePersona.invalidate();
+  remotePersona.devices = [];
+  remotePersona.devicesLoading = false;
+  remotePersona.devicesError = "";
+}, { flush: "sync" });
+onBeforeUnmount(() => { toggle(false); remotePersona.invalidate(); });
 </script>
 
 <template>
@@ -141,8 +134,8 @@ onBeforeUnmount(() => { ++epoch; remotePersona.invalidate(); });
           </div>
           <v-progress-linear v-if="loading" indeterminate color="secondary" :aria-label="t('加载中')" />
           <v-list class="role-source-level" :aria-label="t('选择角色')" bg-color="transparent">
-            <v-alert v-if="error" :type="partial?'warning':'error'" variant="tonal" density="compact"><span v-if="partial">{{ t('角色目录暂未完整更新，已有角色仍可选择。') }} </span>{{ error }}<v-btn variant="text" @click="browse(source)">{{ t('重试') }}</v-btn></v-alert>
-            <v-list-item v-for="role in visibleItems" :key="role.roleId" class="role-source-role" :title="role.title || role.roleId" :subtitle="role.error || (role.title !== role.roleId ? role.roleId : undefined)" :disabled="!!role.error" :active="source === selectedSource && role.roleId === store.selectedRoleId" color="secondary" rounded="lg" @click="choose(role.roleId)">
+            <v-alert v-if="error" :type="partial?'warning':'error'" variant="tonal" density="compact"><span v-if="partial">{{ t('角色目录暂未完整更新，已有角色仍可选择。') }} </span>{{ error }}<v-btn variant="text" @click="browse(source, true)">{{ t('重试') }}</v-btn></v-alert>
+            <v-list-item v-for="role in visibleItems" :key="role.roleId" class="role-source-role" :title="role.title || role.roleId" :subtitle="role.error || (role.title !== role.roleId ? role.roleId : undefined)" :disabled="!!role.error" :active="source === selectedSource && role.roleId === store.selectedRoleId" color="secondary" rounded="lg" @click="choose(role)">
               <template #prepend><PersonaAvatar :role-id="role.roleId" :avatar-url="role.avatarUrl" :size="38" /></template>
               <template #append><v-icon v-if="source === selectedSource && role.roleId === store.selectedRoleId" icon="mdi-check" size="20" color="secondary" /></template>
             </v-list-item>

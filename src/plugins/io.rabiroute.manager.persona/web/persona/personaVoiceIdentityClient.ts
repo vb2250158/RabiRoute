@@ -87,24 +87,24 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   const body = await response.json().catch(() => ({})) as ApiEnvelope<T>;
   if (!response.ok || body.code !== 0 || body.data == null) {
-    throw new Error(body.message || `Persona voice request failed (HTTP ${response.status}).`);
+    throw Object.assign(new Error(body.message || `Persona voice request failed (HTTP ${response.status}).`), { status: response.status });
   }
   return body.data;
 }
 
 const personaVoiceIdentityClient = {
-  summary(roleId: string, from: string, to: string): Promise<PersonaVoiceSummaryResult> {
+  summary(roleId: string, from: string, to: string, signal?: AbortSignal): Promise<PersonaVoiceSummaryResult> {
     const query = new URLSearchParams({
       from,
       to,
       includeArchives: "true",
       includeDetails: "false"
     });
-    return request<PersonaVoiceSummaryResult>(`${roleEndpoint(roleId, "voice-transcripts")}?${query}`);
+    return request<PersonaVoiceSummaryResult>(`${roleEndpoint(roleId, "voice-transcripts")}?${query}`, signal ? { signal } : undefined);
   },
 
-  identities(roleId: string): Promise<PersonaVoiceIdentityListResult> {
-    return request<PersonaVoiceIdentityListResult>(roleEndpoint(roleId, "voice-identities"));
+  identities(roleId: string, signal?: AbortSignal): Promise<PersonaVoiceIdentityListResult> {
+    return request<PersonaVoiceIdentityListResult>(roleEndpoint(roleId, "voice-identities"), signal ? { signal } : undefined);
   },
 
   update(roleId: string, patch: PersonaVoiceIdentityPatch): Promise<PersonaVoiceIdentityMutationResult> {

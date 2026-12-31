@@ -73,3 +73,32 @@ test("reuses completed days, refreshes recent receipts, and isolates a different
   assert.deepEqual(await read(device, historic, "UTC", signal, true), { rows: [], unreported: 0, state: "unavailable", accessDenied: true });
   assert.equal((await read(device, historic, "UTC", signal)).rows.length, 0);
 });
+
+test("model history ignores a late body and drops cached days after removal", async t => {
+  const deadline = new AbortController(), owner = new AbortController();
+  let status = 200, hold = false, reads = 0;
+  const read = createModelUsageReader(() => Date.parse("2026-12-08T12:00:00Z"));
+  const device = { id: "local", instanceId: "local", kind: "host", local: true, status: "online" } as const;
+  const range = { from: "2026-12-08", to: "2026-12-08" };
+  t.mock.method(AbortSignal, "timeout", () => hold ? deadline.signal : new AbortController().signal);
+  t.mock.method(globalThis, "fetch", async () => {
+    reads++;
+    if (hold) return { ok: true, status, json: () => new Promise(() => {}) };
+    if (status === 404) return new Response(null, { status });
+    return Response.json({ items: [{ id: "one", startedAt: "2026-12-08T10:00:00Z", status: "succeeded", usage: { inputTokens: 7 } }] });
+  });
+  const refresh = (force = false) => read(device, range, "UTC", owner.signal, force);
+  assert.equal((await refresh()).rows.length, 1);
+  hold = true;
+  const delayed = refresh(true);
+  await new Promise(resolve => setImmediate(resolve));
+  deadline.abort();
+  const lagged = await delayed;
+  assert.equal(lagged.state, "unavailable");
+  assert.equal(lagged.rows.length, 1);
+  hold = false;
+  status = 404;
+  assert.deepEqual(await refresh(true), { rows: [], state: "uninstalled", unreported: 0 });
+  assert.equal((await refresh()).rows.length, 0);
+  assert.equal(reads, 4);
+});

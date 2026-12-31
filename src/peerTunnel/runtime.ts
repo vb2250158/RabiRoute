@@ -814,8 +814,12 @@ export class PeerTunnelRuntime {
       this.accepting++;
       let phase = "discovery";
       try {
-        const peer = await this.target(value.source);
+        // Only discovery is an observation. A registration must drain before native
+        // stop, while selections sharing the read and admitted dials retain ownership.
+        this.observations.signal.throwIfAborted();
+        const peer = await waitForPeer(this.target(value.source), this.observationSignal(signal));
         signal.throwIfAborted();
+        this.observations.signal.throwIfAborted();
         phase = "dial";
         const session = await this.raceLan(this.lanDials(peer, async (channel, attempt) =>
           establishTunnel(channel, this.identity, grant, false, attempt), value.invitationId), signal);

@@ -46,6 +46,7 @@ export class ManagerGatewayRuntimeService<
 > {
   private readonly recoveries = new Map<string, GatewayRecovery<TRuntime>>();
   private recoveryClosed = false;
+  private readonly retiring = new Map<string, { owner: TRuntime; waiting?: TRuntime }>();
 
   constructor(
     private readonly store: ManagerGatewayRuntimeStore<TRuntime>,
@@ -75,6 +76,7 @@ export class ManagerGatewayRuntimeService<
       existing.definition = definition;
       if (definitionChanged) {
         existing.needsRestart = true;
+        this.cancelWaitingStart(existing);
         this.clearRecovery(id);
       }
     }
@@ -85,12 +87,44 @@ export class ManagerGatewayRuntimeService<
       const runtime = this.store.get(id);
       if (runtime) {
         runtime.needsRestart = false;
+        this.cancelWaitingStart(runtime);
         if (this.callbacks.isRunning(runtime)) {
           this.callbacks.stopRuntime(runtime);
+          // A stop request is not an exit. Preserve the old child independently of the live catalog.
+          if (this.callbacks.isRunning(runtime)) this.retiring.set(id, { owner: runtime });
         }
       }
       this.store.delete(id);
     }
+  }
+
+  retiringRuntimes(): TRuntime[] {
+    return [...this.retiring.values()].map(item => item.owner);
+  }
+
+  /** Release only the exact removed child. A later manual stop or catalog removal wins. */
+  retiredAfterExit(owner: TRuntime): void {
+    const id = owner.definition.id;
+    const retirement = this.retiring.get(id);
+    if (retirement?.owner !== owner || this.callbacks.isRunning(owner)) return;
+    this.retiring.delete(id);
+    const waiting = retirement.waiting;
+    if (waiting && !this.recoveryClosed && this.store.get(id) === waiting) {
+      const failures = this.startInBackground(id);
+      if (failures.length) this.callbacks.onRecoverySettled?.(waiting, failures);
+    }
+  }
+
+  private deferStart(runtime: TRuntime): boolean {
+    const retirement = this.retiring.get(runtime.definition.id);
+    if (!retirement) return false;
+    retirement.waiting = runtime;
+    return true;
+  }
+
+  private cancelWaitingStart(runtime: TRuntime): void {
+    const retirement = this.retiring.get(runtime.definition.id);
+    if (retirement?.waiting === runtime) retirement.waiting = undefined;
   }
 
   reconcile(): void {
@@ -127,7 +161,7 @@ export class ManagerGatewayRuntimeService<
   }
 
   private startCurrent(runtime: TRuntime): boolean {
-    if (this.callbacks.isRunning(runtime)) return false;
+    if (this.callbacks.isRunning(runtime) || this.deferStart(runtime)) return false;
 
     this.callbacks.startRuntime(runtime);
     runtime.needsRestart = false;
@@ -149,6 +183,7 @@ export class ManagerGatewayRuntimeService<
   stop(id: string): boolean {
     const runtime = this.requireRuntime(id);
     this.clearRecovery(id);
+    this.cancelWaitingStart(runtime);
     runtime.needsRestart = false;
     if (!this.callbacks.isRunning(runtime)) return false;
 
@@ -159,6 +194,7 @@ export class ManagerGatewayRuntimeService<
   restart(id: string): boolean {
     const runtime = this.requireRuntime(id);
     this.clearRecovery(id);
+    if (this.deferStart(runtime)) return false;
     if (this.callbacks.restartRuntime) {
       this.callbacks.restartRuntime(runtime);
       return true;
@@ -173,6 +209,7 @@ export class ManagerGatewayRuntimeService<
 
   stopAll(): void {
     const failures: unknown[] = [];
+    for (const retirement of this.retiring.values()) retirement.waiting = undefined;
     for (const id of this.recoveries.keys()) this.clearRecovery(id);
     for (const runtime of [...this.store.values()]) {
       try {

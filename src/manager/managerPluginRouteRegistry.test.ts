@@ -131,6 +131,31 @@ test("a VM timeout before API compilation starts resumes the pending slice once"
   } finally { Script.prototype.runInContext = original; }
 });
 
+test("distinct compilation slices can each recover one timeout before their callback starts", async t => {
+  const registry = new ManagerPluginRouteRegistry();
+  const controller = new AbortController();
+  t.mock.method(performance, "now", () => 0);
+  const original = Script.prototype.runInContext;
+  const batch = Array.from({ length: 17 }, (_, index) => asynchronousOperation(index));
+  let attempts = 0;
+  Script.prototype.runInContext = function (this: Script, ...args: Parameters<Script["runInContext"]>) {
+    if ([1, 3, 5].includes(++attempts)) {
+      assert.equal(registry.catalogSnapshot().operations.length, 0);
+      throw Object.assign(new Error("VM did not start this slice"), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" });
+    }
+    return Reflect.apply(original, this, args);
+  };
+  try {
+    const registration = await registry.registerOperationsAsync("owner", batch, controller.signal);
+    try {
+      assert.equal(attempts, 6);
+      const published = registry.catalogSnapshot().operations.map(entry => entry.contract.operationId).sort();
+      assert.deepEqual(published, batch.map(item => item.contract.operationId).sort());
+    } finally { await registration.dispose(); }
+    assert.equal(registry.catalogSnapshot().operations.length, 0);
+  } finally { Script.prototype.runInContext = original; }
+});
+
 test("a repeated startup timeout or cancellation leaves API registration unpublished", async () => {
   const original = Script.prototype.runInContext;
   try {

@@ -3,8 +3,9 @@ import { useRouter, type LocationQueryRaw, type RouteLocationRaw } from "vue-rou
 import { managerAccessToken, managerEventSource } from "../managerApi";
 import { userFacingError } from "../userFacingError";
 import { useRoleStore } from "../stores/roleStore";
+import { roleAgentSessionsPath } from "../roleScopedNavigation";
 import { pluginCatalogStore } from "../pluginCatalogStore";
-import { sharedQuery, useSharedDirectory, type SharedSession } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/sharedAgentWorkspaces";
+import { sharedQuery, useSharedDirectory, type SharedSession } from "../agentSessions/state/sharedAgentWorkspaces";
 import { agentAvatarPresentation } from "../agentAdapters/agentAvatarPresentation";
 import { previewAccessDenied } from "../readPreviewCache";
 import { workspaceKey } from "./navigation";
@@ -12,10 +13,10 @@ import { sessionState, type SessionStatus } from "../historySessionState";
 import {
   readSessionDirectory, directoryAgent, agentSessionProject,
   type SessionDirectory, type PersonaAgentTask
-} from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient";
+} from "../agentSessions/state/agentSessionClient";
 import {
   readAgentSessionOverview, readAgentSessionSelection, writeAgentSessionOverview
-} from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache";
+} from "../agentSessions/state/agentSessionCache";
 import { ComputerControlClient } from "../../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlClient";
 import type { ComputerTarget } from "../../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlPresentation";
 
@@ -115,11 +116,20 @@ function createDirectory(api: Workspace) {
   const readers = ref(0);
   const sessions = shallowRef<SessionRow[]>([]);
   const devices = shallowRef<ComputerTarget[]>([]);
+  const deviceRevision = ref(0);
+  const stale = (rows: ComputerTarget[]) => rows.map(pc => ({ ...pc, status: "unknown" as const }));
   const error = ref(""), deviceError = ref("");
   const loading = ref(false), finding = ref(false);
   const partial = ref(false);
   const connected = ref(false), emptySnapshot = ref(false);
   const agentAccess = computed(() => readers.value > 0 && api.links.value.has("role.agent-sessions"));
+  // App keeps the source query on role-scoped links, including the old page with no role selected yet.
+  const standalone = computed(() => {
+    const target = api.links.value.get("role.agent-sessions")?.to;
+    return target === "/agent-sessions" || target === roleAgentSessionsPath("");
+  });
+  const sessionRole = computed(() => standalone.value ? "" : api.roles.selectedRoleId);
+  const sessionSource = computed(() => standalone.value ? "" : api.roles.sourceDeviceId);
   const deviceAccess = computed(() => readers.value > 0 && api.links.value.has("global.device-link"));
   const shared = useSharedDirectory(() => agentAccess.value);
   // An unavailable grant is partial data even after a successful HTTP response.
@@ -149,7 +159,9 @@ function createDirectory(api: Workspace) {
   const noSessions = computed(() => connected.value && emptySnapshot.value && !loading.value && !partial.value && !error.value
     && shared.confirmedEmpty.value && !allSessions.value.length);
   const canContinue = computed(() => {
-    const saved = readAgentSessionSelection(api.roles.sourceDeviceId, api.roles.selectedRoleId);
+    if (!agentAccess.value) return;
+    const saved = standalone.value || sessionRole.value
+      ? readAgentSessionSelection(sessionSource.value, sessionRole.value) : undefined;
     return sessions.value.find(r => r.entry === saved?.entry && r.thread === saved?.taskId)
       || sessions.value.find(r => r.status !== "offline" && r.status !== "stale") || sessions.value[0];
   });
@@ -171,7 +183,7 @@ function createDirectory(api: Workspace) {
     clearTimeout(timer);
     timer = 0;
     const task = directory = new AbortController();
-    const { selectedRoleId: role, sourceDeviceId: source } = api.roles;
+    const role = sessionRole.value, source = sessionSource.value, independent = standalone.value;
     loading.value = true;
     try {
       const snapshot = await readSessionDirectory(fetch, task.signal);
@@ -188,7 +200,7 @@ function createDirectory(api: Workspace) {
       if (task.signal.aborted) return;
       if (previewAccessDenied((e as { status?: number }).status)) {
         sessions.value = [];
-        if (role) writeAgentSessionOverview(source, role, undefined);
+        if (independent || role) writeAgentSessionOverview(source, role, undefined);
       } else sessions.value = sessions.value.map(row => ({ ...row, status: "stale" }));
       error.value = userFacingError(e);
     } finally {
@@ -208,7 +220,6 @@ function createDirectory(api: Workspace) {
     const task = discovery = new AbortController();
     const client = new ComputerControlClient(undefined, managerAccessToken());
     finding.value = true;
-    const stale = (rows: ComputerTarget[]) => rows.map(pc => ({ ...pc, status: "unknown" as const }));
     let acceptPreview = !devices.value.length;
     if (acceptPreview) void client.list(task.signal, "local").then(result => {
       if (!task.signal.aborted && acceptPreview) {
@@ -244,9 +255,9 @@ function createDirectory(api: Workspace) {
     clearTimeout(timer);
     timer = 0;
   }
-  watch([agentAccess, () => api.roles.selectedRoleId, () => api.roles.sourceDeviceId, shared.accountId], ([enabled, role, source, account], previous) => {
+  watch([agentAccess, sessionRole, sessionSource, shared.accountId, standalone], ([enabled, role, source, account, independent], previous) => {
     if (!enabled || previous[3] !== account) reconnectPending = false;
-    const sameView = previous[0] && previous[1] === role && previous[2] === source;
+    const sameView = previous[0] && previous[1] === role && previous[2] === source && previous[4] === independent;
     // Resolving the initial profile must not replace a fresh local list with an older preview.
     // A change of signed-in account drops every row until its own request completes.
     const resolving = enabled && sameView && previous[3] === undefined;
@@ -254,7 +265,7 @@ function createDirectory(api: Workspace) {
     sessions.value = resolving ? sessions.value.filter(row => row.entry.startsWith("local\u0000")) : [];
     error.value = "";
     if (!enabled) return;
-    const cache = !sameView && role && readAgentSessionOverview(source, role);
+    const cache = !sameView && (independent || role) && readAgentSessionOverview(source, role);
     if (cache) {
       const rows = new Map<string, SessionRow>();
       for (const page of cache.pages) if (page.sourceId) collect(rows, page.sourceId, page.key, page.agent.provider,
@@ -279,8 +290,7 @@ function createDirectory(api: Workspace) {
         if (!sessions.value.length || shared.loading.value || shared.error.value || sharedSearch.value.incomplete) {
           void shared.refresh(true);
         }
-        if (finding.value || deviceError.value) void loadDevices();
-        if (!role && !source && !sessions.value.length && !api.roles.catalogFor("").items.length) {
+        if (!independent && !role && !source && !sessions.value.length && !api.roles.catalogFor("").items.length) {
           void api.roles.loadCatalog("").catch(() => {});
         }
       }
@@ -289,12 +299,45 @@ function createDirectory(api: Workspace) {
     });
     void refreshThreads();
   }, { immediate: true });
-  watch([deviceAccess, shared.accountId], ([enabled]) => {
+  function resetDevices() {
+    deviceRevision.value++;
     discovery?.abort();
     finding.value = false;
     deviceError.value = "";
     devices.value = [];
-    if (enabled) void refreshDevices();
+    if (deviceAccess.value) void refreshDevices();
+  }
+  watch([deviceAccess, shared.accountId], ([enabled], _, cleanup) => {
+    resetDevices();
+    if (!enabled) return;
+    // Share the Manager transport, but keep device recovery independent of Agent/role access.
+    const stream = managerEventSource("/api/events");
+    let opened = false, interrupted = false;
+    function suspend() {
+      if (interrupted) return;
+      interrupted = true;
+      deviceRevision.value++;
+      discovery?.abort();
+      finding.value = false;
+      devices.value = stale(devices.value);
+      deviceError.value = "部分设备暂时无法同步";
+    }
+    function ready() {
+      // The initial ready can be a replay from the shell's existing connection.
+      if (interrupted || opened) {
+        suspend();
+        interrupted = false;
+        void loadDevices();
+      }
+      opened = true;
+    }
+    stream.addEventListener("error", suspend);
+    stream.addEventListener("ready", ready);
+    cleanup(() => {
+      stream.removeEventListener("error", suspend);
+      stream.removeEventListener("ready", ready);
+      stream.close();
+    });
   }, { immediate: true });
   document.addEventListener("visibilitychange", visible);
   onScopeDispose(() => {
@@ -302,5 +345,5 @@ function createDirectory(api: Workspace) {
     discovery?.abort();
     document.removeEventListener("visibilitychange", visible);
   });
-  return { ...api, readers, sessions: allSessions, noSessions, sharedSearch, devices, canContinue, loading, finding, error, deviceError, refreshThreads, refreshDevices, partial, agentAccess, deviceAccess };
+  return { ...api, readers, sessions: allSessions, noSessions, standaloneSessions: standalone, sharedSearch, devices, deviceRevision, resetDevices, canContinue, loading, finding, error, deviceError, refreshThreads, refreshDevices, partial, agentAccess, deviceAccess };
 }

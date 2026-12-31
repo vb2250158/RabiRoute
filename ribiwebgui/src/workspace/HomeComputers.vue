@@ -12,7 +12,7 @@ import { useWorkspace } from "./directory";
 
 const ComputerRemoteDesktop = defineAsyncComponent(() =>
   import("../../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerRemoteDesktop.vue"));
-const props = defineProps<{ devices: ComputerTarget[] }>();
+const props = defineProps<{ devices: ComputerTarget[]; deviceRevision: number }>();
 const { t } = useI18n();
 const { deviceLink } = useWorkspace();
 const client = new ComputerControlClient(undefined, managerAccessToken());
@@ -37,13 +37,17 @@ async function open(pc: ComputerTarget) {
   if (active.value || remote.value || !accessible(pc)) return;
   active.value = pc.id;
   error.value = "";
+  const scope = props.deviceRevision, token = managerAccessToken() ?? "";
+  const current = () => !disposed && scope === props.deviceRevision && token === (managerAccessToken() ?? "")
+    && props.devices.some(row => row.id === pc.id && row.instanceId === pc.instanceId
+      && row.ownerDeviceId === pc.ownerDeviceId && accessible(row));
   try {
-    const result = await launchRemote(pc, readRemoteSettings(), quality(pc).maxWidth, managerAccessToken() ?? "");
-    if (disposed) return;
+    const result = await launchRemote(pc, readRemoteSettings(), quality(pc).maxWidth, token, current);
+    if (!current()) return;
     if (result === "browser") remote.value = pc;
     if (result === "uncertain") error.value = t("请检查桌面窗口，尚未确认远控是否打开。");
     if (result === "unavailable") error.value = t("未检测到桌面渲染模块。请先安装，或选择自动或浏览器渲染。");
-  } catch (e) { error.value = userFacingError(e); }
+  } catch (e) { if (current()) error.value = userFacingError(e); }
   finally { active.value = ""; }
 }
 async function close(result: Promise<boolean>) {

@@ -140,7 +140,11 @@ test("the role list draws Route lines from configuration only", () => {
 test("role cards keep message inputs compact and expose a read-only list", () => {
   const summary = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/components/RouteInputSummary.vue", import.meta.url), "utf8");
   assert.doesNotMatch(overviewSource, /grid-auto-rows:\s*1fr/);
-  assert.ok(overviewSource.includes(`class="route-add-input" :to="{ path: messageServicesPath(), query: { add: '1' } }"`));
+  // The actual page is selected by the active contributions in overview-capabilities.test.
+  const add = overviewSource.match(/<router-link\b[^>]*class="route-add-input"[^>]*>/)?.[0] ?? "";
+  assert.match(add, /v-else-if="gateway && messagePage"/);
+  assert.match(add, /:to="\{\s*path: messagePage,\s*query: \{ add: '1' \}\s*\}"/);
+  assert.match(overviewSource, /<span v-else class="route-flow-empty">/);
   assert.ok(overviewSource.includes('routeScopedAdaptersPath(store.configNameFor(gw))'));
   assert.match(summary, /entries\.slice\(0, 3\)/);
   assert.match(summary, /v-for="item in matches"/);

@@ -112,6 +112,7 @@ export type RemoteAgentTask = {
   originGatewayId: string;
   originReplyContext?: Record<string, unknown>;
   status: "queued" | "delivered" | "started" | "progress" | "completed" | "failed" | "interrupted";
+  callbackStatus?: "not_configured" | "blocked";
   createdAt: string;
   updatedAt: string;
   events: RemoteAgentTaskEvent[];
@@ -163,6 +164,8 @@ type RemoteAgentDeviceRecord = {
   connectionError?: string;
 };
 
+type GatewayCallbackGuard = (kind: "history" | "agent") => boolean;
+
 export type RemoteAgentHubOptions = {
   managerPort: number;
   managerHost?: string;
@@ -172,7 +175,8 @@ export type RemoteAgentHubOptions = {
   fileStoreDir?: string;
   connectionTimeoutMs?: number;
   getDefaultGatewayId: () => string | undefined;
-  onTaskEvent?: (task: RemoteAgentTask, event: RemoteAgentTaskEvent, signal: AbortSignal) => void | Promise<void>;
+  captureOrigin?: (gatewayId: string, profileId?: string, roleId?: string) => GatewayCallbackGuard;
+  onTaskEvent?: (task: RemoteAgentTask, event: RemoteAgentTaskEvent, signal: AbortSignal, current?: GatewayCallbackGuard) => void | Promise<void>;
   /** Manager-owned persistence hook for the persona conversation ledger. */
   onConversationRecord?: (record: MessageContextRecord, signal: AbortSignal) => void | Promise<void>;
 };
@@ -409,6 +413,7 @@ export class RemoteAgentHub {
   private readonly discovered = new Map<string, RemoteAgentDiscoveredDevice>();
   private readonly devices = new Map<string, RemoteAgentDeviceRecord>();
   private readonly tasks = new Map<string, RemoteAgentTask>();
+  private readonly origins = new WeakMap<RemoteAgentTask, GatewayCallbackGuard>();
   private readonly options: RemoteAgentHubOptions;
   private readonly activeCallbacks = new Set<Promise<void>>();
   private readonly callbackAbortController = new AbortController();
@@ -731,6 +736,8 @@ export class RemoteAgentHub {
     if (!message) {
       throw new Error("Missing remote Agent task message.");
     }
+    const origin = this.options.captureOrigin?.(originGatewayId,
+      contextString(request.originReplyContext, "routeProfileId"), contextString(request.originReplyContext, "roleId"));
     const files = this.prepareTaskFiles(request);
     assertAuthorized?.();
     const task: RemoteAgentTask = {
@@ -748,6 +755,7 @@ export class RemoteAgentHub {
       updatedAt: nowIso(),
       events: []
     };
+    const noRecipient = origin && !origin("agent"); if (origin) this.origins.set(task, origin);
     this.tasks.set(task.taskId, task);
     record.lastTaskAt = task.updatedAt;
     assertAuthorized?.();
@@ -759,9 +767,10 @@ export class RemoteAgentHub {
         sentAt: task.createdAt
       }
     }));
+    if (noRecipient) task.callbackStatus = "not_configured";
     this.patchTask(task.taskId, { status: "delivered", message: "Task delivered to remote Agent bridge." });
     const deliveredTask = this.tasks.get(task.taskId) ?? task;
-    this.emitConversationRecord(remoteAgentTaskRequestContextRecord(deliveredTask));
+    this.emitConversationRecord(remoteAgentTaskRequestContextRecord(deliveredTask), origin);
     return deliveredTask;
   }
 
@@ -791,11 +800,18 @@ export class RemoteAgentHub {
     assertAuthorized?.();
     const task = this.patchTask(event.taskId, storedEvent);
     const contextRecord = remoteAgentTaskEventContextRecord(task, storedEvent);
-    if (contextRecord) this.emitConversationRecord(contextRecord);
+    const origin = this.origins.get(task);
+    if (contextRecord) this.emitConversationRecord(contextRecord, origin);
+    if (task.status === "completed" || task.status === "failed" || task.status === "interrupted") this.origins.delete(task);
     this.trackCallback(
       Promise.resolve()
         .then(async () => {
-          await this.options.onTaskEvent?.(task, storedEvent, this.callbackAbortController.signal);
+          if (this.callbackAbortController.signal.aborted) return;
+          if (this.options.captureOrigin && !origin?.("agent")) {
+            if (contextRecord) task.callbackStatus ??= "blocked";
+            return;
+          }
+          await this.options.onTaskEvent?.(task, storedEvent, this.callbackAbortController.signal, origin);
         })
         .catch((error) => {
           if (this.callbackAbortController.signal.aborted) return;
@@ -810,10 +826,11 @@ export class RemoteAgentHub {
     return task;
   }
 
-  private emitConversationRecord(record: MessageContextRecord): void {
+  private emitConversationRecord(record: MessageContextRecord, origin?: GatewayCallbackGuard): void {
     this.trackCallback(
       Promise.resolve()
         .then(async () => {
+          if (this.callbackAbortController.signal.aborted || (this.options.captureOrigin && !origin?.("history"))) return;
           await this.options.onConversationRecord?.(record, this.callbackAbortController.signal);
         })
         .catch((error) => {

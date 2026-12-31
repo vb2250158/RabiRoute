@@ -6,6 +6,7 @@ import PluginCatalogRecoveryPage from "./pages/PluginCatalogRecoveryPage.vue";
 import { createImmediateRouteComponent } from "./immediateRouteComponent";
 import { finishRouteRender, startRouteRender } from "./performance/routeRender";
 import { createLazyRouteRecovery } from "./lazyRouteRecovery";
+import { alternateServiceLocation } from "./serviceNavigation";
 import { legacyMessageServiceLocation } from "./roleScopedNavigation";
 import { pluginCatalogStore } from "./pluginCatalogStore";
 import {
@@ -108,6 +109,10 @@ onTrustedWebPageRegistrationChange(change => {
     if (current.name === PLUGIN_RECOVERY_ROUTE_NAME && requestedPath.startsWith("/") && !requestedPath.startsWith("/plugin-recovery")) {
       const requestedRoute = router.resolve(requestedPath);
       if (requestedRoute.meta.pluginRouteId === change.registration.routeId) void router.replace(requestedRoute.fullPath);
+      else {
+        const alternate = alternateServiceLocation(requestedRoute, pluginCatalogStore.pages.value);
+        if (alternate && router.resolve(alternate).meta.pluginRouteId === change.registration.routeId) void router.replace(alternate);
+      }
     }
     return;
   }
@@ -132,6 +137,10 @@ router.afterEach(async (to, _from, failure) => {
 });
 
 router.beforeEach((to) => {
+  // Unregistered bookmarks arrive through the catch-all redirect on a cold load.
+  const requested = to.name === PLUGIN_RECOVERY_ROUTE_NAME ? to.redirectedFrom : to;
+  const alternate = requested && alternateServiceLocation(requested, pluginCatalogStore.pages.value);
+  if (alternate) return alternate;
   const messageServices = legacyMessageServiceLocation(to);
   if (messageServices) return messageServices;
   if (to.path === "/rabilink" && to.query.tab === "computer") {

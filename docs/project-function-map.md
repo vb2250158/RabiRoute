@@ -51,7 +51,9 @@ RibiWebGUI 的 `/#/docs` 现在是面向软件使用者的“使用手册”，�
 | 修改目标 | 对应入口 |
 | --- | --- |
 | 首页、全局搜索、分组和隐藏菜单 | `ribiwebgui/src/workspace/`、`App.vue` 和 `pluginNavigation.ts`。扩展页面通过插件导航注册。 |
-| Agent 会话、角色配置、计划与记忆 | Persona 插件的会话组件、WebGUI 的角色服务标签。会话沿用电脑、Agent 和原线程标识。 |
+| Agent 会话 | 「Agent 会话管理」与旧版角色入口共用 `ribiwebgui/src/agentSessions`，按原电脑、处理端与线程标识打开任务。 |
+| 消息账号与聊天记录 | 「消息端发现」提供 `#/message-accounts`。两套页面共用 `ribiwebgui/src/messageServices`，查询按网关、消息端和账号区分。 |
+| 角色配置、计划与记忆 | 「角色与人格」提供角色身份、角色设置和角色范围内的消息记录。 |
 | 插件控件、弹窗、桌面外观 | `ribiwebgui/src/themes/`、桌面插件的主题工坊和 Qt 的 `theme.py`、`theme_colors.py`。 |
 | 桌面组件编辑、安装与渲染 | 桌面插件的 `web/widgets/`、`src/widgetPackage.ts` 和 `src/manager/widgetStudio.ts`。托盘见[小组件设计](../desktop/tray-task-window/WIDGETS.md)，示例见[组件目录](../widgets/README.md)。 |
 
@@ -128,7 +130,7 @@ Cordis 同一 Fiber 的多个 disposer 通过 `Promise.all(...)` 并行执行，
 | 功能 | 当前状态 | 真源 / 数据 | 消费点 | 生效时机 | 副作用 | 入口 | 关键代码 | 文档 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | route 配置 | 已有 | `data/route/<configName>/adapterConfig.json` | manager 启动 gateway、`config.ts` 环境变量 | 保存配置并重启 / 同步 runtime 后 | 写配置文件，可能启停子进程 | WebGUI 路由页、`POST /gateways` | `src/manager/configRepository.ts`、`src/shared/gatewayConfigModel.ts` | `docs/routing-configuration.md` |
-| 角色绑定 | 已有，route 固定绑定 | `adapterConfig.json.agentRoleId`、`agentRoleFile` | `rolePathsForRoute(route)`、AgentPacket | 下一次 gateway 配置生效后 | 影响 AgentPacket 的角色路径和角色数据目录 | WebGUI 角色页 / 路由页 | `src/plugins/io.rabiroute.agent.codex/src/config.ts`、`src/shared/routePaths.ts` | `docs/routing-and-personas.md` |
+| 角色绑定 | 可选，独立账号按完整名称识别，角色操作按明确绑定核验 | `agentRoleId`、`agentRoleDeviceId`、`agentRoleFile` | `rolePathsForRoute(route)`、AgentPacket | 下一次 gateway 配置生效后 | 影响 AgentPacket 的角色路径和角色数据目录 | WebGUI 角色页 / 路由页 | `src/plugins/io.rabiroute.agent.codex/src/config.ts`、`src/shared/routePaths.ts` | `docs/routing-and-personas.md` |
 | 角色目录与跨角色消息 | 自动化合同已验证；待真实双角色 Desktop 验收 | 共享角色目录、Manager 运行时注册表、Route + 角色绑定凭据、持久投递回执 | Agent 查询可联系角色；POST 经统一角色面板服务投递，先由处理端接收再记成功；同 `deliveryId` 不重复执行 | 查询时读取；POST 时真实投递 | 目标 timeline 记录发送角色和 Route；失败只记尝试，不报告已送达 | `GET /api/personas`、`GET /api/personas/:personaId`、`POST /api/personas/:personaId/messages`、`GET /api/personas/messages/receipts/:deliveryId` | `src/plugins/io.rabiroute.manager.persona/src/manager/personaCatalog.ts`、`personaMessageAuthority.ts`、`personaMessagingRoutes.ts`、`rolePanelDelivery.ts` | `docs/rabi-agent-interfaces.md` |
 | 角色正文 | 已有 | `data/roles/<RoleId>/persona.md` | AgentPacket 注入角色路径，WebGUI 预览 | 下一次投递或页面刷新 | 无直接外发 | WebGUI 角色页、打开文件 | `src/routing/agentPacket.ts`、`src/plugins/io.rabiroute.manager.persona/web/pages/PersonaTemplatePage.vue` | `docs/routing-and-personas.md` |
 | 角色头像 | 已有 | `personaConfig.json.avatar` 指向角色目录内 PNG/JPEG/WebP/GIF | Manager 读取并通过受限图片 API 提供给 WebGUI；Qt 从既有 RoleContext 仓库读取同一配置事实 | 上传、移除或页面刷新后 | 内容寻址写入新图片并原子切换配置，成功后清理旧托管头像；不改变 Agent 语义 | 角色页、快速配置、Route 总览、语音页、角色面板 | `src/plugins/io.rabiroute.manager.persona/src/personaAvatar.ts`、`src/plugins/io.rabiroute.manager.persona/src/manager/personaAvatarRoutes.ts`、`ribiwebgui/src/components/PersonaAvatar.vue` | `docs/routing-and-personas.md` |

@@ -8,7 +8,7 @@ import type { MessageContextRecord } from "../../../../../src/messageContextStor
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { chatHistoryLabels, type HistoryChannel } from "../../../../../ribiwebgui/src/personaHistoryChannels";
 import { adapterLabel } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 
 type Source = "endpoint" | "chat" | "capture";
 type Entry = { id: string; time: number; channel: string; label: string; text?: string; image?: string; fullText?: string; originalMessageId?: string };
@@ -457,7 +457,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped src="./personaRecordingReview.css"></style>
-<style scoped src="./personaTimelineRuler.css"></style>
+<style scoped src="../../../../../ribiwebgui/src/components/timelineRuler.css"></style>
 <style scoped>
 .role-timeline { padding: 0 2px 16px; }
 .role-timeline .event-preview { max-height: calc(100% - 56px); margin-top: 36px; white-space: pre-wrap; overflow-wrap: anywhere; }

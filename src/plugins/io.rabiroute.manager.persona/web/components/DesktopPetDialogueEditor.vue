@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import { createDesktopPetClient, type DesktopPetDialogue } from "../../../../../ribiwebgui/src/desktopPetClient";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 
 const props = defineProps<{ personaId: string }>();
 const client = createDesktopPetClient(usePersonaService().fetch);

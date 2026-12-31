@@ -8,9 +8,9 @@ import RoleChatComposer from "./RoleChatComposer.vue";
 import { createRoleChatDraft, type RoleChatDraft } from "./roleChatDraft";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { roleConfigLocation, roleMessageHistoryPath } from "../../../../../ribiwebgui/src/roleScopedNavigation";
-import PersonaChatHistory from "../../../io.rabiroute.manager.persona/web/components/PersonaChatHistory.vue";
+import PersonaChatHistory from "../../../../../ribiwebgui/src/roleClient/components/PersonaChatHistory.vue";
 import { useRoleChatProgress, type RoleProgressSource } from "./roleChatProgress";
-import { providePersonaService } from "../../../io.rabiroute.manager.persona/web/persona/personaServiceClient";
+import { providePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 import type { RoleChatRow } from "../../../../roleChatLedger";
 import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.vue";
 
@@ -46,6 +46,7 @@ const older = ref(false);
 const loading = ref(true);
 const loadingOlder = ref(false);
 const loadError = ref("");
+const olderError = ref("");
 const latestCursor = computed(() => messages.value.at(-1)?.cursor);
 let stream: EventSource | undefined;
 let read: AbortController | undefined;
@@ -63,6 +64,20 @@ async function api<T>(suffix = "", init?: RequestInit): Promise<T> {
 }
 
 type Page = { messages: RoleChatRow[]; hasMore: boolean };
+
+// Bound only the page GET and its response body, never a draft upload or send.
+async function readPage(suffix: string, owner: AbortSignal) {
+  const deadline = AbortSignal.timeout(15000);
+  const signal = AbortSignal.any([owner, deadline]);
+  try {
+    const page = await api<Page>(suffix, { signal });
+    signal.throwIfAborted();
+    return page;
+  } catch (error) {
+    if (deadline.aborted && !owner.aborted) throw new Error(t("读取聊天记录超时，请重试。"));
+    throw error;
+  }
+}
 
 function merge(rows: RoleChatRow[]) {
   now.value = new Date();
@@ -116,7 +131,7 @@ async function sync() {
     do {
       requested = false;
       const cursor = latestCursor.value;
-      const page = await api<Page>(cursor === undefined ? "" : `?after=${cursor}`, { signal: request.signal });
+      const page = await readPage(cursor === undefined ? "" : `?after=${cursor}`, request.signal);
       if (request.signal.aborted) return;
       followEnd = nearEnd();
       merge(page.messages);
@@ -176,6 +191,8 @@ function onActiveChange() {
     read?.abort();
     read = undefined;
     readOlder?.abort();
+    readOlder = undefined;
+    loadingOlder.value = false;
     return;
   }
   if (stream) return;
@@ -200,12 +217,13 @@ function onActiveChange() {
 
 async function loadOlder() {
   const first = messages.value[0];
-  if (!first || loadingOlder.value) return;
+  if (!first || !stream || disposed || loadingOlder.value) return;
   const request = new AbortController();
   readOlder = request;
   loadingOlder.value = true;
   try {
-    const result = await api<Page>(`?before=${first.cursor}`, { signal: request.signal });
+    const result = await readPage(`?before=${first.cursor}`, request.signal);
+    if (request.signal.aborted) return;
     const el = viewport.value;
     // The first row may join the preceding sender and lose its name and avatar.
     const anchor = messageList.value?.querySelector("[data-entry-id]");
@@ -213,17 +231,19 @@ async function loadOlder() {
     followEnd = false;
     merge(result.messages);
     older.value = result.hasMore;
-    loadError.value = "";
+    olderError.value = "";
     await nextTick();
     // Measure after ChatMessageBody's first frame, when its fold controls are present.
     if (el && anchor && top !== undefined) requestAnimationFrame(() => {
       if (el.clientHeight && anchor.isConnected) el.scrollTop += anchor.getBoundingClientRect().top - top;
     });
   } catch (error) {
-    if (!request.signal.aborted) loadError.value = error instanceof Error ? error.message : String(error);
+    if (!request.signal.aborted) olderError.value = error instanceof Error ? error.message : String(error);
   } finally {
-    readOlder = undefined;
-    loadingOlder.value = false;
+    if (readOlder === request) {
+      readOlder = undefined;
+      loadingOlder.value = false;
+    }
   }
 }
 
@@ -269,7 +289,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="panel" class="role-chat">
+  <section ref="panel" class="role-chat" data-history-inline-back>
     <header class="role-chat-header">
       <div class="role-chat-title">
         <div class="role-chat-name" data-no-i18n>
@@ -295,7 +315,11 @@ onBeforeUnmount(() => {
     <div v-show="tab === 'chat'" id="role-chat-current" class="role-chat-current rr-panel-enter" role="tabpanel" aria-labelledby="role-chat-current-tab"
       @dragover.prevent @drop.prevent="(event: DragEvent) => event.dataTransfer && draft.addFiles(event.dataTransfer.files)">
       <div ref="viewport" class="role-chat-messages" role="log" @scroll="followEnd = nearEnd()">
-        <v-btn v-if="older" variant="text" class="align-self-center" :loading="loadingOlder" @click="loadOlder">{{ t("加载更早的消息") }}</v-btn>
+        <v-alert v-if="olderError" type="error" variant="tonal">
+          {{ olderError }}
+          <v-btn variant="text" :loading="loadingOlder" @click="loadOlder">{{ t("重试") }}</v-btn>
+        </v-alert>
+        <v-btn v-else-if="older" variant="text" class="align-self-center" :loading="loadingOlder" @click="loadOlder">{{ t("加载更早的消息") }}</v-btn>
         <v-btn v-if="showProgress && earlierProgress" variant="text" size="small" :loading="progress.loadingOlder.value"
           @click="progress.refresh(true)">{{ t("加载更早的进展") }}</v-btn>
         <div v-if="loading" role="status" :aria-label="t('正在读取聊天记录…')" class="pa-2"><RrSkeleton variant="text" :lines="3" /></div>
@@ -370,8 +394,6 @@ onBeforeUnmount(() => {
   .role-chat-header { gap:2px 6px; padding:3px 8px; }
   .role-chat-messages { padding-top:6px; }
   .role-chat-messages :deep(.rr-chat-row:last-child) { padding-bottom:4px; }
-}
-@media (max-width: 760px) and (max-height: 620px) {
-  .role-chat-name { margin-inline-start:40px; }
+  .role-chat-name { margin-inline-start:var(--history-back-offset, 0px); }
 }
 </style>

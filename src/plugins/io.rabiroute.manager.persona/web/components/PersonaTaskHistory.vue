@@ -2,12 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { ChatHistoryCategory } from '@shared/personaHistoryChannels';
 import type { PersonaHistoryTask, PersonaHistoryTaskPage } from '@shared/personaChatHistory';
-import { usePersonaService } from '../persona/personaServiceClient';
+import { usePersonaService } from '../../../../../ribiwebgui/src/roleClient/personaServiceClient';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { userFacingError } from '../../../../../ribiwebgui/src/userFacingError';
-import HistoryConversationLayout from './HistoryConversationLayout.vue';
-import PersonaChatHistory from './PersonaChatHistory.vue';
-import QqReadNotice from './QqReadNotice.vue';
+import HistoryConversationLayout from '../../../../../ribiwebgui/src/agentSessions/components/HistoryConversationLayout.vue';
+import PersonaChatHistory from '../../../../../ribiwebgui/src/roleClient/components/PersonaChatHistory.vue';
+import QqReadNotice from '../../../../../ribiwebgui/src/messageServices/components/QqReadNotice.vue';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 import { historyTaskAgentProvider } from '../../../../../ribiwebgui/src/agentAdapters/agentAvatarPresentation';
 import { mergeHistoryTaskPage } from '../../../../../ribiwebgui/src/historyConversationPresentation';

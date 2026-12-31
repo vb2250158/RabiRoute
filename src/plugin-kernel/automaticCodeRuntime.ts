@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { retainHotPatchResult } from "./hotPatchIterator.js";
+import { types } from "node:util";
+import { retainHotPatchResult, type HotPatchLease } from "./hotPatchIterator.js";
 
 export type AutomaticCodeDefinition = Readonly<{
   moduleId: string;
@@ -9,13 +10,49 @@ export type AutomaticCodeDefinition = Readonly<{
 }>;
 type Callable = (...arguments_: unknown[]) => unknown;
 type Module = { definition: AutomaticCodeDefinition; evaluate: (source: string) => unknown; initial: ReadonlyMap<string, Callable> };
-type Revision = { sequence: number; definitions: ReadonlyMap<string, AutomaticCodeDefinition>; functions: Map<string, ReadonlyMap<string, Callable>>; leases: number };
+type RetainedPromise = { value: Promise<unknown>; releases?: Array<() => void> };
+type Revision = {
+  sequence: number;
+  definitions: ReadonlyMap<string, AutomaticCodeDefinition>;
+  functions: Map<string, ReadonlyMap<string, Callable>>;
+  promises: WeakMap<Promise<unknown>, RetainedPromise>;
+  leases: number;
+};
 type ExecutionScope = { revision: Revision; active: boolean; holds: number; boundary?: ExecutionScope };
+
+// An idempotent operation can return the same promise to several callers. Share
+// the iterator-aware result within one revision, keeping each caller's lease
+// until the operation (including any returned generator) has finished.
+function retainResult(revision: Revision, result: unknown, acquire: HotPatchLease | (() => HotPatchLease)): unknown {
+  if (!types.isPromise(result)) return retainHotPatchResult(result, acquire);
+  const lease = typeof acquire === "function" ? acquire() : acquire;
+  const cached = revision.promises.get(result);
+  if (cached) {
+    if (cached.releases) cached.releases.push(lease.release);
+    else lease.release();
+    return cached.value;
+  }
+  const entry: RetainedPromise = { value: result, releases: [lease.release] };
+  const release = () => {
+    const releases = entry.releases;
+    entry.releases = undefined;
+    for (const done of releases ?? []) done();
+  };
+  try {
+    entry.value = retainHotPatchResult(result, { ...lease, release });
+  } catch (error) {
+    release();
+    throw error;
+  }
+  revision.promises.set(result, entry);
+  revision.promises.set(entry.value, entry);
+  return entry.value;
+}
 
 export class AutomaticCodeRuntime {
   private readonly modules = new Map<string, Module>();
   private readonly context = new AsyncLocalStorage<ExecutionScope>();
-  private current: Revision = { sequence: 0, definitions: new Map(), functions: new Map(), leases: 0 };
+  private current: Revision = { sequence: 0, definitions: new Map(), functions: new Map(), promises: new WeakMap(), leases: 0 };
   private previous?: Revision;
   private readonly revisions = new Set<Revision>([this.current]);
 
@@ -84,7 +121,7 @@ export class AutomaticCodeRuntime {
     if (active) {
       // Synchronous helpers already execute inside the caller's pinned revision.
       // Only work that outlives this stack needs another lease.
-      return retainHotPatchResult(Reflect.apply(implementation, receiver, arguments_), () => ({
+      return retainResult(revision, Reflect.apply(implementation, receiver, arguments_), () => ({
         revision: revision.sequence, contract: {},
         run: operation => this.context.run(active, operation), release: this.hold(active)
       }));
@@ -94,7 +131,7 @@ export class AutomaticCodeRuntime {
     const run = <Result>(operation: () => Result): Result => this.context.run(scope, operation);
     try {
       const result = run(() => Reflect.apply(implementation, receiver, arguments_));
-      return retainHotPatchResult(result, { revision: revision.sequence, contract: {}, run, release });
+      return retainResult(revision, result, { revision: revision.sequence, contract: {}, run, release });
     } catch (error) { release(); throw error; }
   }
 
@@ -125,7 +162,7 @@ export class AutomaticCodeRuntime {
       if (this.revisions.size >= 32) throw new Error("Automatic code revisions are pinned by in-flight work.");
       committed = true;
       this.previous = this.current;
-      this.current = { sequence: expectedRevision + 1, definitions: pending, functions, leases: 0 };
+      this.current = { sequence: expectedRevision + 1, definitions: pending, functions, promises: new WeakMap(), leases: 0 };
       this.revisions.add(this.current);
       this.collect();
       return this.current.sequence;

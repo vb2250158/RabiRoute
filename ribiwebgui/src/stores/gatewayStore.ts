@@ -1,6 +1,8 @@
-import { ROLE_CONFIGURATION_KEYS } from "@shared/roleConfiguration";
+import { ROLE_CONFIGURATION_KEYS, type RoleConfiguration } from "@shared/roleConfiguration";
 import { defineStore } from "pinia";
 import { confirmDialog } from "../components/ui/confirmDialog";
+import { readWithinDeadline } from "../readWithinDeadline";
+import { getTimeoutMs } from "../timeoutSettingsClient";
 import { computed, ref } from "vue";
 import type { AgentAdapterType, AgentDeliveryTestResult, GatewayDefinition, GatewayPayload, MessageAdapterType, MetaPayload, NetworkOptions, RouteCatalogVersion, RuntimeStatus } from "../types";
 import {
@@ -37,7 +39,19 @@ const apiBase = isPluginShell ? pluginApiBase : "";
 
 type LoadOptions = {
   replaceDirtyConfig?: boolean;
+  includeDiagnostics?: boolean;
 };
+
+// Reading the response body is part of the display request. Mutation receipts use a separate deadline.
+function readGatewaySnapshot<T = GatewayPayload>(path: string, owner: AbortSignal, diagnostic = false) {
+  return readWithinDeadline(owner, getTimeoutMs("webgui.gateway.read", 20_000), async signal => {
+    const response = await fetch(path, { cache: "no-store", signal });
+    signal.throwIfAborted();
+    const denied = diagnostic && [401, 403, 404, 409].includes(response.status);
+    const body = denied ? undefined : await response.json() as T;
+    return { response, body, denied };
+  });
+}
 
 const routeCatalogMutationLedger = new RouteCatalogMutationLedger();
 
@@ -86,21 +100,55 @@ function needsExactAccountName(item?: GatewayDefinition): boolean {
     && (item.id.includes("__") || configNameFor(item).includes("__"));
 }
 
-function checkConnectorSave(current: GatewayDefinition | undefined, next: GatewayDefinition, catalog?: RouteCatalogVersion): void {
-  if (catalog?.connectorIdentityVersion === 2) return;
-  if (needsExactAccountName(next) || needsExactAccountName(current)) {
-    throw new Error("当前管理端可能把账号名中的双下划线当作分隔符。为避免误改其他账号，请更新管理端后重试。");
-  }
-  // Older writers drop standalone rules. A normal settings edit is safe when the
-  // current Manager returns only the generated defaults, or no projection at all.
-  if (!current?.messageServiceConnection || current.agentRoleId || current.agentRoleDeviceId
-    || (!Array.isArray(current.automationRules) && !Array.isArray(current.notificationRules))) return;
+// A connector response includes generated delivery rules. Compare both views
+// against their defaults, even if the other view happens to be an empty list.
+function hasAccountRules(current: GatewayDefinition, allowEmpty: boolean): boolean {
+  if (current.automationRules === undefined && current.notificationRules === undefined) return false;
   const adapters = gatewayAdapterTypes(current);
   const defaults = ensureMessageAdapterAutomationRules(personaAutomationRulesFromNotificationRules(
     defaultMessageAdapterNotificationRules(adapters), current.heartbeatIntervalSeconds
   ), adapters, { includeRolePanel: false });
-  const projected = Array.isArray(current.automationRules) ? defaults : notificationRulesFromPersonaAutomations(defaults);
-  if (!sameGatewayValue(current.automationRules ?? current.notificationRules, projected)) {
+  const custom = (value: unknown, projected: unknown) => value !== undefined
+    && !(allowEmpty && Array.isArray(value) && value.length === 0) && !sameGatewayValue(value, projected);
+  return custom(current.automationRules, defaults)
+    || custom(current.notificationRules, notificationRulesFromPersonaAutomations(defaults));
+}
+
+function checkConnectorSave(current: GatewayDefinition | undefined, next: GatewayDefinition, catalog?: RouteCatalogVersion): void {
+  const exactNames = catalog?.connectorIdentityVersion === 2;
+  if (current?.roleBindingConstraint === "legacy"
+    && (current.agentRoleId !== next.agentRoleId || (current.agentRoleDeviceId || "") !== (next.agentRoleDeviceId || ""))) {
+    throw new Error("此连接仍有旧版角色设置。请先迁移这些设置，再更换或解除角色绑定。");
+  }
+  if (current && !current.agentRoleId && !current.agentRoleDeviceId && !current.roleConnection) {
+    // Check the fresh server copy. Selecting a role clears these values from the draft.
+    const account: RoleConfiguration = current;
+    const configured = (value: unknown) => value !== undefined && (!Array.isArray(value) || value.length > 0);
+    const templates = configured(account.automationDeliveryTemplates)
+      || (account.defaultMessageDeliveryTemplate !== undefined && account.defaultMessageDeliveryTemplate !== "");
+    const keywords = configured(account.speechTriggerKeywords);
+    if (next.agentRoleId || next.agentRoleDeviceId) {
+      if (current.roleBindingConstraint === "account" || templates || keywords || hasAccountRules(current, true)) {
+        throw new Error("账号已有独立的自动化规则、通知、模板或语音唤醒词。为保留这些设置，暂未绑定角色，请先核对账号设置。");
+      }
+    } else if (catalog?.standaloneBindingProtection !== true && (exactNames ? templates : keywords)) {
+      // Before exact identifiers, templates were accepted from the request.
+      // The first v2 writer preserved stored keywords but stripped account templates.
+      throw new Error("当前管理端保存连接时可能覆盖账号的消息模板或语音唤醒词。已保留草稿，请更新管理端后重试。");
+    }
+  }
+  if (exactNames) return;
+  if (needsExactAccountName(next) || needsExactAccountName(current)) {
+    throw new Error("当前管理端可能把账号名中的双下划线当作分隔符。为避免误改其他账号，请更新管理端后重试。");
+  }
+  if (current && (current.messageServiceConnection || next.messageServiceConnection)
+    && (current.agentRoleId || current.agentRoleDeviceId) && !next.agentRoleId && !next.agentRoleDeviceId
+    && (current.messageAdapters?.length || next.messageAdapters?.length || current.messageAdapterType || next.messageAdapterType)) {
+    throw new Error("解除角色绑定可能恢复旧自动化规则。已保留草稿，请更新管理端后重试。");
+  }
+  // Before v2 even an explicitly muted account could get default delivery on edit.
+  if (current?.messageServiceConnection && !current.agentRoleId && !current.agentRoleDeviceId
+    && hasAccountRules(current, false)) {
     throw new Error("当前管理端保存连接时可能覆盖已有的自动化规则。已保留草稿，请更新管理端后重试。");
   }
 }
@@ -120,6 +168,7 @@ function clearRoleProjections(gateway: GatewayDefinition, persisted?: GatewayDef
       settings[key] = existing[key];
     } else delete settings[key];
   }
+  delete gateway.roleBindingConstraint;
   delete gateway.routeProfiles;
   delete gateway.roleNotificationRules;
   delete gateway.roleRouteNames;
@@ -136,15 +185,32 @@ export const useGatewayStore = defineStore("gateway", () => {
   const routeBootstrapError = ref("");
   const routeCatalogRevisionHash = ref("");
   const managerLifecycleKey = ref("");
+  const managerConnected = computed(() => Boolean(managerLifecycleKey.value));
   const pendingMetaReads = ref(0);
+  let metadataRead: Promise<string> | undefined;
+  let metadataSequence = 0;
+  let routeReads = new AbortController();
+  let catalogReads = new AbortController();
+  let identityEdits = 0;
+  let identityRevision = 0;
   const managerError = ref("");
   const networkOptions = ref<NetworkOptions>({ adapters: {}, localAddresses: [], httpServers: [], websocketClients: [] });
   const configFiles = ref<Record<string, string>>({});
   const selectedGatewayId = ref("");
   const requestedRouteKey = ref(routeKeyFromWebguiHash(window.location.hash));
   const routeConfigLoaded = ref(false);
+  let networkRead: Promise<void> | undefined;
   let routeConfigRead: Promise<void> | undefined;
+  let detailedConfigRead: Promise<void> | undefined;
   let routeSummaryRead: Promise<void> | undefined;
+  let diagnosticsRead: { order: number; controller: AbortController; done: Promise<void> } | undefined;
+  // A summary and an expanded response can cross on the wire. Keep the results
+  // of the latest successful read, including live events observed in the meantime.
+  let runtimeReadSequence = 0;
+  let publishedRuntimeRead = 0;
+  // Failed reads clear the write precondition. They do not change which
+  // successful snapshot a delayed settings response must match.
+  let publishedCatalog = { order: 0, revision: "" };
   const routeSummariesLoaded = ref(false);
   const loading = ref(false);
   const diagnosticsLoading = ref(false);
@@ -255,7 +321,12 @@ export const useGatewayStore = defineStore("gateway", () => {
     return managerRows.value.find(row => row.id === id) || {} as RuntimeStatus;
   }
 
-  function applyRuntimeRows(value: unknown, observedAt: number): void {
+  function applyRuntimeRows(value: unknown, observedAt: number, order: number, detailed = false): void {
+    if (order < publishedRuntimeRead) return;
+    publishedRuntimeRead = order;
+    if (!detailed && diagnosticsRead && diagnosticsRead.order < order) retireDiagnostics();
+    managerError.value = managerErrorOf(value);
+    diagnosticsLoaded.value = detailed && Array.isArray(value);
     managerRows.value = asManagerRows(value).map(row => {
       const newer = runtimeEvents.get(row.id);
       return newer && newer.sequence > observedAt ? { ...row, ...newer.state } : row;
@@ -276,18 +347,17 @@ export const useGatewayStore = defineStore("gateway", () => {
   function refreshGatewayRuntimeStates(): Promise<void> | undefined {
     if (!managerRows.value.length && !routeSummaries.value.length) return;
     if (runtimeCatchUp) return runtimeCatchUp;
+    const { signal } = routeReads;
     const observedAt = runtimeEventSequence;
     runtimeCatchUp = (async () => {
       try {
-        const response = await fetch(`${apiBase}/gateways?summary=1`, { cache: "no-store" });
-        if (!response.ok) return;
-        const body = await response.json() as GatewayPayload;
-        if (body.code !== 0) return;
+        const { response, body } = await readGatewaySnapshot(`${apiBase}/gateways?summary=1`, signal);
+        if (signal.aborted || !response.ok || body?.code !== 0) return;
         for (const row of asManagerRows(body.data?.manager)) {
           if ((runtimeEvents.get(row.id)?.sequence ?? 0) <= observedAt) applyGatewayRuntimeState(row);
         }
       } catch { /* The last confirmed state remains available while the connection recovers. */ }
-    })().finally(() => { runtimeCatchUp = undefined; });
+    })().finally(() => { if (!signal.aborted) runtimeCatchUp = undefined; });
     return runtimeCatchUp;
   }
 
@@ -308,9 +378,11 @@ export const useGatewayStore = defineStore("gateway", () => {
 
   function normalizeGateways(items = gateways.value): void {
     items.forEach(gateway => {
-      // Only legacy Routes used the retired enable switch. An independent
-      // account or a role-owned connector retains its own activation state.
-      gateway.enabled = gateway.messageServiceConnection || gateway.roleConnection ? gateway.enabled !== false : true;
+      // Only a legacy composite ID without a separate owner or configuration
+      // name represents the retired Route toggle. Keep saved connector state.
+      const legacy = !gateway.messageServiceConnection && !gateway.roleConnection
+        && !gateway.configName && !gateway.agentRoleId && !gateway.agentRoleDeviceId && gateway.id.includes("__");
+      gateway.enabled = legacy || gateway.enabled !== false;
       const agentAdapters = (Array.isArray(gateway.agentAdapters) ? gateway.agentAdapters : [])
         .map(normalizeAgentAdapterType)
         .filter((item): item is AgentAdapterType => Boolean(item));
@@ -325,10 +397,71 @@ export const useGatewayStore = defineStore("gateway", () => {
     routeCatalogRevisionHash.value = /^[a-f0-9]{64}$/.test(routeConfigHash) ? routeConfigHash : "";
   }
 
-  async function loadMeta(required = false): Promise<string> {
+  // A save, deletion or explicit reload owns a newer catalog snapshot. An
+  // earlier read may still finish after its fetch (or the JSON decode) was cancelled.
+  function supersedeCatalogReads(): void {
+    catalogReads.abort();
+    catalogReads = new AbortController();
+    routeSummaryRead = routeConfigRead = detailedConfigRead = undefined;
+    retireDiagnostics();
+    diagnosticsLoaded.value = false;
+    loading.value = routeBootstrapLoading.value = false;
+  }
+
+  // A Manager replacement retires all display reads, but not a user's drafts
+  // or the operation IDs needed to resolve outstanding writes.
+  function retireRouteReads(): void {
+    supersedeCatalogReads();
+    routeReads.abort();
+    routeReads = new AbortController();
+    networkRead = undefined;
+    networkOptions.value = { adapters: {}, localAddresses: [], httpServers: [], websocketClients: [] };
+    runtimeCatchUp = undefined;
+    activationRead = undefined;
+    publishedCatalog = { order: 0, revision: "" };
+    routeConfigLoaded.value = false;
+    routeSummariesLoaded.value = false;
+    runtimeEvents.clear();
+    managerRows.value = [];
+    routeSummaries.value = [];
+    routeBootstrapError.value = managerError.value = "";
+  }
+
+  // A settings response updates the current metadata object. An overlapping
+  // display read must not replace that object with a pre-save snapshot.
+  function beginIdentityEdit(): () => void {
+    identityEdits++;
+    let finished = false;
+    return () => {
+      if (finished) return;
+      finished = true;
+      identityEdits--;
+      identityRevision++;
+    };
+  }
+
+  // Display reads share one in-flight snapshot. Each write fence requests its
+  // own observation, even while an older browser request is waiting.
+  function loadMeta(required = false): Promise<string> {
+    if (required || !metadataRead) {
+      const read = ++metadataSequence;
+      metadataRead = readMetadata(read).finally(() => {
+        if (metadataSequence === read) metadataRead = undefined;
+      });
+    }
+    if (required) return metadataRead;
+    const active = () => managerLifecycleKey.value;
+    return metadataRead.then(active, active);
+  }
+
+  async function readMetadata(read: number): Promise<string> {
     pendingMetaReads.value++;
+    const revision = identityRevision;
+    const relayStatus = meta.value.rabiLinkRelayRuntime;
     try {
-      const response = await fetch(`${apiBase}/meta`);
+      const response = await fetch(`${apiBase}/meta`, {
+        cache: "no-store", signal: AbortSignal.timeout(getTimeoutMs("webgui.identity.read", 5000))
+      });
       if (!response.ok) throw new Error(`Manager /meta failed (HTTP ${response.status}).`);
       const nextMeta = await response.json() as MetaPayload;
       const applicationGenerationId = String(nextMeta.applicationGenerationId || "").trim();
@@ -337,24 +470,28 @@ export const useGatewayStore = defineStore("gateway", () => {
         throw new Error("Manager /meta did not publish applicationGenerationId and managerInstanceId.");
       }
       const nextLifecycleKey = `${applicationGenerationId}\u0000${managerInstanceId}`;
-      if (managerLifecycleKey.value !== nextLifecycleKey) {
-        routeCatalogRevisionHash.value = "";
-        routeSummariesLoaded.value = false;
-        if (meta.value.managerInstanceId) {
-          routeConfigLoaded.value = false;
-          diagnosticsLoaded.value = false;
-        }
+      if (read !== metadataSequence) {
+        if (managerLifecycleKey.value !== nextLifecycleKey) throw new Error("Manager 已重启，请重试。");
+        return nextLifecycleKey;
       }
+      const replaced = meta.value.managerInstanceId && (meta.value.managerInstanceId !== managerInstanceId
+        || meta.value.applicationGenerationId !== applicationGenerationId);
+      if (replaced) retireRouteReads();
+      if (managerLifecycleKey.value !== nextLifecycleKey) routeCatalogRevisionHash.value = "";
       managerLifecycleKey.value = nextLifecycleKey;
+      if (!replaced && (identityEdits || revision !== identityRevision)) return nextLifecycleKey;
+      if (!replaced && relayStatus !== meta.value.rabiLinkRelayRuntime) {
+        nextMeta.rabiLinkRelayRuntime = meta.value.rabiLinkRelayRuntime;
+      }
+      if (nextMeta.rabiLinkRelay) delete nextMeta.rabiLinkRelay.token;
       meta.value = nextMeta;
       return nextLifecycleKey;
     } catch (metaError) {
-      managerLifecycleKey.value = "";
-      routeCatalogRevisionHash.value = "";
-      if (required) {
-        throw new Error(metaError instanceof Error ? metaError.message : String(metaError));
+      if (read === metadataSequence) {
+        managerLifecycleKey.value = "";
+        routeCatalogRevisionHash.value = "";
       }
-      return "";
+      throw metaError;
     } finally {
       pendingMetaReads.value--;
     }
@@ -371,6 +508,7 @@ export const useGatewayStore = defineStore("gateway", () => {
     if (await loadMeta(true) !== expectedLifecycleKey) {
       throw new Error("Manager lifecycle changed while retiring the rejected Route mutation.");
     }
+    supersedeCatalogReads();
     await loadRouteSummaries();
     if (!routeCatalogRevisionHash.value) {
       throw new Error("Manager did not return a current routeConfigHash after rejecting the Route mutation.");
@@ -380,11 +518,23 @@ export const useGatewayStore = defineStore("gateway", () => {
     }
   }
 
-  async function loadNetworkOptions(): Promise<void> {
+  // Network discovery belongs to connection editors. Overview, role and automation displays do not use it.
+  function loadNetworkOptions(): Promise<void> {
+    if (!networkRead) {
+      const read = readNetworkOptions().finally(() => { if (networkRead === read) networkRead = undefined; });
+      networkRead = read;
+    }
+    return networkRead;
+  }
+
+  async function readNetworkOptions(): Promise<void> {
+    const { signal } = routeReads;
     try {
-      const response = await fetch(`${apiBase}/network-options`);
-      const body = await response.json();
-      if (response.ok && body.code === 0 && body.data) {
+      const { response, body } = await readGatewaySnapshot<{ code: number; data?: NetworkOptions }>(
+        `${apiBase}/network-options`, signal
+      );
+      if (signal.aborted) return;
+      if (response.ok && body?.code === 0 && body.data) {
         networkOptions.value = {
           adapters: body.data.adapters || {},
           localAddresses: body.data.localAddresses || [],
@@ -393,59 +543,106 @@ export const useGatewayStore = defineStore("gateway", () => {
         };
       }
     } catch {
+      if (signal.aborted) return;
       networkOptions.value = { adapters: {}, localAddresses: [], httpServers: [], websocketClients: [] };
     }
   }
 
-  async function loadRouteSummaries(): Promise<void> {
+  function publishCatalog(body: GatewayPayload, observedAt: number, order: number, detailed = false): void {
+    if (order < publishedCatalog.order) return;
+    applyRuntimeRows(body.data?.manager, observedAt, order, detailed);
+    applyRouteCatalogVersion(body.routeCatalog);
+    const revision = routeCatalogRevisionHash.value;
+    if (publishedCatalog.revision !== revision) routeConfigLoaded.value = false;
+    publishedCatalog = { order, revision };
+    routeSummaries.value = routeSummariesFrom(managerRows.value);
+    routeSummariesLoaded.value = Array.isArray(body.data?.manager);
+    routeBootstrapError.value = "";
+  }
+
+  async function readRouteSummaries(): Promise<void> {
+    const order = ++runtimeReadSequence;
+    const { signal } = catalogReads;
+    const owner = routeReads;
     routeBootstrapLoading.value = true;
     routeBootstrapError.value = "";
     const observedAt = runtimeEventSequence;
     try {
-      const response = await fetch(`${apiBase}/gateways?summary=1`);
-      const body = await response.json() as GatewayPayload;
-      if (!response.ok || body.code !== 0 || !body.data) {
-        throw new Error(body.message || "插件 API 没有返回 route 摘要");
+      if (!managerLifecycleKey.value && !await loadMeta()) throw new Error("服务未连接");
+      if (signal.aborted) return owner !== routeReads ? ensureRouteSummaries() : undefined;
+      const { response, body } = await readGatewaySnapshot(`${apiBase}/gateways?summary=1`, signal);
+      if (signal.aborted) return;
+      if (!response.ok || body?.code !== 0 || !body.data) {
+        throw new Error(body?.message || "插件 API 没有返回 route 摘要");
       }
-      applyRuntimeRows(body.data.manager, observedAt);
-      applyRouteCatalogVersion(body.routeCatalog);
-      managerError.value = managerErrorOf(body.data.manager);
-      routeSummaries.value = routeSummariesFrom(managerRows.value);
-      routeSummariesLoaded.value = Array.isArray(body.data.manager);
+      publishCatalog(body, observedAt, order);
     } catch (loadError) {
+      if (signal.aborted || order < publishedCatalog.order) return;
       routeSummariesLoaded.value = false;
       routeCatalogRevisionHash.value = "";
       routeBootstrapError.value = loadError instanceof Error ? loadError.message : String(loadError);
-      managerError.value = routeBootstrapError.value;
+      if (order >= publishedRuntimeRead) managerError.value = routeBootstrapError.value;
       routeSummaries.value = [];
     } finally {
-      routeBootstrapLoading.value = false;
+      if (!signal.aborted) routeBootstrapLoading.value = false;
     }
   }
 
-  function ensureRouteSummaries(): Promise<void> {
-    if (routeSummariesLoaded.value) return Promise.resolve();
-    if (!routeSummaryRead) routeSummaryRead = loadRouteSummaries().finally(() => { routeSummaryRead = undefined; });
+  function loadRouteSummaries(): Promise<void> {
+    if (!routeSummaryRead) {
+      const read = readRouteSummaries().finally(() => { if (routeSummaryRead === read) routeSummaryRead = undefined; });
+      routeSummaryRead = read;
+    }
     return routeSummaryRead;
   }
 
-  async function load(options: LoadOptions = {}): Promise<void> {
+  function ensureRouteSummaries(): Promise<void> {
+    return routeSummaryRead ?? routeConfigRead ?? (routeSummariesLoaded.value ? Promise.resolve() : loadRouteSummaries());
+  }
+
+  async function readConfiguration(options: LoadOptions, retried = false): Promise<void> {
+    const order = ++runtimeReadSequence;
+    const { signal } = catalogReads;
+    const owner = routeReads;
     loading.value = true;
     error.value = "";
     try {
-      await loadMeta();
+      if (!await loadMeta()) throw new Error("服务未连接");
+      if (signal.aborted) return owner !== routeReads ? ensureRouteConfig() : undefined;
       const observedAt = runtimeEventSequence;
-      const response = await fetch(`${apiBase}/gateways?summary=1&includeConfig=1`);
-      const body = await response.json() as GatewayPayload;
-      if (!response.ok || body.code !== 0 || !body.data?.config) {
-        throw new Error(body.message || "插件 API 没有返回 gateway 配置");
+      // The diagnostics endpoint already carries the versioned configuration.
+      // Only the log view needs both; normal editors keep using the smaller response.
+      const detailed = options.includeDiagnostics === true;
+      const url = detailed ? `${apiBase}/gateways` : `${apiBase}/gateways?summary=1&includeConfig=1`;
+      const { response, body, denied } = await readGatewaySnapshot(url, signal, detailed);
+      if (signal.aborted) return;
+      if (denied) {
+        if (order >= publishedRuntimeRead) {
+          managerRows.value = [];
+          publishedRuntimeRead = order;
+        }
+        throw new Error("消息端实例已不可用");
       }
-      applyRuntimeRows(body.data.manager, observedAt);
-      applyRouteCatalogVersion(body.routeCatalog);
-      managerError.value = managerErrorOf(body.data.manager);
-      routeSummaries.value = routeSummariesFrom(managerRows.value);
-      routeSummariesLoaded.value = Array.isArray(body.data.manager);
-      diagnosticsLoaded.value = false;
+      if (detailed && response.ok && body?.code === 0 && (!Array.isArray(body.data?.config?.gateways)
+        || !Array.isArray(body.data?.manager) || !/^[a-f0-9]{64}$/i.test(body.routeCatalog?.routeConfigHash ?? ""))) {
+        // Older endpoints may expose only status. Acquire the editor's own
+        // version first, then collect current logs under the same owner.
+        await readConfiguration({}, retried);
+        if (!signal.aborted && !error.value) await readDiagnostics(++runtimeReadSequence, signal);
+        return;
+      }
+      if (!response.ok || body?.code !== 0 || !body.data?.config) {
+        throw new Error(body?.message || "插件 API 没有返回 gateway 配置");
+      }
+      const received = String(body.routeCatalog?.routeConfigHash ?? "").trim().toLowerCase();
+      if (order < publishedCatalog.order && received !== publishedCatalog.revision) {
+        // The complete settings must belong to the version already shown in the
+        // summary. A single fresh read stays inside the same coalesced request.
+        routeConfigLoaded.value = false;
+        if (retried) throw new Error("配置再次变更，请刷新后重试。");
+        return await readConfiguration(options, true);
+      }
+      publishCatalog(body, observedAt, order, detailed);
       if (!dirty.value || options.replaceDirtyConfig) {
         emptyRoleConnections.clear();
         gateways.value = body.data.config.gateways || [];
@@ -461,39 +658,103 @@ export const useGatewayStore = defineStore("gateway", () => {
         savedGateways.value = cloneGatewayValue(gateways.value);
       }
     } catch (loadError) {
+      if (signal.aborted) return;
       error.value = loadError instanceof Error ? loadError.message : String(loadError);
-      managerRows.value = [];
-      managerError.value = error.value;
+      if (order >= publishedRuntimeRead) {
+        if (!options.includeDiagnostics) managerRows.value = [];
+        diagnosticsLoaded.value = false;
+        managerError.value = error.value;
+      }
     } finally {
-      loading.value = false;
+      if (!signal.aborted) loading.value = false;
     }
-    void loadNetworkOptions();
   }
 
-  function ensureRouteConfig(): Promise<void> {
-    if (routeConfigLoaded.value) return Promise.resolve();
-    if (!routeConfigRead) routeConfigRead = load().finally(() => { routeConfigRead = undefined; });
+  function load(options: LoadOptions = {}): Promise<void> {
+    // An explicit discard cannot be satisfied by a read that preserves drafts.
+    if (routeConfigRead && options.replaceDirtyConfig) supersedeCatalogReads();
+    if (!routeConfigRead) {
+      if (options.includeDiagnostics) {
+        retireDiagnostics();
+        diagnosticsLoading.value = true;
+      }
+      const read = readConfiguration(options).finally(() => {
+        if (routeConfigRead === read) routeConfigRead = undefined;
+        if (detailedConfigRead === read) {
+          detailedConfigRead = undefined;
+          diagnosticsLoading.value = false;
+        }
+      });
+      routeConfigRead = read;
+      if (options.includeDiagnostics) detailedConfigRead = read;
+    }
     return routeConfigRead;
   }
 
-  async function ensureDiagnostics(force = false): Promise<void> {
-    if (diagnosticsLoading.value || (diagnosticsLoaded.value && !force)) return;
+  function ensureRouteConfig(): Promise<void> {
+    return routeConfigRead ?? (routeConfigLoaded.value ? Promise.resolve() : load());
+  }
+
+  function retireDiagnostics(): void {
+    const previous = diagnosticsRead;
+    diagnosticsRead = undefined;
+    diagnosticsLoading.value = false;
+    previous?.controller.abort();
+  }
+
+  function ensureDiagnostics(force = false, includeConfig = false): Promise<void> {
+    if (detailedConfigRead) return detailedConfigRead;
+    if (includeConfig && routeConfigRead) {
+      // A compact read started by another page must finish before its details.
+      const owner = catalogReads;
+      return routeConfigRead.then(() => {
+        if (owner === catalogReads && !error.value) return ensureDiagnostics(force);
+      });
+    }
+    if (includeConfig && (force || !routeConfigLoaded.value)) return load({ includeDiagnostics: true });
+    if (diagnosticsRead) return diagnosticsRead.done;
+    if (diagnosticsLoaded.value && !force) return Promise.resolve();
+    const order = ++runtimeReadSequence;
+    const controller = new AbortController();
+    const done = readDiagnostics(order, controller.signal).finally(() => {
+      if (diagnosticsRead?.order === order) {
+        diagnosticsRead = undefined;
+        diagnosticsLoading.value = false;
+      }
+    });
+    diagnosticsRead = { order, controller, done };
+    return done;
+  }
+
+  async function readDiagnostics(order: number, signal: AbortSignal): Promise<void> {
     diagnosticsLoading.value = true;
     const observedAt = runtimeEventSequence;
     try {
-      const response = await fetch(`${apiBase}/gateways`);
-      const body = await response.json() as GatewayPayload;
-      if (!response.ok || body.code !== 0 || !body.data) {
-        throw new Error(body.message || "Manager 没有返回运行诊断");
+      const { response, body, denied } = await readGatewaySnapshot(`${apiBase}/gateways`, signal, true);
+      if (signal.aborted || order < publishedRuntimeRead) return;
+      if (denied) {
+        // Retire the denied diagnostics only. Account history has separate access.
+        managerRows.value = [];
+        publishedRuntimeRead = order;
+        throw new Error("消息端实例已不可用");
       }
-      applyRuntimeRows(body.data.manager, observedAt);
-      managerError.value = managerErrorOf(body.data.manager);
-      diagnosticsLoaded.value = true;
+      if (!response.ok || body?.code !== 0 || !body.data) {
+        throw new Error(body?.message || "Manager 没有返回运行诊断");
+      }
+      applyRuntimeRows(body.data.manager, observedAt, order, true);
     } catch (diagnosticsError) {
+      if (signal.aborted || order < publishedRuntimeRead) return;
+      diagnosticsLoaded.value = false;
       managerError.value = diagnosticsError instanceof Error ? diagnosticsError.message : String(diagnosticsError);
-    } finally {
-      diagnosticsLoading.value = false;
     }
+  }
+
+  // Only acknowledged changes advance this snapshot. A preflight read can
+  // provide a write precondition without changing the settings on screen.
+  function recordAppliedConfiguration(complete: boolean): void {
+    publishedCatalog = { order: ++runtimeReadSequence, revision: routeCatalogRevisionHash.value };
+    routeConfigLoaded.value = complete;
+    routeSummariesLoaded.value = false;
   }
 
   function acceptSavedGateway(id: string, submitted: GatewayDefinition, body: GatewayPayload): void {
@@ -503,17 +764,29 @@ export const useGatewayStore = defineStore("gateway", () => {
     normalizeGateways(normalized);
     const saved = normalized.find(item => item.configName === submitted.configName || item.id === id);
     if (!saved) throw new Error("配置已提交，但回读未找到当前路线。请点击保存重新确认。");
+    supersedeCatalogReads();
+    const baseline = new Map(savedGateways.value.map(row => [row.id, row]));
+    const positions = new Map(gateways.value.map((row, index) => [row.id, index]));
+    let complete = true;
     for (const item of normalized) {
       if (item.id === saved.id) continue;
-      const old = savedGateways.value.find(row => row.id === item.id);
-      const localIndex = gateways.value.findIndex(row => row.id === item.id);
-      if (old && localIndex >= 0 && sameGatewayValue(gateways.value[localIndex], old)) {
+      const old = baseline.get(item.id);
+      const localIndex = positions.get(item.id);
+      if (!old || localIndex === undefined) {
+        complete = false;
+        continue;
+      }
+      if (sameGatewayValue(old, item)) continue;
+      if (sameGatewayValue(gateways.value[localIndex], old)) {
         gateways.value[localIndex] = cloneGatewayValue(item);
-        savedGateways.value = savedGateways.value.map(row => row.id === item.id ? cloneGatewayValue(item) : row);
+        baseline.set(item.id, item);
+      } else {
+        // Keep the original merge base of an independently edited account.
+        complete = false;
       }
     }
-    const index = gateways.value.findIndex(item => item.id === id);
-    if (index >= 0) {
+    const index = positions.get(id);
+    if (index !== undefined) {
       const local = gateways.value[index];
       const normalizedLocal = cloneGatewayValue(local);
       normalizeGateways([normalizedLocal]);
@@ -521,13 +794,14 @@ export const useGatewayStore = defineStore("gateway", () => {
       if (sameGatewayValue(normalizedLocal, submitted)) gateways.value[index] = cloneGatewayValue(saved);
       else gateways.value[index] = { ...local, id: saved.id, ...(saved.roleConnection ? { roleConnection: true } : {}) };
       if (selectedGatewayId.value === id) selectedGatewayId.value = saved.id;
-    }
-    savedGateways.value = [...savedGateways.value.filter(item => item.id !== id && item.id !== saved.id), cloneGatewayValue(saved)];
+    } else complete = false;
+    baseline.delete(id);
+    baseline.set(saved.id, saved);
     emptyRoleConnections.delete(id);
-    // Keep ordering stable: dirty compares values, not server enumeration order.
-    savedGateways.value.sort((a, b) => a.id.localeCompare(b.id));
+    savedGateways.value = [...baseline.values()].sort((a, b) => a.id.localeCompare(b.id));
     pendingSelectedConfigName.value = "";
     applyRouteCatalogVersion(body.routeCatalog);
+    recordAppliedConfiguration(complete && baseline.size === normalized.length);
   }
 
   async function recoverPendingMutation(pending: PendingRouteCatalogMutation): Promise<GatewayPayload & { receipt?: { state?: string }; activation?: RouteActivationFeedback }> {
@@ -538,22 +812,22 @@ export const useGatewayStore = defineStore("gateway", () => {
     const body = await response.json().catch(() => ({})) as GatewayPayload & { receipt?: { state?: string; operationId?: string }; activation?: RouteActivationFeedback };
     if (!response.ok || body.code !== 0 || body.receipt?.operationId !== pending.operationId
       || !["committed", "not_committed"].includes(body.receipt?.state || "")) {
-      if (routeCatalogMutationFailureIsDefinitive(response.status)) {
-        routeCatalogMutationLedger.complete(pending);
-        pendingSaveDrafts.delete(pending.operationId);
-        return {
-          code: 0,
-          receipt: { state: "not_committed", operationId: pending.operationId }
-        } as GatewayPayload;
-      }
+      // A rejection of the receipt lookup says nothing about the original
+      // write. Only an explicit response for that operation can retire it.
       throw new Error("上次保存结果仍待确认，请稍后点击保存重试；当前修改已保留。");
     }
     if (await loadMeta(true) !== lifecycleKey) throw new Error("Manager 已重启，保存结果仍待确认，请重试。");
     const draft = pendingSaveDrafts.get(pending.operationId);
     if (body.receipt?.state === "committed" && draft) acceptSavedGateway(draft.id, draft.submitted, body);
+    else {
+      applyRouteCatalogVersion(body.routeCatalog);
+      if (body.receipt?.state === "committed") {
+        supersedeCatalogReads();
+        recordAppliedConfiguration(false);
+      }
+    }
     routeCatalogMutationLedger.complete(pending);
     pendingSaveDrafts.delete(pending.operationId);
-    applyRouteCatalogVersion(body.routeCatalog);
     return body;
   }
 
@@ -597,10 +871,12 @@ export const useGatewayStore = defineStore("gateway", () => {
     const rows = cloneGatewayValue(body.data.config.gateways || []);
     normalizeGateways(rows);
     const saved = rows.find(row => row.id === id);
+    supersedeCatalogReads();
     gateways.value = gateways.value.flatMap(row => row.id === id ? saved ? [cloneGatewayValue(saved)] : [] : [row]);
     savedGateways.value = savedGateways.value.filter(row => row.id !== id);
     if (saved) savedGateways.value.push(saved);
     applyRouteCatalogVersion(body.routeCatalog);
+    recordAppliedConfiguration(false);
     saveState.value = "idle";
     error.value = "";
     saveMessage.value = "";
@@ -620,7 +896,15 @@ export const useGatewayStore = defineStore("gateway", () => {
     try {
       // v2 metadata from older pages is resolved through the durable receipt too.
       // Do not copy configuration secrets into browser storage to support retries.
-      for (const previous of routeCatalogMutationLedger.unresolved()) await recoverPendingMutation(previous);
+      for (const previous of routeCatalogMutationLedger.unresolved()) {
+        const earlier = pendingSaveDrafts.get(previous.operationId);
+        const recovered = await recoverPendingMutation(previous);
+        if (recovered.receipt?.state === "committed" && earlier?.id === routeId
+          && sameGatewayValue(earlier.submitted, capturedDraft)) {
+          showSavedGateway(previous.operationId, recovered.activation, true);
+          return;
+        }
+      }
       const target = gateways.value.find(row => row.id === routeId);
       if (!target) throw new Error("当前路线已变化，请重新选择后保存。");
       const draft = capturedDraft!;
@@ -668,6 +952,9 @@ export const useGatewayStore = defineStore("gateway", () => {
         body: JSON.stringify(definition)
       });
       const body = await result.json().catch(() => ({})) as GatewayPayload & { error?: string; activation?: RouteActivationFeedback };
+      // The old reply is not the current catalog. Resolve the original ID
+      // through the current Manager without repeating the write.
+      if (managerLifecycleKey.value !== lifecycleKey) throw new Error("Manager 已重启，保存结果仍待确认，请重试。");
       if (!result.ok || body.code !== 0) {
         if (routeCatalogMutationFailureIsDefinitive(result.status)) {
           routeCatalogMutationLedger.complete(pending);
@@ -682,17 +969,13 @@ export const useGatewayStore = defineStore("gateway", () => {
       routeCatalogMutationLedger.complete(pending);
       pendingSaveDrafts.delete(pending.operationId);
       pending = undefined;
-      saveState.value = "saved";
-      saveMessage.value = routeActivationSaveMessage(body.activation);
-      if (routeActivationFollowUpPending(body.activation)) followRouteActivation(operationId);
+      showSavedGateway(operationId, body.activation);
     } catch (saveError) {
       if (pending && submitted) {
         try {
           const recovered = await recoverPendingMutation(pending);
           if (recovered.receipt?.state === "committed") {
-            saveState.value = "saved";
-            saveMessage.value = routeActivationSaveMessage(recovered.activation, true);
-            if (routeActivationFollowUpPending(recovered.activation)) followRouteActivation(pending.operationId);
+            showSavedGateway(pending.operationId, recovered.activation, true);
             return;
           }
         } catch (recoveryError) {
@@ -712,7 +995,10 @@ export const useGatewayStore = defineStore("gateway", () => {
     }
   }
 
-  function followRouteActivation(operationId: string): void {
+  function showSavedGateway(operationId: string, activation: RouteActivationFeedback | undefined, recovered = false): void {
+    saveState.value = "saved";
+    saveMessage.value = routeActivationSaveMessage(activation, recovered);
+    if (!routeActivationFollowUpPending(activation)) return;
     activationFollowUp.value = operationId;
     // A terminal event can arrive before the mutation response reaches this page.
     void refreshRouteActivation(operationId);
@@ -724,6 +1010,7 @@ export const useGatewayStore = defineStore("gateway", () => {
       activationRead.again = true;
       return activationRead.flight;
     }
+    const { signal } = routeReads;
     const read: NonNullable<typeof activationRead> = { operationId, again: false };
     activationRead = read;
     read.flight = (async () => {
@@ -731,7 +1018,7 @@ export const useGatewayStore = defineStore("gateway", () => {
         const response = await boundedRouteCatalogMutationFetch(`${apiBase}/gateways/mutations/${encodeURIComponent(operationId)}`, {});
         if (!response.ok) return;
         const { activation } = await response.json() as { activation?: RouteActivationFeedback };
-        if (!activation || routeActivationFollowUpPending(activation) || activationFollowUp.value !== operationId) return;
+        if (signal.aborted || !activation || routeActivationFollowUpPending(activation) || activationFollowUp.value !== operationId) return;
         activationFollowUp.value = "";
         if (saveState.value === "saved" && saveMessage.value) saveMessage.value = routeActivationSaveMessage(activation);
       } catch {
@@ -746,13 +1033,14 @@ export const useGatewayStore = defineStore("gateway", () => {
   }
 
   async function actionGateway(id: string, action: "start" | "stop" | "restart"): Promise<void> {
+    const { signal } = routeReads;
     const observedAt = runtimeEventSequence;
     const response = await fetch(`${apiBase}/gateways/${encodeURIComponent(id)}/${action}`, { method: "POST" });
     const body = await response.json().catch(() => ({}));
     if (!response.ok || body.code !== 0) {
       throw new Error(body.message || body.error || `${action} gateway failed`);
     }
-    if ((runtimeEvents.get(id)?.sequence ?? 0) > observedAt) return;
+    if (signal.aborted || (runtimeEvents.get(id)?.sequence ?? 0) > observedAt) return;
     const state = readGatewayRuntimeState(asManagerRows(body.data).find(row => row.id === id));
     if (state) applyGatewayRuntimeState(state);
     else void refreshGatewayRuntimeStates();
@@ -1001,8 +1289,10 @@ export const useGatewayStore = defineStore("gateway", () => {
       if (await loadMeta(true) !== mutationLifecycleKey) {
         throw new Error("Manager lifecycle changed after the Route deletion; retry the same delete operation.");
       }
+      supersedeCatalogReads();
       applyRouteCatalogVersion(body.routeCatalog);
       routeCatalogRevisionHash.value = committedRevision;
+      recordAppliedConfiguration(false);
       routeCatalogMutationLedger.complete(pendingMutation);
       selectedGatewayId.value = nextSelectedGatewayId;
       gateways.value = gateways.value.filter(item => item.id !== id && item.id !== localId);
@@ -1198,6 +1488,7 @@ export const useGatewayStore = defineStore("gateway", () => {
     selectedRouteSummary,
     managerError,
     networkOptions,
+    loadNetworkOptions,
     configFiles,
     selectedGatewayId,
     requestedRouteKey,
@@ -1217,6 +1508,7 @@ export const useGatewayStore = defineStore("gateway", () => {
     dirty,
     error,
     quickSetupDialogOpen,
+    managerConnected,
     meta,
     runningCount,
     quickSetupNeeded,
@@ -1226,6 +1518,7 @@ export const useGatewayStore = defineStore("gateway", () => {
     openQuickSetup,
     closeQuickSetup,
     loadMeta,
+    beginIdentityEdit,
     loadRouteSummaries,
     load,
     ensureDiagnostics,

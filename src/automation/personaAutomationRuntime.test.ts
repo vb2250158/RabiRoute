@@ -88,6 +88,27 @@ test("remote persona automation cannot schedule or execute scripts on the local 
   assert.throws(() => resolvePersonaScript(profile, "check.py"), /owning PC/);
 });
 
+test("standalone automation preserves its explicit Agent destination and rejects scripts without a local owner", async () => {
+  const profile = route("C:\\roles", {
+    id: "Writer__mail", agentRoleId: "", dataDir: "C:\\routes\\Writer__mail",
+    automationRules: [
+      { id: "session", trigger: { type: "schedule", schedule: { id: "daily", type: "daily_time", timeOfDay: "09:00" } },
+        action: { type: "deliver_agent", target: { kind: "session", agentAdapter: "codex", agentTargetId: "local:codex",
+          sessionId: "original", sessionName: "Original", workspace: "C:\\project" } } },
+      { id: "check", trigger: { type: "message", routeKinds: ["private"] },
+        action: { type: "run_script", scriptPath: "check.py" } }
+    ]
+  });
+  const before = structuredClone(profile.automationRules);
+  const [scheduled] = collectScheduledAutomationTasks([profile]);
+  assert.deepEqual(scheduled?.rule.action, before?.[0]?.action);
+  assert.throws(() => resolvePersonaScript(profile, "check.py"), /未绑定本机角色/);
+  const result = await executeScriptAutomation({ route: profile, rule: profile.automationRules![1]! as ScriptAutomationTask["rule"] });
+  assert.equal(result.status, "failed");
+  assert.match(result.reason || "", /未绑定本机角色/);
+  assert.deepEqual(profile.automationRules, before);
+});
+
 test("configured local persona scripts run without another permission switch and block path escape", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-automation-"));
   const rolesDir = path.join(root, "roles");

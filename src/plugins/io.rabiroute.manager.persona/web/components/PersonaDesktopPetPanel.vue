@@ -7,7 +7,7 @@ import { DEFAULT_DESKTOP_PET_BUBBLE_STYLE, DESKTOP_PET_BASE_HEIGHT_PX, normalize
 import type { CompanionSession } from "@shared/companionActivity";
 import { createDesktopPetClient } from "../../../../../ribiwebgui/src/desktopPetClient";
 import { createDesktopPetLibraryClient, type DesktopPetLibrarySnapshot } from "../../../../../ribiwebgui/src/desktopPetLibrary";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
 import DesktopPetDialogueEditor from "./DesktopPetDialogueEditor.vue";
 import DesktopPetMotionStudio from "./DesktopPetMotionStudio.vue";

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
+import { readWithSignal } from "../readWithinDeadline";
 import { requestApiModel, type DesktopProfile, type LoginProvider } from "./apiModelCatalog";
 import { codexProxyMessage } from "./modelQuotaPresentation";
 import { filterPlatforms, loginPlatforms, platformList } from "./subscriptionPlatforms";
@@ -25,7 +26,9 @@ const target = ref(props.accountId);
 const removing = ref<Account>();
 const loading = ref(false);
 const pending = ref("");
-const needsReadback = ref(false);
+const readFailed = ref(false);
+const unconfirmed = ref(new Set<LoginProvider>());
+const needsReadback = computed(() => readFailed.value || unconfirmed.value.has(provider.value));
 const error = ref("");
 const status = ref("");
 const challenge = ref<Challenge>();
@@ -54,16 +57,40 @@ const desktopState = (state?: DesktopProfile['state']) => state === 'signed-in'
 let timer: ReturnType<typeof setTimeout> | undefined;
 let scanning = false;
 
-// A background read must never replace the result of an action or close a confirmation.
+// Bound both the request and its response body. A late transport cannot own the next read.
+async function readRoster(timeoutMs: number): Promise<Roster> {
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
+  const result = await readWithSignal(signal, current =>
+    requestApiModel<Roster>(path(), { signal: current, cache: "no-store" }));
+  if (!Array.isArray(result?.accounts) || !Array.isArray(result.available) ||
+      (result.desktop !== undefined && !Array.isArray(result.desktop)) ||
+      typeof result.writable !== "boolean" || !result.identity?.applicationGenerationId ||
+      !result.identity.managerInstanceId) throw new Error("MODEL_SERVICE_MANAGER_CHANGED");
+  return result;
+}
+
+function invalidAccess(cause: unknown) {
+  const status = (cause as { status?: number } | undefined)?.status;
+  const code = cause instanceof Error ? cause.message : "";
+  return status === 401 || status === 403 || code === "MODEL_SERVICE_MANAGER_CHANGED" || code === "MODEL_SERVICE_ACCESS_DENIED" ||
+    ((status === 404 || status === 409) && !code.startsWith("MODEL_SERVICE_"));
+}
+
+function invalidateRoster() {
+  roster.value = undefined;
+  removing.value = undefined;
+  accountSearch.value = status.value = "";
+  readFailed.value = true;
+}
+
+// A background scan may invalidate access but cannot override a newer foreground result.
 async function refreshDesktop() {
   const before = roster.value;
   const busy = () => loading.value || pending.value || challenge.value || removing.value || needsReadback.value;
   if (!platform.value.desktop || document.hidden || !before || busy() || scanning) return;
   scanning = true;
   try {
-    const result = await requestApiModel<Roster>(path(), {
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]), cache: "no-store",
-    });
+    const result = await readRoster(6000);
     if (controller.signal.aborted || before !== roster.value || busy()) return;
     const active = (data: Roster) => data.accounts.find(a => a.active)?.id;
     if (active(before) !== active(result) || JSON.stringify(before.desktop) !== JSON.stringify(result.desktop)) {
@@ -71,7 +98,11 @@ async function refreshDesktop() {
       emit("changed", "workbuddy", false);
     }
     roster.value = result;
-  } catch { /* Retain the last good list and retry on the next scan. */ }
+  } catch (cause) {
+    if (controller.signal.aborted || before !== roster.value || pending.value || challenge.value || !invalidAccess(cause)) return;
+    invalidateRoster();
+    error.value = message(cause);
+  }
   finally { scanning = false; }
 }
 
@@ -91,36 +122,40 @@ function message(cause: unknown) {
     MODEL_SERVICE_LOGIN_EXPIRED: label("本次登录已过期，请重新开始。", "Sign-in expired. Start again."),
     MODEL_SERVICE_LOGIN_SAVE_FAILED: label("无法确认账号是否已保存，请刷新列表。", "Could not confirm the save. Refresh the list."),
   };
-  const code = cause instanceof Error ? cause.message : "";
+  const status = (cause as { status?: number } | undefined)?.status;
+  const code = status === 403 ? "MODEL_SERVICE_ACCESS_DENIED" : status === 401 ? "HTTP_401" :
+    cause instanceof Error ? cause.message : "";
   return copy[code] || codexProxyMessage(code, label) || label("操作结果暂未确认，请刷新列表。", "Could not confirm the result. Refresh the list.");
 }
 
 function selectPlatform(next: LoginProvider) {
   showDetail.value = true;
-  if (provider.value !== next || !roster.value) void load(next);
+  if (provider.value !== next || !roster.value || needsReadback.value) void load(next);
 }
 
 async function load(next = provider.value) {
-  if (loading.value || pending.value || challenge.value) return;
+  if (controller.signal.aborted || loading.value || pending.value || challenge.value) return;
   if (provider.value !== next) {
     provider.value = next;
     target.value = undefined;
-    roster.value = undefined;
-    status.value = "";
+    invalidateRoster();
   }
   removing.value = undefined;
-  accountSearch.value = "";
   loading.value = true;
   error.value = "";
   try {
-    const result = await requestApiModel<Roster>(path(), { signal: controller.signal, cache: "no-store" });
+    const result = await readRoster(15_000);
     if (controller.signal.aborted) return;
-    if (needsReadback.value && !props.forSwitch) emit("changed", next, true);
     roster.value = result;
-    needsReadback.value = false;
+    readFailed.value = false;
+    if (unconfirmed.value.delete(next) && !props.forSwitch) emit("changed", next, true);
   } catch (cause) {
-    roster.value = undefined;
-    if (!controller.signal.aborted) error.value = message(cause);
+    if (controller.signal.aborted) return;
+    readFailed.value = true;
+    status.value = "";
+    const invalid = invalidAccess(cause);
+    if (invalid) invalidateRoster();
+    error.value = invalid ? message(cause) : label("账号列表暂时无法读取，请刷新列表。", "Could not load accounts. Refresh the list.");
   } finally { loading.value = false; }
 }
 
@@ -134,14 +169,18 @@ async function update(account: Account, action: "activate" | "add" | "remove") {
   error.value = status.value = "";
   try {
     const remove = action === "remove";
-    roster.value = provider.value === "workbuddy" ? await write<Roster>(path(), { action, id: account.id })
+    const updated = provider.value === "workbuddy" ? await write<Roster>(path(), { action, id: account.id })
       : remove ? await write<Roster>(path() + "/" + account.id, "DELETE") : await write<Roster>(path(), { id: account.id });
+    if (controller.signal.aborted) return;
+    roster.value = updated;
     if (remove && target.value === account.id) target.value = undefined;
     removing.value = undefined;
     status.value = (remove ? label("已移除 ", "Removed ") : label("已连接 ", "Connected ")) + accountName(account);
     emit("changed", provider.value, remove);
   } catch (cause) {
-    needsReadback.value = true;
+    if (controller.signal.aborted) return;
+    unconfirmed.value.add(provider.value);
+    if (invalidAccess(cause)) invalidateRoster();
     error.value = message(cause);
   } finally { pending.value = ""; }
 }
@@ -175,12 +214,19 @@ async function poll(current: Challenge, retry = 0) {
     timer = setTimeout(() => poll(current), 2000);
   } catch (cause) {
     if (controller.signal.aborted || challenge.value !== current) return;
+    if (invalidAccess(cause)) {
+      clearTimeout(timer);
+      challenge.value = undefined;
+      invalidateRoster();
+      error.value = message(cause);
+      return;
+    }
     if (retry < 2 && !(cause instanceof Error && cause.message.startsWith("MODEL_SERVICE_"))) {
       timer = setTimeout(() => poll(current, retry + 1), 2400);
       return;
     }
     stopLogin();
-    needsReadback.value = true;
+    unconfirmed.value.add(provider.value);
     error.value = message(cause);
   }
 }
@@ -235,7 +281,14 @@ async function start(accountId?: string, mode: "browser" | "device" = "browser")
         else tab.location.replace(next.verificationUrl);
       } catch { /* The link below is still usable. */ }
     }
-  } catch (cause) { tab?.close(); error.value = message(cause); }
+  } catch (cause) {
+    tab?.close();
+    if (controller.signal.aborted) return;
+    if (invalidAccess(cause)) invalidateRoster();
+    else if (!(cause instanceof Error && cause.message.startsWith("MODEL_SERVICE_")) ||
+        cause.message === "MODEL_SERVICE_LOGIN_SAVE_FAILED") readFailed.value = true;
+    error.value = message(cause);
+  }
   finally { pending.value = ""; }
 }
 onMounted(() => {

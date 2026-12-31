@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useDisplayTime } from "../displayClock";
+import { readWithinDeadline } from "../readWithinDeadline";
+import { previewAccessDenied } from "../readPreviewCache";
 import { useI18n } from "../i18n/index";
 import type { DesktopAccountView } from "./codexDesktopAccount";
 import CodexDesktopAction from "./CodexDesktopAction.vue";
@@ -29,8 +31,10 @@ const reviewing = shallowRef<PelicanRecord>();
 const showBatch = ref(false);
 const title = computed(() => t("批量鹈鹕测试", "Batch pelican test"));
 const open = ref(false);
-const loading = ref(false);
+const selection = shallowRef<AbortController>();
+const loading = computed(() => !!selection.value);
 const failed = ref("");
+const modelAccessLost = ref(false);
 const model = ref("");
 const effort = ref("medium");
 const levels = computed(() => [
@@ -67,6 +71,9 @@ const entry = computed(() => running.value ? t("查看正在进行的测试", "V
 const currentService = ref("");
 const results = computed(() => reviewing.value ? [reviewing.value] : showBatch.value
   ? rows.value.filter(r => byId.value.has(r.account)) : []);
+const pending = computed(() => loading.value || syncing.value);
+const canReview = computed(() => open.value && !showBatch.value && !pending.value && !warning.value && !modelAccessLost.value);
+const canClear = computed(() => canReview.value && !failed.value && !running.value && !reviewing.value && !props.disabled);
 const result = computed(() => results.value.find(r => r.service === currentService.value) ?? results.value[0]);
 const resultModel = computed(() => reviewing.value?.model ?? job.value?.model);
 const resultEffort = computed(() => reviewing.value?.effort ?? job.value?.reasoningEffort);
@@ -86,17 +93,33 @@ function remember(nextModel = model.value, nextEffort = effort.value) {
     unavailableModel.value = "";
   } catch { cacheError.value = true; }
 }
-async function refresh() {
-  loading.value = true;
+// Keep the selection closed until both the current job and callable models are known.
+// Cancelling this read must never stop or replay a batch.
+function beginSelection() {
+  selection.value?.abort();
+  selection.value = new AbortController();
   failed.value = "";
+  modelAccessLost.value = false;
   selected.value = [];
   targets.value = new Map();
   candidates.value = new Map();
+  return selection.value;
+}
+function cancelSelection() {
+  selection.value?.abort();
+  selection.value = undefined;
+}
+async function refresh() {
+  if (!open.value || warning.value || syncing.value || running.value) return;
+  const read = beginSelection();
   try {
-    const data = await requestApiModel<{ services: Parameters<typeof pelicanTargets>[1] }>(
-      "/api/model-services/shared?kind=llm", { cache:"no-store", signal:AbortSignal.timeout(30000) });
+    const data = await readWithinDeadline(read.signal, 30_000, signal =>
+      requestApiModel<{ services: Parameters<typeof pelicanTargets>[1] }>(
+        "/api/model-services/shared?kind=llm", { cache: "no-store", signal }));
+    if (read.signal.aborted) return;
     const missing = new Map<string, Map<string,string>>();
     const catalog = await pelicanTargets(props.accounts.flatMap(a => a.id ? [a.id] : []), data.services, missing);
+    if (read.signal.aborted) return;
     candidates.value = missing;
     if (!catalog.size) throw Error();
     targets.value = catalog;
@@ -109,10 +132,15 @@ async function refresh() {
     unavailableModel.value = catalog.has(preferred) ? "" : preferred;
     model.value = catalog.has(preferred) ? preferred : [...catalog].sort(([a,x],[b,y]) => y.size - x.size || b.localeCompare(a))[0]![0];
   } catch (cause) {
-    failed.value = codexProxyMessage(cause instanceof Error ? cause.message : "", t) ||
+    if (read.signal.aborted) return;
+    const status = (cause as { status?: number } | null)?.status;
+    modelAccessLost.value = previewAccessDenied(status) || status === 409 ||
+      (cause instanceof Error && /ACCESS_DENIED|SHARING_DISABLED|CONNECTION_CHANGED/.test(cause.message));
+    failed.value = modelAccessLost.value ? t("无法访问模型列表，请检查连接和权限。", "Check your connection and access to the model list.") :
+      codexProxyMessage(cause instanceof Error ? cause.message : "", t) ||
       t("没有读到可用的 Codex 模型","No callable Codex models found");
   }
-  finally { loading.value = false; }
+  finally { if (selection.value === read) selection.value = undefined; }
 }
 const pinned = ref(false);
 const grid = ref(true);
@@ -195,11 +223,13 @@ async function refreshHistory() {
   historyWarning.value = incomplete ? t("测试记录未能与本机同步。请稍后重新打开。","Test history could not sync with this computer. Reopen to retry.") : "";
 }
 async function selectAccounts() {
+  if (!open.value || warning.value || syncing.value || running.value) return;
   resetView();
   showBatch.value = false;
   await Promise.all([refreshHistory(), refresh()]);
 }
-function viewHistory(record:PelicanRecord) {
+function viewHistory(record?: PelicanRecord) {
+  if (!record || !canReview.value || !byId.value.has(record.account)) return;
   reviewing.value = record;
   changeView(false, record);
 }
@@ -208,7 +238,7 @@ function backToList() {
   else void selectAccounts();
 }
 async function clearLast() {
-  if (clearing.value || running.value) return;
+  if (clearing.value || !canClear.value) return;
   const ids = [...history.value.keys()].filter(id => names.value.has(id));
   if (!ids.length) return;
   if (!await confirmDialog({
@@ -217,6 +247,7 @@ async function clearLast() {
       "This clears these accounts’ pelican test results in this browser and on this computer. Accounts and notes are kept."),
     tone:"danger", confirmText:t("清除缓存", "Clear cache"),
   })) return;
+  if (!canClear.value || clearing.value || ids.some(id => !names.value.has(id))) return;
   clearing.value = true;
   ++historyRevision;
   try {
@@ -228,14 +259,21 @@ async function clearLast() {
   } finally { clearing.value = false; }
 }
 async function show() {
+  if (open.value && loading.value) return;
+  const read = beginSelection();
   resetView();
   showBatch.value = false;
   open.value = true;
-  await sync();
-  if (!open.value) return;
-  showBatch.value = unseen.value;
-  if (!showBatch.value) await selectAccounts();
+  try {
+    await sync();
+    if (read.signal.aborted) return;
+    showBatch.value = unseen.value;
+    if (!showBatch.value) void selectAccounts();
+  } finally {
+    if (selection.value === read) selection.value = undefined;
+  }
 }
+watch(open, visible => { if (!visible) cancelSelection(); }, { flush:"sync" });
 async function run() {
   if (clearing.value || running.value || syncing.value || loading.value || warning.value || !picked.value.length) return;
   remember();
@@ -256,23 +294,29 @@ function acknowledge() {
   markViewed(id);
 }
 watch([open, saved, showBatch, resultsTop, syncing], () => {
-  if (open.value && showBatch.value && saved.value === job.value?.id && !results.value.length && !syncing.value) {
+  if (open.value && showBatch.value && saved.value && saved.value === job.value?.id && !results.value.length && !syncing.value && !warning.value) {
     void selectAccounts();
   } else acknowledge();
 }, { flush:"post" });
-watch(() => [...names.value.keys()].sort().join(","), () => { void refreshHistory(); }, { immediate:true });
+watch(() => [...names.value.keys()].sort().join(","), () => {
+  if (reviewing.value && !names.value.has(reviewing.value.account)) resetView();
+  void refreshHistory();
+}, { immediate:true });
 watch(saved, id => { if (id) void refreshHistory(); });
 onMounted(() => {
   document.addEventListener("visibilitychange", acknowledge);
   void sync();
 });
-onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowledge));
+onBeforeUnmount(() => {
+  cancelSelection();
+  document.removeEventListener("visibilitychange", acknowledge);
+});
 </script>
 
 <template>
   <v-btn color="primary" :disabled="disabled" :prepend-icon="running ? 'mdi-progress-clock' : unseen ? 'mdi-view-grid-outline' : 'mdi-play-outline'" @click="show">{{ entry }}</v-btn>
   <v-dialog v-model="open" :max-width="results.length && grid ? 1380 : 1000" scrollable :aria-label="title">
-    <v-card :title="title">
+    <v-card class="batch-panel" :title="title">
       <v-card-text>
         <p class="prompt">{{ pelicanPrompt }}</p>
         <div v-if="warning" role="alert" class="text-warning">{{ warning }}
@@ -280,12 +324,28 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
         </div>
         <p v-if="cacheError" class="text-warning">{{ t("无法读写本地缓存，请检查浏览器存储空间。","Cache unavailable. Check browser storage.") }}</p>
         <p v-if="historyWarning" role="status" class="text-warning">{{ historyWarning }}</p>
-        <v-progress-linear v-if="syncing || loading || (showBatch && !results.length && !warning)" indeterminate color="primary" />
-        <template v-else-if="!results.length">
-          <div v-if="failed" role="alert">{{ failed }}
+        <template v-if="pending || (!results.length && (showBatch || failed || warning))">
+          <v-progress-linear v-if="pending" indeterminate color="primary" />
+          <div v-if="showBatch && !pending && !warning" role="status">
+            {{ t("没有可显示的测试结果。","No test results are available to display.") }}
+            <v-btn variant="text" @click="show">{{ t("重新检查","Check again") }}</v-btn>
+          </div>
+          <div v-if="failed && !warning" role="alert">{{ failed }}
             <v-btn variant="text" @click="refresh">{{ t("重试","Retry") }}</v-btn>
           </div>
-          <div v-else class="settings">
+          <div v-if="!showBatch && !reviewing" class="choices batch-preview" :aria-busy="pending">
+            <div v-for="[id, name] in names" :key="id" class="line">
+              <strong>{{ name }}</strong>
+              <CodexPlan :account="byId.get(id)" />
+              <CodexQuotaSummary :account="byId.get(id)" />
+              <v-btn v-if="canReview && history.has(id)" size="small" variant="text"
+                :aria-label="t('查看上次结果','View last result') + ' · ' + name"
+                @click="viewHistory(history.get(id))">{{ t("查看上次结果","View last result") }}</v-btn>
+            </div>
+          </div>
+        </template>
+        <template v-else-if="open && !results.length">
+          <div class="settings">
           <v-autocomplete :model-value="model" :items="[...targets.keys()]" :label="t('测试模型','Test model')" variant="outlined"
             density="compact" hide-details @update:model-value="chooseModel" />
           <v-autocomplete v-model="effort" :items="levels" :label="t('思考强度','Reasoning effort')" variant="outlined" density="compact" hide-details @update:model-value="remember(model, $event)" />
@@ -331,7 +391,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
           </div>
           <p class="hint">{{ t("每个勾选的账号消耗一次请求额度。测试开始后可以关闭页面。","Each checked account uses one request. You can close the page after starting.") }}</p>
         </template>
-        <template v-else>
+        <template v-else-if="results.length">
           <div ref="resultsTop" class="summary" aria-live="polite">
             <div class="view-switch" role="group" :aria-label="t('结果视图','Result layout')">
               <v-btn size="small" :variant="grid ? 'tonal' : 'text'" color="primary" :aria-pressed="grid" @click="changeView(true)">{{ t("网格","Grid") }}</v-btn>
@@ -422,7 +482,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
       <v-card-actions class="flex-wrap">
         <CodexDesktopNotice v-if="!results.length || finished" :desktop="desktop" :defer-sign-in="running"
           @refresh-desktop="emit('refreshDesktop')" @signin="emit('signin', $event)" />
-        <v-btn v-if="!results.length && history.size && !running" :loading="clearing" :disabled="loading || syncing" @click="clearLast">{{ t("清除缓存","Clear cache") }}</v-btn>
+        <v-btn v-if="!results.length && history.size && !running" :loading="clearing" :disabled="!canClear" @click="clearLast">{{ t("清除缓存","Clear cache") }}</v-btn>
         <v-btn v-if="results.length && !running && (reviewing || saved === job?.id)" @click="backToList">{{ t("返回账号列表","Back to accounts") }}</v-btn>
         <v-spacer />
         <v-btn v-if="running" :loading="stopping" color="warning" @click="stop">{{ t("停止全部","Stop all") }}</v-btn>
@@ -438,7 +498,10 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
 .prompt { border-inline-start:3px solid rgb(var(--v-theme-primary)); padding:10px 14px; margin-bottom:16px; background:rgba(var(--v-theme-primary),.06); }
 .tools,.choice { display:flex; align-items:center; gap:8px; }
 .tools { margin:10px 0; flex-wrap:wrap; }
+.batch-panel { container: batch-panel / inline-size; }
 .choices { display:grid; gap:8px; }
+.batch-preview .line { padding-block:8px; border-bottom:1px solid var(--rr-border); }
+.batch-preview strong { min-width:0; overflow-wrap:anywhere; }
 .choice { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(0,42%); gap:8px; border:1px solid var(--rr-border); min-height:58px; border-radius:10px; padding:10px 12px 10px 6px; overflow-wrap:anywhere; }
 .last-result { display:flex; align-items:center; justify-content:flex-end; text-align:end; gap:12px; min-width:0; color:var(--rr-muted); font-size:var(--rr-text-sm); }
 .last-info { display:grid; gap:3px; overflow-wrap:anywhere; }
@@ -453,7 +516,7 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", acknowled
 .tools span { margin-inline-start:auto; font-weight:600; color:var(--rr-accent); }
 .tile-head { gap:6px; }
 .choice-account { min-width:0; display:grid; gap:4px; }
-@media(max-width:800px) {
+@container batch-panel (max-width:760px) {
   .choice { grid-template-columns:auto minmax(0,1fr); }
   .last-result { grid-column:2; text-align:start; justify-content:space-between; flex-wrap:wrap; gap:6px; }
   .last-preview { flex-basis:120px; }
@@ -509,5 +572,5 @@ small { white-space:nowrap; }
 }
 .stage pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:220px; overflow:auto; }
 .stage summary { cursor:pointer; }
-@media(max-width:680px){.review{grid-template-columns:minmax(0,1fr)}.queue{max-height:20vh}}
+@container batch-panel (max-width:640px){.review{grid-template-columns:minmax(0,1fr)}.queue{max-height:20vh}}
 </style>

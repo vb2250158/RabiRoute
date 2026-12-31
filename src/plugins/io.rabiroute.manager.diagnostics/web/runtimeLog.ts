@@ -51,6 +51,13 @@ export function parseRuntimeLog(raw: string, napcatNames?: ReadonlySet<string>, 
   };
 }
 
+// Called only when the filtered list has no rows. The page renders the error and retry separately.
+export function runtimeLogPlaceholder(state: { total: number; hasFilters: boolean; loading: boolean; error: string }) {
+  if (!state.total && state.loading) return "loading";
+  if (!state.total && state.error) return "failed";
+  return state.hasFilters ? "filtered" : "empty";
+}
+
 type FilterableLog = {
   module: string; pluginId: string; message?: string; time?: string;
   isError?: boolean; isWarning?: boolean;

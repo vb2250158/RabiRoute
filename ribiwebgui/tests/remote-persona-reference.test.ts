@@ -11,7 +11,7 @@ import {
   remotePersonaClient,
   remotePersonaServicePath,
   type RemotePersonaReference
-} from "../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
+} from "../src/roleClient/remotePersonaReference";
 
 function reference(roleId: string, document: string): RemotePersonaReference {
   return { schemaVersion: 1, roleId, file: "persona.md", document, personaConfig: {}, revision: "a".repeat(64), applicationGenerationId: "generation", managerInstanceId: "manager" };

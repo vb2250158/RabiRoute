@@ -8,7 +8,7 @@ import { transformSync } from "esbuild";
 
 /** Execute the real component setup/watchers without a browser or real Manager. */
 function fixture(t: import("node:test").TestContext) {
-  const component = new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaChatHistory.vue", import.meta.url);
+  const component = new URL("../src/roleClient/components/PersonaChatHistory.vue", import.meta.url);
   const require = createRequire(component), vue = require("vue");
   const unmount: Array<() => void> = [];
   const summary = { id: "pending-body", receivedAt: "2026-11-05T08:00:00Z", sessionId: "task-a",

@@ -48,6 +48,8 @@ Windows Bootstrap 仅按 `current.json` 定位本地版本并加载 Host Core；
 
 ## 远端 Agent 主程序与托盘
 
+完整构建会先编译各插件的页面，再刷新远端 Agent 运行包。运行包内各插件的模块清单、入口和页面资源与 `dist/plugins/packages` 中对应的文件一致。刷新失败时保留上一次的构建完成标记。单独构建 Web 外壳不会改动 Agent 运行包。
+
 `apps/rabi-agent/rabi-agent.mjs` 中的稳定启动器是远端唯一主程序，持有单实例租约、连接器/更新候选子程序、Windows 托盘子程序及启动设置写入权。首次接入直接在本进程进入该 owner，不保留另一层常驻 bootstrap。`lib/desktop-presentation.mjs` 的表现桥序列化进稳定启动器，启动 `desktop/tray.ps1` 子程序；窗口在该托盘子程序内创建。托盘只经 stdin/stdout 消费脱敏快照和提交受支持命令，不读配置或联系 Manager。连接器通过 IPC 发布真实状态；不以轮询或扫描宿主获取变化。停止主程序等待全部所属子程序退出后释放租约；主程序意外结束时连接器的 IPC disconnect 和托盘的管道 EOF 结束子程序。单次 CLI 客户端经既有身份核验通道请求同一 owner，不拥有运行状态。签名发布清单纳入托盘脚本及其图标；旧节点下次正常启动采用新 owner，不重建节点或任务身份。Windows 实现和本机隔离验证见 [Rabi Agent](../apps/rabi-agent/README.md)。
 
 Linux 源码 Host 由 `scripts/linux-host.mjs` 和 `scripts/lib/linux-host-runtime.mjs` 拥有：复用 Manager 的 READY/健康身份合同，以内核 `flock` 保证同用户单实例，使用仅回环的当前进程控制接口。`src/linuxHostParent.ts` 在父 Host 的 IPC 断开后请求 Manager 正常退出。界面复用 WebGUI，不替代 Windows 托盘或 Qt 功能；运行和容器边界见 [Linux Host](linux-host.md)。
@@ -93,6 +95,8 @@ Manager 内部 HTTP 转发由 `src/shared/internalManagerHop.ts` 证明来源；
 ## 总览
 
 实例身份由 `manager/deviceIdentity.ts` 统一拥有：`Config.json` 的私有归属字段与 `data/rabilink/device-identity.json` 绑定 GUID、操作系统机器身份哈希和 tunnel 公钥哈希；公开 DTO 不返回归属信息。Manager 在配置归一化及任何身份联网前检查并绑定旧版身份。跨机复制、GUID/密钥冲突或未完成重置拒绝启动。Windows Host 的 `reset-instance-id` 在 fenced 停代后调用离线 CLI，持有用户 Mutex，独立 Job 管理隐藏子进程，备份、事务与 CAS 恢复由身份 owner 实现；其他数据及外部公钥固定信任不变。页面只等待显式操作，状态读取用单操作目录文件事件长等待与有界期限，不增加后台业务扫描。恢复和旧版边界见[实例身份](user-guide/instance-identity.md)。
+
+Windows 安装版在进程内读取注册表 64 位视图的 MachineGuid，只接受完整的 REG_SZ 标识。读取失败时保留原绑定并拒绝启动。仅未安装原生依赖的独立源码工具沿用系统查询命令。
 
 RabiRoute 的代码可以按运行角色分成以下主要区域：
 
@@ -605,6 +609,10 @@ Gateway 配置的事实源 Module。
 
 ## Message Endpoint 管理
 
+独立消息账号由「消息端发现」提供，按网关、消息端和账号实例区分。`src/messageEndpoints/messageServiceDirectory.ts` 识别实例和历史目录，`messageServiceHistory.ts` 在读取前后检查来源和授权。旧记录缺少网关时，仅允许独占该目录的连接匹配。复用网关的多个 QQ 账号不能接收缺少账号标识的旧记录。账号页面和角色页面共用 `ribiwebgui/src/messageServices/`，角色查询沿用指定电脑的读取入口。
+
+消息端和角色编辑器共用 `ribiwebgui/src/automation/` 的控件及词条，按各自的插件生命周期加载。设备互联的 `web/computer/DeviceControlHistory.vue` 由 Core 持有。操控记录按来源电脑、Agent 端和会话 ID 复用标题。一次最多补读两个标题，离开视野即撤销，读取被拒时清除相应缓存。操控记录本身被拒时，列表、详情和预览一并清空。
+
 `src/messageEndpoints/` 放消息端的管理和扫描能力。
 
 - `napcatManager.ts`：NapCat Shell 准备、WebUI token、OneBot 配置、健康检查、启动/停止、扫描。
@@ -617,6 +625,13 @@ Gateway 配置的事实源 Module。
 - `remoteAgentManager.ts`：远端 Agent 设备发现、密码挑战、连接、任务、事件和文件回传。
 
 这些 Module 面向 manager 控制面，不参与 Gateway 子进程的实时消息处理。
+
+## 页面读取与失效
+
+- 直接打开插件页面时，WebGUI 优先加载目标页面所需的模块。目录恢复时，路由会核对目标页面仍已注册且仍有访问权限，再恢复原地址和查询参数。
+- 设备列表和消息账号列表合并密集的状态通知。当前读取可以完成，同一批通知只需一次后续刷新。切换来源或失去权限后，旧结果不能更新当前视图。设备和账号页面将可保留的历史数据标为只读。
+- 角色聊天按需读取角色目录。只有查看关联关系时才需要额外读取连接。计划与记忆按角色和来源电脑加载，归档视图同时读取已启用的两类记录。快速文件统计无法区分近期目录中的已归档条目，分项数量以分页结果为准。
+- 读取失败可在对应区域重试。保存、发送和更新仍按原操作编号核对结果。
 
 ## Role Knowledge
 

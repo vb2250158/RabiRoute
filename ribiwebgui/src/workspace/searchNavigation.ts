@@ -56,6 +56,25 @@ export function searchNavigation(area: () => HTMLElement | undefined) {
   return { clear, reset, refresh, navigate, reveal };
 }
 
+/** The dialog already trims and lowercases the query. Search in directory order. */
+export function searchMatcher(query: string) {
+  const terms = query ? query.split(/\s+/) : [];
+  function matches(...values: string[]) {
+    return terms.every(term => values.some(value => value.toLocaleLowerCase().includes(term)));
+  }
+  function rows<T>(source: readonly T[], limit: number, fields: (row: T) => string[]) {
+    if (!terms.length) return source.slice(0, limit);
+    const found: T[] = [];
+    for (const row of source) {
+      if (!matches(...fields(row))) continue;
+      found.push(row);
+      if (found.length === limit) break;
+    }
+    return found;
+  }
+  return { matches, rows };
+}
+
 type SearchSource = { incomplete: boolean; busy: boolean; refresh: () => void };
 
 /** A retry belongs to the unavailable directories, never to the highlighted result. */

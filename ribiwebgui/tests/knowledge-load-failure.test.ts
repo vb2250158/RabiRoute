@@ -40,6 +40,45 @@ test("failed first page cannot show successful empty state or start background r
   assert.equal(context.planPreviewRows.value.length, 1);
 });
 
+test("losing plan access clears visible plans and readers without touching the memory list", async () => {
+  const from = (start: string, end: string) => page.slice(page.indexOf(start), page.indexOf(end));
+  const source = from("function clearUnavailablePlans", "function clearMemoryListSnapshot")
+    + from("async function refreshPlanKnowledge", "async function refreshMemoryKnowledge");
+  const removed: string[][] = [];
+  class AccessError extends Error { status = 403; }
+  const empty = () => {};
+  const context = {
+    showsPlanList: { value: true }, loading: { value: false }, planListAbort: null, planCatalogInitializing: { value: false },
+    roleId: { value: "sample" }, focusedPlanId: { value: "" }, requestVersion: 3, route: { query: { source: "qa" } },
+    AbortController, currentPlanPageFilter: () => ({}), readPreview: () => [{ id: "old" }],
+    plans: { value: [{ id: "private" }] }, planPreviewRows: { value: [{ id: "old" }] },
+    planError: { value: "" }, planPageError: { value: "" }, planNextCursor: { value: "more" },
+    archivedMemory: { value: [{ id: "unrelated" }] },
+    planListReady: { value: true }, planListResultTotal: { value: 1 }, planListStatusOptions: { value: [] },
+    planListTagOptions: { value: [] }, planListDialogOpen: { value: true }, feedbackFocusOpen: { value: true },
+    knowledgeCountsReady: { value: true },
+    ManagerRequestError: AccessError, previewAccessDenied: (status: number) => status === 403,
+    clearPreviewPrefix: (key: string[]) => removed.push(Array.from(key)),
+    scopedRoleKnowledge: () => ({ forgetFocusedRolePlan: (id: string) => removed.push(["focused", id]) }),
+    resetPlanCollectionDiagnostics: empty, resetPlanPageCounts: empty, resetPlanAgentStatusState: empty,
+    resetPlanDetailHydration: empty, resetPlanMediaLoadStates: empty, resetPlanMarkdownTeasers: empty,
+    closePlanMediaPreview: empty, closePlanMarkdownPreview: empty, scheduleProgressiveSentinelRefresh: empty,
+    planEventRefresh: { idle: empty }, userFacingError: (e: Error) => e.message,
+    loadRolePlanPage: async () => { throw new AccessError("forbidden"); }
+  };
+  await vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+    + '\nrefreshPlanKnowledge("sample", 3)', context);
+  assert.equal(context.plans.value.length, 0);
+  assert.equal(context.planPreviewRows.value.length, 0);
+  assert.equal(context.planNextCursor.value, "");
+  assert.equal(context.planListReady.value, false);
+  assert.equal(context.planListDialogOpen.value, false);
+  assert.equal(context.feedbackFocusOpen.value, false);
+  assert.equal(context.planError.value, "forbidden");
+  assert.deepEqual(removed, [["plan-list", "qa", "sample"], ["focused", "sample"]]);
+  assert.equal(context.archivedMemory.value[0].id, "unrelated");
+});
+
 test("refresh invalidates old replies even when the new role is empty; counts and plans settle independently", () => {
   const refresh = page.slice(page.indexOf("async function refreshKnowledge"), page.indexOf("watch([activeView, query]"));
   assert.ok(refresh.indexOf("const currentRequest = ++requestVersion") < refresh.indexOf("if (!selectedRoleId)"));
@@ -66,7 +105,9 @@ test("count retry is independent and discards superseded replies even if transpo
   const context = {
     roleId: { value: "sample" }, requestVersion: 1, knowledgePageWorkAllowed: () => true,
     knowledgeCountsAbort: null, knowledgeCountsLoading: { value: false }, knowledgeCountsReady: { value: false },
-    knowledgeCountsError: { value: "" }, planPageCounts: { value: { active: 3 } }, memoryPageCounts: { value: {} },
+    knowledgeCountsError: { value: "" }, planListReady: { value: false },
+    planPageCounts: { value: { active: 3, plans: 0, archived: 0 } },
+    memoryPageCounts: { value: {} as { request?: number; recent?: number; archived?: number; consolidated?: number } },
     AbortController, userFacingError: (error: Error) => error.message,
     loadRoleKnowledgeFileCounts: (_role: string, signal: AbortSignal) => new Promise((resolve, reject) => pending.push({ resolve, reject, signal }))
   };
@@ -82,6 +123,10 @@ test("count retry is independent and discards superseded replies even if transpo
   await old;
   assert.equal((context.planPageCounts.value as any).plans, 7);
   assert.equal(context.knowledgeCountsLoading.value, false);
+  // File counts cannot say which entries in the recent directory are archived.
+  assert.equal(context.memoryPageCounts.value.archived, undefined);
+  assert.equal(context.memoryPageCounts.value.recent, undefined);
+  assert.equal(context.memoryPageCounts.value.consolidated, 5);
   const failure = run();
   pending[2].reject(new Error("counts unavailable"));
   await failure;
@@ -93,4 +138,36 @@ test("count retry is independent and discards superseded replies even if transpo
   pending[3].resolve({ activePlans: 123 });
   await switched;
   assert.equal((context.planPageCounts.value as any).plans, 7);
+
+  const late = run();
+  context.planListReady.value = true;
+  context.planPageCounts.value = { active: 1, plans: 1, archived: 2 };
+  context.memoryPageCounts.value = { request: context.requestVersion, recent: 1, archived: 3, consolidated: 1 };
+  pending[4].resolve({ activePlans: 7, archivedPlans: 8, recentMemory: 4, consolidatedMemory: 5, consolidationRuns: 0 });
+  await late;
+  assert.equal(context.planPageCounts.value.plans, 1);
+  assert.equal(context.memoryPageCounts.value.recent, 1);
+  assert.equal(context.memoryPageCounts.value.archived, 3);
+  assert.equal(context.memoryPageCounts.value.consolidated, 1);
+
+  const badge = page.slice(page.indexOf("const archivedCount = computed("), page.indexOf("const knowledgeListLoading"));
+  const planModule = { value: true }, memoryModule = { value: true };
+  const readCount = vm.runInNewContext(ts.transpileModule(badge + "\narchivedCount;", {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 }
+  }).outputText, { ...context, planModule, memoryModule, computed: (read: () => string | number) => read });
+  assert.equal(readCount(), 5);
+  planModule.value = false;
+  assert.equal(readCount(), 3);
+  context.memoryPageCounts.value = {};
+  assert.equal(readCount(), "—");
+  planModule.value = true;
+  memoryModule.value = false;
+  assert.equal(readCount(), 2);
+  context.requestVersion++;
+  context.planListReady.value = false;
+  const empty = run();
+  pending[5].resolve({ activePlans: 0, archivedPlans: 0, recentMemory: 0, consolidatedMemory: 0, consolidationRuns: 0 });
+  await empty;
+  memoryModule.value = true;
+  assert.equal(readCount(), 0);
 });

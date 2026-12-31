@@ -241,9 +241,12 @@ export class WebPatchService {
 
   async reconcile(operationId: string): Promise<{ state: "committed" | "not_started" | "unknown"; receipt?: Receipt }> {
     if (typeof operationId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(operationId)) throw new Error("Invalid Web patch operation identity.");
-    await this.tail;
     const existing = this.operation(operationId);
     if (existing) return { state: "committed", receipt: existing };
+    // A confirmed receipt is immutable. A live publisher (or recovery of the saved
+    // manifest) may still produce one. Do not queue this read behind its writes,
+    // inspect a half-written state, or report that the operation did not start.
+    if (this.initializing || this.queued) return { state: "unknown" };
     if (!this.state || !this.pending || this.pending.operations.at(-1)?.operationId !== operationId) return { state: this.fault ? "unknown" : "not_started" };
     const raw = await fs.readFile(this.statePath, "utf8").catch(error => {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;

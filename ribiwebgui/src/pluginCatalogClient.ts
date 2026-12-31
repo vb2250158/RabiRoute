@@ -182,6 +182,11 @@ export async function readWebPluginJson(url: string, init: RequestInit): Promise
   try {
     response = await fetch(url, { ...init, signal });
     if (!response.ok) {
+      // Authentication is settled at the headers. A stalled error page cannot retain access.
+      if (response.status === 401 || response.status === 403) {
+        void response.body?.cancel().catch(() => {});
+        throw new WebPluginCatalogRequestError(response.status, `Plugin catalog request failed: HTTP ${response.status}`);
+      }
       const delay = parseRetryAfter(response.headers?.get("retry-after") ?? null);
       const body: unknown = await response.json().catch(() => undefined);
       throw new WebPluginCatalogRequestError(response.status,
@@ -198,9 +203,9 @@ export async function readWebPluginJson(url: string, init: RequestInit): Promise
   }
 }
 
-async function readWebPluginCatalog(): Promise<WebPluginCatalog> {
+async function readWebPluginCatalog(signal?: AbortSignal): Promise<WebPluginCatalog> {
   const body = await readWebPluginJson("/api/plugins/catalog?host=web", {
-    method: "GET", cache: "no-store", headers: { accept: "application/json" }
+    method: "GET", cache: "no-store", signal, headers: { accept: "application/json" }
   });
   return parseWebPluginCatalogResponse(body);
 }

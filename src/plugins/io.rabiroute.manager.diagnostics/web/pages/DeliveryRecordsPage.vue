@@ -191,6 +191,14 @@ async function load(more = false, requested = more ? applied : formFilters()): P
   } catch (cause) {
     if (controller.signal.aborted) return;
     if (isAccessDenied(cause)) {
+      // Closing the dialog synchronously aborts its read or action. Discard its snapshot too.
+      backgroundRefreshQueued = false;
+      detailOpen.value = false;
+      detail.value = undefined;
+      detailLoading.value = false;
+      detailError.value = "";
+      copyStatus.value = "";
+      actionNotice.value = "";
       page.value = undefined;
       records.value = [];
       for (const status of ["", ...Object.keys(deliveryStateLabels[locale.value])]) {

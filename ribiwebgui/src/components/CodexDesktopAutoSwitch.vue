@@ -223,6 +223,7 @@ onUnmounted(() => window.removeEventListener("focus", refreshActive));
 <style scoped>
 .rule-title, .list-label, .history, .account > div { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; }
 .rule-title { white-space:normal; }
+.switch-rule { container: switch-rule / inline-size; }
 .switch-rule .v-card-text { overscroll-behavior:contain; }
 .switch-rule .v-card-text > * + * { margin-top:12px; }
 .pair { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:12px; }
@@ -244,7 +245,7 @@ onUnmounted(() => window.removeEventListener("focus", refreshActive));
 .drag { display:flex; align-items:center; cursor:grab; width:36px; user-select:none; font-variant-numeric:tabular-nums; }
 .account { min-width:0; flex:1; }
 .account > div { margin-top:4px; gap:4px 8px; }
-@media (max-width:520px) {
+@container switch-rule (max-width:480px) {
   .rule-title { font-size:16px; }
   .switch-rule.v-card > .v-card-text.rule-content { padding:8px 12px 12px; }
   .pair { grid-template-columns:minmax(0,1fr); gap:6px; }
@@ -256,7 +257,7 @@ onUnmounted(() => window.removeEventListener("focus", refreshActive));
   .switch-rule .v-card-text .rule-list.compact { max-height:clamp(125px, calc(100dvh - 570px), 265px); }
   .repair { flex-wrap:wrap; gap:4px; }
 }
-@media (max-width:400px) {
+@container switch-rule (max-width:360px) {
   .fields { grid-template-columns:minmax(0,1fr) 100px; gap:6px; }
   .switch-rule .rule-title { font-size:15px; gap:5px; padding-inline:9px; }
   .rule-title .v-spacer { display:none; }

@@ -54,9 +54,18 @@ async function walk(root: string, prefix = "", excluded: string[] = [], signal?:
   return result.sort();
 }
 
-async function fileHash(filename: string, signal?: AbortSignal): Promise<string> {
+async function fileHash(filename: string, signal?: AbortSignal, verifiedSize?: number): Promise<string> {
+  signal?.throwIfAborted();
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(filename, { signal })) hash.update(chunk);
+  // The verifier checks size and identity on both sides of the read. A
+  // bounded stream avoids an extra EOF read for every nonempty file.
+  const end = verifiedSize === undefined ? undefined : Math.max(0, verifiedSize - 1);
+  let size = 0;
+  for await (const chunk of createReadStream(filename, { signal, end })) {
+    size += chunk.length;
+    hash.update(chunk);
+  }
+  if (verifiedSize !== undefined && size !== verifiedSize) throw new Error("Web patch file verification failed.");
   return hash.digest("hex");
 }
 
@@ -97,12 +106,17 @@ export async function webPatchBackend(packageRoot: string, signal?: AbortSignal)
 export async function writeWebPatchJson(filename: string, value: unknown): Promise<void> {
   await fs.mkdir(path.dirname(filename), { recursive: true });
   const temporary = `${filename}.${randomUUID()}.tmp`;
+  const handle = await fs.open(temporary, "wx", 0o600);
   try {
-    const handle = await fs.open(temporary, "wx", 0o600);
     try { await handle.writeFile(JSON.stringify(value)); await handle.sync(); }
     finally { await handle.close(); }
     await fs.rename(temporary, filename);
-  } finally { await fs.unlink(temporary).catch(() => undefined); }
+  } catch (error) {
+    // A successful rename consumes the temporary name. Do not hold the
+    // shared publication queue on an extra filesystem request after commit.
+    await fs.unlink(temporary).catch(() => undefined);
+    throw error;
+  }
 }
 
 async function readWebPatchManifest(root: string, expected: string, signal?: AbortSignal): Promise<WebPatchManifest> {
@@ -147,19 +161,41 @@ async function verifyWebPatchFiles(root: string, manifest: WebPatchManifest, sig
   const realRoot = await fs.realpath(root);
   let nextFile = 0;
   let failure: [] | [unknown] = [];
+  // Share a directory observation only with files whose realpath had already
+  // completed when that lstat was issued. A slow file cannot hold up a group.
+  let resolved = 0;
+  const checks = new Map<string, { through: number; linked: Promise<boolean> }>();
   const verifyFiles = async () => {
     while (!failure.length && nextFile < manifest.files.length) {
       const file = manifest.files[nextFile++]!;
       try {
         signal?.throwIfAborted();
-        const filename = await fs.realpath(path.join(root, file.path));
+        const requested = path.join(root, file.path);
+        const filename = await fs.realpath(requested);
+        signal?.throwIfAborted();
+        if (failure.length) return;
+        if (!filename.startsWith(realRoot + path.sep)) throw new Error("Web patch file verification failed.");
+        const position = ++resolved;
+        const before = await fs.lstat(requested);
+        if (before.isSymbolicLink()) throw new Error("Web patch inputs cannot contain symbolic links.");
         let ancestor = root;
-        for (const segment of file.path.split("/")) {
+        for (const segment of file.path.split("/").slice(0, -1)) {
           ancestor = path.join(ancestor, segment);
-          if ((await fs.lstat(ancestor)).isSymbolicLink()) throw new Error("Web patch inputs cannot contain symbolic links.");
+          let check = checks.get(ancestor);
+          if (!check || check.through < position) {
+            check = { through: resolved, linked: fs.lstat(ancestor).then(info => info.isSymbolicLink()) };
+            if (!checks.has(ancestor) && checks.size >= 8) checks.delete(checks.keys().next().value!);
+            checks.set(ancestor, check);
+          }
+          if (await check.linked) throw new Error("Web patch inputs cannot contain symbolic links.");
         }
-        if (!filename.startsWith(realRoot + path.sep) || (await fs.lstat(path.join(root, file.path))).isSymbolicLink()
-          || (await fs.stat(filename)).size !== file.size || await fileHash(filename, signal) !== file.sha256) throw new Error("Web patch file verification failed.");
+        const unchanged = (info: import("node:fs").Stats): boolean => info.isFile()
+          && info.dev === before.dev && info.ino === before.ino && info.size === file.size
+          && info.ctimeMs === before.ctimeMs && info.mtimeMs === before.mtimeMs;
+        if (!unchanged(before) || !unchanged(await fs.stat(filename))
+          || await fileHash(filename, signal, file.size) !== file.sha256 || !unchanged(await fs.lstat(requested))) {
+          throw new Error("Web patch file verification failed.");
+        }
       } catch (error) {
         if (!failure.length) failure = [error];
       }

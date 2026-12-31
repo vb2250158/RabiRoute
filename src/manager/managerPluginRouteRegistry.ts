@@ -434,6 +434,9 @@ export class ManagerPluginRouteRegistry {
             }
           }
         }, "API operation contract compilation", compileTimeoutMs);
+        // This slice completed. A later slice may also miss its first VM
+        // timeslot, but the same unentered slice still has only one retry.
+        rescheduled = false;
       } catch (error) {
         // On a busy host the VM watchdog can fire before its callback starts.
         // Keep the original snapshot and yield again. Never replay a started slice.

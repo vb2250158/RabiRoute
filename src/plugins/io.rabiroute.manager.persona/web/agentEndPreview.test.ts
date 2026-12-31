@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { previewRows, mergeDirectory, saveDirectory, loadDirectory, type DisplayMachine } from "./agentEndPreview";
-import { inspectSkills, installIntegration } from "./agentEndActions";
+import { previewRows, mergeDirectory, saveDirectory, loadDirectory, type DisplayMachine } from "../../../../ribiwebgui/src/agentSessions/agentEndPreview";
+import { inspectSkills, installIntegration } from "../../../../ribiwebgui/src/agentSessions/agentEndActions";
 
 const host: DisplayMachine = {
   kind: "host", instanceId: "pc", local: true, connected: true, status: "online",

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { buildInstanceAgentRuntime } from "./build-native-agent-runtime.mjs";
 
 async function fixture(t, entry) {
@@ -89,4 +91,58 @@ test("embedded SDK runtime copies omit development tests and preserve Host API m
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.output, "plugins/contracts/host-api/modules.json"), "utf8")), { schemaVersion: 1, modules: {} });
   assert.equal(await fs.readFile(path.join(f.output, "plugins/contracts/host-api/types/public.d.ts"), "utf8"), "export type Public = string;\n");
   assert.equal((await import(pathToFileURL(path.join(f.output, "management.mjs")).href)).ready, true);
+});
+
+test("full Web builds refresh the remote Agent package before publishing, Web-only builds leave it alone", async t => {
+  const f = await fixture(t, "export const ready = true;\n");
+  const pack = "plugins/packages/io.test.agent/1.0.0/web";
+  const runtime = path.join(f.output, pack);
+  await f.write("dist/" + pack + "/stale.mjs", "stale");
+  await buildInstanceAgentRuntime(f.root);
+  await f.write("apps/rabi-agent/runtime/desktop-video/preserved.bin", "video");
+  const latest = path.join(f.root, "dist/web-patches/latest.json");
+  await f.write("dist/web-patches/latest.json", "initial");
+  await fs.mkdir(path.join(f.root, "ribiwebgui"));
+  await f.write("node_modules/vue-tsc/bin/vue-tsc.js", "");
+  await f.write("node_modules/vite/bin/vite.js", "");
+  await f.write("dist/manager/webPatchCatalog.js", `
+    import fs from "node:fs/promises";
+    export const buildWebPatch = () => "fixture";
+    export const writeWebPatchJson = (file, data) => fs.writeFile(file, JSON.stringify(data));
+  `);
+  await f.write("scripts/lib/web-patch-inputs.mjs", 'export const webPatchInputHash = () => "input";');
+  await f.write("scripts/build-plugin-packages.mjs", 'export const finalizePluginBuildWebArtifacts = async () => {};');
+  // Simulate the Vite outputs. Run both the real orchestrator and the actual runtime owner.
+  await f.write("scripts/sync-plugin-web-bundles.mjs", `
+    import fs from "node:fs/promises";
+    const web = "dist/${pack}";
+    await fs.rm(web, { recursive: true, force: true });
+    await fs.mkdir(web + "/assets", { recursive: true });
+    await fs.writeFile(web + "/module.json", '{"entry":"client.mjs"}');
+    await fs.writeFile(web + "/client.mjs", 'export * from "./assets/scene.mjs";');
+    await fs.writeFile(web + "/assets/scene.mjs", "export const ready = true;");
+  `);
+  await f.write("scripts/lib/build-native-agent-runtime.mjs",
+    `export { buildInstanceAgentRuntime } from ${JSON.stringify(new URL("./build-native-agent-runtime.mjs", import.meta.url).href)};`);
+  for (const name of ["build-web-patch.mjs", "build-instance-agent-runtime.mjs"]) {
+    await fs.copyFile(new URL("../" + name, import.meta.url), path.join(f.root, "scripts", name));
+  }
+  const run = (...flags) => promisify(execFile)(process.execPath, ["scripts/build-web-patch.mjs", ...flags], {
+    cwd: f.root, windowsHide: true, env: { SystemRoot: process.env.SystemRoot, HOME: f.root, USERPROFILE: f.root }
+  });
+  await run("--build", "--finalize-plugin-build");
+  assert.equal(JSON.parse(await fs.readFile(latest, "utf8")).revision, "fixture");
+  for (const file of ["module.json", "client.mjs", "assets/scene.mjs"]) {
+    assert.deepEqual(await fs.readFile(path.join(runtime, file)), await fs.readFile(path.join(f.root, "dist", pack, file)));
+  }
+  await assert.rejects(fs.access(path.join(runtime, "stale.mjs")), { code: "ENOENT" });
+  assert.equal(await fs.readFile(path.join(f.output, "desktop-video/preserved.bin"), "utf8"), "video");
+
+  // A failed Agent projection must not advertise completion. Neither single flag owns the runtime.
+  await f.write("src/agentAdapters/instanceManagement.ts", 'import "./missing.js";');
+  const published = await fs.readFile(latest);
+  await assert.rejects(run("--build", "--finalize-plugin-build"), /Missing remote dependency/);
+  assert.deepEqual(await fs.readFile(latest), published);
+  await run("--build");
+  await run("--finalize-plugin-build");
 });

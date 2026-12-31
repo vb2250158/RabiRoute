@@ -78,6 +78,7 @@ const displayedInstances = computed(() => hasLiveInstances.value ? instances.val
 const addingInstanceId = ref("");
 const tasks = ref<Task[]>([]);
 const hasTaskCatalog = ref(false);
+const hasNodeCatalog = ref(false);
 const nodeById = computed(() => new Map(nodes.value.map(node => [node.nodeId, node])));
 const instanceById = computed(() => new Map(instances.value.map(instance => [instance.instanceId, instance])));
 const releaseVersion = ref("");
@@ -281,9 +282,12 @@ function readHostMetadata(deviceId: string) {
   if (hostReads?.deviceId === deviceId) return hostReads;
   const pending = startHostReads(deviceId);
   hostReads = pending;
-  void Promise.allSettled([pending.access, pending.meta, pending.catalog]).then(() => {
+  const forget = () => {
     if (hostReads === pending) hostReads = undefined;
-  });
+  };
+  // A failed node read must be retriable while unrelated metadata is still pending.
+  void pending.catalog.catch(forget);
+  void Promise.allSettled([pending.access, pending.meta, pending.catalog]).then(forget);
   return pending;
 }
 
@@ -351,7 +355,7 @@ async function refresh(includeHostDirectory = false): Promise<void> {
       managerGuid.value = text(meta?.rabiGuid);
       managerUrl.value = managerAddress(meta, deviceId, localLanUrl.value);
     }).catch(() => {});
-    const [catalog, nodeCatalog] = await Promise.allSettled([
+    await Promise.all([
       reads.request(peerManagerPath(deviceId, "/api/lan-agent/instances"), signal).then(response => {
         if (!controller.signal.aborted && previewAccessDenied(response.status)) {
           instances.value = [];
@@ -372,6 +376,8 @@ async function refresh(includeHostDirectory = false): Promise<void> {
           agents: instance.agents.map(({ agentId, name, provider }) => ({ agentId, name, provider, enabled: false })),
         } satisfies AgentInstance)));
         invalidInstanceRows.value = catalog.rejected;
+      }).catch(reason => {
+        if (!controller.signal.aborted) error.value = userFacingError(reason);
       }),
       reads.catalog.then(body => {
         if (controller.signal.aborted) return;
@@ -382,24 +388,26 @@ async function refresh(includeHostDirectory = false): Promise<void> {
           if (!text(row.nodeId).trim()) return;
           return { ...row, status: text(row.status), updatedAt: text(row.updatedAt) } as Task;
         });
+        hasNodeCatalog.value = !!nodeRows;
         if (nodeRows) { nodes.value = nodeRows.entries; invalidNodeRows.value = nodeRows.rejected; }
         if (taskRows) { tasks.value = taskRows.entries; invalidTaskRows.value = taskRows.rejected; hasTaskCatalog.value = true; }
         incompleteCatalog.value = !nodeRows || !taskRows;
+      }).catch(reason => {
+        if (controller.signal.aborted) return;
+        hasNodeCatalog.value = false;
+        if (previewAccessDenied(reason?.status)) {
+          nodes.value = [];
+          tasks.value = [];
+          hasTaskCatalog.value = false;
+          releaseVersion.value = "";
+          releasePublicKeySha256.value = "";
+          invalidNodeRows.value = 0;
+          invalidTaskRows.value = 0;
+          incompleteCatalog.value = false;
+        }
+        error.value ||= userFacingError(reason);
       })
     ]);
-    if (controller.signal.aborted) return;
-    if (nodeCatalog.status === "rejected" && previewAccessDenied(nodeCatalog.reason?.status)) {
-      nodes.value = [];
-      tasks.value = [];
-      hasTaskCatalog.value = false;
-      releaseVersion.value = "";
-      releasePublicKeySha256.value = "";
-      invalidNodeRows.value = 0;
-      invalidTaskRows.value = 0;
-      incompleteCatalog.value = false;
-    }
-    if (catalog.status === "rejected") throw catalog.reason;
-    if (nodeCatalog.status === "rejected") error.value = userFacingError(nodeCatalog.reason);
   } catch (reason) {
     if (!controller.signal.aborted) error.value = userFacingError(reason);
   } finally {
@@ -412,7 +420,7 @@ async function refresh(includeHostDirectory = false): Promise<void> {
 
 async function requestUpdate(nodeId: string): Promise<void> {
   const node = nodeById.value.get(nodeId);
-  if (updatingNodeId.value || !node?.connected || node.releaseSelectionIssue === "invalid_selection") return;
+  if (!hasNodeCatalog.value || updatingNodeId.value || !node?.connected || node.releaseSelectionIssue === "invalid_selection") return;
   const deviceId = ownerDeviceId.value;
   updatingNodeId.value = nodeId;
   error.value = "";
@@ -435,6 +443,7 @@ watch(ownerDeviceId, () => {
   managerUrl.value = ""; managerGuid.value = ""; releaseVersion.value = ""; releasePublicKeySha256.value = "";
   addressOverride.value = ""; completedEnrollment.value = undefined; ticketExpiresAt.value = ""; enrollmentError.value = ""; manualCopy.value = undefined; enrollmentOpen.value = false;
   instances.value = []; nodes.value = []; tasks.value = [];
+  hasNodeCatalog.value = false;
   hasTaskCatalog.value = false;
   hasLiveInstances.value = false;
   instancePreview.value = readPersistentPreview(instancePreviewKey(ownerDeviceId.value)) ?? [];
@@ -489,7 +498,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="d-flex flex-wrap ga-2">
         <v-btn prepend-icon="mdi-plus" color="primary" @click="openEnrollment">接入节点</v-btn>
-        <v-btn :loading="loading && !displayedInstances.length" prepend-icon="mdi-refresh" variant="tonal" @click="refresh()">刷新</v-btn>
+        <v-btn :loading="loading && !displayedInstances.length && !error" prepend-icon="mdi-refresh" variant="tonal" @click="refresh()">刷新</v-btn>
       </div>
     </div>
 
@@ -541,7 +550,7 @@ onBeforeUnmount(() => {
         </v-expansion-panel-text>
       </v-expansion-panel>
     </v-expansion-panels>
-    <v-alert v-if="hasLiveInstances && !loading && !nodes.length" type="info" variant="tonal" class="mb-4">
+    <v-alert v-if="hasLiveInstances && hasNodeCatalog && !invalidNodeRows && !loading && !nodes.length" type="info" variant="tonal" class="mb-4">
       当前主机的终端与电脑能力可直接使用。其他电脑可通过「接入节点」加入此主机。
     </v-alert>
 
@@ -577,7 +586,7 @@ onBeforeUnmount(() => {
             <v-btn class="mt-3 mr-2" :disabled="!instance.connected" @click="addingInstanceId = addingInstanceId === instance.instanceId ? '' : instance.instanceId">配置执行程序</v-btn>
             <InstanceAgentSettings v-if="addingInstanceId === instance.instanceId" class="mt-4" :instance="instance" :agent="{ agentId: '', name: 'Agent', provider: instance.agents[0]?.provider || 'codex-desktop', enabled: true }" @saved="addingInstanceId = ''; refresh()" />
             <p v-if="nodeById.get(instance.instanceId)?.releaseSelectionIssue === 'invalid_selection'" class="text-body-2 mt-3">{{ t("此节点的版本分配记录无效。") }}</p>
-            <v-btn v-else-if="nodeById.has(instance.instanceId)" class="mt-3" :disabled="!!updatingNodeId || !nodeById.get(instance.instanceId)?.connected" :loading="updatingNodeId === instance.instanceId" @click="requestUpdate(instance.instanceId)">{{ t("更新连接程序") }}</v-btn>
+            <v-btn v-else-if="nodeById.has(instance.instanceId)" class="mt-3" :disabled="!hasNodeCatalog || !!updatingNodeId || !nodeById.get(instance.instanceId)?.connected" :loading="updatingNodeId === instance.instanceId" @click="requestUpdate(instance.instanceId)">{{ t("更新连接程序") }}</v-btn>
           </template>
         </v-expansion-panel-text>
         <v-expansion-panel-text v-else>

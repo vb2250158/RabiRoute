@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "../../i18n/index";
 import { userFacingError } from "../../userFacingError";
-import { API_REFERENCE_CHANGED, apiRequestTemplate, readApiReference, type ApiReferenceCatalog } from "../../docs/apiReferenceClient";
+import { API_REFERENCE_CHANGED, apiRequestTemplate, readApiReference, readOpenApiSpecification, type ApiReferenceCatalog } from "../../docs/apiReferenceClient";
 
 const { locale } = useI18n();
 const labels = computed(() => locale.value === "zh-CN" ? {
@@ -40,7 +40,9 @@ const labels = computed(() => locale.value === "zh-CN" ? {
 const catalog = ref<ApiReferenceCatalog | null>(null);
 const loading = ref(false);
 const error = ref("");
-const downloaded = ref(false);
+const downloading = ref(false);
+const downloadError = ref("");
+const downloadLifetime = new AbortController();
 const copied = ref("");
 const lastRead = ref("");
 const query = ref("");
@@ -96,25 +98,33 @@ async function copy(value: string): Promise<void> {
 }
 
 async function downloadOpenApi(): Promise<void> {
-  downloaded.value = true;
+  if (disposed || downloading.value) return;
+  downloading.value = true;
+  downloadError.value = "";
   try {
-    const response = await fetch("/api/agent/openapi");
-    if (!response.ok) throw new Error(`OpenAPI: HTTP ${response.status}`);
-    const specification = await response.json();
+    const specification = await readOpenApiSpecification(downloadLifetime.signal);
+    if (disposed) return;
     const url = URL.createObjectURL(new Blob([json(specification)], { type: "application/json" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "rabiroute-openapi.json";
-    anchor.click();
-    URL.revokeObjectURL(url);
-  } catch (cause) { error.value = userFacingError(cause); }
-  finally { downloaded.value = false; }
+    try {
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "rabiroute-openapi.json";
+      anchor.click();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch (cause) {
+    if (!disposed) downloadError.value = userFacingError(cause);
+  } finally {
+    downloading.value = false;
+  }
 }
 
 onMounted(() => { window.addEventListener(API_REFERENCE_CHANGED, refresh); void refresh(); });
 onBeforeUnmount(() => {
   disposed = true;
   request?.abort();
+  downloadLifetime.abort();
   window.removeEventListener(API_REFERENCE_CHANGED, refresh);
 });
 </script>
@@ -125,10 +135,11 @@ onBeforeUnmount(() => {
       <p class="page-subtitle">{{ labels.subtitle }}</p>
       <div class="api-actions">
         <v-btn variant="tonal" size="small" :loading="loading" @click="refresh">{{ labels.refresh }}</v-btn>
-        <v-btn variant="text" size="small" :loading="downloaded" @click="downloadOpenApi">{{ labels.export }}</v-btn>
+        <v-btn variant="text" size="small" :loading="downloading" @click="downloadOpenApi">{{ labels.export }}</v-btn>
       </div>
     </div>
     <v-alert v-if="error" type="error" variant="tonal" role="alert">{{ error }}</v-alert>
+    <v-alert v-if="downloadError" type="error" variant="tonal" role="alert">{{ downloadError }}</v-alert>
     <div v-if="catalog" class="api-status app-card">
       <strong>{{ operations.length }} {{ labels.operations }}</strong>
       <span>{{ labels.lastRead }} {{ lastRead }}</span>

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   createRolePanelMessageId,
   type RolePanelAttachment,
@@ -10,6 +11,37 @@ import {
   ROLE_PANEL_TARGET_TYPE
 } from "@rabiroute/host-api/shared/rolePanelMessage";
 import type { GatewayRuntime } from "@rabiroute/host-api/manager/runtimeRegistry";
+
+/** A pending handoff retains its original recipients. Presentation and unrelated schedules do not grant delivery. */
+function roleDispatchInputs(definition: GatewayRuntime["definition"], chat: boolean) {
+  const {
+    name, routeName, roleRouteNames, roleNotificationRules, heartbeatIntervalSeconds, heartbeatMessage,
+    heartbeatSkipWhenAgentBusy, routeProfiles, automationRules, notificationRules, ...settings
+  } = definition;
+  const panel = (kinds?: readonly string[]) => !kinds?.length || kinds.includes(ROLE_PANEL_ROUTE_KIND);
+  function rules(route: Pick<GatewayRuntime["definition"], "automationRules" | "notificationRules">) {
+    if (chat) return;
+    return {
+      automation: (route.automationRules ?? []).filter(rule => rule.enabled !== false
+        && rule.trigger.type === "message" && panel(rule.trigger.routeKinds)),
+      notifications: (route.notificationRules ?? []).filter(rule => rule.enabled !== false && panel(rule.routeKinds))
+    };
+  }
+  return {
+    settings,
+    rules: rules({ automationRules, notificationRules }),
+    profiles: routeProfiles?.map(({ name: _name, automationRules, notificationRules, ...profile }) =>
+      ({ ...profile, rules: rules({ automationRules, notificationRules }) }))
+  };
+}
+
+export function roleMessageTargetCurrent(captured: GatewayRuntime, current: GatewayRuntime, chat = false): boolean {
+  if (current.readiness === "stopping" || captured.agentStateGeneration !== current.agentStateGeneration) return false;
+  const before = roleDispatchInputs(captured.definition, chat);
+  const after = roleDispatchInputs(current.definition, chat);
+  // The Manager and plugin can supply equivalent plain data from different JavaScript realms.
+  return isDeepStrictEqual(before, after) || isDeepStrictEqual(structuredClone(before), structuredClone(after));
+}
 
 export type RolePanelDelivery = (
   runtime: GatewayRuntime,

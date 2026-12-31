@@ -61,10 +61,13 @@ export function applyPelicanFrame(row: PelicanResult, data: Frame, reason: (code
   row.end = data.end ?? Date.now();
   if (data.state === "stopped") { row.phase = "stopped"; return; }
   const complete = data.state === "complete";
+  if (complete && restoreCssPreview(row)) {
+    row.reason = t(...noSvg);
+    return;
+  }
   if (complete || /INCOMPLETE|TIMEOUT/.test(data.code ?? "")) row.html = previewDocument(row.text, !complete);
   row.phase = row.html ? (complete ? "ready" : "recovered") : "error";
   if (!row.html) row.reason = complete ? t(...noSvg) : reason(data.code || "");
-  if (complete) restoreCssPreview(row);
 }
 
 // The Manager owns generation. Only the event subscription belongs to the dialog.

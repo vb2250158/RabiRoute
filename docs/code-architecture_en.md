@@ -48,6 +48,8 @@ The desktop plugin owns the widget library. `GET /api/desktop/widgets` returns t
 
 ## Remote Agent main program and tray
 
+A full build refreshes the remote Agent runtime after compiling the Web assets for each plugin. The Agent packages then include the same module manifests, entry points and assets as their counterparts in `dist/plugins/packages`. If the refresh fails, the build keeps the previous completion marker. Building only the Web shell leaves the Agent runtime intact.
+
 The stable launcher in `apps/rabi-agent/rabi-agent.mjs` is the remote application's sole main program. It owns the singleton lease, connector/update-candidate children, Windows tray child and startup-setting writes. Enrollment enters that owner in the current process without retaining another bootstrap supervisor. The bridge in `lib/desktop-presentation.mjs` is serialized into the stable launcher and starts the `desktop/tray.ps1` child; windows belong to that tray process. The tray receives sanitized snapshots and submits supported commands over stdin/stdout; it neither reads configuration nor contacts Manager. The connector publishes actual state over IPC without polling or host scans. Normal shutdown waits for owned children before releasing the lease; IPC disconnect and pipe EOF release the connector and tray after abrupt parent death. One-shot CLI clients authenticate to the same owner and own no runtime state. Signed release assets include the tray script and its bundled icon. Older nodes adopt the new owner on their next normal start without replacing node/task identity. See [Rabi Agent](../apps/rabi-agent/README_en.md) for Windows implementation and local isolated validation.
 
 The Linux source Host lives in `scripts/linux-host.mjs` and `scripts/lib/linux-host-runtime.mjs`: it reuses Manager READY/health identities, holds a per-user kernel `flock` lease, and exposes only a live loopback control endpoint. `src/linuxHostParent.ts` requests normal Manager shutdown when its parent's IPC channel closes. Its interface is WebGUI, without Windows tray or Qt parity; see [Linux Host](linux-host_en.md) for operation and container limits.
@@ -91,6 +93,8 @@ Message search also has a source-integrity exception: other processes or hosts c
 ## High-level flow
 
 `manager/deviceIdentity.ts` owns instance identity. Private ownership metadata in `Config.json` and `data/rabilink/device-identity.json` bind the GUID, an OS-machine identity hash and the tunnel public-key hash; public DTOs omit ownership metadata. Manager checks and binds legacy identity before configuration normalization or identity networking. Foreign-machine copies, GUID/key conflicts and pending reset transactions reject startup. Windows Host runs the offline CLI after a fenced generation stop, holds the user Mutex and manages the hidden child in an independent Job. The identity owner implements backup, transactions and CAS recovery; other data and pinned peer trust remain unchanged. The page waits only for an explicit operation, using file-event long waits on its operation directory and a bounded deadline rather than background business scans. See [instance identity](user-guide/instance-identity_en.md) for recovery and legacy limits.
+
+On Windows, the installed runtime reads MachineGuid directly from the 64-bit registry view and validates the full REG_SZ identifier. A failed read stops startup and preserves the existing binding. Only standalone source tools without the native dependency use the system query command.
 
 ```text
 src/index.ts
@@ -352,6 +356,10 @@ data/plugins/.runtime/
 
 ## Message endpoint management
 
+Message input discovery distinguishes accounts by gateway, adapter and instance. `src/messageEndpoints/messageServiceDirectory.ts` resolves accounts and their history directories. `messageServiceHistory.ts` checks access and ownership before and after a read. Only an exclusive directory owner may match a legacy entry without a gateway ID. Multiple QQ accounts on a gateway cannot claim entries without an account ID. Account and role pages share `ribiwebgui/src/messageServices/`. Role requests keep the original source computer.
+
+The message endpoint and role editors register shared controls and translations from `ribiwebgui/src/automation/` with their own plugin lifecycles. Core owns `web/computer/DeviceControlHistory.vue`. Control history reuses titles by computer, Agent provider and session ID. At most two lookups run at once. Leaving the viewport cancels unused lookups. Denied access clears cached titles. If control history itself is denied, the list, detail and previews are cleared together.
+
 `src/messageEndpoints/` supports control-plane scans and lifecycle actions:
 
 - `napcatManager.ts`: NapCat Shell/WebUI/token/OneBot setup, launch, health, and instance operations.
@@ -360,6 +368,13 @@ data/plugins/.runtime/
 - `remoteAgentManager.ts`: discovery, challenge authentication, connections, tasks, events, and returned files.
 
 These modules do not replace live gateway adapter code.
+
+## Page loading and invalidation
+
+- When opening a plugin page directly, the WebGUI prioritizes its dependencies. After catalog recovery the router checks that the target page remains registered and authorized before restoring the original path and query.
+- Device and message account lists let a pending read finish and combine a burst of status events into one follow-up read. A change of source or loss of access invalidates responses from the previous view. Any previous information retained on these lists is read-only.
+- Role chat reads the role directory on demand. Connection details load when you open the linked accounts view. Plans and memories are scoped to a role and source computer. The archive reads each enabled category independently. A fast file count cannot identify which recent memory files have been archived, so the category totals come from the paged results.
+- Retry a failed read in the affected section. Check the original operation ID for the outcome of a save, send or update.
 
 ## Role knowledge
 

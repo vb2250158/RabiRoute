@@ -8,10 +8,10 @@ import {transformSync} from 'esbuild';
 import * as vue from 'vue';
 import {renderToString} from '@vue/server-renderer';
 import * as presentation from '../src/qqMessagePresentation';
-import * as forwardPresentation from '../../src/plugins/io.rabiroute.manager.persona/web/persona/qqForwardPresentation';
+import * as forwardPresentation from '../src/messageServices/model/qqForwardPresentation';
 
 function fixture(t:import('node:test').TestContext,name:string,initial:Record<string,unknown>,read?:typeof globalThis.fetch){
- const file=new URL(`../../src/plugins/io.rabiroute.manager.persona/web/components/${name}.vue`,import.meta.url);
+ const file=new URL(`../src/messageServices/components/${name}.vue`,import.meta.url);
  const require=createRequire(file),descriptor=parse(fs.readFileSync(file,'utf8')).descriptor;
  const script=compileScript(descriptor,{id:'qq-forward-fixture'});
  const module={exports:{} as any},unmount:Array<()=>void>=[],emitted:unknown[][]=[];
@@ -19,7 +19,7 @@ function fixture(t:import('node:test').TestContext,name:string,initial:Record<st
  const noOp=()=>{};
  const ForwardStub=vue.defineComponent({props:['initialPath'],setup:p=>()=>vue.h('div',{'data-forward-dialog':true,'data-path':p.initialPath},'Forward details')});
  const mockedVue={...vue,onBeforeUnmount:(fn:()=>void)=>unmount.push(fn),defineAsyncComponent:()=>ForwardStub};
- const customRequire=(path:string):any=>path==='vue'?mockedVue:path.endsWith('qqMessagePresentation')?presentation:path.endsWith('qqForwardPresentation')?forwardPresentation:path.endsWith('qqPreviewQueue')?{qqPreviewRead:(signal:AbortSignal,run:()=>unknown)=>{signal.throwIfAborted();return Promise.resolve().then(run);}}:path.endsWith('personaServiceClient')?{usePersonaService:()=>({fetch:read??(()=>{throw Error('Unexpected request');})})}:path.endsWith('i18n/index')?{useI18n:()=>({t:(value:string)=>value,locale:vue.ref('en')})}:path.endsWith('userFacingError')?{userFacingError:String}:path.endsWith('.vue')?{}:require(path);
+ const customRequire=(path:string):any=>path==='vue'?mockedVue:path.endsWith('qqMessagePresentation')?presentation:path.endsWith('qqForwardPresentation')?forwardPresentation:path.endsWith('qqPreviewQueue')?{qqPreviewRead:(signal:AbortSignal,run:()=>unknown)=>{signal.throwIfAborted();return Promise.resolve().then(run);}}:path.endsWith('../source')?{useMessageReadSource:()=>({fetch:read??(()=>{throw Error('Unexpected request');})})}:path.endsWith('i18n/index')?{useI18n:()=>({t:(value:string)=>value,locale:vue.ref('en')})}:path.endsWith('userFacingError')?{userFacingError:String}:path.endsWith('.vue')?{}:require(path);
  const code=transformSync(script.content,{loader:'ts',format:'cjs',target:'es2022'}).code;
  vm.runInNewContext(code,{module,exports:module.exports,require:customRequire,AbortController,URL,URLSearchParams,Blob,console,window:{},IntersectionObserver:class{observe(){}disconnect(){}}});
  const scope=vue.effectScope();

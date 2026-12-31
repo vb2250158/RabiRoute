@@ -3,7 +3,7 @@ import test from "node:test";
 import type { RoleChatRow } from "../../src/roleChatLedger";
 import { renderRabiDelivery, type RabiMessageAdapterSource } from "../../src/shared/rabiMessage";
 import { readRoleProgress, roleProgressKey, roleProgressRows, roleProgressTurns } from "../../src/plugins/io.rabiroute.manager.core/web/components/roleChatProgress";
-import { readSessionProgress, sessionProgressKey } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache";
+import { readSessionProgress, sessionProgressKey } from "../src/agentSessions/state/agentSessionCache";
 import { agentHistoryEvents } from "../src/agentSessionHistory";
 
 const codex = { provider: "codex", sessionId: "session-a", routeId: "route-a" } as const;

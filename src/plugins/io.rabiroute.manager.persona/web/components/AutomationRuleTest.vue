@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import AutomationParameterHelp from "./AutomationParameterHelp.vue";
+import AutomationParameterHelp from "../../../../../ribiwebgui/src/automation/AutomationParameterHelp.vue";
 import { computed, ref, watch } from "vue";
 import { notificationRuleMismatch, routeTextFromRawMessage } from "@shared/messageRuleMatch";
 import { notificationRulesFromPersonaAutomations, type GatewayDefinition, type PersonaAutomationRuleDefinition } from "@shared/gatewayConfigModel";

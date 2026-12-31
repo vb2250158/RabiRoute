@@ -43,6 +43,7 @@ import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgu
 import { pageRefreshEvent } from "../../../../../ribiwebgui/src/pageRefreshEvent";
 import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
+import { isWebPageRouteActive } from "../../../../../ribiwebgui/src/pluginPages";
 import { xiaomiHomeAuthClient } from "../../../../../ribiwebgui/src/xiaomiHomeAuthClient";
 import { webRenderersAt, type WebRendererContribution } from "../../../../../ribiwebgui/src/pluginRenderers";
 import type { MessageAdapterType, MessageEndpointType, AgentAdapterType, AgentDeliveryTestResult, AgentScanResult, GatewayDefinition, MessageAdapterScanResult, RuntimeStatus } from "../../../../../ribiwebgui/src/types";
@@ -56,9 +57,9 @@ import { createRouteAgentScanController } from "../../../../../ribiwebgui/src/ag
 import AgentAdapterCardHost from "../../../../../ribiwebgui/src/agentAdapters/AgentAdapterCardHost.vue";
 import { configuredAgentRows, agentLocationLabel } from "../../../../../ribiwebgui/src/agentAdapters/agentAdapterCatalog";
 import type { AgentAdapterCardContext } from "../../../../../ribiwebgui/src/agentAdapters/agentAdapterCardContext";
-import AutomationEndpointSettings from "../../../io.rabiroute.manager.persona/web/components/AutomationEndpointSettings.vue";
+import AutomationEndpointSettings from "../../../../../ribiwebgui/src/automation/AutomationEndpointSettings.vue";
 import PickerSections, { pickerDialogSize } from "../../../../../ribiwebgui/src/components/PickerSections.vue";
-import AutomationDeviceAgentPicker from "../../../io.rabiroute.manager.persona/web/components/AutomationDeviceAgentPicker.vue";
+import AutomationDeviceAgentPicker from "../../../../../ribiwebgui/src/automation/AutomationDeviceAgentPicker.vue";
 import MessageEndpointCardHost from "../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointCardHost.vue";
 import { messageEndpointCatalog, messageEndpointGroups } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
 import { agentTileStatus, canRefreshMessageConnection, messageEndpointConnection, messageEndpointTileStatus, type ConnectorTileStatus, type MessageEndpointObservation, type NapcatHealth } from "../messageEndpointConnection";
@@ -534,7 +535,7 @@ const connectorRecovery = createConnectorRecovery<RecoveryLane>({
 watch([() => gateway.value?.id, () => route.query.tab, () => store.loading], syncConnectionView);
 watch(() => store.diagnosticsLoading, flushConnectionRefresh);
 watch(lanAgentLoading, busy => { if (!busy && remoteRefreshPending) refreshRemoteOnDeviceChange(); });
-watch(() => gateway.value?.id, () => {
+watch([() => gateway.value?.id, () => store.meta?.applicationGenerationId, () => store.meta?.managerInstanceId], () => {
   connectionViewRevision += 1;
   startingGateway.value = false;
   gatewayConnectionError.value = "";
@@ -643,8 +644,11 @@ async function recoverGatewayConnection(needsRuntime: boolean): Promise<boolean>
   if (!store.managerError && (!needsRuntime || runtime.value.running)) return true;
   startingGateway.value = true;
   try {
-    if (store.managerError) await store.ensureDiagnostics(true);
-    if (connectionViewRevision !== revision || store.managerError) return false;
+    if (store.managerError) {
+      await store.ensureDiagnostics(true);
+      if (store.diagnosticsLoaded === false) return false;
+    }
+    if (connectionViewRevision !== revision || store.managerError || store.managerConnected === false) return false;
     if (needsRuntime && !runtime.value.running && runtime.value.lifecycleState !== "starting") {
       await store.actionGateway(target.id, "start");
       requestConnectionRefresh();
@@ -774,7 +778,7 @@ function closeEndpoint(refreshAfterLogin = true): void {
 function openEndpointSettings(type: MessageAdapterType): void {
   const target = gateway.value;
   if (!target) return;
-  if (!target.agentRoleId) {
+  if (!target.agentRoleId || !isWebPageRouteActive(pluginCatalogStore.pages.value, "route.persona")) {
     openEndpointType.value = type;
     endpointBaseline = JSON.parse(JSON.stringify(target));
     endpointDraft.value = JSON.parse(JSON.stringify(target));
@@ -856,23 +860,34 @@ async function connectEndpoint(type: MessageAdapterType): Promise<void> {
 }
 
 async function saveEndpoint(): Promise<void> {
-  const id = gateway.value?.id;
-  if (!id) return;
+  const current = gateway.value;
+  if (!current || store.saving) return;
+  const { id } = current;
   const draft = endpointDraft.value;
-  if (draft && gateway.value && endpointBaseline) {
-    const keys = new Set([...Object.keys(endpointBaseline), ...Object.keys(draft)] as (keyof GatewayDefinition)[]);
-    for (const key of keys) {
-      if (JSON.stringify(draft[key]) !== JSON.stringify(endpointBaseline[key])) Object.assign(gateway.value, { [key]: draft[key] });
+  const baseline = endpointBaseline;
+  const endpoint = openEndpointType.value;
+  if (draft && (!baseline || id !== baseline.id || draft.id !== id)) return;
+  if (draft && baseline) {
+    const keys = new Set([...Object.keys(baseline), ...Object.keys(draft)] as (keyof GatewayDefinition)[]);
+    const changes = [...keys].filter(key => JSON.stringify(draft[key]) !== JSON.stringify(baseline[key]));
+    for (const key of changes) {
+      const value = JSON.stringify(current[key]);
+      if (value !== JSON.stringify(baseline[key]) && value !== JSON.stringify(draft[key])) {
+        endpointDialogError.value = translateText("消息端配置已更改，请重新打开设置后核对。");
+        return;
+      }
     }
+    for (const key of changes) Object.assign(current, { [key]: draft[key] });
   }
+  const isCurrent = () => gateway.value?.id === id && endpointDraft.value === draft && openEndpointType.value === endpoint;
   const reconcileSpeech = endpointSpeechChanged.value;
   endpointDialogError.value = "";
   try {
     await store.save(id);
     if (reconcileSpeech) await useSpeechStore().reconcileMicrophone();
-    if (gateway.value?.id === id) closeEndpoint();
+    if (isCurrent()) closeEndpoint();
   } catch (cause) {
-    endpointDialogError.value = userFacingError(cause);
+    if (isCurrent()) endpointDialogError.value = userFacingError(cause);
   }
 }
 

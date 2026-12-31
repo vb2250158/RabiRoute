@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { legacyMessageServiceLocation } from '../src/roleScopedNavigation';
 import {
-  messageInstanceKey, messageInstanceState, resolveHistoryTarget,
-} from '../../src/plugins/io.rabiroute.manager.persona/web/persona/messageServiceSelection';
+  isRemoteMessageRole, messageInstanceKey, messageInstanceState, messageRoleBinding, resolveHistoryTarget,
+} from '../src/messageServices/model/messageServiceSelection';
 
 const first = { gatewayId: 'one', adapter: 'napcat', instanceId: 'same', name: 'Demo' };
 const second = { ...first, instanceId: 'other' };
@@ -12,10 +12,11 @@ const mail = { ...first, adapter: 'mail' };
 const items = [first, second, third, mail];
 
 test('old QQ sign-in bookmarks restore exactly the requested local account without entering role settings', () => {
-  for (const link of [
+  const bookmarks: Parameters<typeof legacyMessageServiceLocation>[0][] = [
     { path: '/routes/one/adapters', params: { id: 'one' }, query: { qqLogin: 'other' } },
     { path: '/roles/demo/config', params: { roleId: 'demo' }, query: { tab: 'messages', route: 'one', qqLogin: 'other', source: 'peer' } }
-  ] as const) {
+  ];
+  for (const link of bookmarks) {
     const target = legacyMessageServiceLocation(link)!;
     assert.equal(target.path, '/message-services');
     assert.deepEqual(target.query, { gatewayId: 'one', adapter: 'napcat', instanceId: 'other' });
@@ -78,4 +79,38 @@ test('a running gateway alone cannot claim an account is online', () => {
   assert.equal(messageInstanceState({ ...mail, instanceId: undefined }, runtime), '已连接');
   assert.equal(messageInstanceState(mail, { ...runtime, running: false }), '未连接');
   assert.equal(messageInstanceState(mail, { id: 'one', running: true }), '状态未知');
+});
+
+test('account cards show the configured binding without inferring a recipient from old role status', () => {
+  const roleInfo = { selectedRoleId: 'Previous', selectedRoleTitle: 'Previous role' };
+  assert.equal(messageRoleBinding(undefined), '');
+  assert.equal(messageRoleBinding({ roleInfo, messageServiceConnection: true }), '');
+  assert.equal(messageRoleBinding({ roleInfo, agentRoleId: '' }), '');
+  assert.equal(messageRoleBinding({ roleInfo, messageServiceConnection: true, agentRoleId: 'Selected' }), 'Selected');
+  assert.equal(messageRoleBinding({ roleInfo }), 'Previous');
+});
+
+test('the legacy login and label must refer to the same single QQ account', () => {
+  const account = { ...first, acceptsLegacyInstance: true };
+  const live = { id: first.instanceId, routeId: first.gatewayId, loggedIn: true };
+  const view = (napcatInstances: unknown[], napcat: unknown = live, count = 1) => messageInstanceState(account, {
+    id: first.gatewayId, running: true, napcatInstances: Array(count).fill({}),
+    gatewayStatus: { napcatInstances, napcat },
+  });
+  assert.equal(view([]), '已登录');
+  assert.equal(view([{ ...live, routeId: 'other' }]), '已登录');
+  assert.equal(view([live, live]), '状态未知');
+  assert.equal(view([{ ...live, id: 'other' }]), '状态未知');
+  assert.equal(view([], { ...live, instanceId: 'other' }), '状态未知');
+  assert.equal(view([], live, 2), '状态未知');
+});
+
+test('legacy diagnostics identify remote roles even without a top-level device field', () => {
+  for (const field of [{ selectedRoleSource: 'remote' }, { selectedRoleDeviceId: 'peer' }]) {
+    const owner = { roleInfo: { selectedRoleId: 'Role', selectedRoleTitle: '', ...field } };
+    assert.equal(isRemoteMessageRole(owner, 'Role'), true);
+    assert.equal(isRemoteMessageRole(owner, 'Other'), false);
+  }
+  assert.equal(isRemoteMessageRole({ agentRoleDeviceId: 'peer' }, 'Role'), true);
+  assert.equal(isRemoteMessageRole({ roleInfo: { selectedRoleId: 'Role' } }, 'Role'), false);
 });

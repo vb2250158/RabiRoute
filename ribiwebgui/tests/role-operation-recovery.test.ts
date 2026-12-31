@@ -77,3 +77,65 @@ for (const status of [400, 403, 409, 412]) {
     assert.equal(storage.has(key), false);
   });
 }
+
+test("reopening the same archived role shares one in-flight request and preserves newer tab receipts", async t => {
+  const storage = new Map<string, string>();
+  installStorage(t, storage);
+  const key = "rabi:role-operation:A:Example:restore";
+  const urls: string[] = [];
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(globalThis, "fetch", async (url: unknown, options?: RequestInit) => {
+    urls.push(String(url));
+    assert.deepEqual(JSON.parse(String(options?.body)), { expectedRevision: "original" });
+    await wait;
+    return Response.json({ code: 0, data: { revision: "confirmed" } });
+  });
+  const restore = (source: string, revision = "original") =>
+    mutateRole("Example", "restore", { expectedRevision: revision }, source);
+  const changed = restore("A");
+  const other = restore("B");
+  const reopened = restore("A");
+  const next = restore("A", "other-revision");
+  const replacement = JSON.stringify({ id: "new-id", body: { expectedRevision: "next" } });
+  storage.set(key, replacement);
+  release();
+  await Promise.all([changed, other, reopened, assert.rejects(next, (e: any) => e.confirmedRole.revision === "confirmed")]);
+  assert.deepEqual(urls, ["A", "B"].map(s => "/api/rabilink/peer/http/" + s + "/manager/api/roles/Example/restore"));
+  assert.equal(storage.get(key), replacement);
+  assert.equal(storage.has("rabi:role-operation:B:Example:restore"), false);
+});
+
+test("an unconfirmed write leaves one original receipt for explicit recovery after both callers settle", async t => {
+  const key = "rabi:role-operation::Example:delete";
+  const storage = new Map<string, string>();
+  installStorage(t, storage);
+  const ids: string[] = [];
+  let fail = true;
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    ids.push((init?.headers as Record<string, string>)["idempotency-key"]!);
+    if (fail) throw new Error("uncertain");
+    return Response.json({ code: 0, data: { deleted: true } });
+  });
+  const remove = () => mutateRole("Example", "delete", { expectedRevision: "one", confirmationId: "Example" });
+  await Promise.all([assert.rejects(remove(), /uncertain/), assert.rejects(remove(), /uncertain/)]);
+  assert.equal(ids.length, 1);
+  assert.equal(JSON.parse(storage.get(key)!).id, ids[0]);
+  fail = false;
+  assert.deepEqual(await remove(), { deleted: true });
+  assert.deepEqual(ids, [ids[0], ids[0]]);
+  assert.equal(storage.has(key), false);
+});
+
+test("a rejected operation clears only the tab record it owns", async t => {
+  const key = "rabi:role-operation::Example:archive";
+  const storage = new Map<string, string>();
+  const replacement = JSON.stringify({ id: "new-id", body: { expectedRevision: "other" } });
+  installStorage(t, storage);
+  t.mock.method(globalThis, "fetch", async () => {
+    storage.set(key, replacement);
+    return Response.json({ code: -1, mutationOutcome: "not_started" }, { status: 409 });
+  });
+  await assert.rejects(mutateRole("Example", "archive", { expectedRevision: "expired" }));
+  assert.equal(storage.get(key), replacement);
+});

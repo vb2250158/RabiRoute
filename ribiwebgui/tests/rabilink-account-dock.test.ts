@@ -12,6 +12,8 @@ function mountDock(fetchImpl: (path: string, init: any) => Promise<any>, relay =
   const require = createRequire(parent);
   const vue = require("vue");
   const store = { meta: vue.reactive({ rabiLinkRelay: relay }) };
+  const stream = new EventTarget();
+  let mount!: () => void;
 
   function load(file: URL, inlineTemplate = false) {
     const source = fs.readFileSync(file, "utf8");
@@ -22,13 +24,13 @@ function mountDock(fetchImpl: (path: string, init: any) => Promise<any>, relay =
       { loader: "ts", format: "cjs" }).code;
     const module = { exports: {} as any };
     vm.runInNewContext(code, {
-      module, exports: module.exports, URL, AbortController, AbortSignal, fetch: fetchImpl,
+      module, exports: module.exports, URL, AbortController, AbortSignal, fetch: fetchImpl, window: new EventTarget(),
       require: (name: string) => {
-        if (name === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
+        if (name === "vue") return { ...vue, onMounted(run: () => void) { mount = run; }, onBeforeUnmount() {} };
         if (name === "./RabiAccountDockContent.vue") return content;
         if (name === "./rabiAccountCopy") return require("./rabiAccountCopy.ts");
         if (name === "../stores/gatewayStore") return { useGatewayStore: () => store };
-        if (name === "../managerApi") return {};
+        if (name === "../managerApi") return { managerEventSource: () => stream };
         if (name === "../timeoutSettingsClient") return { getTimeoutMs: () => timeout };
         if (name === "../webguiLanRedirect") return { isLoopbackHostname: () => false };
         throw new Error(name);
@@ -41,12 +43,14 @@ function mountDock(fetchImpl: (path: string, init: any) => Promise<any>, relay =
   const wrapper = load(parent, true);
   const scope = vue.effectScope();
   const profile = vue.reactive({ name: "", avatar: "", accountId: undefined as string | null | undefined });
+  let source: { relay?: { enabled: boolean; url: string }; generation?: string; managerInstanceId?: string };
   const dock = vue.createApp({}).provide("rr-chat-profile", profile).runWithContext(() => scope.run(() => {
     const render = wrapper.setup({}, { expose() {} });
     const cache: unknown[] = [];
     const vnode = render({}, cache);
     assert.equal(vnode.type, content);
     const props = vue.reactive({ language: content.props.language.default, ...vnode.props });
+    source = props;
     return content.setup(props, {
       expose() {},
       emit(event: string, value: unknown) {
@@ -56,7 +60,9 @@ function mountDock(fetchImpl: (path: string, init: any) => Promise<any>, relay =
       }
     });
   }));
-  return { dock, scope, vue, profile };
+  return { dock, scope, vue, profile, mount, stream, bind(generation: string, managerInstanceId: string, relay: { enabled: boolean; url: string }) {
+    Object.assign(source, { generation, managerInstanceId, relay });
+  } };
 }
 
 test("chat receives verified account changes even with identical names, retaining identity on request failure", async () => {
@@ -233,4 +239,193 @@ test("avatar feedback distinguishes preparing from uploading and clears after a 
   } finally {
     scope.stop();
   }
+});
+
+test("only a matching initial owner can absorb metadata, later source changes always refresh", async () => {
+  for (const proof of ["same", "other", "absent", "malformed"]) {
+    let reads = 0;
+    const { dock, bind, scope, vue } = mountDock(async () => {
+      reads++;
+      const value = JSON.stringify({ applicationGenerationId: "gen", managerInstanceId: proof === "same" ? "owner" : "previous" });
+      return { ok: true, headers: { get: () => proof === "absent" ? null : proof === "malformed" ? "{" : value },
+        json: async () => ({ account: null }) };
+    }, { enabled: false, url: "" });
+    try {
+      await dock.refreshAccount();
+      const server = { enabled: true, url: "https://relay.example.test/" };
+      bind("gen", "owner", server);
+      await vue.nextTick();
+      const initial = proof === "same" ? 1 : 2;
+      assert.equal(reads, initial, proof);
+      bind("gen", "owner", { ...server });
+      await vue.nextTick();
+      assert.equal(reads, initial, "same metadata values");
+      bind("gen", "next", server);
+      await vue.nextTick();
+      assert.equal(reads, initial + 1, "same generation, new Manager");
+      bind("next-gen", "next", server);
+      await vue.nextTick();
+      assert.equal(reads, initial + 2);
+      bind("next-gen", "next", { ...server, url: "https://new.example.test/" });
+      await vue.nextTick();
+      assert.equal(reads, initial + 3);
+    } finally { scope.stop(); }
+  }
+});
+
+const settleDock = () => new Promise<void>(resolve => setImmediate(resolve));
+const server = { enabled: true, url: "https://relay.example.test/" };
+const accountResponse = (value: unknown) => ({ ok: true, status: 200, json: async () => value });
+
+test("denied account reads retire chat identity and pending profile edits, temporary failures keep both", async () => {
+  for (const status of [401, 403]) {
+    let code = 503;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const { dock, scope, profile, vue } = mountDock(async path => {
+      if (path.endsWith("/profile")) {
+        await pending;
+        return accountResponse({ accountId: "a", username: "old", nickname: "late" });
+      }
+      return code === 200 ? accountResponse({ account: null }) : { ok: false, status: code };
+    });
+    try {
+      dock.account.value = { id: "a", username: "old", nickname: "known" };
+      dock.avatar.value = "data:image/png;base64,AAAA";
+      dock.open("profile");
+      await vue.nextTick();
+      dock.draftNickname.value = "editing";
+      dock.draft.value = "data:image/png;base64,BBBB";
+      await dock.refreshAccount();
+      assert.equal(profile.name, "known");
+      assert.equal(profile.accountId, "a");
+      assert.equal(profile.avatar, dock.avatar.value);
+      assert.equal(dock.draftNickname.value, "editing");
+      assert.equal(dock.dialog.value, "profile");
+      code = status;
+      await dock.refreshAccount();
+      await vue.nextTick();
+      assert.equal(dock.account.value, undefined);
+      assert.equal(profile.accountId, undefined);
+      assert.equal(profile.name, "");
+      assert.equal(profile.avatar, "");
+      assert.equal(dock.dialog.value, null);
+      assert.equal(dock.nameBusy.value, false);
+      assert.equal(dock.profileDirty.value, false);
+      assert.equal(dock.originalNickname.value, "");
+      assert.equal(dock.draftNickname.value, "");
+      code = 200;
+      await dock.refreshAccount();
+      await vue.nextTick();
+      assert.equal(profile.accountId, null);
+      dock.account.value = { id: "a", username: "current" };
+      release();
+      await settleDock();
+      assert.equal(profile.name, "current", "the old editor must not update a later session with the same ID");
+    } finally { release(); scope.stop(); }
+  }
+});
+
+test("a new Manager, generation or known relay retires the snapshot before a failed read and ignores late JSON", async () => {
+  for (const change of ["manager", "generation", "server"]) {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let reads = 0;
+    const { dock, scope, profile, bind } = mountDock(async path => {
+      if (path.endsWith("/avatar")) return accountResponse({ accountId: "a", avatar: "AAAA" });
+      if (path.endsWith("/profile")) return accountResponse({ accountId: "a", username: "old", nickname: "known" });
+      reads++;
+      const result = { account: { id: "a", username: "old" } };
+      if (reads === 1) return accountResponse(result);
+      if (reads === 2) return { ok: true, json: async () => { await pending; return result; } };
+      return { ok: false, status: 503 };
+    });
+    try {
+      bind("gen", "first", server);
+      await settleDock();
+      assert.equal(profile.name, "known");
+      assert.equal(profile.avatar, "data:image/png;base64,AAAA");
+      const old = dock.refreshAccount();
+      await settleDock();
+      bind(change === "generation" ? "next" : "gen", change === "manager" ? "second" : "first",
+        change === "server" ? { ...server, url: "https://other.example.test/" } : server);
+      await settleDock();
+      assert.equal(reads, 3);
+      assert.equal(profile.accountId, undefined);
+      release();
+      await old;
+      await settleDock();
+      assert.equal(dock.account.value, undefined);
+      assert.equal(profile.name, "");
+      assert.equal(profile.avatar, "");
+    } finally { release(); scope.stop(); }
+  }
+});
+
+test("a source switch during a write verifies once without replay, stale login or a second profile upload", async () => {
+  for (const action of ["login", "profile"]) {
+    let reads = 0;
+    const writes: string[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const { dock, scope, profile, bind, vue } = mountDock(async (path, init) => {
+      if (!init.method) { reads++; return { ok: false, status: 503 }; }
+      writes.push(path);
+      await pending;
+      return accountResponse(action === "login" ? { account: { id: "a", username: "old" } }
+        : { accountId: "a", username: "old", nickname: "saved" });
+    });
+    try {
+      bind("gen", "first", server);
+      await settleDock();
+      if (action === "login") {
+        dock.openAccount();
+        await vue.nextTick();
+        dock.username.value = "fixture";
+        dock.password.value = "fixture-input";
+      } else {
+        dock.account.value = { id: "a", username: "old" };
+        dock.draftNickname.value = "saved";
+        dock.draft.value = "data:image/png;base64,AAAA";
+      }
+      const write = action === "login" ? dock.submit("login") : dock.saveProfile();
+      bind("gen", "next", server);
+      await vue.nextTick();
+      assert.equal(reads, 1);
+      release();
+      await write;
+      await settleDock();
+      assert.equal(reads, 2);
+      assert.deepEqual(writes, ["/api/rabilink/host-account" + (action === "login" ? "" : "/profile")]);
+      assert.equal(profile.accountId, undefined);
+      assert.equal(dock.busy.value, false);
+      if (action === "login") {
+        assert.equal(dock.dialog.value, "login");
+        assert.equal(dock.username.value, "fixture");
+        assert.equal(dock.password.value, "fixture-input");
+      }
+    } finally { release(); scope.stop(); }
+  }
+});
+
+test("matching initial metadata avoids a duplicate read but every stream open refreshes", async () => {
+  let reads = 0;
+  const { scope, mount, stream, bind } = mountDock(async () => {
+    reads++;
+    return { ...accountResponse({ account: null }), headers: {
+      get: () => JSON.stringify({ applicationGenerationId: "gen", managerInstanceId: "owner" })
+    } };
+  }, { enabled: false, url: "" });
+  try {
+    mount();
+    await settleDock();
+    bind("gen", "owner", server);
+    await settleDock();
+    assert.equal(reads, 1);
+    for (const expected of [2, 3]) {
+      stream.dispatchEvent(new Event("open"));
+      await settleDock();
+      assert.equal(reads, expected);
+    }
+  } finally { scope.stop(); }
 });

@@ -3,6 +3,7 @@ import type { DeveloperCandidateAdmission } from "./developerCandidateAdmission.
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 import { setTimeout as delay } from "node:timers/promises";
 import { HotPatchCandidateStore } from "../plugin-kernel/hotPatchCandidateStore.js";
 import { HotPatchProcess, type HotPatchInvocation, type HotPatchProcessSnapshot, type HotPatchWorkerDiagnostic } from "../plugin-kernel/hotPatchProcess.js";
@@ -85,7 +86,7 @@ type CatalogCheck = Readonly<{
   baselineRoot: string;
   sha256: string;
   dependencies?: Readonly<Record<string, unknown>>;
-} & ({ phase: "preflight" } | { phase: "startup"; symbol: string; current: () => Pick<SourcePatchRequest, "applicationGenerationId" | "managerInstanceId"> })>;
+} & ({ phase: "preflight" } | { phase: "startup"; symbol: string; shutdown?: AbortSignal; current: () => Pick<SourcePatchRequest, "applicationGenerationId" | "managerInstanceId"> })>;
 type ReadOnlyBaseline = Readonly<{ operationId: string; previous: Pointer; evidence: string; owner?: string }>;
 
 function catalogOwner(current: Pick<SourcePatchRequest, "applicationGenerationId" | "managerInstanceId">): string | undefined {
@@ -144,11 +145,95 @@ async function checkCatalogRead(
   return { operationId, previous: pointer, evidence: JSON.stringify(operation), owner };
 }
 
+// A held catalog is checked both before and after starting its replacement.
+// Only disk reads run off-thread. The Manager still parses and visits every
+// receipt in directory order and makes every authorization decision.
+async function readCatalogReceipts(
+  directory: string, files: string[], mode: "restore" | "upgrade", visit: (operation: SourcePatchOperation) => void,
+  beforeBatch: () => void, shutdown: AbortSignal,
+): Promise<void> {
+  beforeBatch();
+  // Static module, no Manager imports, inherited preload hooks or executable
+  // input from the operation log. One read at a time, one bounded page in flight.
+  const reader = `
+    import { parentPort, workerData } from "node:worker_threads";
+    import { readFileSync } from "node:fs";
+    import path from "node:path";
+    const { directory, files, cancelled, skipMissing } = workerData;
+    let next = 0;
+    function readPage() {
+      const texts = [];
+      let bytes = 0;
+      while (next < files.length && texts.length < 32 && bytes < 256 * 1024) {
+        if (Atomics.load(cancelled, 0)) return;
+        try {
+          const text = readFileSync(path.join(directory, files[next++]), "utf8");
+          texts.push(text);
+          bytes += Buffer.byteLength(text);
+        } catch (error) {
+          if (skipMissing && error.code === "ENOENT") {
+            texts.push(null);
+            continue;
+          }
+          const { message, code, errno, path, syscall } = error;
+          parentPort.postMessage({ texts, error: { message, code, errno, path, syscall } });
+          return;
+        }
+      }
+      parentPort.postMessage({ texts });
+      if (next < files.length) parentPort.once("message", readPage);
+    }
+    readPage();
+  `;
+  const cancelled = new Int32Array(new SharedArrayBuffer(4));
+  const worker = new Worker(new URL("data:text/javascript," + encodeURIComponent(reader)), {
+    workerData: { directory, files, cancelled, skipMissing: mode === "restore" }, execArgv: [], env: {},
+  });
+  await new Promise<void>((resolve, reject) => {
+    let received = 0;
+    let failure: { reason: unknown } | undefined;
+    const stop = (reason: unknown) => {
+      if (failure) return;
+      failure = { reason };
+      Atomics.store(cancelled, 0, 1);
+      worker.postMessage(null); // Also release a reader waiting for the next page.
+    };
+    const closing = () => {
+      // A reconciliation admitted before shutdown may still require this scan.
+      try { beforeBatch(); } catch (error) { stop(error); }
+    };
+    shutdown.addEventListener("abort", closing, { once: true });
+    if (shutdown.aborted) closing();
+    worker.on("message", ({ texts, error }: { texts: (string | null)[]; error?: NodeJS.ErrnoException }) => {
+      if (failure) return;
+      try {
+        for (const text of texts) {
+          if (received) beforeBatch();
+          if (text !== null) visit(JSON.parse(text) as SourcePatchOperation);
+          else if (mode !== "restore") throw new Error("Missing catalog receipt during upgrade.");
+          received++;
+        }
+        if (error) throw Object.assign(new Error(error.message), error);
+        if (received < files.length) worker.postMessage(null);
+      } catch (error) { stop(error); }
+    });
+    worker.once("messageerror", stop);
+    worker.once("error", stop);
+    worker.once("exit", code => {
+      shutdown.removeEventListener("abort", closing);
+      if (failure) reject(failure.reason);
+      else if (code !== 0 || received !== files.length) reject(new Error("Incomplete catalog receipt scan."));
+      else resolve();
+    });
+  });
+}
+
 async function scanSourcePatchReceipts(
   stateRoot: string,
   mode: "restore" | "upgrade",
   visit: (operation: SourcePatchOperation) => void,
   beforeBatch?: () => void,
+  catalogShutdown?: AbortSignal,
 ): Promise<void> {
   const directory = path.join(stateRoot, "operations");
   const names = await fs.readdir(directory).catch(error => {
@@ -159,6 +244,10 @@ async function scanSourcePatchReceipts(
   // before applying receipts in directory order, even if one read failed.
   const width = Number(process.env.UV_THREADPOOL_SIZE ?? 4) >= 3 ? 2 : 1;
   const files = names.filter(file => file.endsWith(".json"));
+  if (catalogShutdown && beforeBatch && files.length >= 128 && path.isAbsolute(directory)
+    && !directory.startsWith("\\\\") && !directory.startsWith("//")) {
+    return readCatalogReceipts(directory, files, mode, visit, beforeBatch, catalogShutdown);
+  }
   for (let offset = 0; offset < files.length; offset += width) {
     beforeBatch?.();
     const reads = await Promise.allSettled(files.slice(offset, offset + width)
@@ -647,7 +736,7 @@ export class ManagerSourcePatchService {
           this.bundleFences.set(moduleId, operation.operationId);
         }
       }
-    }, () => this.assertStartupNeeded());
+    }, () => this.assertStartupNeeded(), this.options.recoverableRead?.moduleId === "manager.plugin-catalog" ? this.admissionAbort.signal : undefined);
   }
 
   private async loadModule(entry: { id: string; sha256: string; contract: Readonly<Record<string, unknown>>; dependencies?: Readonly<Record<string, unknown>> }, recoverable = false): Promise<ModuleState> {
@@ -703,7 +792,7 @@ export class ManagerSourcePatchService {
   }
 
   private catalogCheck(sha256: string, dependencies?: Readonly<Record<string, unknown>>): CatalogCheck {
-    return { phase: "startup", sha256, dependencies, baselineRoot: this.options.baselineRoot,
+    return { phase: "startup", sha256, dependencies, baselineRoot: this.options.baselineRoot, shutdown: this.admissionAbort.signal,
       symbol: this.options.recoverableRead!.symbol, current: () => this.options.runtime.current() };
   }
 
@@ -866,7 +955,7 @@ export class ManagerSourcePatchService {
         || (operation.state === "failed" && operation.commitState === "not_started"))) {
         throw new Error("Source patch baseline changed with an unresolved receipt; reconcile it before upgrading.");
       }
-    }, beforeBatch);
+    }, beforeBatch, readOnly && check?.phase === "startup" ? check.shutdown : undefined);
     if (readOnly && !seen) throw new Error("Pending catalog receipt disappeared.");
     return readOnly;
   }

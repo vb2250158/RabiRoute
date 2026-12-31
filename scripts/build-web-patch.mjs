@@ -19,7 +19,8 @@ if (process.argv.includes("--build")) {
     ["node_modules/vue-tsc/bin/vue-tsc.js", "-p", "ribiwebgui/tsconfig.json", "--noEmit"],
     ["node_modules/vite/bin/vite.js", "build", "--config", "ribiwebgui/vite.config.ts"]
   ];
-  if (finalizePlugins) buildCommands.push(["scripts/sync-plugin-web-bundles.mjs"]);
+  // The native pass snapshots Agent packages before their independent Web assets exist.
+  if (finalizePlugins) buildCommands.push(["scripts/sync-plugin-web-bundles.mjs"], ["scripts/build-instance-agent-runtime.mjs"]);
   for (const argumentsList of buildCommands) {
     await new Promise((resolve, reject) => {
       const child = spawn(process.execPath, argumentsList, { cwd: root, windowsHide: true, stdio: "inherit" });

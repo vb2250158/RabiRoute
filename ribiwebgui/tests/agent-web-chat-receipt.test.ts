@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createAgentWebChatClient } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatClient';
+import { createAgentWebChatClient } from '../src/agentSessions/state/agentWebChatClient';
 
 const target = { key: 'original', threadId: 'workbuddy-thread',
   agent: { provider: 'workbuddy', key: 'workbuddy', id: 'local:workbuddy', routes: [] } };

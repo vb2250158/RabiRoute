@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import PersonaMessageHistory from "../components/PersonaMessageHistory.vue";
-import MessageServicesPage from "./MessageServicesPage.vue";
-import { providePersonaService } from "../persona/personaServiceClient";
+import MessageServicesPage from "../../../../../ribiwebgui/src/messageServices/pages/MessageServicesPage.vue";
+import { providePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 
 const route = useRoute();

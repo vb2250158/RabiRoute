@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { readAgentSessionPins, writeAgentSessionPins } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionCache";
+import { readAgentSessionPins, writeAgentSessionPins } from "../src/agentSessions/state/agentSessionCache";
 import { WEBGUI_TOKEN_SESSION_KEY } from "../src/webguiAccessToken";
-import { sortAgentSessions } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionList";
+import { sortAgentSessions } from "../src/agentSessions/state/agentSessionList";
 import { sessionState } from "../src/historySessionState";
 
 test("only current running sessions precede pins and recency across devices", () => {
@@ -62,19 +62,31 @@ test("pins respect the active Manager, persona source, role and temporary access
   }
 });
 
+const agentView = (path: string) => readFileSync(new URL("../src/agentSessions/" + path, import.meta.url), "utf8");
 const view = (path: string) => readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/" + path, import.meta.url), "utf8");
 
+test("Agent services mounts its directory without a role and protects the configuration action", () => {
+  const page = agentView("AgentSessionsPage.vue");
+  const panel = page.match(/<section [^>]*id="agent-services-panel-sessions"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(panel);
+  assert.match(panel, /<AgentSessions\s/);
+  assert.doesNotMatch(panel, /v-if|v-else|请选择或新建角色/);
+  assert.match(page, /:can-configure="canConfigure"/);
+  assert.match(page, /canConfigure = computed\(\(\) => !!roleId/);
+  assert.match(page, /if \(!canConfigure\.value\) return/);
+});
+
 test("flat sessions keep the real owner, four primary filters, extra states, native history and member actions", () => {
-  const source = view("components/PersonaAgentSessions.vue");
+  const source = agentView("components/AgentSessions.vue");
   assert.match(source, /JSON\.stringify\(\[entry\.sourceId, entry\.key, id\]\)/);
   assert.match(source, /'all', 'running', 'waiting', 'done'/);
   assert.match(source, /'idle', 'offline', 'stale'/);
   assert.match(source, /v-autocomplete v-model="statusFilter"/);
   assert.match(source, /v-if="membersAvailable".+icon="mdi-source-branch"/);
   assert.match(source, /v-virtual-scroll :items="members"/);
-  assert.match(source, /<PersonaAgentSessionComposer :target="composerTarget"/);
+  assert.match(source, /<AgentSessionComposer :target="composerTarget"/);
   assert.match(source, /<LoadOlderHistory .+@load="loadHistory\(true\)"/);
-  assert.match(view("components/LoadOlderHistory.vue"), /@click="load"/);
+  assert.match(agentView("components/LoadOlderHistory.vue"), /@click="load"/);
   assert.match(source, /sessionSource, thread/);
   assert.match(source, /@click="togglePin"/);
   assert.match(source, /<dd data-no-i18n>{{ currentSession.id }}<\/dd>/);
@@ -93,13 +105,4 @@ test("role overview and quick plan filters reuse the active role and server face
   const afterFilterClick = plans.slice(plans.indexOf("watch([activeView, query, planListSortMode"), plans.indexOf("watch(activeDirectoryPlanId"));
   assert.match(afterFilterClick, /resetPlanCollectionDiagnostics\(\)/);
   assert.doesNotMatch(afterFilterClick, /cancelPlanListWork\(/, "a queued render reset must not abort the newly filtered request");
-});
-
-test("Agent services mounts the conversation directory without a role while role configuration stays explicit", () => {
-  const page = readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleAgentSessionsPage.vue", import.meta.url), "utf8");
-  const panel = page.match(/<section [^>]*id="agent-services-panel-sessions"[^>]*>([\s\S]*?)<\/section>/)?.[1];
-  assert.ok(panel);
-  assert.match(panel, /<PersonaAgentSessions\s/);
-  assert.doesNotMatch(panel, /v-if|v-else|请选择或新建角色/);
-  assert.match(page, /:can-configure="!!roleId"/);
 });

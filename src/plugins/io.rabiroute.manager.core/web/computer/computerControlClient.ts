@@ -34,6 +34,13 @@ export class ComputerControlClient {
   private async json(path: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers); if (this.token) headers.set("x-rabiroute-webgui-token", this.token);
     const response = await this.request(path, { ...init, cache: "no-store", headers });
+    if ((path === "/api/computers" || path === "/api/computers?scope=local")
+        && (response.status === 401 || response.status === 403)) {
+      throw new ComputerControlRequestError("请检查登录状态和访问权限，然后重试。", response.status, undefined);
+    }
+    if (path === "/api/rabi/link-home/computer-preview" && [401, 403, 404].includes(response.status)) {
+      throw new ComputerControlRequestError("无法读取已连接设备预览。", response.status, undefined);
+    }
     const body = await response.json();
     if (!response.ok || (body.code !== undefined && body.code !== 0)) throw new ComputerControlRequestError(computerErrorMessage(body, response.status), response.status, body);
     return { response, body };

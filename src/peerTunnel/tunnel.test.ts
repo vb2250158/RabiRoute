@@ -252,6 +252,47 @@ test("runtime LAN discovery uses pinned identity and selection is persisted",{ti
   const directory=await a.directory();assert.equal(directory.peers[0].transport,"lan");assert.ok(directory.peers[0].latencyMs!>=0);
 });
 
+for (const phase of ["retirement", "deadline"]) {
+  test("reverse LAN " + phase + " releases discovery without cancelling an admitted selection", async t => {
+    const { a, folder } = identities(t);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let discoveries = 0, selections = 0;
+    const runtime = new PeerTunnelRuntime({
+      dataDir: path.join(folder, "receiver"), deviceId: "receiver", generation: "old",
+      relay: () => ({ url: "http://127.0.0.1", token: "fixture" }),
+      allowApplicationConnection: () => true, services: () => ({}), onStatus: () => { selections++; },
+      signal: async () => assert.fail("Already bootstrapped"),
+      discover: async () => {
+        discoveries++;
+        await pending;
+        return [{ id: a.deviceId, name: "A", online: true, deviceKind: "pc", peerUrls: [],
+          capabilities: ["peer-tunnel-v1", APPLICATION_ACCESS_CAPABILITY] }];
+      }
+    });
+    t.after(async () => { release(); await runtime.stop(); });
+    const fields = { source: a.deviceId, publicKey: a.publicKey, target: "receiver", expiresAt: Date.now() + 30_000 };
+    await runtime.offer({ ...fields, kind: "bootstrap-application",
+      signature: sign(null, Buffer.from("rabi-application-bootstrap-v1" + JSON.stringify(fields)), a.privateKey).toString("base64") });
+    const deadline = new AbortController();
+    const timer = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+    const invite = runtime.offer({ kind: "reverse-lan", source: a.deviceId, invitationId: "11111111-1111-1111-1111-111111111111" })
+      .then(() => "connected", error => error.name === "AbortError" ? error.name : error.message);
+    timer.mock.restore();
+    const selection = runtime.select(a.deviceId);
+    if (phase === "deadline") deadline.abort(); else runtime.stopObservations();
+    const result = await Promise.race([invite, new Promise<string>(resolve => setImmediate(() => resolve("blocked")))]);
+    const committedEarly = selections;
+    release();
+    await Promise.all([selection, invite]);
+    assert.equal(result, phase === "deadline" ? "peer_reverse_lan_discovery_timeout" : "AbortError");
+    assert.equal(committedEarly, 0);
+    assert.equal(discoveries, 1);
+    assert.equal(selections, 1);
+    assert.equal(runtime.selected(), a.deviceId);
+  });
+}
+
 test("a reverse-only peer uses LAN after slow invitation delivery and receiver discovery", { timeout: 12_000 }, async t => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "rabi-reverse-lan-test-"));
   const receiver = await fixtureServer(t, (_req, res) => res.end("reverse direct"));

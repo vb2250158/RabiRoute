@@ -1,4 +1,7 @@
 import { getTimeoutMs } from "./timeoutSettingsClient";
+import { readWithSignal } from "./readWithinDeadline";
+import { focusedPlanSessionPrefix, previewAccessDenied } from "./readPreviewCache";
+import { WEBGUI_TOKEN_SESSION_KEY } from "./webguiAccessToken";
 import type { RoleMemory, RoleMemoryPayload, RolePlan, RolePlanFeedback, RolePlanHistoryRecord } from "./types";
 import type { PlanFeedbackAttachmentUpload } from "@shared/planFeedbackContract";
 import { FALLBACK_PLAN_PRESENTATION_PALETTE, normalizePlanPresentationPalette } from "./planPresentationStyles";
@@ -187,7 +190,7 @@ type ManagerLifecycleIdentity = {
 };
 
 type FocusedPlanSnapshot = { roleId: string; planId: string; revision: string; plan: RolePlan };
-import { remotePersonaServicePath } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
+import { remotePersonaServicePath } from "./roleClient/remotePersonaReference";
 
 export function createRoleKnowledgeClient(sourceDeviceId = "") {
 
@@ -205,11 +208,10 @@ function managerLifecycleKey(identity: ManagerLifecycleIdentity): string {
 }
 
 async function readManagerLifecycleIdentity(): Promise<ManagerLifecycleIdentity> {
-  const response = await boundedManagerFetch("/meta", {
+  const { response, body } = await withManagerResponse("/meta", {
     cache: "no-store",
     headers: { accept: "application/json" }
-  });
-  const body = await response.json().catch(() => ({})) as Partial<ManagerLifecycleIdentity>;
+  }, async response => ({ response, body: await response.json().catch(() => ({})) as Partial<ManagerLifecycleIdentity> }));
   const applicationGenerationId = String(body.applicationGenerationId || "").trim();
   const managerInstanceId = String(body.managerInstanceId || "").trim();
   if (!response.ok || !applicationGenerationId || !managerInstanceId) {
@@ -241,12 +243,28 @@ function strongEtag(response: Response): string {
   return etag;
 }
 
-async function boundedManagerFetch(path: string, init: RequestInit = {}): Promise<Response> {
+async function withManagerResponse<T>(
+  path: string, init: RequestInit, consume: (response: Response) => Promise<T>
+): Promise<T> {
   const budgetMs = getTimeoutMs("webgui.knowledge.request", ROLE_KNOWLEDGE_REQUEST_TIMEOUT_MS);
   const deadline = AbortSignal.timeout(budgetMs);
   const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
+  const reading = (init.method || "GET").toUpperCase() === "GET";
+  const request = async () => {
+    const response = await fetch(sourceDeviceId ? remotePersonaServicePath(sourceDeviceId, path) : path, { ...init, signal });
+    if (reading) {
+      signal.throwIfAborted();
+      if (response.status === 401 || response.status === 403) {
+        void response.body?.cancel().catch(() => {});
+        throw new ManagerRequestError(`Manager request failed (HTTP ${response.status}).`, response.status);
+      }
+    }
+    return consume(response);
+  };
   try {
-    return await fetch(sourceDeviceId ? remotePersonaServicePath(sourceDeviceId, path) : path, { ...init, signal });
+    // Abort reads through response decoding, including transports that ignore cancellation.
+    // Mutations keep their original response and operation receipt.
+    return await (reading ? readWithSignal(signal, request) : request());
   } catch (error) {
     if (deadline.aborted && !init.signal?.aborted) {
       throw new ManagerRequestError(`Manager request timed out after ${budgetMs}ms.`, 0);
@@ -255,23 +273,24 @@ async function boundedManagerFetch(path: string, init: RequestInit = {}): Promis
   }
 }
 
+async function boundedManagerFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  return withManagerResponse(path, init, async response => response);
+}
+
 async function managerResource<T>(
   path: string,
   init: RequestInit = {},
   lifecycleKey = ""
 ): Promise<ManagerResource<T>> {
-  try {
-    const response = await boundedManagerFetch(path, init);
+  const resource = await withManagerResponse(path, init, async response => {
     const body = await response.json().catch(() => ({})) as ManagerEnvelope<T>;
     if (!response.ok || body.code !== 0 || body.data == null) {
       throw new ManagerRequestError(body.message || `Manager request failed (HTTP ${response.status}).`, response.status, body, parseRetryAfter(response.headers.get("Retry-After")));
     }
-    const etag = strongEtag(response);
-    if (etag && lifecycleKey) managerResourceEtags.set(managerResourceEtagKey(lifecycleKey, path), etag);
-    return { data: body.data, etag };
-  } catch (error) {
-    throw error;
-  }
+    return { data: body.data, etag: strongEtag(response) };
+  });
+  if (resource.etag && lifecycleKey) managerResourceEtags.set(managerResourceEtagKey(lifecycleKey, path), resource.etag);
+  return resource;
 }
 
 async function managerData<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -545,12 +564,20 @@ async function loadRolePlan(roleId: string, planId: string, signal?: AbortSignal
     detailLevel: "full"
   };
 }
-const FOCUSED_PLAN_CACHE_KEY = "rabi:focused-plans:v1" + (sourceDeviceId ? `:${sourceDeviceId}` : "");
+function focusedPlanKey(): string {
+  const manager = typeof window === "undefined" ? "" : window.__RABI_MANAGER_API_BASE__ || "";
+  return focusedPlanSessionPrefix + "v2:" + JSON.stringify([manager, sourceDeviceId]);
+}
+
+function currentAccess(): string | null {
+  try { return sessionStorage.getItem(WEBGUI_TOKEN_SESSION_KEY); }
+  catch { return null; }
+}
 const FOCUSED_PLAN_CACHE_LIMIT = 8;
 
 function focusedPlanSnapshots(): FocusedPlanSnapshot[] {
   try {
-    const records = JSON.parse(sessionStorage.getItem(FOCUSED_PLAN_CACHE_KEY) || "[]") as unknown;
+    const records = JSON.parse(sessionStorage.getItem(focusedPlanKey()) || "[]") as unknown;
     return Array.isArray(records) ? records.filter((record): record is FocusedPlanSnapshot => {
       if (!record || typeof record !== "object") return false;
       const item = record as Partial<FocusedPlanSnapshot>;
@@ -575,23 +602,43 @@ function saveFocusedRolePlan(snapshot: FocusedPlanSnapshot): void {
       retained.pop();
       serialized = JSON.stringify(retained);
     }
-    if (serialized.length <= 4_000_000) sessionStorage.setItem(FOCUSED_PLAN_CACHE_KEY, serialized);
+    if (serialized.length <= 4_000_000) sessionStorage.setItem(focusedPlanKey(), serialized);
   } catch { /* A full browser storage quota must not prevent loading the plan. */ }
 }
 
-/** A 304 preserves the displayed snapshot; only a changed plan transfers its full body. */
+function forgetFocusedRolePlan(roleId: string, planId?: string): void {
+  try {
+    const all = focusedPlanSnapshots();
+    const retained = all.filter(record => record.roleId !== roleId || (planId !== undefined && record.planId !== planId));
+    if (all.length === retained.length) return;
+    if (retained.length) sessionStorage.setItem(focusedPlanKey(), JSON.stringify(retained));
+    else sessionStorage.removeItem(focusedPlanKey());
+  } catch { /* Private browsing may disable storage. */ }
+}
+
+/** A 304 preserves the displayed snapshot. Only a changed plan transfers its full body. */
 async function loadFocusedRolePlan(
   roleId: string, planId: string, cached = cachedFocusedRolePlan(roleId, planId), signal?: AbortSignal
 ): Promise<{ plan: RolePlan; changed: boolean }> {
   const path = `/api/roles/${encodeURIComponent(roleId)}/plans/${encodeURIComponent(planId)}`;
-  const response = await boundedManagerFetch(path, {
+  const key = focusedPlanKey();
+  const access = currentAccess();
+  const sameOwner = () => key === focusedPlanKey() && access === currentAccess();
+  const { response, body } = await withManagerResponse(path, {
     signal,
     cache: "no-store",
     headers: cached?.revision ? { "if-plan-view-revision": cached.revision } : undefined
+  }, async response => ({
+    response,
+    body: (response.status === 304 ? {} : await response.json().catch(() => ({}))) as ManagerEnvelope<RolePlan>
+  })).catch(error => {
+    if (sameOwner() && error instanceof ManagerRequestError && previewAccessDenied(error.status)) forgetFocusedRolePlan(roleId, planId);
+    throw error;
   });
+  if (!sameOwner()) throw new DOMException("Plan access changed", "AbortError");
   if (response.status === 304 && cached) return { plan: cached.plan, changed: false };
-  const body = await response.json().catch(() => ({})) as ManagerEnvelope<RolePlan>;
   if (!response.ok || body.code !== 0 || !body.data) {
+    if (previewAccessDenied(response.status)) forgetFocusedRolePlan(roleId, planId);
     throw new ManagerRequestError(body.message || `Manager request failed (HTTP ${response.status}).`, response.status, body);
   }
   const normalized = normalizeRolePlanFromManager(body.data);
@@ -853,7 +900,7 @@ async function submitPlanFeedback(input: {
     idempotencyKey: receiptIdempotencyKey
   };
 }
-return { ROLE_PLAN_PAGE_SIZE, ROLE_PLAN_BACKGROUND_PAGE_SIZE, ROLE_MEMORY_BACKGROUND_PAGE_SIZE, ROLE_KNOWLEDGE_REQUEST_TIMEOUT_MS, synchronizeRoleKnowledgeLifecycle, normalizeRolePlanFromManager, loadRoleKnowledgeFileCounts, loadRoleKnowledge, loadPlanHistory, loadPlanFeedbackWithRevision, loadPlanFeedback, cachedPlanFeedbackRevision, loadRolePlanPage, loadRolePlanPreview, loadRolePlan, cachedFocusedRolePlan, loadFocusedRolePlan, loadPlanAgentStatuses, openPlanHistoryAgent, openPlanAgentTask, loadRoleMemory, loadRoleMemoryCounts, loadPendingMemoryConsolidationRunCount, loadRoleMemoryPage, submitPlanFeedback, loadPlanBindingRevision, listPlanBindingSessions, replacePlanBinding };
+return { ROLE_PLAN_PAGE_SIZE, ROLE_PLAN_BACKGROUND_PAGE_SIZE, ROLE_MEMORY_BACKGROUND_PAGE_SIZE, ROLE_KNOWLEDGE_REQUEST_TIMEOUT_MS, synchronizeRoleKnowledgeLifecycle, normalizeRolePlanFromManager, loadRoleKnowledgeFileCounts, loadRoleKnowledge, loadPlanHistory, loadPlanFeedbackWithRevision, loadPlanFeedback, cachedPlanFeedbackRevision, loadRolePlanPage, loadRolePlanPreview, loadRolePlan, cachedFocusedRolePlan, loadFocusedRolePlan, forgetFocusedRolePlan, loadPlanAgentStatuses, openPlanHistoryAgent, openPlanAgentTask, loadRoleMemory, loadRoleMemoryCounts, loadPendingMemoryConsolidationRunCount, loadRoleMemoryPage, submitPlanFeedback, loadPlanBindingRevision, listPlanBindingSessions, replacePlanBinding };
 }
 
 export const { ROLE_PLAN_PAGE_SIZE, ROLE_PLAN_BACKGROUND_PAGE_SIZE, ROLE_MEMORY_BACKGROUND_PAGE_SIZE, ROLE_KNOWLEDGE_REQUEST_TIMEOUT_MS, synchronizeRoleKnowledgeLifecycle, normalizeRolePlanFromManager, loadRoleKnowledgeFileCounts, loadRoleKnowledge, loadPlanHistory, loadPlanFeedbackWithRevision, loadPlanFeedback, cachedPlanFeedbackRevision, loadRolePlanPage, loadRolePlanPreview, loadRolePlan, cachedFocusedRolePlan, loadFocusedRolePlan, loadPlanAgentStatuses, openPlanHistoryAgent, openPlanAgentTask, loadRoleMemory, loadRoleMemoryCounts, loadPendingMemoryConsolidationRunCount, loadRoleMemoryPage, submitPlanFeedback } = createRoleKnowledgeClient();

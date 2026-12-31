@@ -17,6 +17,7 @@ import type { PeerRoleOverview } from "../../src/manager/peerRoleOverviews";
 import { messageEndpointCatalog } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
+import { isWebPageRouteActive } from "../../../../../ribiwebgui/src/pluginPages";
 import { messageServicesPath, roleConfigLocation } from "../../../../../ribiwebgui/src/roleScopedNavigation";
 import { routeScopedAdaptersPath } from "../../../../../ribiwebgui/src/routeScopedNavigation";
 import { isRoleServicesChatPath, roleServicesChatPath } from "../../../../../ribiwebgui/src/roleServicesNavigation";
@@ -24,8 +25,8 @@ import { sortRoleCardsByLastActive } from "../../../../../ribiwebgui/src/roleCat
 import type { GatewayDefinition } from "../../../../../ribiwebgui/src/types";
 import { adapterLabel, gatewayAdapterTypes } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import { readGatewayRuntimeState } from "../../../../shared/gatewayRuntimeState";
-import { personaSourceKey } from "../../../io.rabiroute.manager.persona/web/persona/personaSourcePresentation";
-import { RemotePersonaReadError, remotePersonaClient, type PersonaSourceDevice } from "../../../io.rabiroute.manager.persona/web/persona/remotePersonaReference";
+import { personaSourceKey } from "../../../../../ribiwebgui/src/roleClient/personaSourcePresentation";
+import { RemotePersonaReadError, remotePersonaClient, type PersonaSourceDevice } from "../../../../../ribiwebgui/src/roleClient/remotePersonaReference";
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
 import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { roleRequest } from "../../../../../ribiwebgui/src/roleConfigurationClient";
@@ -49,6 +50,13 @@ const chatOpen = computed(() => isRoleServicesChatPath(route.path));
 const store = useGatewayStore();
 const roles = useRoleStore();
 const { t, locale } = useI18n();
+// The role API is local to Persona. Core still owns unbound routes and trusted peer views.
+const localRoles = computed(() => pluginCatalogStore.hasActivePlugin("io.rabiroute.manager.persona"));
+const configPage = computed(() => isWebPageRouteActive(pluginCatalogStore.pages.value, "route.persona"));
+const adaptersPage = computed(() => isWebPageRouteActive(pluginCatalogStore.pages.value, "route.adapters"));
+const messagePage = computed(() => isWebPageRouteActive(pluginCatalogStore.pages.value, "global.message-accounts")
+  ? "/message-accounts"
+  : isWebPageRouteActive(pluginCatalogStore.pages.value, "role.message-history") ? messageServicesPath() : "");
 const cachedDevices = ref(readRoleDevices());
 const devices = ref<PersonaSourceDevice[]>([]);
 const devicesLoading = ref(false);
@@ -72,7 +80,7 @@ type RoleCard = { key: string; role?: RoleSummary; routes: GatewayDefinition[]; 
 const computers = computed(() => {
   const name = store.meta.rabiName?.trim() || store.meta.computerName?.trim();
   return [
-    { source: "", title: name || t("本机"), unavailable: "", trusted: true, online: true },
+    ...(localRoles.value ? [{ source: "", title: name || t("本机"), unavailable: "", trusted: true, online: true }] : []),
     ...devices.value
       .filter(device => personaSourceKey(store.meta, device.deviceId))
       .map(device => ({
@@ -89,25 +97,27 @@ const computers = computed(() => {
 });
 
 const groups = computed(() => {
+  // Chat shares the role directory. Subscribe to route configuration and runtime only on the card tab.
+  const withRoutes = !chatOpen.value;
   const computerGroups = computers.value.map(computer => {
     const catalog = roles.catalogFor(computer.source);
-    const overview = peerOverviews.value.get(computer.source);
-    const routeOverviewReady = computer.source
+    const overview = withRoutes ? peerOverviews.value.get(computer.source) : undefined;
+    const routeOverviewReady = withRoutes && (computer.source
       ? overview?.stale === false
-      : Boolean(store.routeCatalogRevisionHash && !store.loading && !store.error);
+      : Boolean(store.routeCatalogRevisionHash && !store.loading && !store.error));
     const cards: RoleCard[] = computer.trusted ? catalog.items.map(role => ({
       key: role.roleId, role, routes: [], peerFlows: overview?.routes.get(role.roleId)
     })) : [];
-    return { ...computer, catalog, cards, routeOverviewReady, overviewStale: overview?.stale, byRoleId: new Map(cards.map(card => [card.key, card])) };
+    return { ...computer, catalog, cards, routeOverviewReady, overviewStale: overview?.stale, byRoleId: withRoutes ? new Map(cards.map(card => [card.key, card])) : undefined };
   });
-  const bySource = new Map(computerGroups.map(group => [group.source, group]));
+  const bySource = withRoutes ? new Map(computerGroups.map(group => [group.source, group])) : undefined;
   const otherRoutes: RoleCard[] = [];
-  for (const gateway of store.gateways) {
+  for (const gateway of withRoutes ? store.gateways : []) {
     const source = personaSourceKey(store.meta, gateway.agentRoleDeviceId || "");
-    const group = bySource.get(source);
-    const card = group?.byRoleId.get(gateway.agentRoleId || "");
+    const group = bySource?.get(source);
+    const card = group?.byRoleId?.get(gateway.agentRoleId || "");
     if (card) card.routes.push(gateway);
-    else if (!gateway.agentRoleId || (group ? group.catalog.loaded || group.catalog.error || group.unavailable : !devicesLoading.value)) {
+    else if (!gateway.agentRoleId || (group ? group.catalog.loaded || group.catalog.error || group.unavailable : !source || !devicesLoading.value)) {
       otherRoutes.push({ key: gateway.id, routes: [gateway] });
     }
   }
@@ -116,8 +126,8 @@ const groups = computed(() => {
   }] : [])].map(group => ({
     ...group,
     cards: group.cards.map(card => {
-      const flowEntries = flowsFor(card);
-      return { ...card, flowEntries, routeStatus: cardRouteStatus(flowEntries, group.routeOverviewReady) };
+      const flowEntries = withRoutes ? flowsFor(card) : [];
+      return { ...card, flowEntries, routeStatus: withRoutes ? cardRouteStatus(flowEntries, group.routeOverviewReady) : null };
     })
   }));
 });
@@ -141,6 +151,13 @@ const chatRoles = computed(() => cards.value.flatMap(card => card.role && !card.
   unavailable: card.unavailable === "上次读取" ? "" : card.unavailable
 }] : []));
 const catalogsLoading = computed(() => devicesLoading.value || groups.value.some(group => group.catalog?.loading && !group.unavailable));
+const emptyState = computed(() => {
+  if (cards.value.length || catalogsLoading.value || devicesError.value) return;
+  if (groups.value.some(group => "online" in group && group.online && group.catalog?.error)) return;
+  return localRoles.value
+    ? { icon: "mdi-account-outline", title: t("暂无角色") }
+    : { icon: "mdi-connection", title: t("暂无可显示的连接") };
+});
 const previewTargets = computed(() => {
   const targets = new Map<string, RoleChatPreviewTarget | null>();
   if (chatOpen.value) return targets;
@@ -235,11 +252,11 @@ function flowLabel(flow: RouteFlow): string {
 }
 
 
-async function loadPeerOverview(source: string, online: boolean, force: boolean, caller?: AbortSignal): Promise<void> {
+async function loadPeerOverview(source: string, online: boolean, force: boolean, caller: AbortSignal): Promise<boolean> {
   const endpoint = `/api/rabilink/peer/role-overview/${encodeURIComponent(source)}`;
   const read = async (refresh: boolean) => {
     const timeout = AbortSignal.timeout(getTimeoutMs("webgui.persona.remote", 25000));
-    const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
+    const signal = AbortSignal.any([caller, timeout]);
     const data = await roleRequest<PeerRoleOverview | null>(endpoint + (refresh ? "?refresh=1" : ""), { signal });
     signal.throwIfAborted();
     if (!data) {
@@ -259,20 +276,85 @@ async function loadPeerOverview(source: string, online: boolean, force: boolean,
     const requestedAt = Date.now();
     const preview = await read(false);
     if (online && preview && (preview.stale || (force && preview.fetchedAt < requestedAt))) await read(true);
+    return true;
   } catch (error) {
-    if (caller?.aborted) return;
-    if (previewAccessDenied((error as { status?: number }).status)) peerOverviews.value.delete(source);
-    else {
-      const previous = peerOverviews.value.get(source);
-      if (previous) peerOverviews.value.set(source, { ...previous, stale: true });
+    if (caller.aborted) return false;
+    if (previewAccessDenied((error as { status?: number }).status)) {
+      peerOverviews.value.delete(source);
+      return true;
     }
+    const previous = peerOverviews.value.get(source);
+    if (previous) peerOverviews.value.set(source, { ...previous, stale: true });
+    return false;
   }
 }
 
+// Only connection cards show these flows. A cached card can start immediately,
+// and a cold catalog need only deliver its first nonempty page.
+const overviewWatches = new Map<string, () => void>();
+const waitingOverviews = new Set<() => Promise<void>>();
+const peerConcurrency = 3;
+let activeOverviews = 0;
+
+function pumpOverviews() {
+  for (const read of waitingOverviews) {
+    if (activeOverviews >= peerConcurrency) break;
+    waitingOverviews.delete(read);
+    activeOverviews++;
+    void read().finally(() => {
+      activeOverviews--;
+      pumpOverviews();
+    });
+  }
+}
+
+function watchPeerOverview(source: string, online: boolean, force: boolean) {
+  overviewWatches.get(source)?.();
+  let complete = false;
+  let managerId = store.meta.managerInstanceId;
+  const current = () => {
+    // The first identity can arrive after mounting. Later Managers must establish their own trust.
+    managerId ||= store.meta.managerInstanceId;
+    return managerId === store.meta.managerInstanceId;
+  };
+  const stop = watch(() => {
+    if (!current()) return "retired";
+    if (!roles.catalogFor(source).items.length) return "empty";
+    return chatOpen.value ? "chat" : "cards";
+  },
+    (mode, _previous, onCleanup) => {
+      if (mode === "empty") {
+        peerOverviews.value.delete(source);
+        complete = false;
+      }
+      if (mode !== "cards" || complete) return;
+      const controller = new AbortController();
+      const read = async () => {
+        if (!current() || controller.signal.aborted) return;
+        const loaded = await loadPeerOverview(source, online, force, controller.signal);
+        if (!controller.signal.aborted && current()) complete = loaded;
+      };
+      onCleanup(() => {
+        waitingOverviews.delete(read);
+        controller.abort();
+      });
+      waitingOverviews.add(read);
+      pumpOverviews();
+    }, { immediate: true, flush: "sync" });
+  overviewWatches.set(source, stop);
+}
+
+function stopDiscovery() {
+  discovery?.abort();
+  for (const stop of overviewWatches.values()) stop();
+  overviewWatches.clear();
+}
+
 async function loadComputer(source: string, force: boolean, signal?: AbortSignal, online = true): Promise<void> {
+  if (signal?.aborted || (!source && !localRoles.value)) return;
   if (source && !online) {
     roles.restoreCatalogPreview(source);
-    await loadPeerOverview(source, false, false, signal);
+    watchPeerOverview(source, false, false);
     return;
   }
   const timeout = AbortSignal.timeout(getTimeoutMs("webgui.persona.remote", 25000));
@@ -280,11 +362,12 @@ async function loadComputer(source: string, force: boolean, signal?: AbortSignal
   const options = { signal: source ? remoteSignal : undefined, connect: false };
   const read = force ? roles.loadCatalog(source, options) : roles.ensureCatalog(source, options);
   // Each catalog has its own status and retry. One failure does not affect the other computers.
-  await Promise.all([read.catch(() => {}), source ? loadPeerOverview(source, online, force, signal) : undefined]);
+  if (source) watchPeerOverview(source, online, force);
+  await read.catch(() => {});
 }
 
 async function loadComputers(force = false): Promise<void> {
-  discovery?.abort();
+  stopDiscovery();
   const controller = new AbortController();
   discovery = controller;
   const { signal } = controller;
@@ -323,7 +406,7 @@ async function loadComputers(force = false): Promise<void> {
 
   const sources = computers.value.filter(computer => computer.source && computer.trusted);
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(3, sources.length) }, async () => {
+  await Promise.all(Array.from({ length: Math.min(peerConcurrency, sources.length) }, async () => {
     while (!signal.aborted && next < sources.length) {
       const computer = sources[next++];
       await loadComputer(computer.source, force, signal, computer.online);
@@ -331,7 +414,11 @@ async function loadComputers(force = false): Promise<void> {
   }));
 }
 
-roles.restoreCatalogPreview("");
+if (localRoles.value) roles.restoreCatalogPreview("");
+watch(localRoles, active => {
+  if (active) void loadComputer("", true);
+  else roles.invalidateCatalog("");
+}, { flush: "sync" });
 for (const device of cachedDevices.value) roles.restoreCatalogPreview(device.deviceId);
 onMounted(() => void loadComputers());
 watch(() => roles.catalogRefreshRevision, () => {
@@ -346,7 +433,7 @@ watch(() => store.meta.managerInstanceId, (_id, previous) => {
   resetChatPreviews();
   void loadComputers();
 });
-onBeforeUnmount(() => discovery?.abort());
+onBeforeUnmount(stopDiscovery);
 
 onBeforeUnmount(registerPageSaveAction({
   dirty: computed(() => store.dirty),
@@ -425,7 +512,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                 <div v-else-if="!card.role && card.routes[0]?.agentRoleId" class="route-card-subtitle" data-no-i18n>{{ card.routes[0].agentRoleId }}</div>
               </div>
             </div>
-            <div v-if="card.routes.length || (card.role && !card.role.error && !card.unavailable)" class="route-card-tools">
+            <div v-if="card.routes.length || (configPage && card.role && !card.role.error && !card.unavailable)" class="route-card-tools">
               <v-menu location="bottom end" :close-on-content-click="false">
                 <template #activator="{ props }">
                   <v-btn
@@ -438,7 +525,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                   />
                 </template>
                 <v-card class="route-card-menu">
-                  <v-list v-if="card.role && !card.role.error && !card.unavailable" density="compact">
+                  <v-list v-if="configPage && card.role && !card.role.error && !card.unavailable" density="compact">
                     <v-list-item prepend-icon="mdi-account-heart-outline" :title="t('角色配置')"
                       :to="roleConfigLocation(card.role.roleId, card.source)" />
                   </v-list>
@@ -467,6 +554,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                         @click="runGatewayAction(gw.id, 'restart')"
                       />
                       <v-btn
+                        v-if="adaptersPage"
                         icon="mdi-connection"
                         size="small"
                         variant="text"
@@ -509,7 +597,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                 :aria-label="flowLabel(flow)"
               >
                 <RouteInputSummary v-if="flow.endpoints.length" :flow="flow" :title-for="endpointTitle" :icon-for="endpointIcon" />
-                <router-link v-else-if="gateway" class="route-add-input" :to="{ path: messageServicesPath(), query: { add: '1' } }">
+                <router-link v-else-if="gateway && messagePage" class="route-add-input" :to="{ path: messagePage, query: { add: '1' } }">
                   <v-icon icon="mdi-plus" size="16" />{{ t("添加消息端") }}
                 </router-link>
                 <span v-else class="route-flow-empty">{{ t("暂无消息入口") }}</span>
@@ -542,7 +630,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
       <div v-if="catalogsLoading && !cards.length" role="status" :aria-label="t('加载中')">
         <RrSkeleton variant="cards" :lines="3" />
       </div>
-      <RrEmptyState v-else-if="!cards.length && !devicesError" compact icon="mdi-account-outline" :title="t('暂无角色')" />
+      <RrEmptyState v-else-if="emptyState" compact :icon="emptyState.icon" :title="emptyState.title" />
       <template v-for="group in groups" :key="group.source ?? 'other-routes'">
         <v-alert v-if="group.catalog?.error && group.online" type="warning" variant="tonal" density="compact">
           <span data-no-i18n>{{ group.title }}</span> · {{ group.catalog.error }}

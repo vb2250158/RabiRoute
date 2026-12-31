@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentHistoryEvents } from '../src/agentSessionHistory';
-import { createWebChatOutbox, type Outgoing } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatOutbox';
-import { webChatEnvelope, dshWebChatEvents, mergeBySequence, webChatHistory, webChatTimeline } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentWebChatHistory';
+import { createWebChatOutbox, type Outgoing } from '../src/agentSessions/state/agentWebChatOutbox';
+import { webChatEnvelope, dshWebChatEvents, mergeBySequence, webChatHistory, webChatTimeline } from '../src/agentSessions/state/agentWebChatHistory';
 import { renderRabiDelivery } from '../../src/shared/rabiMessage';
 import { clearReadPreviews } from '../src/readPreviewCache';
 

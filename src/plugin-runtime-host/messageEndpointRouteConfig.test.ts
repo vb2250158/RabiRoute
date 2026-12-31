@@ -4,7 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { classifyRouteChange, endpointRouteInputs, endpointRouteProjection, inheritedEndpointFields, mergeEndpointRouteDeclarations, readEndpointRouteDeclarations, readInstalledEndpointRouteDeclarations, type EndpointRouteConfigDeclaration } from "./messageEndpointRouteConfig.js";
+import { createGatewayRouteDeclarationReader, classifyRouteChange, endpointRouteInputs, endpointRouteProjection, inheritedEndpointFields, mergeEndpointRouteDeclarations, readEndpointRouteDeclarations, readInstalledEndpointRouteDeclarations, type EndpointRouteConfigDeclaration } from "./messageEndpointRouteConfig.js";
 import { parsePluginProfile } from "../plugin-kernel/profile.js";
 import { parsePluginManifest } from "../plugin-kernel/manifest.js";
 import { scopeMessageEndpointHostPorts } from "../runtime/messageEndpointHostPorts.js";
@@ -132,4 +132,160 @@ test("seven package projections preserve actual config parser facts and scope fu
     assert.equal(endpointRouteProjection(nextRoute, declarations.find(item => item.endpointType === "heartbeat")!).heartbeatSkipWhenAgentBusy, false);
     assert.equal(classifyRouteChange(bootRoute, {...bootRoute, unknownPluginField: "new"}, declarations).kind, "shared");
   } finally {for (const [key, value] of Object.entries(original)) {if (value === undefined) delete process.env[key]; else process.env[key] = value;}}
+});
+
+test("gateway declarations reuse one successful read per publication and refresh installed owners independently", async () => {
+  const current: EndpointRouteConfigDeclaration = { endpointType: "sample", routeKeys: [], runtimeFields: {} };
+  const other = { ...current, endpointType: "extra" };
+  const shadowed = { ...current, routeKeys: ["shadowed"] };
+  let packages = Object.freeze([]), installed: EndpointRouteConfigDeclaration[] = [shadowed];
+  let calls = 0;
+  const read = createGatewayRouteDeclarationReader(() => packages, () => installed, async () => {
+    calls++;
+    return { declarations: [current], diagnostics: [] };
+  });
+  const group = await Promise.all(Array.from({ length: 8 }, () => read()));
+  assert.equal(calls, 1);
+  assert.ok(group.every(rows => rows.length === 1 && rows[0] === current));
+  installed = [shadowed, other];
+  group[0]!.pop();
+  for (let n = 0; n < 12; n++) assert.deepEqual(await read(), [current, other]);
+  assert.equal(calls, 1);
+  packages = Object.freeze([]);
+  assert.deepEqual(await read(), [current, other]);
+  assert.equal(calls, 2);
+});
+
+test("late reads cannot publish stale ownership or evict the new generation", async () => {
+  for (const outcome of ["success", "failure", "diagnostic"]) {
+    const first = Object.freeze([]), second = Object.freeze([]);
+    let packages = first;
+    const next: EndpointRouteConfigDeclaration = { endpointType: "new", routeKeys: [], runtimeFields: {} };
+    let calls = 0;
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const read = createGatewayRouteDeclarationReader(() => packages, () => [], async selected => {
+      calls++;
+      if (selected === first) {
+        await wait;
+        if (outcome === "failure") throw new Error("retired");
+        return { declarations: [], diagnostics: outcome === "diagnostic" ? [{ instanceId: "old", message: "retired" }] : [] };
+      }
+      return { declarations: [next], diagnostics: [] };
+    });
+    const late = read();
+    packages = second;
+    assert.deepEqual(await read(), [next]);
+    release();
+    assert.deepEqual(await late, [next]);
+    assert.deepEqual(await read(), [next]);
+    assert.equal(calls, 2);
+  }
+});
+
+test("a failed or partial declaration read can recover on the very next capture", async () => {
+  const packages = Object.freeze([]);
+  let calls = 0;
+  const read = createGatewayRouteDeclarationReader(() => packages, () => [], async () => {
+    calls++;
+    if (calls === 1) throw new Error("temporary read failure");
+    if (calls === 2) return { declarations: [], diagnostics: [{ instanceId: "owner", message: "invalid" }] };
+    return { declarations: [{ endpointType: "ok", runtimeFields: {}, routeKeys: [] }], diagnostics: [] };
+  });
+  await assert.rejects(read(), /temporary read failure/);
+  assert.deepEqual(await read(), []);
+  assert.equal((await read())[0]?.endpointType, "ok");
+  assert.equal((await read())[0]?.endpointType, "ok");
+  assert.equal(calls, 3);
+});
+
+function publishedRouteFixture(runtimeRoot: string, id = "owner") {
+  const manifest = parsePluginManifest({
+    schemaVersion: 2, id: "org.example.heartbeat", version: "1.0.0",
+    entries: { gateway: { execution: "in_process", module: "./gateway.mjs" } },
+    provides: ["endpoint.heartbeat@1"], requires: [], optional: [], permissions: []
+  });
+  return { instance: { id }, package: { runtimeRoot, manifest } };
+}
+
+function heartbeatDeclaration(value: string): EndpointRouteConfigDeclaration {
+  return { endpointType: "heartbeat", routeKeys: ["heartbeatMessage"],
+    runtimeFields: { heartbeatMessage: { paths: ["heartbeatMessage"], default: value } } };
+}
+
+test("a missing runtime root retries within the same publication and retains independent owners", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "route-missing-package-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const runtime = path.join(root, "runtime");
+  const packages = Object.freeze([publishedRouteFixture(runtime)]);
+  const extra = { endpointType: "other", routeKeys: [], runtimeFields: {} };
+  const installed = heartbeatDeclaration("installed"), active = heartbeatDeclaration("active");
+  const reads = t.mock.method(fs, "readFile");
+  const read = createGatewayRouteDeclarationReader(() => packages, () => [installed, extra]);
+  assert.deepEqual(await read(), [installed, extra]);
+  assert.equal(reads.mock.callCount(), 1);
+  await fs.mkdir(runtime);
+  await fs.writeFile(path.join(runtime, "route-config.json"), JSON.stringify(active));
+  assert.deepEqual(await read(), [active, extra]);
+  assert.deepEqual(await read(), [active, extra]);
+  assert.equal(reads.mock.callCount(), 2);
+});
+
+test("an optional file may be absent until a new publication, even with the same root and version", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "route-optional-declaration-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  let packages = Object.freeze([publishedRouteFixture(root)]);
+  const checks = t.mock.method(fs, "lstat");
+  assert.deepEqual(await readEndpointRouteDeclarations(packages), { declarations: [], diagnostics: [] });
+  assert.equal(checks.mock.callCount(), 0, "A one-shot Gateway read should not verify an absence it will not cache.");
+  const reads = t.mock.method(fs, "readFile");
+  const read = createGatewayRouteDeclarationReader(() => packages, () => []);
+  assert.deepEqual(await read(), []);
+  assert.deepEqual(await read(), []);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(checks.mock.callCount(), 1);
+  const next = heartbeatDeclaration("published");
+  await fs.writeFile(path.join(root, "route-config.json"), JSON.stringify(next));
+  packages = Object.freeze([publishedRouteFixture(root)]);
+  assert.deepEqual(await read(), [next]);
+  assert.equal(reads.mock.callCount(), 2);
+});
+
+test("parallel reads preserve declaration and diagnostic order, recover from access errors and share the retry", async t => {
+  const packages = Object.freeze(Array.from({ length: 8 }, (_, i) => publishedRouteFixture("package-" + i, "owner-" + i)));
+  let running = 0, peak = 0, recovered = false;
+  const completed: number[] = [];
+  t.mock.method(fs, "readFile", async (filename: string) => {
+    const index = packages.findIndex(item => path.join(item.package.runtimeRoot, "route-config.json") === filename);
+    assert.ok(index >= 0);
+    peak = Math.max(peak, ++running);
+    // Finish each group backwards without wall-clock delays.
+    for (let i = index % 4; i < 4; i++) await Promise.resolve();
+    completed.push(index);
+    running--;
+    if (!recovered && [1, 2, 7].includes(index)) {
+      throw Object.assign(new Error("PRIVATE_FIXTURE_PATH"), { code: index === 2 ? "EPERM" : "EACCES" });
+    }
+    return JSON.stringify(heartbeatDeclaration(String(index)));
+  });
+  const direct = await readEndpointRouteDeclarations(packages);
+  assert.deepEqual(direct.declarations.map(item => item.runtimeFields["heartbeatMessage"]!.default), ["0", "3", "4", "5", "6"]);
+  assert.deepEqual(direct.diagnostics.map(item => item.instanceId), ["owner-1", "owner-2", "owner-7"]);
+  assert.match(direct.diagnostics[0]!.message, /EACCES/);
+  assert.match(direct.diagnostics[1]!.message, /EPERM/);
+  assert.doesNotMatch(JSON.stringify(direct.diagnostics), /PRIVATE_FIXTURE_PATH/);
+  completed.length = 0;
+  const extra = { endpointType: "other", routeKeys: [], runtimeFields: {} };
+  let installed: EndpointRouteConfigDeclaration[] = [];
+  const read = createGatewayRouteDeclarationReader(() => packages, () => installed);
+  const pending = read();
+  installed = [heartbeatDeclaration("shadowed"), extra];
+  assert.deepEqual(await pending, [heartbeatDeclaration("6"), extra]);
+  assert.equal(peak, 4);
+  assert.deepEqual(completed, [3, 2, 1, 0, 7, 6, 5, 4]);
+  recovered = true;
+  for (const rows of await Promise.all([read(), read(), read()])) assert.deepEqual(rows, [heartbeatDeclaration("7"), extra]);
+  assert.deepEqual(await read(), [heartbeatDeclaration("7"), extra]);
+  assert.deepEqual(completed.slice(8).sort(), [1, 2, 7], "Only failed owners need another read.");
+  assert.equal(peak, 4);
 });

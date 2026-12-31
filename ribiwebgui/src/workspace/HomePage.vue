@@ -19,15 +19,17 @@ import { pluginCatalogStore } from "../pluginCatalogStore";
 import { isWebPageRouteActive } from "../pluginPages";
 import { webCommandForHandler } from "../pluginCommands";
 import { useGatewayStore } from "../stores/gatewayStore";
-import { canStartSetup, firstDeliverySteps } from "./firstDelivery";
+import { canOfferRoleDelivery, canStartSetup, firstDeliverySteps } from "./firstDelivery";
+import { messageServicesPath } from "../roleScopedNavigation";
+import { messageAccountPath } from "../serviceNavigation";
 import { readSavedHome, defaultHome, homeBlocks, type HomeLayout, type HomeBlock } from "./homeLayout";
 
 const HomeEditor = defineAsyncComponent(() => import("./HomeEditor.vue"));
 const { t, locale } = useI18n();
 const { width } = useDisplay();
 const router = useRouter();
-const { roles, sessions, noSessions, devices, canContinue: last, loading, finding, partial, error, deviceError, drawer,
-  agentAccess, deviceAccess, target, deviceLink, sessionLink, providerLabel, links, panel, refreshThreads, refreshDevices } = useDirectory();
+const { roles, sessions, noSessions, devices, deviceRevision, resetDevices, canContinue: last, loading, finding, partial, error, deviceError, drawer,
+  agentAccess, standaloneSessions, deviceAccess, target, deviceLink, sessionLink, providerLabel, links, panel, refreshThreads, refreshDevices } = useDirectory();
 const profile = inject<{ name: string }>("rr-chat-profile");
 const now = useDisplayTime(() => nextHomeChange);
 const date = computed(() => now.value.toLocaleDateString(locale.value, { month: "long", day: "numeric", weekday: "long" }));
@@ -36,15 +38,29 @@ const editor = ref<"" | "card" | "modules">("");
 const layout = ref(defaultHome());
 const noSavedLayout = ref(false);
 const gateways = useGatewayStore();
-const checkRoutes = computed(() => noSavedLayout.value && !editor.value && noSessions.value
-  && !finding.value && !deviceError.value && !roles.selectedRoleId && !roles.sourceDeviceId
-  && pluginCatalogStore.status.value === "ready" && !pluginCatalogStore.partial.value && !pluginCatalogStore.lastRefreshError.value
+watch([() => gateways.meta.managerInstanceId, () => gateways.meta.applicationGenerationId], (_, [previous]) => {
+  if (previous) resetDevices();
+}, { flush: "sync" });
+const emptyHome = computed(() => noSavedLayout.value && !editor.value && noSessions.value && agentAccess.value
+  && pluginCatalogStore.status.value === "ready" && !pluginCatalogStore.partial.value && !pluginCatalogStore.lastRefreshError.value);
+const showConnections = computed(() => emptyHome.value && standaloneSessions.value);
+const offerRole = computed(() => emptyHome.value && !finding.value && !deviceError.value && !roles.selectedRoleId && !roles.sourceDeviceId
   && links.value.has("route.overview") && links.value.has("route.persona")
   && !!webCommandForHandler(pluginCatalogStore.commands.value, "web.create-role")
-  && isWebPageRouteActive(pluginCatalogStore.pages.value, "route.adapters")
+  && isWebPageRouteActive(pluginCatalogStore.pages.value, "route.adapters") && canOfferRoleDelivery(gateways.meta));
+const roleGuide = ref(false);
+watch([showConnections, offerRole, () => gateways.meta.managerInstanceId], () => { roleGuide.value = false; }, { flush: "sync" });
+function toggleRoleGuide() {
+  if (!showConnections.value || !offerRole.value) return;
+  roleGuide.value = !roleGuide.value;
+  if (roleGuide.value) void roles.ensureCatalog("").catch(() => {});
+}
+// Older menus still require the role-first setup. Standalone sessions never need these reads on entry.
+const checkRoutes = computed(() => (!standaloneSessions.value || roleGuide.value) && offerRole.value
   && canStartSetup(gateways.meta, roles.catalogFor("")));
 watch([checkRoutes, () => gateways.meta], ([eligible]) => { if (eligible) void gateways.ensureRouteSummaries(); });
-const firstDelivery = computed(() => checkRoutes.value && gateways.emptyRouteCatalog);
+const showSteps = computed(() => checkRoutes.value && gateways.emptyRouteCatalog);
+const firstDelivery = computed(() => !standaloneSessions.value && showSteps.value);
 const themeBusy = ref(false);
 const dark = ref(document.documentElement.dataset.rabirouteTheme === "dark");
 const themeWatcher = new MutationObserver(() => { dark.value = document.documentElement.dataset.rabirouteTheme === "dark"; });
@@ -83,7 +99,11 @@ async function toggleTheme() {
 function apply(value: HomeLayout) { noSavedLayout.value = false; layout.value = value; editor.value = ""; notify(t("首页已保存")); }
 function time(value: string) { return sessionTime(value, locale.value, now.value); }
 function write() {
-  if (links.value.has("role.chat")) void router.push(target("role.chat"));
+  const { selectedRoleId: role, sourceDeviceId: device } = roles;
+  // Core keeps chat for trusted peers even when the local role module is off.
+  const hasRoleSource = role && (device || pluginCatalogStore.hasActivePlugin("io.rabiroute.manager.persona"));
+  if (standaloneSessions.value && agentAccess.value && !hasRoleSource) void router.push(target("role.agent-sessions"));
+  else if (links.value.has("role.chat")) void router.push(target("role.chat", role ? { role, device: device || undefined } : undefined));
   else if (agentAccess.value) void router.push(target("role.agent-sessions"));
   else panel.value = "all";
 }
@@ -152,12 +172,28 @@ onBeforeUnmount(() => { disposed = true; themeWatcher.disconnect(); });
           <v-icon icon="mdi-palette-outline" /><span>{{ t("编辑卡片") }}</span>
         </button>
       </HomeBanner>
-      <section v-if="firstDelivery" class="first-delivery" aria-labelledby="first-delivery-title">
+      <nav v-if="showConnections" class="home-connections" :aria-label="t('连接选项')">
+        <router-link class="home-link" :to="target('role.agent-sessions', { tab: 'agents' })">
+          <v-icon icon="mdi-robot-outline" />{{ t("配置 Agent 端") }}
+        </router-link>
+        <router-link v-if="links.get('role.message-history')?.to === messageAccountPath || links.get('role.message-history')?.to === messageServicesPath()" class="home-link"
+          :to="target('role.message-history', { add: '1' })">
+          <v-icon icon="mdi-message-plus-outline" />{{ t("添加消息端") }}
+        </router-link>
+        <button v-if="offerRole" type="button" class="home-link" :aria-expanded="roleGuide"
+          :aria-controls="roleGuide ? 'home-role-guide' : undefined" @click="toggleRoleGuide">
+          {{ t("通过角色投递") }}<v-icon :icon="roleGuide ? 'mdi-chevron-up' : 'mdi-chevron-down'" />
+        </button>
+      </nav>
+      <section v-if="firstDelivery || roleGuide" id="home-role-guide" class="first-delivery" aria-labelledby="first-delivery-title">
         <header>
           <h2 id="first-delivery-title">{{ t("发出第一条消息") }}</h2>
-          <span>{{ t("以 Codex Desktop 为例") }}</span>
+          <span v-if="showSteps">{{ t("以 Codex Desktop 为例") }}</span>
+          <router-link v-if="roleGuide" class="home-link" :to="target('route.overview')">
+            {{ t("打开角色服务") }}<v-icon icon="mdi-chevron-right" />
+          </router-link>
         </header>
-        <ol>
+        <ol v-if="showSteps">
           <li v-for="(step, index) in firstDeliverySteps" :key="step.title">
             <span aria-hidden="true">{{ index + 1 }}</span>
             <div>
@@ -223,7 +259,7 @@ onBeforeUnmount(() => { disposed = true; themeWatcher.disconnect(); });
               <h2>{{ t("我的设备") }}</h2>
               <router-link class="home-link" :to="deviceLink()">{{ t("管理设备") }} <v-icon icon="mdi-chevron-right" /></router-link>
             </header>
-            <HomeComputers :devices="devices" />
+            <HomeComputers :devices="devices" :device-revision="deviceRevision" />
             <p v-if="!devices.length && !deviceError" class="home-empty">{{ t(finding ? "正在查找设备…" : "暂无设备") }}</p>
             <div v-if="deviceError" class="home-warning">{{ deviceError }} <button type="button" :disabled="finding" @click="refreshDevices">{{ t("重试") }}</button></div>
           </section>

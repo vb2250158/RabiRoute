@@ -137,6 +137,12 @@ html[data-workshop-wallpaper] .hero-theme { background: color-mix(in srgb, var(-
 .hero-edit .v-icon { font-size: var(--rr-text-lg); }
 .hero-motion { top: auto; bottom: 12px; padding-inline: 8px; }
 .hero-edit:hover, .hero-motion:hover { background: var(--rr-surface); color: var(--rr-accent-text); }
+.home-connections { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; }
+.rr-home .home-connections .home-link, .rr-home .first-delivery .home-link {
+  color: var(--rr-accent-text); min-height: 40px; text-align: start; overflow-wrap: anywhere;
+}
+.rr-home .home-connections button.home-link { color: var(--rr-muted); }
+.home-connections .home-link:hover, .first-delivery .home-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 .first-delivery { grid-column: 1 / -1; min-width: 0; }
 .first-delivery header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 16px; }
 .first-delivery h2 { font-size: 19px; }
@@ -164,6 +170,7 @@ html[data-workshop-wallpaper] .hero-theme { background: color-mix(in srgb, var(-
   }
 }
 @container home (max-width: 460px) {
+  .home-connections { column-gap: 6px; }
   .first-delivery header { display: grid; }
 }
 .home-content, .home-flow { min-width: 0; }

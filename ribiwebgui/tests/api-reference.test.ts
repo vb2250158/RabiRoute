@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fixtureApiContract } from "../../src/manager/apiOperationContractFixtures";
-import { apiRequestTemplate, readApiReference, type ApiReferenceOperation } from "../src/docs/apiReferenceClient";
+import { apiRequestTemplate, readApiReference, readOpenApiSpecification, type ApiReferenceOperation } from "../src/docs/apiReferenceClient";
 
 const operation = (id: string): ApiReferenceOperation => ({
   contract: fixtureApiContract({ operationId: id }), contractDigest: "sha256:example", owner: { instanceId: "example" }
@@ -44,6 +44,48 @@ test("reference rejects a legacy catalog and forwards cancellation to the read",
   };
   await assert.rejects(readApiReference(controller.signal, fetcher), { name: "AbortError" });
   assert(received);
+});
+
+test("OpenAPI download has a fresh deadline per attempt and never replays a stalled read", async t => {
+  const deadlines: AbortController[] = [];
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.ok(ms > 0);
+    const deadline = new AbortController();
+    deadlines.push(deadline);
+    return deadline.signal;
+  });
+  const lifetime = new AbortController();
+  let calls = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    assert.equal(input, "/api/agent/openapi");
+    assert.ok(init?.signal);
+    if (++calls === 1) {
+      deadlines[0].abort(new DOMException("deadline", "TimeoutError"));
+      init.signal.throwIfAborted();
+    }
+    return Response.json({ openapi: "3.1.0" });
+  };
+  await assert.rejects(readOpenApiSpecification(lifetime.signal, fetcher), { name: "TimeoutError" });
+  assert.equal(calls, 1);
+  assert.equal(lifetime.signal.aborted, false);
+  assert.deepEqual(await readOpenApiSpecification(lifetime.signal, fetcher), { openapi: "3.1.0" });
+  assert.equal(calls, 2);
+});
+
+test("OpenAPI discards a late body after leaving API reference and rejects denied downloads", async () => {
+  const lifetime = new AbortController();
+  const fetcher: typeof fetch = async (_input, init) => {
+    const response = Response.json({});
+    response.json = async () => {
+      lifetime.abort();
+      assert.equal(init?.signal?.aborted, true);
+      return { openapi: "3.1.0" };
+    };
+    return response;
+  };
+  await assert.rejects(readOpenApiSpecification(lifetime.signal, fetcher), { name: "AbortError" });
+  await assert.rejects(readOpenApiSpecification(new AbortController().signal,
+    async () => new Response("denied", { status: 403 })), /OpenAPI: HTTP 403/);
 });
 
 test("request templates preserve contract method, required query, native access, and body semantics", () => {

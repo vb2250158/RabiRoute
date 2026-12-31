@@ -74,7 +74,7 @@ const stateLabel = computed(() => {
       <line x1="0" y1="0" :x2="WIDTH" y2="0" :style="{ transform: `translateY(${transcribeY}px)` }" class="threshold-line transcribe-line" />
       <line v-if="dynamicThreshold > recordThreshold" x1="0" y1="0" :x2="WIDTH" y2="0" :style="{ transform: `translateY(${dynamicY}px)` }" class="threshold-line dynamic-line" />
     </svg>
-    <div v-if="!levels.length" class="wave-empty">{{ running ? "等待麦克风电平" : "任一 Route 订阅语音后显示主机实时柱状波形" }}</div>
+    <div v-if="!levels.length" class="wave-empty">{{ running ? "等待麦克风电平" : "开始监听后显示麦克风电平" }}</div>
     <div class="wave-overlay"><span>{{ stateLabel }}</span><span>峰值 {{ peak.toFixed(4) }}</span></div>
   </div>
 </template>

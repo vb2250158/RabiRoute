@@ -36,7 +36,9 @@ The session list starts in a flat view. Each description previews its latest use
 
 Codex main sessions appear on the left. Selecting one shows its working subagents in the **Subagents** panel on the right, using native parent-child relationships. Select a subagent to read its user inputs and final replies, then choose **Back to main session**. On narrow screens, open the roster with the **Subagents** information button.
 
-The directory combines the persona's configured Routes and keeps each remote computer and Agent identity. Separate DSH service origins remain separate choices. Codex and DSH read paged history from their native owners. Other adapters supply their own history capability, and missing interfaces or connection failures show an error for that target. Switching Agents selects that Agent's tasks. Failed refreshes retain loaded content.
+**Agent sessions** reads the session directory and groups conversations by computer and Agent. You see only the sources you can access. A bookmark that names a role keeps the original role and source computer. The persona plugin checks access to that role. If the plugin is disabled, open **Agent services** to use the independent session list.
+
+Each DSH service address appears separately. Codex and DSH load history in pages from the original app. Other Agents use the history support provided by their adapters. A temporary connection failure leaves previously loaded content visible. If access is denied, the page clears the affected preview.
 
 The message adapter decides where an event enters. The Agent adapter decides which handler receives it. The handler owns answers, code, tools, and private task state.
 
@@ -77,7 +79,9 @@ Creators can remove members and sources or dissolve a workspace. Members can wit
 
 ## Select the Primary Agent
 
-A Route may retain local Codex, DSH, and multiple remote Codex targets together, but matched messages go to only one Primary Agent. Select the specific local or remote Agent above the handler list. Other project, task, and service settings remain saved without receiving default deliveries. Adding a remote target neither replaces a local card of the same provider nor changes the primary.
+To continue a conversation, select the original computer and session under **Agent services**. To automate delivery for a message account, check its rules in **Message services** first. The settings below apply when a rule uses a Route’s default target.
+
+A Route can store local Codex, DSH and several remote Codex targets together. When a rule uses the default target, only one Primary Agent receives each message. Choose the local or remote Agent above the handler list. RabiRoute keeps the other project, task and service settings. Adding a remote target preserves the local card and the current primary.
 
 Added Agents start enabled. Use the switch on a card to pause or resume deliveries from this Route while keeping the settings and session binding. Changes save automatically. Turning off the primary pauses its deliveries until you turn it on again. Open the gear menu to view connection diagnostics or remove the Agent.
 
@@ -89,17 +93,17 @@ Role automations can select a message-processing task on the Route's Primary Age
 
 Plans continue to use their bound execution session. To change it, open the plan details, choose **Change execution session** under **Plan Agents**, then select the Agent and an existing session and save. Later plan feedback goes to the new session.
 
-Each Route has its own primary. To see why a message reached an Agent, check its Route ID and then that Route's primary.
+Check the target in the automation rule first. If the rule uses the primary, find the Route ID in the message and check the Primary Agent for that Route.
 
 ## Three requirements for Codex
 
-The Codex path needs all three:
+Check these three items when resuming an existing task or choosing Codex as an automation target.
 
 1. Codex/ChatGPT Desktop is running.
-2. The Route stores the correct project workspace.
-3. The Route binds the exact task ID and uses the project workspace for the next turn.
+2. The workspace on the selected computer matches the task.
+3. You selected the original task. For delivery through a Route, save the exact task ID and workspace for the next turn.
 
-RabiRoute does not execute real messages through a hidden CLI, shared port, or fallback Runtime. Desktop owns the visible task where the message appears.
+Codex Desktop receives the message in the selected task. Open that task to check the message and follow its progress.
 
 ## Scan projects and tasks
 

@@ -1,6 +1,6 @@
 import { ref } from "vue";
-import { activeWebPlugins, type WebPluginCatalogStatus } from "./pluginContributions";
-import { prefetchWebPluginModuleCatalog, refreshWebPluginModules, webPluginModulesPending } from "./pluginModules";
+import { matchesWebPluginModuleCatalog, type WebPluginCatalogStatus } from "./pluginContributions";
+import { disposeWebPluginModules, prefetchWebPluginModuleCatalog, refreshWebPluginModules, webPluginModulesPending } from "./pluginModules";
 import { pluginCatalogStore } from "./pluginCatalogStore";
 import { pluginCatalogClient, WebPluginCatalogRequestError } from "./pluginCatalogClient";
 import { createPluginCatalogRecovery } from "./pluginCatalogRecovery";
@@ -14,90 +14,116 @@ pluginCatalogClient.onDeferredAccessDenied = failure => {
 type Refresh = () => Promise<void>;
 type ReportFailure = (message: string, error: unknown) => void;
 
-const pendingRefreshes = ref(0);
-const initialRefreshSettled = ref(false);
-let catalogFlight: Promise<void> | undefined;
-let catalogChangedDuringRead = false;
-let initialModuleRead: AbortController | undefined;
+const progress = ref({ pending: 0, settled: false });
+type CatalogRead = {
+  owner: AbortController;
+  speculative?: AbortController;
+  changed: boolean;
+  done?: Promise<void>;
+};
+let current: CatalogRead | undefined;
+let trailingRefresh: ReturnType<typeof setTimeout> | undefined;
 
-async function refreshInitialCatalog(report?: ReportFailure): Promise<void> {
+async function refreshInitialCatalog(read: CatalogRead, report: ReportFailure): Promise<void> {
   const controller = new AbortController();
-  initialModuleRead = controller;
-  const modules = prefetchWebPluginModuleCatalog(controller.signal).then(value => ({ value }), error => ({ error }));
+  read.speculative = controller;
+  const modules = prefetchWebPluginModuleCatalog(controller.signal).then(value => ({ value }), error => {
+    // An explicit rejection must win even while the directory is waiting for its body.
+    if (read.speculative === controller && !read.owner.signal.aborted && error instanceof WebPluginCatalogRequestError && error.denied) {
+      report("Web plugin module access denied.", error);
+      controller.abort();
+    }
+    return { error };
+  });
   try {
-    await pluginCatalogStore.refresh();
-    if (pluginCatalogStore.status.value !== "ready" || catalogChangedDuringRead) return;
+    await pluginCatalogStore.refresh(controller.signal);
+    if (controller.signal.aborted || pluginCatalogStore.status.value !== "ready") return;
     await refreshWebPluginModulesSafely(async () => {
       const result = await modules;
-      if (catalogChangedDuringRead || pluginCatalogStore.status.value !== "ready") return;
+      if (controller.signal.aborted || pluginCatalogStore.status.value !== "ready") return;
       if ("error" in result) throw result.error;
-
       const confirmed = pluginCatalogStore.currentCatalog();
-      const snapshot = result.value.catalog.snapshot;
-      const active = confirmed ? activeWebPlugins(confirmed) : undefined;
-      const instances = result.value.catalog.modules.flatMap(module => module.instances
-        .map(instance => [instance.instanceId, module.pluginId, module.version] as const));
-      const matches = snapshot && confirmed && snapshot.generation === confirmed.generation
-        && snapshot.revision.plugins === confirmed.revision.plugins
-        && snapshot.revision.contributions === confirmed.revision.contributions
-        && active?.size === instances.length && new Set(instances.map(([id]) => id)).size === instances.length
-        && instances.every(([id, pluginId, version]) => {
-          const plugin = active.get(id);
-          return plugin?.pluginId === pluginId && plugin.manifest.version === version;
-        });
+      const matches = matchesWebPluginModuleCatalog(result.value.catalog, confirmed);
       await refreshWebPluginModules({ initialization: "background", presentation: confirmed, prefetched: matches ? result.value : undefined });
     }, report);
   } finally {
-    if (initialModuleRead === controller) initialModuleRead = undefined;
+    read.speculative = undefined;
     controller.abort();
   }
 }
 
 export function refreshWebPluginCatalog(catalogChanged = false): Promise<void> {
-  if (catalogFlight) {
+  if (current?.done) {
     if (catalogChanged) {
-      catalogChangedDuringRead = true;
-      initialModuleRead?.abort();
+      current.changed = true;
+      current.speculative?.abort();
     }
-    return catalogFlight;
+    return current.done;
   }
+  clearTimeout(trailingRefresh);
   catalogRecovery.reading();
+  const read: CatalogRead = { owner: new AbortController(), changed: false };
+  current = read;
   let moduleFailure: WebPluginCatalogRequestError | undefined;
   const report: ReportFailure = (message, error) => {
+    if (read.owner.signal.aborted) return;
     if (error instanceof WebPluginCatalogRequestError) {
       moduleFailure = error;
       if (error.denied) pluginCatalogStore.revokeAccess(error);
     }
     console.error(message, error);
   };
-  catalogFlight = (async () => {
-    do {
-      catalogChangedDuringRead = false;
+  read.done = (async () => {
+    // A burst may supersede the speculative pair. Finish a confirmed read even
+    // during a stream of notifications so a busy host cannot starve startup.
+    for (let pass = 0; pass < 2; pass++) {
+      read.changed = false;
       moduleFailure = undefined;
-      if (pluginCatalogStore.status.value === "idle") {
-        await refreshInitialCatalog(report);
+      if (pass === 0 && pluginCatalogStore.status.value === "idle") {
+        await refreshInitialCatalog(read, report);
+        // EventSource can deliver consecutive publications as separate tasks. Abort
+        // stale prefetches immediately, then collect the burst before resampling once.
+        if (read.changed && !read.owner.signal.aborted && !pluginCatalogStore.lastReadFailure()?.denied) {
+          await new Promise<void>(resolve => setTimeout(resolve, 40));
+          if (read.owner.signal.aborted) break;
+        }
       } else {
-        await pluginCatalogStore.refresh();
-        // Keep the last confirmed graph intact if its matching catalog could not be read.
-        if (!catalogChangedDuringRead && pluginCatalogStore.status.value === "ready" && !pluginCatalogStore.lastRefreshError.value) {
+        await pluginCatalogStore.refresh(read.owner.signal);
+        if (!read.owner.signal.aborted && pluginCatalogStore.status.value === "ready" && !pluginCatalogStore.lastRefreshError.value) {
           await refreshWebPluginModulesSafely(undefined, report);
         }
       }
-    } while (catalogChangedDuringRead);
+      if (read.owner.signal.aborted || !read.changed || pluginCatalogStore.lastReadFailure()?.denied) break;
+    }
   })().finally(() => {
-    // A publication may cancel the prefetch just before the first catalog is
-    // accepted. Even if its follow-up fails, leave the retry controls available.
-    initialRefreshSettled.value = true;
-    catalogFlight = undefined;
-    catalogRecovery.settled(pluginCatalogStore.lastReadFailure() ?? moduleFailure);
+    if (current !== read) return;
+    progress.value.settled = true;
+    current = undefined;
+    const failure = pluginCatalogStore.lastReadFailure() ?? moduleFailure;
+    catalogRecovery.settled(failure);
+    // Retain one trailing notification, without extending the promise awaited by navigation.
+    if (read.changed && !failure) {
+      trailingRefresh = setTimeout(() => { void refreshWebPluginCatalog(); }, 250);
+    }
   });
-  return catalogFlight;
+  return read.done;
+}
+
+export function disposeWebPluginCatalog(): Promise<void> {
+  clearTimeout(trailingRefresh);
+  const read = current;
+  current = undefined;
+  read?.owner.abort();
+  read?.speculative?.abort();
+  pluginCatalogStore.reset();
+  progress.value = { pending: 0, settled: false };
+  return disposeWebPluginModules();
 }
 
 /** Reading a catalog and registering its module graph are distinct startup phases. */
 export function webPluginPageLoading(status: WebPluginCatalogStatus): boolean {
   return status === "idle" || status === "loading"
-    || (status === "ready" && (!initialRefreshSettled.value || pendingRefreshes.value > 0 || webPluginModulesPending()));
+    || (status === "ready" && (!progress.value.settled || progress.value.pending > 0 || webPluginModulesPending(pluginCatalogStore.currentCatalog())));
 }
 
 /**
@@ -108,7 +134,8 @@ export async function refreshWebPluginModulesSafely(
   refresh: Refresh = () => refreshWebPluginModules({ initialization: "background", presentation: pluginCatalogStore.currentCatalog() }),
   reportFailure: ReportFailure = (message, error) => console.error(message, error)
 ): Promise<boolean> {
-  pendingRefreshes.value++;
+  const session = progress.value;
+  session.pending++;
   try {
     await refresh();
     return true;
@@ -116,7 +143,7 @@ export async function refreshWebPluginModulesSafely(
     reportFailure("Web plugin module refresh failed; the fixed WebGUI host remains available.", error);
     return false;
   } finally {
-    pendingRefreshes.value--;
-    initialRefreshSettled.value = true;
+    session.pending--;
+    session.settled = true;
   }
 }

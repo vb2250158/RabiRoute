@@ -25,8 +25,10 @@ function connectionCandidates({ routeRoot, rolesRoot }: RoleConnectionUpgradeRoo
     if (!entry.isDirectory() || sanitizeConfigName(entry.name) !== entry.name) continue;
     const bytes = readFile(adapterConfigPath(routeRoot, entry.name));
     if (!bytes) continue;
-    let config: { agentRoleId?: unknown; agentRoleDeviceId?: unknown } | null;
+    let config: { agentRoleId?: unknown; agentRoleDeviceId?: unknown; messageServiceConnection?: unknown } | null;
     try { config = JSON.parse(bytes.toString("utf8")); } catch { continue; }
+    // A linked message account keeps its own configuration, even if it is the only account.
+    if (config?.messageServiceConnection) continue;
     const roleId = sanitizeRoleId(config?.agentRoleId);
     if (!roleId || config?.agentRoleDeviceId) continue;
     const matches = byRole.get(roleId) ?? [];

@@ -21,7 +21,6 @@ import CloudIndexSpeech from '../components/CloudIndexSpeech.vue';
 import SpeechHostMonitor from "../components/SpeechHostMonitor.vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
-import { gatewayAdapterTypes } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import { copyTextToClipboard } from "../../../../../ribiwebgui/src/clipboard";
 import { SpeechControlRequestError, speechControlClient } from "../speech/speechControlClient";
 import { transcriptSpeakerPresentation } from "../speech/speechSpeakerPresentation";
@@ -140,8 +139,6 @@ const speechStatusContext = computed(() => ({
   stateLabel: stateLabel.value,
   stateColor: stateColor.value
 }));
-const speechSubscriberRoutes = computed(() => store.gateways
-  .filter(gateway => gateway.enabled !== false && gatewayAdapterTypes(gateway).includes("speech")));
 const selectedAudioStream = computed(() => !audioStream.value || audioStream.value.source === "unavailable" || audioStream.value.selectionStorageError
   ? null : audioStream.value.source === "remote" && audioStream.value.selectedClientId
   ? `remote:${audioStream.value.selectedClientId}`
@@ -372,12 +369,12 @@ function transcriptSpeaker(record: SpeechIngressRecord): string {
 
 function deliverySummary(recordId: string): string {
   const deliveries = publicTranscriptDeliveries.value[recordId] || [];
-  if (!deliveries.length) return "尚无 Route 回执";
+  if (!deliveries.length) return "尚无投递回执";
   const delivered = deliveries.filter(item => item.status === "delivered").length;
   const recorded = deliveries.filter(item => item.status === "recorded").length;
   return [
-    delivered ? `${delivered} 个 Route 已投递` : "",
-    recorded ? `${recorded} 个 Route 仅记录` : ""
+    delivered ? `已投递 ${delivered}` : "",
+    recorded ? `仅记录 ${recorded}` : ""
   ].filter(Boolean).join(" · ") || "已有回执";
 }
 
@@ -418,9 +415,8 @@ function checkedAtLabel(value: string | undefined): string {
 async function refreshStatus(): Promise<void> {
   clearRequestError();
   try {
-    await speech.refreshStatus();
-    await refreshHostDiagnostics();
-    if (audioLogExpanded.value) await loadAudioHistory();
+    await Promise.all([speech.refreshStatus(), refreshHostDiagnostics()]);
+    if (!disposed && audioLogExpanded.value) await loadAudioHistory();
   } catch (error) {
     recordRequestError(error);
   }
@@ -445,7 +441,7 @@ async function chooseAudioStream(value: string | null): Promise<void> {
       ? "已重新选择音频设备，原设置已保留备份。"
       : value === "local"
       ? "音频流已切换到本机麦克风和扬声器。"
-      : "音频流已切换到远程 Rabi 语音客户端；VAD、ASR、Route 广播和 TTS 队列仍由本机控制。";
+      : "已切换到远端音频设备，转写、投递和播放队列仍由当前电脑管理。";
   } catch (error) {
     recordRequestError(error);
   } finally {
@@ -533,6 +529,12 @@ function onAudioHistoryVisibility() {
 
 onMounted(async () => {
   document.addEventListener("visibilitychange", onAudioHistoryVisibility);
+  if (typeof speech.acquireStatus === "function") {
+    releaseSpeech = speech.acquireStatus("diagnostics");
+    await refreshHostDiagnostics();
+    return;
+  }
+  // An older Web shell may have hydrated local I/O as part of acquire().
   const release = await speech.acquire(unsubscribe => { releaseSpeech = unsubscribe; });
   if (disposed) {
     release();
@@ -569,6 +571,9 @@ onBeforeUnmount(() => {
       <div v-if="requestErrorDetail" class="mt-2"><strong>具体原因：</strong>{{ requestErrorDetail }}</div>
       <div v-if="requestErrorResolution" class="mt-2"><strong>处理方法：</strong>{{ requestErrorResolution }}</div>
     </v-alert>
+    <v-alert v-if="speech.audioReadError" type="warning" variant="tonal" class="mb-4">
+      音频设备状态读取失败。{{ speech.audioReadError }}
+    </v-alert>
     <v-alert v-if="actionMessage" class="mb-4" type="success" variant="tonal" closable @click:close="actionMessage = ''">{{ actionMessage }}</v-alert>
 
     <template v-if="audioStream">
@@ -578,7 +583,7 @@ onBeforeUnmount(() => {
         <div>
           <div class="stat-label">音频流</div>
           <strong>{{ selectedAudioStreamLabel }}</strong>
-          <p>客户端只提供远程麦克风和喇叭；切句、ASR、Route 投递、角色 TTS 与防回流仍在当前 Rabi 主机执行。</p>
+          <p>远端设备负责收音和播放，当前电脑负责转写、投递、合成语音和防回流。</p>
         </div>
       </div>
       <div class="speech-audio-stream-controls">
@@ -684,8 +689,8 @@ onBeforeUnmount(() => {
             <div class="speech-device-transcripts">
               <div class="speech-device-transcript-head">
                 <div>
-                  <strong>公共 ASR 转写与 Route 回执</strong>
-                  <span>从主机通用转写账本按稳定 record ID 解析；它与夜雨角色会话记录分开保存。</span>
+                  <strong>转写与投递回执</strong>
+                  <span>按录音记录查看每次投递的结果。</span>
                 </div>
                 <v-btn
                   size="small"
@@ -754,9 +759,9 @@ onBeforeUnmount(() => {
     <template v-if="serviceEnabled">
     <TrustedWebRendererHost :renderers="speechStatusRenderers" :context="speechStatusContext" />
     <CloudIndexSpeech />
-    <SpeechHostMonitor :subscriber-count="speechSubscriberRoutes.length" />
-    <SpeechRecordsAndSpeakers />
     </template>
+    <SpeechHostMonitor v-if="serviceEnabled || microphoneStatus || speech.microphoneReadError" />
+    <SpeechRecordsAndSpeakers v-if="serviceEnabled" />
 
     <v-card v-if="playback" class="app-card glass-card playback-card app-card--flat">
       <div class="playback-card-head">
@@ -793,7 +798,7 @@ onBeforeUnmount(() => {
         <div>
           <div class="speech-eyebrow">{{ activeKind === "tts" ? "TEXT TO SPEECH" : "AUTOMATIC SPEECH RECOGNITION" }}</div>
           <h2>{{ activeKind === "tts" ? "当前 TTS 能力" : "当前 ASR 能力" }}</h2>
-          <p>{{ activeKind === "tts" ? "RabiSpeech 直接在本机角色、声线与 worker 之间路由；不再依赖 OumuQ。" : "模型、加载设备和预热状态来自当前 RabiSpeech 进程，不再依赖 FenneNote。" }}</p>
+          <p>{{ activeKind === "tts" ? "查看本机可用的语音合成服务和声线。" : "查看当前识别模型、运行设备和预热状态。" }}</p>
         </div>
         <v-chip color="secondary" variant="tonal">默认：{{ currentDefault }}</v-chip>
       </div>

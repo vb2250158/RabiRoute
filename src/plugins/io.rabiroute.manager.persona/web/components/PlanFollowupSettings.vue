@@ -2,7 +2,7 @@
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { onBeforeUnmount, ref, watch } from "vue";
 import type { PlanFollowupRule } from "@shared/planFollowup";
-import { usePersonaService } from "../persona/personaServiceClient";
+import { usePersonaService } from "../../../../../ribiwebgui/src/roleClient/personaServiceClient";
 
 const props = defineProps<{ rule: PlanFollowupRule; roleId: string }>();
 const emit = defineEmits<{ "update:rule": [value: PlanFollowupRule] }>();

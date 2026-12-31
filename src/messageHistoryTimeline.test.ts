@@ -6,7 +6,7 @@ import http from 'node:http';
 import test from 'node:test';
 import { refreshMessageHistoryIndex, searchMessageHistoryIndexResult } from './messageHistorySearchIndex.js';
 import { createPersonaHistoryOperations } from './plugins/io.rabiroute.manager.persona/src/manager/personaHistoryOperations.js';
-import { createMessageServiceOperations } from './plugins/io.rabiroute.manager.persona/src/manager/messageServiceHistory.js';
+import { createMessageServiceOperations } from './messageEndpoints/messageServiceHistory.js';
 import { ManagerPluginRouteRegistry } from './manager/managerPluginRouteRegistry.js';
 import type { MessageContextRecord, RecentMessageContextQuery } from './messageContextStore.js';
 import { nativeHttpTestFetch as fetch } from './manager/nativeHttpTestClient.js';
@@ -36,6 +36,7 @@ test('message service directory and both history views keep two accounts of the 
   ]);
   const registry = new ManagerPluginRouteRegistry();
   const registration = registry.registerOperations('message-service-test', createMessageServiceOperations({
+    identity: () => ({ applicationGenerationId: 'fixture-generation', managerInstanceId: 'fixture-manager' }),
     instances: () => [first, second],
     sources: () => [{ directory: records.directory, ownsRoute: false }],
     queryHistory: async (_directory, query) => records.read(query)

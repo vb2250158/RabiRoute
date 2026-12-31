@@ -103,6 +103,19 @@ function response(rows: unknown[], clearedThrough = {}, target = identity) {
   return Response.json({ code: 0, data: { rows, identity: target, clearedThrough } });
 }
 
+test("a saved CSS scene with an SVG reference in a comment stays scriptless without changing the stored row", async t => {
+  const { records } = storage(t);
+  const text = "<html><style>@keyframes bob{}.wing{animation:bob 1s}</style><body><!-- no <svg> --><div class=wing></div></body></html>";
+  const old = { ...stored(first, 10), text };
+  records.set(first, old);
+  const saved = (await readPelicanHistory(names)).get(first)!;
+  assert.equal(saved.phase, "css");
+  assert.match(saved.html, /script-src 'none'/);
+  assert.equal(saved.text, text);
+  assert.equal(records.get(first), old);
+  assert.equal(old.phase, "ready");
+});
+
 test("old and synced CSS results use the original non-SVG wire format without rewriting history", async t => {
   const { records } = storage(t);
   const text = "<html><style>@keyframes bob{}.wing{animation:bob 1s}</style><body><div class=wing></div></body></html>";

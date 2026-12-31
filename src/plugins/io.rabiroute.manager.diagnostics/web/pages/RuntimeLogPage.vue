@@ -11,7 +11,7 @@ import RrSkeleton from "../../../../../ribiwebgui/src/components/ui/RrSkeleton.v
 import RrStatusBadge from "../../../../../ribiwebgui/src/components/ui/RrStatusBadge.vue";
 import DiagnosticsTabs from "../../../../../ribiwebgui/src/components/DiagnosticsTabs.vue";
 import AgentCallHistoryTab from "../components/AgentCallHistoryTab.vue";
-import { filterRuntimeLogs, napcatPlugin, parseRuntimeLog, unmarkedPlugin, type RuntimeLogScope } from "../runtimeLog";
+import { filterRuntimeLogs, napcatPlugin, parseRuntimeLog, runtimeLogPlaceholder, unmarkedPlugin, type RuntimeLogScope } from "../runtimeLog";
 
 const store = useGatewayStore();
 const route = useRoute();
@@ -71,6 +71,10 @@ const visibleLogs = computed(() => filterRuntimeLogs(
   logs.value, selectedModules.value, selectedPlugins.value, scope.value, query.value, pluginTitle,
 ));
 const hasFilters = computed(() => filterCount.value > 0 || !!query.value.trim() || scope.value !== "all");
+const placeholder = computed(() => runtimeLogPlaceholder({
+  total: logs.value.length, hasFilters: hasFilters.value,
+  loading: store.diagnosticsLoading, error: store.managerError,
+}));
 const copied = ref("");
 const failedCopy = ref("");
 async function copyLog(log: { key: string; raw: string }) {
@@ -138,7 +142,7 @@ watch([selectedModules, selectedPlugins, query, scope], () => { logList.value?.s
             :title="t('导出当前筛选的日志')" @click="exportLogs">{{ t("导出记录") }}</v-btn>
         </Teleport>
         <v-btn v-if="!topbar" variant="text" icon="mdi-refresh" :aria-label="t('刷新')" :loading="store.diagnosticsLoading"
-          @click="store.ensureDiagnostics(true)" />
+          @click="store.ensureDiagnostics(true, true)" />
       </div>
       <div v-show="showFilters" id="runtime-source-filters" class="runtime-actions">
         <v-autocomplete
@@ -185,6 +189,8 @@ watch([selectedModules, selectedPlugins, query, scope], () => { logList.value?.s
         <div v-if="store.managerError && !store.diagnosticsLoading" class="runtime-error" role="alert">
           <span>{{ t("运行诊断读取失败") }}</span>
           <span data-no-i18n>{{ store.managerError }}</span>
+          <v-btn v-if="topbar" size="small" variant="text" color="primary" prepend-icon="mdi-refresh"
+            @click="store.ensureDiagnostics(true, true)">{{ t("刷新") }}</v-btn>
         </div>
       </div>
       <!-- Keep the open row stable as the rolling log buffer advances. -->
@@ -219,13 +225,13 @@ watch([selectedModules, selectedPlugins, query, scope], () => { logList.value?.s
           </details>
         </li>
       </ol>
-      <RrSkeleton v-else-if="store.diagnosticsLoading" variant="list" :lines="6" />
-      <RrEmptyState v-else-if="hasFilters" icon="mdi-filter-off-outline" :title="t('当前筛选条件下暂无日志')">
+      <RrSkeleton v-else-if="placeholder === 'loading'" variant="list" :lines="6" />
+      <RrEmptyState v-else-if="placeholder === 'filtered'" icon="mdi-filter-off-outline" :title="t('当前筛选条件下暂无日志')">
         <template #actions>
           <v-btn variant="text" color="primary" @click="clearFilters">{{ t('清除筛选') }}</v-btn>
         </template>
       </RrEmptyState>
-      <RrEmptyState v-else icon="mdi-text-box-outline" :title="t('暂无日志')" />
+      <RrEmptyState v-else-if="placeholder === 'empty'" icon="mdi-text-box-outline" :title="t('暂无日志')" />
     </v-card>
     <AgentCallHistoryTab v-else-if="activeTab === 'calls'" class="rr-panel-enter" />
     <KeepAlive>

@@ -176,6 +176,7 @@ export type RoleOption = PersonaAvatarPresentation & {
 };
 
 export type RuntimeStatus = GatewayDefinition & {
+  lifecycleState?: import("@shared/gatewayRuntimeState").GatewayRuntimeState["lifecycleState"];
   running?: boolean;
   pid?: number | null;
   startedAt?: string | null;
@@ -188,6 +189,8 @@ export type RuntimeStatus = GatewayDefinition & {
   roleInfo?: {
     rolesDir?: string;
     selectedRoleId?: string;
+    selectedRoleDeviceId?: string;
+    selectedRoleSource?: string;
     selectedRolePath?: string;
     selectedRoleTitle?: string;
     selectedRoleContent?: string;
@@ -224,6 +227,8 @@ export type GatewayPayload = {
 export type RouteCatalogVersion = {
   /** Exact account identifiers and preservation of account-owned settings. */
   connectorIdentityVersion?: number;
+  /** The writer protects stored account settings when editing or linking a role. */
+  standaloneBindingProtection?: true;
   contentHash: string;
   routeConfigHash: string;
   presentationHash: string;
