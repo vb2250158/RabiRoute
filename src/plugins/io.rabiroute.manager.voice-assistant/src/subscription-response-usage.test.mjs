@@ -329,6 +329,61 @@ test('a refused or rejected CONNECT cannot reach the origin or invalidate an acc
   assert.deepEqual(attempts, [port, port, port]);
 });
 
+test('quota retries a dropped CONNECT tunnel once on the same proxy, never a renewal or generation', async t => {
+  const proxy = createServer();
+  const targets = [];
+  proxy.on('connect', (req, socket) => {
+    targets.push(req.url);
+    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    socket.once('data', () => socket.end()); // Drop the TLS ClientHello like an upstream dial timeout.
+  });
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => proxy.close());
+  const account = { proxyUrl: 'http://127.0.0.1:' + proxy.address().port, accountId: 'fixture', refreshToken: 'fixture' };
+  const unavailable = { quotaIssue: 'proxy_unavailable' };
+  await assert.rejects(readDshCodexQuota(account, AbortSignal.timeout(3000)), unavailable);
+  await assert.rejects(refreshSubscriptionAccount('codex', account, AbortSignal.timeout(3000)), unavailable);
+  await assert.rejects(generateWithDshCodex(account, 'model', 'test', [], AbortSignal.timeout(3000)), unavailable);
+  assert.deepEqual(targets, ['chatgpt.com:443', 'chatgpt.com:443', 'auth.openai.com:443', 'chatgpt.com:443']);
+});
+
+test('quota recovers live data only after a transient handshake failure and respects the original deadline', async t => {
+  const account = { proxyUrl: fixtureProxy, accountId: 'fixture' };
+  const attempts = [];
+  let mode;
+  const mock = t.mock.method(https, 'request', (url, options, callback) => {
+    const req = new EventEmitter();
+    req.end = () => {
+      attempts.push([url, options.agent.proxy.hostname, options.signal, options.rejectUnauthorized]);
+      req.socket = Object.assign(new EventEmitter(), { encrypted: true });
+      req.emit('socket', req.socket);
+      if (mode === 'recover' && attempts.length === 2) {
+        const response = Readable.from([JSON.stringify({ rate_limit: { primary_window: { used_percent: 25 } } })]);
+        callback(Object.assign(response, { statusCode: 200, socket: req.socket }));
+        return;
+      }
+      if (mode === 'connected') req.socket.emit('secureConnect');
+      const code = mode === 'cert' ? 'CERT_HAS_EXPIRED' : 'ETIMEDOUT';
+      req.emit('error', Object.assign(Error('transport'), { code }));
+    };
+    return req;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const signal = AbortSignal.timeout(3000);
+  mode = 'recover';
+  const live = await readDshCodexQuota(account, signal);
+  assert.equal(live[0].windows[0].remainingPercent, 75);
+  assert.deepEqual(attempts, Array(2).fill([quotaUrl, 'fixture.invalid', signal, true]));
+  mode = 'cert';
+  await assert.rejects(readDshCodexQuota(account, signal), { quotaIssue: 'proxy_unavailable' });
+  mode = 'connected';
+  await assert.rejects(readDshCodexQuota(account, signal), { code: 'ETIMEDOUT' });
+  mode = 'cancel';
+  await assert.rejects(readDshCodexQuota(account, AbortSignal.timeout(25)), { name: 'TimeoutError' });
+  assert.equal(attempts.length, 5);
+});
+
 test('stream reports only provider tool labels and public output', async () => {
   const events = [
     {type:'response.output_item.added',output_index:0,item:{type:'reasoning',text:'private'}},

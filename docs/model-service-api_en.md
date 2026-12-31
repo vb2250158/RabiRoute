@@ -53,7 +53,9 @@ Specialized requests have a 32 MiB limit. Supply inline media only. Model, addre
 
 Both Codex API subscription paths require an HTTP or HTTPS proxy on the model host. This covers Pelican tests, catalogs, quota checks, search, text generation and server-side renewal. Check the account proxy, then the process settings `HTTPS_PROXY` and `HTTP_PROXY`, then Windows user settings. A system tunnel alone does not provide a proxy address.
 
-If a proxy is required, check the address and any bypass rules such as `NO_PROXY` for `chatgpt.com`, `auth.openai.com` or `api.openai.com`. If the proxy is unavailable, check its listener and service. Retry after fixing the settings. Rabi never retries directly. It also checks for a proxy before launching the sign-in helper. Browser traffic, Codex Desktop and the proxy's own outbound routing follow their respective settings.
+If a proxy is required, check the address and any bypass rules such as `NO_PROXY` for `chatgpt.com`, `auth.openai.com` or `api.openai.com`. Rabi also checks for a proxy before launching the sign-in helper. Browser traffic, Codex Desktop and the proxy's own outbound routing follow their respective settings.
+
+If the TLS handshake resets or times out after the proxy accepts the connection, the affected quota check retries once through the same proxy within the original deadline. If the proxy error persists, check the listening port and the upstream node’s connection to `chatgpt.com`, then select **Retry**. Saved quotas reflect the last successful check. Rabi never falls back to a direct connection.
 
 Choose **Sign in again** on a row to see the account and its local note above the approval steps. If you cancel and choose **Use a device code**, the same account stays selected. **Add a different account** clears the account and note from the sign-in panel.
 
