@@ -103,7 +103,7 @@ test('the login contract defaults Codex to a browser, with device codes only on 
     { applicationGenerationId: 'g', managerInstanceId: 'm' }, allow);
   const headers = { 'x-rabiroute-expected-application-generation-id': 'g', 'x-rabiroute-expected-manager-instance-id': 'm' };
   const run = body => op.handler({ body, request: { headers } });
-  assert.deepEqual(op.contract.request.body.schema.properties.mode.enum, ['browser', 'device']);
+  assert.deepEqual(op.contract.request.body.schema.properties.mode.enum, ['browser', 'device', 'apple']);
   for (const body of [start, { ...start, mode: 'browser' }]) {
     const result = await run(body);
     assert.equal(result.status, 200);

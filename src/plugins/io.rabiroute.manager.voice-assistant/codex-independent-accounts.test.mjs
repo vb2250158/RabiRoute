@@ -181,6 +181,41 @@ function memberGrant(member, { issued = -60, remaining = 900, accountId = 'works
     refreshToken: 'test-' + member + '-' + issued, expiresAt: claims.exp * 1000 });
 }
 
+test('add-only saves serialize duplicate sign-ins and preserve the winning grant', async t => {
+  const { open } = await machine(t);
+  const source = open();
+  const add = value => source.saveLogin(value, permit, undefined, { addOnly: true });
+  const first = memberGrant('first');
+  const [saved, duplicate, renamed, sameEmail] = await Promise.allSettled([
+    add(first),
+    add(memberGrant('first', { issued: -10 })),
+    add(memberGrant('first', { name: 'renamed' })),
+    add(memberGrant('other', { name: 'FIRST', accountId: 'another' })),
+  ]);
+  assert.equal(saved.status, 'fulfilled');
+  for (const conflict of [duplicate, renamed, sameEmail]) {
+    assert.equal(conflict.status, 'rejected');
+    assert.equal(conflict.reason.message, 'MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_EXISTS');
+  }
+  const next = await add(memberGrant('other'));
+  assert.deepEqual((await open()()).map(row => [row.id, row.refreshToken]), [
+    [saved.value.id, first.refreshToken], [next.id, memberGrant('other').refreshToken],
+  ]);
+});
+
+test('add-only cannot target a saved account or reuse its email under another identity', async t => {
+  const { open, snapshotFile } = await machine(t);
+  const options = { addOnly: true };
+  const { id } = await open().saveLogin(grant('legacy'), permit);
+  const before = await readFile(snapshotFile, 'utf8');
+  const source = open();
+  await assert.rejects(source.saveLogin(grant('legacy'), permit, id, options),
+    { message: 'MODEL_SERVICE_LOGIN_INVALID' });
+  await assert.rejects(source.saveLogin(grant('new', { username: '  LEGACY@example.test ' }), permit, undefined, options),
+    { message: 'MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_EXISTS' });
+  assert.equal(await readFile(snapshotFile, 'utf8'), before);
+});
+
 async function importedMember(t, first) {
   const { open, dsh, snapshotFile } = await machine(t);
   await mkdir(dsh, { recursive: true });

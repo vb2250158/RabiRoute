@@ -2,6 +2,8 @@
 
 [中文](README.md)
 
+On Windows, ask your agent to add a Codex account with Apple and provide only the email address. Choose Apple on the official page that opens and complete verification there. Check and confirm any Apple relay address on this PC. Adding an account leaves saved sign-ins and the active desktop account unchanged.
+
 Open [Codex API account quotas in Model services](../../../docs/model-service-api_en.md) to see the current login or switch accounts and restart Codex for Windows. Save your work first. Model services manages the credentials and the Codex plugin handles the restart.
 
 RabiRoute automatically renews each saved Codex sign-in every 24 hours, even when there is time left on the session. It checks for missed renewals after startup or wake. If Codex Desktop manages the same grant, Desktop handles renewal. A 401 before the response starts allows a single renewal and retry. Network errors, rate limits and access restrictions are shown separately. Sign in again if the refresh grant is missing or the provider has rejected it as expired, revoked, already used or invalid.

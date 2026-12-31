@@ -1,4 +1,5 @@
 import { codexProxyStatuses } from './codex-authorization.mjs';
+import { checkAppleRequest } from './codex-apple-login.mjs';
 
 const empty = { type: 'object', additionalProperties: false };
 const id = { type: 'string', pattern: '^[a-f0-9]{64}$' };
@@ -12,6 +13,7 @@ const errors = {
   MODEL_SERVICE_ACCESS_DENIED: 403, MODEL_SERVICE_MANAGER_CHANGED: 409, MODEL_SERVICE_LOGIN_INVALID: 400,
   MODEL_SERVICE_LOGIN_EXPIRED: 409, MODEL_SERVICE_LOGIN_FAILED: 409, MODEL_SERVICE_LOGIN_BUSY: 409,
   MODEL_SERVICE_LOGIN_SAVE_FAILED: 503, MODEL_SERVICE_CODEX_CLI_UNAVAILABLE: 503,
+  MODEL_SERVICE_LOGIN_BROWSER_UNAVAILABLE: 503, MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_EXISTS: 409,
   MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_MISMATCH: 409, MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_NOT_FOUND: 409,
   MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED: 409, MODEL_SERVICE_SUBSCRIPTION_MANAGEMENT_UNAVAILABLE: 503,
   MODEL_SERVICE_CODEX_REFRESH_UNAVAILABLE: 503,
@@ -22,7 +24,9 @@ const errors = {
 const login = {
   ...empty, required: ['provider', 'action'], properties: {
     provider: { enum: ['codex', 'workbuddy'] }, action: { enum: ['start', 'poll', 'cancel'] },
-    mode: { enum: ['browser', 'device'], description: 'Codex start only. Defaults to browser. Use device when signing in from another computer.' },
+    mode: { enum: ['browser', 'device', 'apple'], description: 'Codex start only. Default browser. Device returns a code. Apple opens the official page on this PC for the user to select Apple and authenticate.' },
+    email: { type: 'string', minLength: 5, maxLength: 254, description: 'Only for apple. One expected email address. Never send passwords, codes, or links.' },
+    reopenConfirmation: { type: 'boolean', const: true, description: 'Only on a Codex Apple poll after step=confirmationTimedOut. Reopen the local review once when the user is ready. This does not approve it.' },
     loginId: { type: 'string', pattern: '^[a-f0-9-]{36}$' }, accountId: id,
   },
 };
@@ -61,7 +65,7 @@ const autoSwitch = {
 
 export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
   const routes = [
-    ['subscription-login', 'update', '登录并添加订阅账号', 'Start, poll or cancel an interactive Codex or WorkBuddy sign-in on this computer.', login],
+    ['subscription-login', 'update', '登录并添加订阅账号（支持 Codex 通过 Apple 登录）', 'Start, poll or cancel an interactive Codex or WorkBuddy sign-in. For Apple, start with provider=codex, mode=apple and email only, without accountId. Ask the user to choose Apple in the browser. Poll by loginId until connected. A hidden address needs local confirmation. Existing accounts stay unchanged.', login],
     ['workbuddy-accounts', 'read', '读取 WorkBuddy 账号', 'List saved WorkBuddy accounts and the active selection.'],
     ['workbuddy-accounts', 'update', '管理 WorkBuddy 账号', 'Select or remove a saved WorkBuddy account.', accountUpdate],
     ['codex-desktop-account', 'read', '读取 Codex 桌面当前账号', 'Read currentId and currentRevision together, including when the current login is not in the saved list.'],
@@ -73,7 +77,7 @@ export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
     discovery: { title, category: { id: 'model-services', title: '模型服务' }, provider: 'voice-assistant' },
     contract: {
       operationId: 'manager.model-services.' + name + '.' + action,
-      contractVersion: schema === desktopSwitch ? '2.0.0' : name === 'codex-desktop-auto-switch' ? '1.1.0' : '1.0.0', method: schema ? 'POST' : 'GET',
+      contractVersion: schema === desktopSwitch ? '2.0.0' : schema === login ? '1.2.0' : name === 'codex-desktop-auto-switch' ? '1.1.0' : '1.0.0', method: schema ? 'POST' : 'GET',
       pathTemplate: '/api/model-services/' + name, exposure: 'public', transport: 'http', description,
       request: {
         path: empty, query: empty, headers: schema ? {
@@ -99,6 +103,7 @@ export function subscriptionLoginOperations(owner, run, identity, checkAccess) {
           const body = input.body;
           let data;
           if (schema === login) {
+            checkAppleRequest(body);
             if (body.action === 'start' ? body.loginId !== undefined : !body.loginId || body.accountId !== undefined)
               throw Error('MODEL_SERVICE_LOGIN_INVALID');
             if (body.mode !== undefined && (body.provider !== 'codex' || body.action !== 'start' || !login.properties.mode.enum.includes(body.mode)))

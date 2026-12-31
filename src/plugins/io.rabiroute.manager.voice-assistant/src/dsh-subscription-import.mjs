@@ -443,7 +443,7 @@ export function createDshSubscriptionAccountSource({
         desktop: codexDesktop, home: codexHome, snapshotFile, protect, enqueue, readAccounts, persist,
         matches: sameCodexLogin, refresh: renew, failure: desktopFailure, assertWritable,
       });
-      read.saveLogin = (grant, authorize, expectedId) => enqueue(async () => {
+      read.saveLogin = (grant, authorize, expectedId, options) => enqueue(async () => {
         const guard = () => {
           authorize();
           if (!snapshotFile || lifecycleSignal?.aborted || !assertWritable()) {
@@ -451,6 +451,8 @@ export function createDshSubscriptionAccountSource({
           }
         };
         guard();
+        const addOnly = options?.addOnly === true;
+        if (addOnly && expectedId !== undefined) throw Error('MODEL_SERVICE_LOGIN_INVALID');
         if (!record(grant) || !text(grant.accountId) || !text(grant.accessToken) ||
             !Number.isFinite(grant.expiresAt) || !live(grant) ||
             (grant.refreshToken != null && !text(grant.refreshToken)) ||
@@ -469,6 +471,14 @@ export function createDshSubscriptionAccountSource({
         const username = codexUsername(grant) || previous?.username;
         const member = codexUser(grant);
         let id = previous?.id ?? codexLoginId(grant.accountId, member || username?.toLowerCase() || randomUUID());
+        // Check the latest saved roster inside the write queue. A matching
+        // email can veto an add, never authorize replacing a different member.
+        if (addOnly) {
+          const email = username?.toLowerCase();
+          if (accounts.has(id) || (email && [...accounts.values()].some(account => codexUsername(account)?.toLowerCase() === email))) {
+            throw Error('MODEL_SERVICE_SUBSCRIPTION_ACCOUNT_EXISTS');
+          }
+        }
         // Keep the old deterministic ID for an unoccupied legacy login, but
         // never let the same label claim an unrelated opaque grant.
         if (!previous && !member && accounts.has(id)) id = codexLoginId(grant.accountId, randomUUID());

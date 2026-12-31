@@ -108,6 +108,10 @@ Rabi 确认窗口与后端退出后才替换登录，将原登录保留在 Codex
 
 登录接口为 `POST /api/model-services/subscription-login`。使用 `provider` 指定 `codex` 或 `workbuddy`，`action` 为 `start`、`poll` 或 `cancel`。仅 Codex 的 `start` 可选传 `mode`，默认 `browser` 由本机回调接收授权，`device` 返回设备码。连接扫描到的国内版账号或重新登录时用 `accountId` 指定 `desktop` 或 `accounts` 中的 `id`，确认授权时再次校验目标和身份，轮询与取消使用本次的 `loginId`。授权地址和设备码只在启动时返回，请勿转发。WorkBuddy 账号用 `GET /api/model-services/workbuddy-accounts` 查询，用 `POST` 提交 `action`（`activate` 或 `remove`）和账号 `id`。写入均使用对应账号列表返回的 Manager 身份头。
 
+**让 Agent 用 Apple 添加 Codex 账号（Windows）**。告诉 Agent「用 Apple 添加 Codex 账号」并只提供一个邮箱。授权页会在模型服务电脑的默认浏览器中打开。选择「通过 Apple 继续」，在官方页面完成登录。请勿将密码、验证码或接码链接交给 Agent。若返回 Apple 隐藏邮箱，请核对本机弹窗中的两个地址，确认后只保存实际返回的账号。明确拒绝会取消添加。确认框两分钟后关闭，错过时可让 Agent 在原请求到期前重新显示。其他邮箱不匹配时停止添加。已有账号请使用「重新登录」，此流程不会替换旧授权或切换 Codex 桌面账号。
+
+Agent 通过 `manager.model-services.subscription-login.update` 提交 `{"provider":"codex","action":"start","mode":"apple","email":"member@example.org"}`，沿用上面的身份头，省略 `accountId`。每次只处理一个账号。用原 `loginId`、`provider=codex` 和 `action=poll` 轮询，或用 `action=cancel` 取消。等待状态的 `step=chooseApple` 表示需在浏览器操作，`confirmRelay` 表示需在本机确认隐藏邮箱。收到 `confirmationTimedOut` 时，等用户准备好后用原请求轮询一次，并附加 `reopenConfirmation=true`。它只能重开弹窗，不能代替确认。无需重新授权，也不要重复发起 `start`。只有收到 `connected` 并在列表核对返回的账号 ID 后才算添加完成。此模式不向 Agent 返回授权链接或邮箱。
+
 RabiRoute 每 24 小时自动续期一次已保存的 Codex 登录，即使登录仍有效。启动或唤醒后会补做错过的续期。与 Codex 桌面端共用的当前登录由桌面端续期。额度或模型请求在返回内容前收到 401 时，服务会尝试续期并重试一次。网络故障、限流和访问限制会单独提示。续期凭据缺失，或服务明确判定它已过期、被撤销、已使用或无效时，才需要重新登录。
 
 已获模型设置权限的客户端可以读取 `GET /api/model-services/codex-subscription-accounts`。响应的 `accounts` 和 `available` 分别是已连接和可添加的账号。往同一路径 `POST` 提交 `{ "id": "…" }` 添加，向 `DELETE /api/model-services/codex-subscription-accounts/{id}` 请求移除。写入须从列表响应的 `identity` 取值，附上 `X-RabiRoute-Expected-Application-Generation-Id` 和 `X-RabiRoute-Expected-Manager-Instance-Id` 请求头。操作结果未确认时重新读取列表。接口返回账号标识、用户名和需要重新登录的状态，凭据留在模型电脑。
