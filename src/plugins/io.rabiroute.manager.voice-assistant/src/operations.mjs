@@ -250,6 +250,15 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
     },
   });
   const sharedInvocations=[
+    {action:'codex-image',kind:'llm',title:'通过本机 Codex 订阅生成图片',description:'Local gpt-image-2 generation or edit. Supply the saved Codex service id, prompt and optional inline reference images.',deadlineMs:310000,
+      query:noQuery,id:input=>input.body.id,body:{kind:'json',maxBytes:32*1024*1024,schema:{...object,required:['id','prompt'],additionalProperties:false,properties:{
+        id:modelId,prompt:{type:'string',minLength:1,maxLength:32000},size:{enum:['auto','1024x1024','1536x1024','1024x1536']},
+        quality:{enum:['auto','low','medium','high']},images:{type:'array',maxItems:3,items:{type:'string',maxLength:11200000}}
+      }}},
+      async execute(input,authorize){
+        requireDirectModelRequest(input.request);
+        return owner.generateCodexImage(input.body,input.signal,authorize);
+      }},
     {action:'generate-text',kind:'llm',title:'通过共享模型生成文字',description:'Generate text with a saved language model. Codex subscriptions and supported Volcengine Ark models accept reasoningEffort.',deadlineMs:155000,
       query:noQuery,body:modelJson('input',500000,{reasoningEffort:{enum:['none','minimal','low','medium','high','xhigh','max','ultra']}}),id:input=>input.body.id,
       async execute(input,authorize) {

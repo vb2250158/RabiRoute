@@ -1454,6 +1454,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const {modelServices}=await connectionSettings();
       return arkRequest({body,modelServices,catalog:volcengineCatalog,signal:abort,guard,record:recordUsage});
     },
+    generateCodexImage(input,signal,authorize){
+      return codexServices.generateImage(input,signal,authorize);
+    },
     async generateModelServiceText({id,revision,input,parts=[],onPreview,callContext,reasoningEffort,onTool,generationTimeoutMs=150_000,batchStream,trialModel}, requestSignal, authorize=()=>{}){
       authorize();
       // 2026-12-06：48000 字上限挡住早报的上下文包（任务书 + 全部原料 264 KB）。

@@ -1,3 +1,4 @@
+import { codexImageBody, requestCodexImage } from './codex-image.mjs';
 import { createHash } from 'node:crypto';
 import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota, searchWithDshCodex } from './codex-dsh-http.mjs';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
@@ -314,7 +315,20 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
     throw failure ?? Error(signInRequired);
   }
 
-  return { batchRow, checkBatchProxy, get, belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, readLiveQuotaForSwitch, generate, search, listSearch, searchPool, invalidate, displayList,
+  async function generateImage(input,signal,authorize) {
+    const body=codexImageBody(input);
+    const row=await get(input.id);
+    if(!row) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+    const account=(await accountsWithStatus()).find(a=>a.id===cache.accountByService.get(row.id));
+    if(!account) throw Error(signInRequired);
+    const request=deadline(300000,signal);
+    return withGrant(account,request,grant=>{
+      authorize();
+      return requestCodexImage(grant,body,request);
+    });
+  }
+
+  return { generateImage, batchRow, checkBatchProxy, get, belongsTo: (row, account) => row.id === idFor(account.id, row.model), list, quota, readLiveQuotaForSwitch, generate, search, listSearch, searchPool, invalidate, displayList,
     pending: () => Boolean(flight || restoring), displaySnapshot: () =>
     cache.expires > Date.now() ? cache.rows : restored?.expires > Date.now() ? restored.rows : [] };
 }

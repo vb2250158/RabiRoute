@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- io.rabiroute.manager.voice-assistant 1.1.147 Local applications can now use gpt-image-2 to generate images or edit up to three reference images. The endpoint uses the configured Codex subscription and proxy and accepts direct loopback requests only.
+
 - Core 0.1.246 and Voice Assistant 1.1.145 recover batch pelican previews after proxy or stream interruptions. If a complete drawing is unavailable, only the affected account retries once. Retries may use additional quota and can be turned off before starting.
 
 - Connector 0.4.73 fixes a case where launching a detached command could leave a node marked as busy and prevent updates. It also updates the connector’s ws dependency to 8.23.4.
