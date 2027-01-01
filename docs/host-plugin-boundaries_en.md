@@ -50,6 +50,10 @@ Admission pins the plugin package identity. New requests use the published versi
 
 Post-commit reads and projection run outside the write queue. A projection failure reports the committed state and a local error while independent plan and memory writes continue. An unavailable configured executor affects new plan updates that depend on it. Receipt queries continue. The original immutable package store restores retired versions by exact identity and reuses its verification result.
 
+## Draining requests during plugin retirement
+
+When Manager closes admission, it also signals cancellation to desktop video requests still waiting for their first frame. The original instance keeps handling accepted computer commands. An HTTP response can still have buffered data after `end()`. If the drain deadline expires, Manager disconnects unfinished responses and waits for the transport to close and all operations and child tasks to settle before confirming retirement.
+
 ## Desktop resource adoption
 
 The internal `host.manager.desktop-native@1` service provides `status`, `prepare`, `activate` and `discard`. It consumes a digest already imported by the original release store, rather than arbitrary executable paths. Preparation checks the actual worker protocol 2. Adoption retires only that computer's desktop channel.

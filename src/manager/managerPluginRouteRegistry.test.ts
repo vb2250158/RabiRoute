@@ -38,7 +38,10 @@ test("nested and direct computer requests select the active API and retain the o
   let signalEntered!: () => void;
   const done = new Promise<void>(resolve => { complete = resolve; });
   const entered = new Promise<void>(resolve => { signalEntered = resolve; });
+  let originalSignal!: AbortSignal;
   const old = runPluginActivation(identity, () => registry.registerOperations(identity.instanceId, [{ contract: definition, async handler(request) {
+    assert.ok(request.signal);
+    originalSignal = request.signal;
     assert.equal(request.request, req);
     signalEntered();
     await done;
@@ -55,6 +58,7 @@ test("nested and direct computer requests select the active API and retain the o
   published.add("new");
   const retired = old.dispose();
   t.after(() => { complete(); return retired; });
+  assert.equal(originalSignal.aborted, false, "an accepted computer operation keeps its lifetime");
   assert.equal(old.activeOperationCount(), 1);
   assert.deepEqual((await registry.invokeLanComputerOperation(id, input)!)?.body, { ok: true, value: 2 });
   const server = http.createServer((request, response) => registry.handle(request, new URL(request.url!, "http://localhost"), response));
@@ -99,6 +103,109 @@ test("retiring an internal desktop stream joins its original producer cleanup", 
   assert.equal(result.stream!.signal?.aborted, true);
   closeProducer();
   await retiring;
+  assert.equal(registration.activeOperationCount(), 0);
+});
+
+test("retirement cancels nested video startup before the stream is returned and joins late cleanup", async () => {
+  const registry = new ManagerPluginRouteRegistry();
+  const req = { headers: {}, socket: { remoteAddress: "127.0.0.1" } } as IncomingMessage;
+  markAuthenticatedConnectionRequest(req);
+  const contract = fixtureApiContract({ operationId: LAN_AGENT_DESKTOP_VIDEO_OPERATION,
+    responses: { "200": { mediaType: "video/mp4", stream: { framing: "bytes", maxFrameBytes: 16, completion: "EOF", cancellation: "Stop the original stream" } } } });
+  let started!: (value: AbortSignal) => void;
+  let finish!: () => void;
+  const entering = new Promise<AbortSignal>(resolve => { started = resolve; });
+  const closed = new Promise<void>(resolve => { finish = resolve; });
+  const registration = registry.registerOperations("manager:core", [{ contract, async handler(input) {
+    assert.ok(input.signal);
+    started(input.signal);
+    await closed;
+    input.signal.throwIfAborted();
+    throw new Error("video startup did not receive cancellation");
+  } }]);
+  const current = registry.invokeLanComputerOperation(LAN_AGENT_DESKTOP_VIDEO_OPERATION, { request: req, response,
+    url: new URL("http://127.0.0.1/api/example/records/record"), path: {}, query: {}, body: { value: 1 } })!;
+  const outcome = current.then(() => undefined, (error: unknown) => error);
+  const signal = await entering;
+  assert.equal(signal.aborted, false);
+  const retiring = registration.dispose();
+  try {
+    assert.equal(signal.aborted, true);
+    assert.equal(registration.activeOperationCount(), 1);
+  } finally {
+    finish();
+    await retiring;
+  }
+  assert.equal(await outcome, signal.reason);
+  assert.equal(registration.activeOperationCount(), 0);
+});
+
+for (const reason of ["retirement", "revocation", "handler error"] as const) {
+  test(`late nested video cleanup retains its owner after ${reason}`, async () => {
+    const registry = new ManagerPluginRouteRegistry();
+    const req = { headers: {}, socket: { remoteAddress: "127.0.0.1" } } as IncomingMessage;
+    let valid = true;
+    markAuthenticatedConnectionRequest(req, () => { if (!valid) throw new Error("revoked"); });
+    const contract = fixtureApiContract({ operationId: LAN_AGENT_DESKTOP_VIDEO_OPERATION,
+      responses: { "200": { mediaType: "video/mp4", stream: { framing: "bytes", maxFrameBytes: 16, completion: "EOF", cancellation: "Stop the original stream" } } } });
+    let resolveResult!: (result: ApiOperationResult) => void;
+    const pending = new Promise<ApiOperationResult>(resolve => { resolveResult = resolve; });
+    let release!: () => void;
+    const closed = new Promise<void>(resolve => { release = resolve; });
+    let cancels = 0;
+    let inspected = 0;
+    let handlerCalls = 0;
+    const failing = reason === "handler error";
+    const registration = registry.registerOperations("manager:core", [{
+      contract, prepare: failing ? undefined : () => pending,
+      handler() { handlerCalls++; return pending; }
+    }]);
+    const result = registry.invokeLanComputerOperation(LAN_AGENT_DESKTOP_VIDEO_OPERATION, { request: req, response,
+      url: new URL("http://127.0.0.1/api/example/records/record"), path: {}, query: {}, body: { value: 1 } })!;
+    if (reason === "revocation") valid = false;
+    let retiring = reason === "retirement" ? registration.dispose() : undefined;
+    try {
+      resolveResult({
+        get status(): number {
+          inspected++;
+          throw new Error("unexpected result metadata");
+        },
+        stream: { frames: (async function* () { await closed; })(), cancel() { cancels++; return closed; } }
+      });
+      if (reason === "revocation") await assert.rejects(result, { status: 403, code: "API_REQUEST_AUTHORITY_REVOKED" });
+      else await assert.rejects(result, failing ? /unexpected result metadata/ : /registration retired/);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(inspected, failing ? 1 : 0);
+      assert.equal(handlerCalls, failing ? 1 : 0);
+      assert.equal(cancels, 1);
+      retiring ??= registration.dispose();
+      assert.equal(registration.activeOperationCount(), 1);
+      assert.equal(registry.streamRetirementDiagnostics().length, 1);
+    } finally {
+      release();
+      await (retiring ?? registration.dispose());
+    }
+    assert.equal(cancels, 1);
+    assert.equal(registration.activeOperationCount(), 0);
+    assert.deepEqual(registry.streamRetirementDiagnostics(), []);
+  });
+}
+
+test("a handler returned from preparation cannot start after video registration retirement", async () => {
+  const registry = new ManagerPluginRouteRegistry();
+  const req = { headers: {}, socket: { remoteAddress: "127.0.0.1" } } as IncomingMessage;
+  markAuthenticatedConnectionRequest(req);
+  const contract = fixtureApiContract({ operationId: LAN_AGENT_DESKTOP_VIDEO_OPERATION,
+    responses: { "200": { mediaType: "video/mp4", stream: { framing: "bytes", maxFrameBytes: 16, completion: "EOF", cancellation: "Stop the original stream" } } } });
+  let calls = 0;
+  const handler = () => { calls++; return { status: 200 }; };
+  const registration = registry.registerOperations("manager:core", [{ contract, prepare: async () => handler, handler }]);
+  const result = registry.invokeLanComputerOperation(LAN_AGENT_DESKTOP_VIDEO_OPERATION, { request: req, response,
+    url: new URL("http://127.0.0.1/api/example/records/record"), path: {}, query: {}, body: { value: 1 } })!;
+  const retired = registration.dispose();
+  await assert.rejects(result, /registration retired/);
+  await retired;
+  assert.equal(calls, 0);
   assert.equal(registration.activeOperationCount(), 0);
 });
 

@@ -25,6 +25,26 @@ test("only an interrupted stream permits recovery, never an explicit provider re
     error => error.message === 'MODEL_SERVICE_LLM_INCOMPLETE' && error.retryable !== false);
 });
 
+test("a final message corrects the public preview in output order without duplicating text or confirming EOF", async () => {
+  const done = (output_index, item) => event({ type: "response.output_item.done", output_index, item });
+  const message = text => ({ type: "message", content: [{ type: "output_text", text }] });
+  const previews = [];
+  await assert.rejects(readSubscriptionText(Readable.from([
+    done(0, { ...message("private"), role: "user" }),
+    done(0, { type: "reasoning", content: [{ type: "output_text", text: "private" }] }),
+    done(0, { type: "function_call", name: "lookup", arguments: "private" }),
+    done(2, message("</svg>")),
+    event({ type: "response.output_text.delta", output_index: 1, delta: "<sv" }),
+    done(1, { ...message("<svg>"), role: "assistant" }),
+    done(1, message("<svg>")),
+  ]), text => previews.push(text)), /MODEL_SERVICE_LLM_INCOMPLETE/);
+  assert.deepEqual(previews, ["</svg>", "<sv</svg>", "<svg></svg>"]);
+
+  const tooLarge = Readable.from([done(0, message("four"))]);
+  await assert.rejects(readSubscriptionText(tooLarge, assert.fail, undefined, undefined, 3),
+    /MODEL_SERVICE_LLM_OUTPUT_LIMIT/);
+});
+
 test("subscription text retains the final usage snapshot with cached input included only once", async () => {
   const samples = [];
   const reported = {

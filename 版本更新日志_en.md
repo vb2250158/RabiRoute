@@ -128,6 +128,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona (io.rabiroute.manager.persona 0.1.207) moves the Agent Services tabs into the page header and shows the destination and status alongside the conversation title. Tighter spacing fits more messages, conversations and subagents on screen. You can also preview, zoom and download images in Codex conversations and progress updates.
 
+## 0.15.274 - 2027-01-01
+
+- Core 0.1.246 and Voice Assistant 1.1.146 recover a complete preview when the last message contains a drawing but the final acknowledgement is lost. The batch pelican test skips the second generation and saves quota.
+
+- Host 0.15.274, Voice Assistant 1.1.146, Desktop Voice Service 0.3.3 and Rabi MCP 0.2.12 now use ws 8.23.4 for WebSocket connections.
+
+- Plugin updates can now cancel desktop video while it waits for the first frame. If a client stops reading, the Host disconnects the stalled response at the drain deadline and waits for accepted work to finish.
+
 ## 0.15.273 - 2026-12-30
 
 - Windows now reads the machine identifier in the Rabi process so slow command exits no longer block startup. Existing device identities and pairings are preserved.

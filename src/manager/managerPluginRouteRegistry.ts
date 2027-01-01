@@ -517,6 +517,9 @@ export class ManagerPluginRouteRegistry {
         const lifetime = new AbortController();
         const signal = input.signal ? AbortSignal.any([input.signal, lifetime.signal]) : lifetime.signal;
         let retirement: ApiStreamRetirementOwner | undefined;
+        // Video startup can wait for cancellation before returning its first stream.
+        // An accepted computer command must keep its original lifetime.
+        if (id === LAN_AGENT_DESKTOP_VIDEO_OPERATION) nestedStreams.add(lifetime);
         const retainStream = (source: ApiOperationStream | undefined, captureUnconfirmed = false) => {
           const owner = new ApiStreamRetirementOwner(source, { instanceId, operationId: id, activationId }, { captureUnconfirmed });
           retirement = owner;
@@ -538,25 +541,42 @@ export class ManagerPluginRouteRegistry {
         try {
           const envelope = { ...input, ...request, signal };
           const prepared = operation.prepare ? await operation.prepare(envelope) : operation.handler;
-          assertAuthority();
-          signal.throwIfAborted();
-          dispatched = typeof prepared === "function";
-          const result = typeof prepared === "function" ? await prepared(envelope) : prepared;
-          const { status, body, headers, mutationOutcome } = result;
-          const output = { status, body, headers, mutationOutcome };
+          let result: ApiOperationResult;
+          if (typeof prepared === "function") {
+            assertAuthority();
+            signal.throwIfAborted();
+            dispatched = true;
+            result = await prepared(envelope);
+          } else {
+            result = prepared;
+          }
+
+          // A late prepare result can own a producer even if the request has
+          // lost authority. Capture it before any checks or metadata getters.
           let stream: ApiOperationStream | undefined;
-          try { stream = result.stream; }
+          try { stream = result?.stream; }
           catch (error) { retainStream(undefined, true); throw error; }
-          if (stream) {
-            const original = stream;
+          const capture = (original: ApiOperationStream) => {
             let iterator: AsyncIterator<unknown> | undefined;
             const frames = { [Symbol.asyncIterator]: () => iterator ??= original.frames[Symbol.asyncIterator]() };
             const owner = retainStream({ frames, cancel: reason => original.cancel(reason) });
+            return { frames, owner };
+          };
+          const retained = stream && capture(stream);
+          if (!dispatched || retained) {
+            assertAuthority();
+            signal.throwIfAborted();
+          }
+          const { status, body, headers, mutationOutcome } = result;
+          const output = { status, body, headers, mutationOutcome };
+          if (stream && retained) {
+            const { frames, owner } = retained;
             validateApiOperationResult(operation, { ...output, stream });
+            const upstreamSignal = stream.signal;
             assertAuthority();
             signal.throwIfAborted();
             return { ...output, stream: {
-              signal: stream.signal ? AbortSignal.any([signal, stream.signal]) : signal,
+              signal: upstreamSignal ? AbortSignal.any([signal, upstreamSignal]) : signal,
               cancel: reason => owner.retire(reason),
               frames: (async function* () {
                 try { yield* frames; }
@@ -570,7 +590,12 @@ export class ManagerPluginRouteRegistry {
         } catch (error) {
           void retirement?.retire(error).catch(() => undefined);
           throw error;
-        } finally { if (!retirement) release(); }
+        } finally {
+          if (!retirement) {
+            nestedStreams.delete(lifetime);
+            release();
+          }
+        }
       })()));
     }
     for (const operation of compiled) if (operation.contract.operationId === "manager.device-control.execute") {

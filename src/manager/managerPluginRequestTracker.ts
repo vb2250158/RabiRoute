@@ -71,7 +71,9 @@ export class ManagerPluginRequestTracker {
     const join = () => Promise.allSettled([...this.activeResponses.keys(), ...this.activeOperations]);
     const timedOut = async (): Promise<void> => {
       for (const response of this.activeResponses.values()) {
-        if (!response.writableEnded && !response.destroyed) response.destroy();
+        // end() can leave buffered output waiting on a peer that stopped reading.
+        // Only finish/close releases the response lease.
+        if (!response.writableFinished && !response.closed && !response.destroyed) response.destroy();
       }
       if (!options.joinAfterTimeout) {
         throw new Error(`Manager plugin request drain timed out: responses=${this.activeResponses.size}; operations=${this.activeOperations.size}.`);

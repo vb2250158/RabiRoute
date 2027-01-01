@@ -120,6 +120,31 @@ test('stopping during backoff cancels the pending row and never repeats complete
   assert.equal(calls.length,2);
 });
 
+test('a closed drawing in the final message survives a lost acknowledgement without a second generation', async t => {
+  const { Readable } = await import('node:stream');
+  const { readSubscriptionText } = await import('./subscription-responses-http.mjs');
+  const drawing = '<svg><circle r="3"/></svg>';
+  for (const prefix of ['', '<svg>', drawing]) {
+    const { call, calls, subscribe } = fixture(t);
+    const body = { ...requestBody(), retryTransient: true };
+    await call('start', { body });
+    const events = prefix ? [{ type: 'response.output_text.delta', delta: prefix }] : [];
+    events.push({ type: 'response.output_item.done', item: {
+      type: 'message', role: 'assistant', content: [{ type: 'output_text', text: drawing }],
+    } });
+    const stream = Readable.from(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n'));
+    calls[0].resolve(readSubscriptionText(stream, calls[0].onPreview));
+    await setImmediate();
+    assert.equal((await call('current')).body.data.job.running, false);
+    const live = await subscribe(body.id);
+    const { data } = (await live.frames.next()).value;
+    assert.equal(data.code, 'MODEL_SERVICE_LLM_INCOMPLETE');
+    assert.equal(data.text, drawing);
+    assert.equal(calls.length, 1);
+    await live.frames.return();
+  }
+});
+
 test('closed output, terminal failures, tools and legacy requests never start a second generation', async t => {
   for (const [code, text, marker] of [
     ['MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE','','legacy'],

@@ -245,6 +245,7 @@ export async function readSubscriptionCatalog(response) {
 
 function messageText(item) {
   if (item?.type !== 'message' || !Array.isArray(item.content)) return undefined;
+  if (item.role !== undefined && item.role !== 'assistant') return undefined;
   const parts = item.content.filter(part => part?.type === 'output_text' && typeof part.text === 'string');
   return parts.length ? parts.map(part => part.text).join('') : undefined;
 }
@@ -296,7 +297,11 @@ export async function readSubscriptionText(response, onPreview, onUsage, onTool,
       }
       if (event.type === 'response.output_item.done') {
         const text = messageText(event.item);
-        if (text !== undefined) setMessage(index, text);
+        if (text !== undefined && text !== messages.get(index)) {
+          setMessage(index, text);
+          // The final item can arrive without deltas or a response.completed event.
+          if (onPreview) onPreview(outputText());
+        }
       }
       const completed = event.type === 'response.completed';
       if (completed || ['response.failed', 'response.incomplete', 'error'].includes(event.type)) {

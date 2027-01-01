@@ -183,3 +183,52 @@ test("retirement preserves an actual transport cancellation failure", async () =
   try { await assert.rejects(tracker.stop({ joinAfterTimeout: true }), /controlled transport cleanup failure/); }
   finally { res.emit("close"); }
 });
+
+test("retirement closes a stalled response after end but joins its real close and pending work", async t => {
+  const tracker = new ManagerPluginRequestTracker(20);
+  const res = response();
+  const destroy = t.mock.fn(() => res);
+  res.destroy = destroy;
+  let release!: () => void;
+  tracker.observeOperation(new Promise<void>(resolve => { release = resolve; }));
+  tracker.wrap(() => true)(request, url, res);
+  Object.assign(res, { writableEnded: true, writableFinished: false });
+  let retired = false;
+  const stopping = tracker.stop({ joinAfterTimeout: true }).then(() => { retired = true; });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(destroy.mock.callCount(), 1);
+    assert.equal(retired, false);
+    assert.equal(tracker.activeCount(), 1);
+    res.emit("close");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(tracker.activeCount(), 0);
+    assert.equal(tracker.activeOperationCount(), 1);
+    assert.equal(retired, false);
+  } finally {
+    res.emit("close");
+    release();
+    await stopping;
+  }
+  assert.equal(retired, true);
+  assert.equal(res.listenerCount("finish"), 0);
+});
+
+test("drain timeout leaves finished, closed and already destroyed transports alone", async t => {
+  for (const state of [{ writableFinished: true }, { closed: true }, { destroyed: true }]) {
+    const tracker = new ManagerPluginRequestTracker(10);
+    const res = response();
+    const destroy = t.mock.fn(() => res);
+    res.destroy = destroy;
+    tracker.wrap(() => true)(request, url, res);
+    Object.assign(res, state);
+    try {
+      await assert.rejects(tracker.stop(), /drain timed out/);
+      assert.equal(destroy.mock.callCount(), 0);
+    } finally {
+      res.emit("finish");
+      res.emit("close");
+      await tracker.stop();
+    }
+  }
+});
