@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { channel } from "node:diagnostics_channel";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -83,8 +84,8 @@ function identities(t: test.TestContext) {
   const b = loadTunnelIdentity(path.join(folder, "b.json"), "b", "b-generation");
   return { a,b,folder, ga: { deviceId: a.deviceId, publicKey: a.publicKey, services: ["test"] }, gb: { deviceId: b.deviceId, publicKey: b.publicKey, services: ["test"] } };
 }
-async function sessions(t: test.TestContext) {
-  const { a,b,ga,gb } = identities(t); const [ac,bc] = channelPair();
+async function sessions(t: test.TestContext, [ac,bc] = channelPair()) {
+  const { a,b,ga,gb } = identities(t);
   const signal = AbortSignal.timeout(2_000);
   const pair = await Promise.all([establishTunnel(ac, a, gb, true, signal), establishTunnel(bc, b, ga, false, signal)]);
   t.after(() => pair.forEach(session => session.close())); return pair;
@@ -373,6 +374,42 @@ test("HTTP cancellation reaches target and does not replay an accepted write",{t
   const reader=response.body!.getReader();await reader.read();control.abort();await closed;assert.equal(writes,1);await reader.cancel().catch(()=>{});
 });
 
+
+test("retiring a slow tunnel closes an unread response after the HTTP request has closed", { timeout: 5000 }, async t => {
+  const channels = channelPair();
+  const [caller, receiver] = await sessions(t, channels);
+  const upstream = await fixtureServer(t, (request, response) => {
+    request.resume();
+    response.writeHead(200, { connection: "close", "content-length": "5" });
+    response.end("hello");
+  });
+  // Hold the response headers before serveTunnel starts pumping the body.
+  const [client, server] = channels;
+  const blocked = new Promise<void>(resolve => server.once("close", resolve));
+  server.send = () => blocked;
+  serveTunnel(receiver, () => ({ test: { baseUrl: upstream.url } }));
+
+  const responses = channel("http.client.response.finish");
+  let received!: (response: http.IncomingMessage) => void;
+  const requestClosed = new Promise<http.IncomingMessage>(resolve => { received = resolve; });
+  const observe = (event: unknown) => {
+    const { request, response } = event as { request: http.ClientRequest; response: http.IncomingMessage };
+    if (request.path === "/blocked-head" && request.getHeader("host") === new URL(upstream.url).host)
+      request.once("close", () => received(response));
+  };
+  responses.subscribe(observe);
+  t.after(() => { responses.unsubscribe(observe); });
+  const stream = caller.open({ service: "test", method: "GET", path: "/blocked-head", headers: {} });
+  stream.end();
+  const response = await requestClosed;
+  t.after(() => { response.destroy(); });
+  assert.equal(response.complete, true);
+  assert.equal(response.readableLength, 5);
+  assert.equal(response.closed, false);
+  await client.close();
+  await receiver.close();
+  assert.equal(response.closed, true);
+});
 
 test("failed latency validation closes the candidate before fallback", async t => {
   const [bad] = await sessions(t), [good] = await sessions(t);

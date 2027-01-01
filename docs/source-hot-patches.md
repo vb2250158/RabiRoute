@@ -107,6 +107,8 @@ Host 源码已接入 `--command source-patch` 与 `--command source-patch-reconc
 
 同一 Manager 内重建会分配递增的源码 revision，拒绝旧执行单元上的发布条件。存在未确认发布时先核对原回执，恢复不重放请求。成功探测或重建后，Manager 发出目录刷新事件，WebGUI 重新读取并续接仍在等待的页面。运行日志以 `source_patch_worker` 分组记录首次失败、请求 ID、IPC 超时预算、定时器延迟和进程退出状态。
 
+插件目录首次单独发布前，Manager 会先保存已验证的当前基线，再写入待确认记录。如果回执写入失败，同一基线重启后仍可读取原目录，后续发布继续受限。若基线指针和回执同时缺失，保留待确认记录并暂停目录服务。
+
 写入发布意图后，如果 Manager 在调用应用接口前发现原进程已停止接收请求，会记录本次发布未执行。调用一旦发出，响应丢失时仍保留原操作号并暂停该模块的后续发布。
 
 升级时若插件目录的单模块自动发布记录为 `indeterminate` 和 `worker_unavailable`，预检会核对旧进程已退出、原指针、待确认记录、回执和发行包的目录源码及契约。通过后显示 `read_only_pending_new_owner`。新一代 Host 和 Manager 再次核验后，可从新发行包提供只读目录。此时 `GET /api/source-patches` 显示 `readOnlyBaseline`，整体状态仍为 `degraded`。原回执保留，发布和回滚继续受限。证据缺失或身份不符时，保留现场并按原操作号核查。

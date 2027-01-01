@@ -136,6 +136,10 @@ export function serveTunnel(session: TunnelSession, services: () => Record<strin
       if (request.upgrade) { headers.connection = "Upgrade"; headers.upgrade = "websocket"; }
       upstream = (endpoint.protocol === "https:" ? https : http).request(endpoint, { method: request.method, headers }, response => {
         session.trackProducer(new Promise<void>(resolve => response.once("close", resolve)));
+        // A short body can outlive its ClientRequest while the tunnel is still
+        // sending headers. Until pipeline starts, the stream owns that body.
+        if (stream.destroyed) { response.destroy(); return; }
+        stream.once("close", () => response.destroy());
         const responseHeaders = tunnelHeaders(response.headers, true);
         if (responseHeaders.location) {
           let location: URL | undefined;

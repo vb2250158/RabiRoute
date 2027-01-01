@@ -46,7 +46,10 @@ export type SourcePatchBundleRequest = Readonly<{
   managerInstanceId: string;
   pluginGenerationId: string;
 }>;
-type ModuleState = { readOnly?: ReadOnlyBaseline; recoverable?: true; worker: HotPatchProcess; pointer: Pointer; dependencyHash: string; uncertainOperation?: string };
+type ModuleState = {
+  readOnly?: ReadOnlyBaseline; recoverable?: true; worker: HotPatchProcess; pointer: Pointer;
+  dependencyHash: string; uncertainOperation?: string; needsCatalogPointer?: boolean;
+};
 export type SourcePatchOperation = Readonly<{
   operationId: string;
   fingerprint: string;
@@ -431,6 +434,12 @@ export class ManagerSourcePatchService {
         ? state.pointer.previous ?? (() => { throw new SourcePatchError("No previous source patch is retained.", 409); })()
         : { sha256: request.candidateSha256!, contract: request.contract ?? {} };
       const compiled = await this.readCandidate(active.sha256, state.pointer.baselineSha256);
+      // The first latch can outlive a failed journal write. Preserve the verified
+      // baseline before creating it, unless a bundle already committed a pointer.
+      if (state.needsCatalogPointer && !state.pointer.operation) {
+        await this.writeJson(this.pointerPath(request.moduleId), state.pointer, "create");
+        state.needsCatalogPointer = false;
+      }
       admission?.assertCurrent();
       const pending: SourcePatchOperation = {
         operationId: request.operationId, fingerprint, moduleId: request.moduleId,
@@ -767,6 +776,7 @@ export class ManagerSourcePatchService {
       const dependencyHash = sourcePatchDependencyHash(entry.dependencies);
       const worker = this.startWorker(entry.id, compiled, pointer, entry.dependencies, recoverable);
       const state: ModuleState = { worker, pointer, dependencyHash, ...(recoverable ? { recoverable: true } : {}), readOnly,
+        needsCatalogPointer: entry.id === "manager.plugin-catalog" && saved === undefined,
         uncertainOperation: readOnly?.operationId ?? this.bundleFences.get(entry.id) };
       this.modules.set(entry.id, state);
       if (readOnly) {
@@ -1039,13 +1049,14 @@ export class ManagerSourcePatchService {
   private pointerPath(id: string): string { return path.join(this.options.stateRoot, "active", `${id}.json`); }
   private pendingPath(id: string): string { return path.join(this.options.stateRoot, "pending", `${id}.json`); }
 
-  private async writeJson(target: string, value: unknown): Promise<void> {
+  private async writeJson(target: string, value: unknown, mode: "replace" | "create" = "replace"): Promise<void> {
     await fs.mkdir(path.dirname(target), { recursive: true });
     const temporary = `${target}.${randomUUID()}.tmp`;
     try {
       const file = await fs.open(temporary, "wx");
       try { await file.writeFile(JSON.stringify(value)); await file.sync(); } finally { await file.close(); }
-      await fs.rename(temporary, target);
+      if (mode === "create") await fs.link(temporary, target);
+      else await fs.rename(temporary, target);
     }
     finally { await fs.unlink(temporary).catch(error => { if (error.code !== "ENOENT") throw error; }); }
   }

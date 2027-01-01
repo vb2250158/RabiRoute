@@ -360,6 +360,26 @@ for (const failure of ["active", "operations", "pending"]) {
   });
 }
 
+test("a first publication cannot replace a catalog pointer created after startup", async () => {
+  const app = await fixture();
+  try {
+    const request = app.request();
+    const pointer = path.join(app.stateRoot, "active", `${request.moduleId}.json`);
+    assert.equal((await fetch(`${app.baseUrl}/api/plugins/catalog`)).status, 200);
+    await assert.rejects(fs.stat(pointer), { code: "ENOENT" });
+    await fs.mkdir(path.dirname(pointer), { recursive: true });
+    const existing = JSON.stringify({ baselineSha256: request.candidateSha256 });
+    await fs.writeFile(pointer, existing, { flag: "wx" });
+    assert.equal((await app.publish(request)).status, 503);
+    assert.equal(await fs.readFile(pointer, "utf8"), existing);
+    assert.equal(await app.service().operation(request.operationId), undefined);
+    await assert.rejects(fs.stat(path.join(app.stateRoot, "pending", `${request.moduleId}.json`)), { code: "ENOENT" });
+    const state = app.service().status().modules[0];
+    assert.equal(state.uncertainOperation, undefined);
+    assert.equal(state.active.snapshot.revision, 0);
+  } finally { await app.close(); }
+});
+
 test("a durable admission latch blocks publication after a journal failure and restart", async () => {
   const app = await fixture();
   const open = fs.open;
@@ -378,7 +398,12 @@ test("a durable admission latch blocks publication after a journal failure and r
     assert.equal((await app.publish(request)).status, 503);
     fs.open = open;
     fs.rename = rename;
-    assert.deepEqual(JSON.parse(await fs.readFile(path.join(app.stateRoot, "pending", `${request.moduleId}.json`))), { operationId: request.operationId });
+    const pointer = path.join(app.stateRoot, "active", `${request.moduleId}.json`);
+    assert.deepEqual(JSON.parse(await fs.readFile(pointer)), {
+      baselineSha256: app.baselineHash, active: { sha256: app.baselineHash, contract: { responseSchema: 2, label: "original" } }
+    });
+    const latch = path.join(app.stateRoot, "pending", `${request.moduleId}.json`);
+    assert.deepEqual(JSON.parse(await fs.readFile(latch)), { operationId: request.operationId });
     await app.restart();
     const response = await fetch(`${app.baseUrl}/api/plugins/catalog`);
     assert.equal(response.status, 200);
@@ -386,6 +411,11 @@ test("a durable admission latch blocks publication after a journal failure and r
     assert.equal((await app.publish(app.request())).status, 409);
     assert.equal(app.service().status().modules[0].uncertainOperation, request.operationId);
     assert.equal((await app.reconcile(request)).status, 404);
+    await fs.unlink(pointer);
+    await app.restart();
+    assert.equal((await fetch(`${app.baseUrl}/api/plugins/catalog`)).status, 503);
+    assert.deepEqual(JSON.parse(await fs.readFile(latch)), { operationId: request.operationId });
+    assert.equal(await app.service().operation(request.operationId), undefined);
   } finally { fs.open = open; fs.rename = rename; await app.close(); }
 });
 

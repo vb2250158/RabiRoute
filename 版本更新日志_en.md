@@ -130,6 +130,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona (io.rabiroute.manager.persona 0.1.207) moves the Agent Services tabs into the page header and shows the destination and status alongside the conversation title. Tighter spacing fits more messages, conversations and subagents on screen. You can also preview, zoom and download images in Codex conversations and progress updates.
 
+## 0.15.275 - 2027-01-02
+
+- Fixed a hang during connection plugin updates after a peer disconnected. The Host closes unread HTTP responses so the previous plugin instance can exit without replaying accepted requests.
+- Fixed a catalog outage after a failed receipt write during the first catalog update. Restarting on the same baseline keeps the original catalog readable while the unresolved operation blocks further updates.
+
 ## 0.15.274 - 2027-01-01
 
 - Core 0.1.246 and Voice Assistant 1.1.146 recover a complete preview when the last message contains a drawing but the final acknowledgement is lost. The batch pelican test skips the second generation and saves quota.

@@ -52,6 +52,8 @@ The remote desktop window shows the selected path, frame resolution, and actual 
 
 Connection budgets are separate from business deadlines. Accepted requests are not replayed automatically: interruption may leave an unknown result. Cancellation propagates to the target. Started audio is not restarted. Exactly-once writes require the endpoint's own idempotency contract.
 
+If the local HTTP service has returned a body and the tunnel disconnects while sending the response headers, the receiver closes the unread response stream. The connection plugin waits for that stream to close before retiring, even if the local request has already ended.
+
 ## Unified RabiLink device connections
 
 Since 0.3.22, PCs enabled in the same RabiLink application use existing application authentication to exchange and pin Ed25519 keys automatically. New PCs advertise `rabilink-application-access-v1`, send `bootstrap-application`, and sign with `rabi-application-bootstrap-v1`. Selection, probing and first requests use one connection flow, without separate speech, persona, resource or full `manager` grants. The source PC must support the new capability.
