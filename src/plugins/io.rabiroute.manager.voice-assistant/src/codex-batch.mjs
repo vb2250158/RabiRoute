@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 const object = { type: 'object', additionalProperties: true };
 const headers = { 'cache-control': 'private, no-store, no-transform', 'x-accel-buffering': 'no' };
 
@@ -44,7 +46,30 @@ export function requireLocalBatch(request) {
 
 // Background jobs keep just one bounded snapshot per account, never a log of chunks.
 const maxResultChars = 1024 * 1024;
-export async function prepareCodexBatch(input, owner, run, authorizeModel, replyError, background = false) {
+const networkErrors = new Set(['ECONNRESET','ECONNREFUSED','ETIMEDOUT','EPIPE','EAI_AGAIN','ERR_STREAM_PREMATURE_CLOSE','UND_ERR_SOCKET']);
+function transientFailure(error, code, text) {
+  if (error?.retryable === false || [400,401,403,407,429].includes(error?.status)) return false;
+  if (/^MODEL_SERVICE_CODEX_(?:PROXY_UNAVAILABLE|HTTP_(?:408|500|502|503|504))$/.test(code)) return true;
+  if (code === 'MODEL_SERVICE_LLM_INCOMPLETE') return true;
+  // The API masks raw stream exceptions. Only infer interruption for a
+  // partially received drawing, never for an unexplained empty response.
+  return code === 'MODEL_SERVICE_OPERATION_FAILED' && (networkErrors.has(error?.code) ||
+    networkErrors.has(error?.cause?.code) || /<svg\b/i.test(text));
+}
+
+// Match the closed-document fallback of the pelican preview. Do not spend
+// another generation just because the final acknowledgement went missing.
+function closedDrawing(text) {
+  const blocks = text.matchAll(/\x60{3}(?:html|svg|xml)?\s*([\s\S]*?)\x60{3}/gi);
+  const code = Array.from(blocks, match => match[1]).find(s => /<svg\b/i.test(s)) ?? text;
+  const start = code.search(/<!doctype html|<html\b|<svg\b/i);
+  if (start < 0) return false;
+  const source = code.slice(start).trimEnd().replace(/\x60{3}$/, '').trimEnd();
+  return /<svg\b/i.test(source) && /<\/svg\s*>/i.test(source) &&
+    (/^<svg\b/i.test(source) ? /<\/svg\s*>$/i : /<\/html\s*>$/i).test(source);
+}
+
+export async function prepareCodexBatch(input, owner, run, authorizeModel, replyError, background) {
   const { ids, model, input:prompt, reasoningEffort, trials=[] } = input.body;
   if (trials.length) requireLocalBatch(input.request);
   const grants = ids.map(id => authorizeModel(input,'llm','api:'+id));
@@ -68,42 +93,84 @@ export async function prepareCodexBatch(input, owner, run, authorizeModel, reply
   }
   async function generate(id,index) {
     const authorize = grants[index];
-    let timer, latest = '';
-    const tools = new Map();
+    const trialModel = trials.includes(id) ? model : undefined;
+    const deadline = Date.now() + 600000;
     const timeout = AbortSignal.timeout(600000);
     const jobSignal = AbortSignal.any([signal,timeout]);
-    const snapshot = () => ({text:latest,tools:[...tools.values()]});
+    let revision, previous, attempt = 1;
+    let current = {text:'',tools:[]};
+    const progress = () => attempt === 2 ? {attempt} : {};
+    const best = () => previous && previous.text.length > current.text.length ? previous : current;
+    function failureCode(error) {
+      return timeout.aborted || error?.name === 'TimeoutError' ? 'MODEL_SERVICE_TIMEOUT'
+        : replyError(error,'MODEL_SERVICE_OPERATION_FAILED').body.message;
+    }
+    async function draw() {
+      const tools = new Map();
+      let timer, accepting = true;
+      const publish = () => emit(index,{state:'output',...progress(),...current});
+      try {
+        return await run(async () => {
+          jobSignal.throwIfAborted();
+          authorize();
+          if (attempt === 1) revision = await owner.chatModelServiceRevision(id,trialModel);
+          jobSignal.throwIfAborted();
+          authorize();
+          if (attempt === 2) background.writable();
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) throw Error('MODEL_SERVICE_TIMEOUT');
+          return owner.generateModelServiceText({id,revision,input:prompt,reasoningEffort,
+            generationTimeoutMs:attempt === 1 ? 600000 : remaining,batchStream:true,trialModel,
+            onTool(tool) {
+              if (!accepting || jobSignal.aborted) return;
+              if (tools.size < 64 || tools.has(tool.index)) tools.set(tool.index,tool);
+              current = {...current,tools:[...tools.values()]};
+              publish();
+            },
+            onPreview(value) {
+              if (!accepting || jobSignal.aborted) return;
+              if (background && value.length > maxResultChars) throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
+              current = {...current,text:value};
+              if (!timer) timer = setTimeout(() => { timer = undefined; publish(); },200);
+            }},jobSignal,authorize);
+        });
+      } finally { accepting = false; clearTimeout(timer); }
+    }
     try {
-      const text = await run(async () => {
+      let text;
+      try { text = await draw(); }
+      catch (error) {
+        jobSignal.throwIfAborted();
+        const code = failureCode(error);
+        if (!background || !transientFailure(error,code,current.text)) throw error;
+        if (closedDrawing(current.text)) throw Error('MODEL_SERVICE_LLM_INCOMPLETE');
+        const wait = 1000 + Math.floor(Math.random() * 1500);
+        if (input.body.retryTransient !== true || revision === undefined || current.tools.length ||
+            deadline - Date.now() <= wait) throw error;
         authorize();
-        const trialModel = trials.includes(id) ? model : undefined;
-        const revision = await owner.chatModelServiceRevision(id,trialModel);
+        previous = current;
+        emit(index,{state:'output',retrying:true,code,...previous});
+        await delay(wait,undefined,{signal:jobSignal});
         jobSignal.throwIfAborted();
         authorize();
-        return owner.generateModelServiceText({id,revision,input:prompt,reasoningEffort,generationTimeoutMs:600000,batchStream:true,trialModel,
-          onTool(tool) {
-            if (tools.size < 64 || tools.has(tool.index)) tools.set(tool.index,tool);
-            emit(index,{state:'output',...snapshot()});
-          },
-          onPreview(value) {
-            if (background && value.length > maxResultChars) throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
-            latest = value;
-            if (!timer) timer = setTimeout(() => {
-              timer = undefined;
-              emit(index,{state:'output',...snapshot()});
-            },200);
-          }},jobSignal,authorize);
-      });
+        background.writable();
+        attempt = 2;
+        current = {text:'',tools:[]};
+        emit(index,{state:'output',attempt,...current});
+        text = await draw();
+      }
       jobSignal.throwIfAborted();
       authorize();
       if (background && text.length > maxResultChars) throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
-      emit(index,{state:'complete',...snapshot(),text});
+      emit(index,{state:'complete',...progress(),tools:current.tools,text});
     } catch (error) {
-      if (signal.aborted) return emit(index,{state:'stopped',...snapshot()});
-      const code = timeout.aborted || error.name === 'TimeoutError' ? 'MODEL_SERVICE_TIMEOUT' : replyError(error,'MODEL_SERVICE_OPERATION_FAILED').body.message;
-      try { authorize(); emit(index,{state:'error',code,...snapshot()}); }
+      if (signal.aborted) return emit(index,{state:'stopped',...progress(),...best()});
+      let code = failureCode(error);
+      const recovered = background && transientFailure(error,code,current.text) && closedDrawing(current.text);
+      if (recovered) code = 'MODEL_SERVICE_LLM_INCOMPLETE';
+      try { authorize(); emit(index,{state:'error',code,...progress(),...(recovered ? current : best())}); }
       catch { emit(index,{state:'error',code:'MODEL_SERVICE_ACCESS_DENIED'}); }
-    } finally { clearTimeout(timer); }
+    }
   }
 
   async function start() {
@@ -144,18 +211,19 @@ export function batchStream(state, grants, requestSignal, owned) {
           pending.delete(index);
           if (data.state !== 'error' || data.text || data.tools?.length) grants[index]();
           // A final snapshot may replace an earlier partial preview.
-          if (typeof data.text === 'string' && (data.text.length > 32000 || sent.has(index))) {
-            const previous = sent.get(index) ?? '';
+          if (typeof data.text === 'string' && (data.text.length > 32000 || sent.has(index) || data.attempt)) {
+            const prior = sent.get(index);
+            const previous = prior && prior.attempt === data.attempt ? prior.text : '';
             let offset = data.text.startsWith(previous) ? previous.length : 0;
             while (data.text.length - offset > 32000) {
               signal.throwIfAborted();
               grants[index]();
-              yield {event:'progress',data:{index,state:'output',offset,text:data.text.slice(offset,offset+32000)}};
+              yield {event:'progress',data:{index,state:'output',...(data.attempt && {attempt:data.attempt}),offset,text:data.text.slice(offset,offset+32000)}};
               offset += 32000;
             }
             signal.throwIfAborted();
             grants[index]();
-            sent.set(index,data.text);
+            sent.set(index,{text:data.text,attempt:data.attempt});
             yield {event:'progress',data:{...data,offset,text:data.text.slice(offset)}};
           } else yield {event:'progress',data};
         }

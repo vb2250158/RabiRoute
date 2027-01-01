@@ -4,7 +4,7 @@ import { cssAnimationDocument, noSvg, pelicanPrompt, pelicanServiceId, previewDo
 export type PelicanTool = { index: number; name: string; state: string };
 export type PelicanResult = {
   tools: PelicanTool[]; name: string; service: string; account: string; phase: string;
-  reason?: string; start: number; end?: number; html: string; text: string;
+  reason?: string; attempt?: 2; start: number; end?: number; html: string; text: string;
 };
 export type PelicanRecord = PelicanResult & { model: string; effort: string };
 type Stored = Omit<PelicanRecord, "name" | "html"> & { end: number; prompt: string };

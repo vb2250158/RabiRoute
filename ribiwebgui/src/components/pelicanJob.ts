@@ -8,7 +8,10 @@ const viewedKey = "rabiroute.codex.pelican.viewed.v1";
 type Label = (zh: string, en: string) => string;
 type Selection = { ids: string[]; trials: string[]; model: string; reasoningEffort: string };
 export type PelicanJob = Omit<Selection, "trials"> & { id: string; start: number; running: boolean };
-type Frame = { index: number; state: string; text?: string; offset?: number; tools?: PelicanTool[]; code?: string; end?: number };
+type Frame = {
+  index: number; state: string; text?: string; offset?: number; tools?: PelicanTool[];
+  code?: string; end?: number; retrying?: boolean; attempt?: number;
+};
 
 // A complete non-SVG response still has a generation time. Saved results
 // identify it by the same localized reason that the live job records.
@@ -53,9 +56,20 @@ export function applyPelicanFrame(row: PelicanResult, data: Frame, reason: (code
   if (typeof data.text === "string") {
     const offset = data.offset ?? 0;
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > row.text.length) throw Error("STREAM_GAP");
-    row.text = row.text.slice(0, offset) + data.text;
+    // A tool-only retry can arrive before its first text. Keep the interrupted
+    // source visible until the replacement snapshot or final result arrives.
+    if (data.attempt !== 2 || data.state !== "output" || data.text) {
+      row.text = row.text.slice(0, offset) + data.text;
+    }
   }
   if (Array.isArray(data.tools)) row.tools = data.tools;
+  if (data.attempt === 2) row.attempt = 2;
+  if (row.phase === "retry-wait") delete row.reason;
+  if (data.state === "output" && data.retrying === true) {
+    row.phase = "retry-wait";
+    row.reason = reason(data.code || "");
+    return;
+  }
   if (data.state === "output") { row.phase = "output"; return; }
   if (!["complete", "stopped", "error"].includes(data.state)) return;
   row.end = data.end ?? Date.now();
@@ -81,6 +95,8 @@ export function usePelicanJob(
   const running = computed(() => !!job.value?.running);
   const syncing = ref(false);
   const stopping = ref(false);
+  const retrySupported = ref(false);
+  const retryTransient = ref(true);
   const warning = ref("");
   const cacheError = ref(false);
   const viewed = ref("");
@@ -106,12 +122,13 @@ export function usePelicanJob(
   const unseen = computed(() => !!job.value && (running.value || viewed.value !== job.value.id));
 
   async function request(path: string, method = "GET", body?: object) {
-    const data = await requestApiModel<{ job: PelicanJob | null }>(api + path, {
+    const data = await requestApiModel<{ job: PelicanJob | null; retrySupported?: boolean }>(api + path, {
       method, cache: "no-store", keepalive: method !== "GET",
       signal: method === "GET" ? AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
       ...(body && {headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)}),
     });
     if (!data || !("job" in data)) throw Error("MODEL_SERVICE_OPERATION_FAILED");
+    if (method !== "DELETE") retrySupported.value = data.retrySupported === true;
     return data.job;
   }
 
@@ -178,7 +195,10 @@ export function usePelicanJob(
         if (!selection) return await attach(await request("/current"));
         const id = crypto.randomUUID();
         try {
-          const started = await request("/start", "POST", { ...selection, id, input: pelicanPrompt });
+          const started = await request("/start", "POST", {
+            ...selection, id, input: pelicanPrompt,
+            ...(retrySupported.value && retryTransient.value && { retryTransient: true }),
+          });
           if (!started) throw Error();
           await attach(started);
         } catch (error) {
@@ -203,5 +223,6 @@ export function usePelicanJob(
     } catch { warning.value = t("未确认停止，请重新查看进度。", "Stop unconfirmed. Check progress again."); }
     finally { stopping.value = false; }
   }
-  return { job, rows: displayRows, running, syncing, warning, cacheError, unseen, saved, stopping, sync, stop, markViewed };
+  return { job, rows: displayRows, running, syncing, warning, cacheError, unseen, saved, stopping,
+    retrySupported, retryTransient, sync, stop, markViewed };
 }

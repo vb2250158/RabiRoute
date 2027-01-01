@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout as delay } from 'node:timers/promises';
 import { codexBatchJobOperations } from './codex-batch-jobs.mjs';
 
 const prompt = '创建一个HTML，内容是SVG绘制一个鹈鹕骑自行车的 2D 动画，不要看本地任何文件';
@@ -40,8 +40,8 @@ function fixture(t) {
     check();
     return check;
   };
-  const replyError = error => ({ status: /ACCESS_DENIED|SHARING_DISABLED/.test(error.message) ? 403 : 409,
-    body: { code: -1, message: error.message } });
+  const replyError = (error, fallback) => ({ status: /ACCESS_DENIED|SHARING_DISABLED/.test(error.message) ? 403 : 409,
+    body: { code: -1, message: /^MODEL_SERVICE_|^ASSISTANT_/.test(error.message) ? error.message : fallback } });
   const routes = codexBatchJobOperations(owner, fn => fn(), authorizeModel, replyError, authorizeRequest,
     { signal: lifetime.signal, readOnly: () => access.readOnly });
   const call = (action, extra = {}) => routes.find(route =>
@@ -56,6 +56,122 @@ function fixture(t) {
   }
   return { call, calls, access, lifetime, subscribe };
 }
+
+test('opted-in background retries only interrupted drawings and proxy failures, once, inside the original deadline', { timeout: 9000 }, async t => {
+  const { call, calls, subscribe } = fixture(t);
+  const body = { ...requestBody(), ids, retryTransient:true };
+  assert.equal((await call('current')).body.data.retrySupported, true);
+  await call('start', { body });
+  const live = await subscribe(body.id);
+  const draft = '<html><svg>' + 'x'.repeat(16413);
+  calls[0].onPreview(draft);
+  calls[0].reject(Error('unexpected stream break'));
+  calls[1].reject(Error('MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE'));
+  const waiting = [(await live.frames.next()).value.data, (await live.frames.next()).value.data];
+  assert.ok(waiting.every(f => f.retrying && f.state === 'output' && f.end === undefined));
+  assert.equal(waiting.find(f => f.index === 0).text, draft);
+  const second = await subscribe(body.id);
+  assert.equal((await second.frames.next()).value.data.retrying, true);
+  second.cancel();
+  await second.frames.return();
+  for (let i = 0; i < 200 && calls.length < 4; i++) await delay(25);
+  assert.equal(calls.length,4);
+  const result = '<svg>' + 'z'.repeat(70000) + '</svg>';
+  for (const original of calls.slice(0,2)) {
+    const retry = calls.slice(2).find(c => c.id === original.id);
+    assert.equal(retry.revision, original.revision);
+    assert.equal(retry.signal, original.signal);
+    assert.equal(retry.input, original.input);
+    assert.equal(retry.reasoningEffort, original.reasoningEffort);
+    assert.ok(retry.generationTimeoutMs > 0 && retry.generationTimeoutMs < 600000);
+    original.onPreview('late data');
+    if (original.id === ids[0]) retry.resolve(result);
+    else retry.reject(Error('MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE'));
+  }
+  await setImmediate();
+  let text = draft;
+  const terminal = [];
+  for await (const { data } of live.frames) {
+    assert.equal(data.attempt,2);
+    if (data.index === 0) text = text.slice(0,data.offset) + data.text;
+    if (data.end) terminal[data.index] = data.state;
+  }
+  assert.ok(text === result);
+  assert.deepEqual(terminal,['complete','error']);
+  assert.equal(calls.length,4);
+  assert.equal((await call('current')).body.data.job.running,false);
+});
+
+test('stopping during backoff cancels the pending row and never repeats completed siblings', async t => {
+  const { call, calls, subscribe } = fixture(t);
+  const body = { ...requestBody(), ids, retryTransient:true };
+  await call('start',{body});
+  calls[0].resolve('<svg></svg>');
+  calls[1].onPreview('<svg>');
+  calls[1].reject(Error('MODEL_SERVICE_LLM_INCOMPLETE'));
+  await setImmediate();
+  const live = await subscribe(body.id);
+  await call('stop',{path:{id:body.id}});
+  const rows = [];
+  for await (const { data } of live.frames) rows[data.index] = data;
+  assert.equal(rows[0].state,'complete');
+  assert.equal(rows[1].state,'stopped');
+  assert.equal(rows[1].text,'<svg>');
+  assert.equal(calls.length,2);
+});
+
+test('closed output, terminal failures, tools and legacy requests never start a second generation', async t => {
+  for (const [code, text, marker] of [
+    ['MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE','','legacy'],
+    ['MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE','','denied'],
+    ['MODEL_SERVICE_LLM_INCOMPLETE','<svg>','denied'],
+    ['MODEL_SERVICE_CODEX_SIGNIN_REQUIRED',''],['MODEL_SERVICE_CODEX_RATE_LIMITED','<svg>'],
+    ['MODEL_SERVICE_CODEX_PROXY_REQUIRED',''],['MODEL_SERVICE_ACCESS_DENIED',''],
+    ['MODEL_SERVICE_LLM_OUTPUT_LIMIT','<svg>'],['MODEL_SERVICE_OPERATION_FAILED',''],
+    ['MODEL_SERVICE_OPERATION_FAILED','<html><svg></svg></html>','closed'],
+    ['MODEL_SERVICE_OPERATION_FAILED','<svg>','tool'],
+  ]) {
+    const { call, calls, subscribe } = fixture(t);
+    const body = { ...requestBody(), retryTransient:marker !== 'legacy' };
+    await call('start',{body});
+    await setImmediate();
+    calls[0].onPreview(text);
+    if (marker === 'tool') calls[0].onTool({index:0,name:'tool',state:'started'});
+    calls[0].reject(Object.assign(Error(code),marker === 'denied' ? {retryable:false} : {}));
+    await setImmediate();
+    assert.equal((await call('current')).body.data.job.running,false,code);
+    const live = await subscribe(body.id);
+    const {data} = (await live.frames.next()).value;
+    assert.equal(data.code,marker === 'closed' ? 'MODEL_SERVICE_LLM_INCOMPLETE' : code);
+    assert.equal(data.text,text);
+    assert.equal(calls.length,1);
+    await live.frames.return();
+  }
+});
+
+test('retry rechecks permission and preserves the longer draft on another interruption', {timeout:8000}, async t => {
+  await Promise.all([true,false].map(async revoke => {
+    const {call, calls, access, subscribe} = fixture(t);
+    const body = { ...requestBody(), retryTransient:true };
+    await call('start',{body});
+    const stream = await subscribe(body.id);
+    calls[0].onPreview('<svg>first draft');
+    calls[0].reject(Object.assign(Error('lost'),{code:'ECONNRESET'}));
+    assert.equal((await stream.frames.next()).value.data.retrying,true);
+    if (revoke) access.model = false;
+    else {
+      for (let i = 0; i < 200 && calls.length < 2; i++) await delay(25);
+      calls[1].onPreview('<svg>');
+      calls[1].reject(Error('MODEL_SERVICE_LLM_INCOMPLETE'));
+    }
+    let last;
+    for await (const {data} of stream.frames) last=data;
+    assert.equal(last.state,'error');
+    assert.equal(last.code,revoke ? 'MODEL_SERVICE_ACCESS_DENIED' : 'MODEL_SERVICE_LLM_INCOMPLETE');
+    assert.equal(last.text,revoke ? undefined : '<svg>first draft');
+    assert.equal(calls.length,revoke ? 1 : 2);
+  }));
+});
 
 test('losing the start request and closing a pending subscriber leave the same job available', { timeout: 4000 }, async t => {
   const { call, calls, subscribe } = fixture(t);

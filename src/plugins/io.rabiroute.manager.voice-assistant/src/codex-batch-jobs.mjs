@@ -28,7 +28,7 @@ export function codexBatchJobOperations(owner, run, authorizeModel, replyError, 
     const { id, ids, model, reasoningEffort } = input.body;
     if (input.body.input !== prompt) throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
     const detached = { request:input.request, body:input.body, signal:lifecycle.signal };
-    const batch = await prepareCodexBatch(detached, owner, run, authorizeModel, replyError, true);
+    const batch = await prepareCodexBatch(detached, owner, run, authorizeModel, replyError, { writable });
     writable();
     const job = {
       info:{ id, ids, model, reasoningEffort, start:Date.now() },
@@ -43,7 +43,7 @@ export function codexBatchJobOperations(owner, run, authorizeModel, replyError, 
 
   function receipt(job) {
     return {status:200, headers:{'cache-control':'private, no-store'}, body:{code:0, data:{
-      job:job ? {...job.info, running:job.state.running} : null,
+      job:job ? {...job.info, running:job.state.running} : null, retrySupported:true,
     }}};
   }
 
@@ -88,13 +88,13 @@ export function codexBatchJobOperations(owner, run, authorizeModel, replyError, 
           path:suffix.includes(':id') ? {...empty,required:['id'],properties:{id}} : empty,
           headers:contract.request.headers, query:empty, ...(stream && {deadlineMs:contract.request.deadlineMs}),
           body:action === 'start' ? { ...body, schema:{ ...body.schema,
-            required:[...body.schema.required,'id'], properties:{...body.schema.properties,id,input:{const:prompt}},
+            required:[...body.schema.required,'id'], properties:{...body.schema.properties,id,input:{const:prompt},retryTransient:{type:'boolean'}},
           }} : {kind:'none'},
         },
         responses:{200:stream ? {...events,stream:{...events.stream,cancellation:'Disconnect only this subscriber.'}} : json,
           400:json,403:json,409:json,503:json},
         effects:{ mode:read ? 'read' : action === 'stop' ? 'cancel-model-service-inference' : contract.effects.mode,
-          description:action === 'start' ? contract.effects.description : description },
+          description:action === 'start' ? 'One request per account. With retryTransient, a transient failure may use one more request on that account within the same ten minutes.' : description },
         recovery:{strategy:'read-back',description:'Check the current job and reconnect by ID. Never replay a start.'},
         validators:[...contract.validators,{id:'local-pelican-job',description:'Only this PC may manage the fixed pelican test.'}],
       },

@@ -8,6 +8,12 @@ const searchModels = ['gpt-6-luna', 'gpt-6.2-sol'];
 const rateLimited = 'MODEL_SERVICE_CODEX_RATE_LIMITED';
 const signInRequired = 'MODEL_SERVICE_CODEX_SIGNIN_REQUIRED';
 
+function proxyFailure(issue, cause) {
+  const error = codexFailure(issue);
+  if (cause.retryable === false) error.retryable = false;
+  return error;
+}
+
 export function codexSubscriptionServices({ confirmed, lifecycleSignal, importedAccounts = async () => [], discoverModels = discoverDshCodexModels, readQuota = readDshCodexQuota, searchAccount = searchWithDshCodex, snapshots, catalogSnapshots } = {}) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), lifecycleSignal, signal].filter(Boolean));
   const idFor = (identity, model) => 'codex-sub-' + createHash('sha256').update(identity + '\0' + model).digest('hex').slice(0, 40);
@@ -36,7 +42,7 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
     try { return await request(account); }
     catch (error) {
       const issue = codexIssue(error);
-      if (isCodexProxyIssue(issue)) throw codexFailure(issue);
+      if (isCodexProxyIssue(issue)) throw proxyFailure(issue, error);
       if (error?.status === 403) throw codexFailure('access_denied');
       if (error?.status !== 401 || !importedAccounts.renewRejected) throw error;
       signal.throwIfAborted();
@@ -46,7 +52,7 @@ export function codexSubscriptionServices({ confirmed, lifecycleSignal, imported
       try { return await request(renewed); }
       catch (retryError) {
         const retryIssue = codexIssue(retryError);
-        if (isCodexProxyIssue(retryIssue)) throw codexFailure(retryIssue);
+        if (isCodexProxyIssue(retryIssue)) throw proxyFailure(retryIssue, retryError);
         if (retryError?.status === 401) throw codexFailure('session_rejected');
         throw retryError;
       }

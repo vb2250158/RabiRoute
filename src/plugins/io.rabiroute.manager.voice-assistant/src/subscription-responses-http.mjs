@@ -173,7 +173,9 @@ export async function openCodexResponse(url, { method, signal, headers, body, re
     // denial must never be treated as an upstream account or token rejection.
     if (response.statusCode === 407 || (response.socket && !response.socket.encrypted)) {
       response.destroy();
-      throw codexFailure('proxy_unavailable');
+      const error = codexFailure('proxy_unavailable');
+      if (response.statusCode >= 400 && response.statusCode < 500) error.retryable = false;
+      throw error;
     }
     response.once('close', () => agent.destroy());
     return response;
@@ -300,7 +302,9 @@ export async function readSubscriptionText(response, onPreview, onUsage, onTool,
       if (completed || ['response.failed', 'response.incomplete', 'error'].includes(event.type)) {
         const sample = observedResponseTokens(event.response);
         if (sample) onUsage?.(sample);
-        if (!completed) break;
+        // Explicit provider failures (including quota and content limits) are
+        // not transport EOFs. Keep the public error free of provider details.
+        if (!completed) throw Object.assign(Error('MODEL_SERVICE_LLM_INCOMPLETE'), { retryable:false });
         if (Array.isArray(event.response?.output)) {
           event.response.output.forEach((item, outputIndex) => {
             reportTool(item, outputIndex, true, onTool);
@@ -310,7 +314,7 @@ export async function readSubscriptionText(response, onPreview, onUsage, onTool,
         }
         const output = outputText();
         if (output.trim()) return output;
-        break;
+        throw Object.assign(Error('MODEL_SERVICE_LLM_INCOMPLETE'), { retryable:false });
       }
     }
   } finally {

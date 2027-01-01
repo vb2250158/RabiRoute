@@ -122,7 +122,9 @@ Under Model services → Codex API, open the account list and click an account o
 
 In **Batch pelican test**, select an account’s thumbnail or status to inspect its latest result. Choose a model and reasoning effort, check accounts and select **Start test**. The browser remembers the model and effort. Switching models keeps compatible selections. **Verified** indicates a previous successful call on this account. For models listed on other accounts, manually check an unlisted account to try it locally. **Select available** skips unverified trials.
 
-Requests run concurrently using subscription quota without switching desktop login. You can close the dialog or browser. Keep RabiRoute running on this PC. Select **View running test** to return to the progress grid, then select a card for output and tool activity. Each request can take up to ten minutes. **Stop all** cancels unfinished requests. Submitted requests may still use quota.
+Requests run concurrently using subscription quota without switching desktop login. You can close the dialog or browser. Keep RabiRoute running on this PC. Select **View running test** to return to the progress grid, then select a card for output and tool activity.
+
+Automatic retry is on by default. After a proxy interruption, temporary service failure or dropped stream, the test first tries to preview a complete SVG already received. Otherwise it can generate again once on the same account and model. Both attempts share a ten-minute limit. The retry may use extra quota. Clear the checkbox before starting to opt out. **Stop all** cancels pending retries too. Sign-in, quota and permission errors and requests with tool activity skip automatic retry.
 
 Some models draw with HTML and CSS instead of SVG. Complete CSS-only animations play in thumbnails, the grid and the detail view with the **CSS animation** label. Reopen the test dialog after updating to preview compatible saved results without running the test again. Select **View source** in the detail view to check the original output.
 
@@ -137,6 +139,8 @@ The results show remaining quota for each time window. Refreshing quota does not
 `POST /api/model-services/codex-batch` accepts `ids` (1–64 same-model Codex service IDs), `model`, `input` and `reasoningEffort` (`low`, `medium`, `high`, `xhigh`). SSE `progress` events carry output snapshots, tool status and terminal results by `index`. Do not replay disconnected requests. Single `generate-text` calls also accept optional `reasoningEffort`.
 
 Local background tests use `POST /start` under the same path with a UUID v4 `id` and the fixed pelican test prompt. The running plugin holds the current or most recent batch in memory. Use `GET /current` to check the job, `GET /:id/events` to subscribe to snapshots and progress, and `DELETE /:id` to stop that batch. Disconnecting a reader leaves generation running. If a start receipt is lost, read back the original job without resubmitting.
+
+When `GET /current` returns `data.retrySupported=true`, clients can send `retryTransient:true` in `POST /start`. Omitting it keeps the single attempt. Progress frames include `retrying:true` during backoff and `attempt:2` on the second attempt. Replace text at the supplied `offset`.
 
 Configure standalone search providers under **Model services → API management → Search services**. Grant access in the API key's model permissions and call the service through `/search`.
 

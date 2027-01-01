@@ -15,6 +15,16 @@ import { createMachineQuotaProxy, readSubscriptionText, requireCodexProxy, withS
 
 const event = obj => "data: " + JSON.stringify(obj) + "\n\n";
 
+test("only an interrupted stream permits recovery, never an explicit provider rejection", async () => {
+  const delta = event({ type:"response.output_text.delta", delta:"<svg>" });
+  for (const type of ['response.failed','response.incomplete','error']) {
+    await assert.rejects(readSubscriptionText(Readable.from([delta, event({type})])),
+      { message:'MODEL_SERVICE_LLM_INCOMPLETE', retryable:false });
+  }
+  await assert.rejects(readSubscriptionText(Readable.from([delta])),
+    error => error.message === 'MODEL_SERVICE_LLM_INCOMPLETE' && error.retryable !== false);
+});
+
 test("subscription text retains the final usage snapshot with cached input included only once", async () => {
   const samples = [];
   const reported = {
@@ -322,7 +332,7 @@ test('a refused or rejected CONNECT cannot reach the origin or invalidate an acc
   const account = { proxyUrl: 'http://127.0.0.1:' + port, accountId: 'example', accessToken: 'fixture', refreshToken: 'fixture' };
   const unavailable = { message: 'MODEL_SERVICE_CODEX_PROXY_UNAVAILABLE', quotaIssue: 'proxy_unavailable' };
   await assert.rejects(refreshSubscriptionAccount('codex', account, AbortSignal.timeout(3000)), unavailable);
-  await assert.rejects(readDshCodexQuota(account, AbortSignal.timeout(3000)), unavailable);
+  await assert.rejects(readDshCodexQuota(account, AbortSignal.timeout(3000)), { ...unavailable, retryable:false });
   await new Promise(resolve => proxy.close(resolve));
   await assert.rejects(generateWithDshCodex(account, 'model', 'test', [], AbortSignal.timeout(3000)), unavailable);
   assert.deepEqual(tunnels, [['auth.openai.com:443', false, 0], ['chatgpt.com:443', false, 0]]);

@@ -152,6 +152,78 @@ test("gaps never generate a false preview and stopping retains partial text with
   assert.equal(result.text, "<svg></svg>");
 });
 
+test("retry keeps the interrupted source until the first replacement, then applies only the new offsets", () => {
+  const item = row();
+  const old = "<svg>interrupted";
+  const tools = [{ index: 0, name: "demo", state: "completed" }];
+  applyPelicanFrame(item, { index: 0, state: "output", retrying: true, text: old, tools, code: "INCOMPLETE" }, String, t);
+  assert.equal(item.phase, "retry-wait");
+  assert.equal(item.reason, "INCOMPLETE");
+  assert.equal(item.text, old);
+  assert.deepEqual(item.tools, tools);
+  assert.equal(item.end, undefined);
+  const retry = { index: 0, state: "output", attempt: 2, offset: 0 };
+  applyPelicanFrame(item, { ...retry, text: "", tools: [] }, String, t);
+  assert.equal(item.phase, "output");
+  assert.equal(item.attempt, 2);
+  assert.equal(item.reason, undefined);
+  assert.equal(item.text, old);
+  assert.deepEqual(item.tools, []);
+  applyPelicanFrame(item, { ...retry, text: "<svg>new" }, String, t);
+  assert.equal(item.text, "<svg>new");
+  applyPelicanFrame(item, { ...retry, state: "complete", text: "</svg>", offset: 8, end: 21 }, String, t);
+  assert.equal(item.text, "<svg>new</svg>");
+  assert.equal(item.phase, "ready");
+  assert.equal(item.start, 5);
+  assert.equal(item.end, 21);
+});
+
+test("retry snapshots can skip waiting or all intermediate frames and restore the server's final source", () => {
+  for (const state of ["error", "stopped", "complete"]) {
+    const item = row();
+    const retry = { index: 0, attempt: 2, offset: 0 };
+    if (state !== "complete") {
+      applyPelicanFrame(item, { ...retry, state: "output", text: "short" }, String, t);
+      assert.equal(item.attempt, 2);
+      assert.equal(item.text, "short");
+    }
+    const text = state === "complete" ? "<svg></svg>" : "<svg>original";
+    applyPelicanFrame(item, { ...retry, state, text, code: "HTTP_502", end: 16 }, String, t);
+    assert.equal(item.attempt, 2);
+    assert.equal(item.phase, state === "complete" ? "ready" : state);
+    assert.equal(item.text, text);
+    assert.equal(item.reason, state === "error" ? "HTTP_502" : undefined);
+    applyPelicanFrame(item, { ...retry, state: "output", text: "late" }, String, t);
+    assert.equal(item.text, text);
+  }
+});
+
+for (const [capability, checked] of [[undefined, true], [false, true], ["true", true], [true, false], [true, true]] as const) {
+  test(`retry option requires advertised boolean support (${typeof capability} ${capability}) and consent (${checked})`, async ctx => {
+    const scope = effectScope();
+    ctx.after(() => scope.stop());
+    const state = scope.run(() => usePelicanJob(computed(() => new Map()), t, String, () => {}))!;
+    const posts: Record<string, unknown>[] = [];
+    ctx.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      if (url.endsWith("/current")) return Response.json({ code: 0, data: { job: null, retrySupported: capability } });
+      if (url.endsWith("/events")) return new Response("");
+      const input = JSON.parse(String(init.body));
+      posts.push(input);
+      const job = { id: input.id, ids: input.ids, model: input.model, start: 1, running: false };
+      return Response.json({ code: 0, data: { job, retrySupported: true } });
+    });
+    await state.sync();
+    assert.equal(state.retrySupported.value, capability === true);
+    assert.equal(state.retryTransient.value, true);
+    if (!checked) state.retryTransient.value = false;
+    await state.sync({ ids: ["test"], trials: [], model: "demo", reasoningEffort: "medium" });
+    assert.equal(posts.length, 1);
+    if (capability === true && checked) assert.equal(posts[0].retryTransient, true);
+    else assert.equal("retryTransient" in posts[0], false);
+    assert.equal(state.retrySupported.value, true);
+  });
+}
+
 test("a blocked batch keeps the original proxy code after localization and does not replay the request", async ctx => {
   let posts = 0;
   ctx.mock.method(globalThis, "fetch", async (url: string) => {

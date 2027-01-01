@@ -64,7 +64,7 @@ function toolStatus(state:string) {
   return state === 'completed' ? t('已完成','Completed') : state === 'started' ? t('调用中','Calling')
     : state === 'failed' ? t('未完成','Incomplete') : t('已报告','Reported');
 }
-const { job, rows, running, syncing, warning, cacheError, unseen, saved, stopping, sync, stop, markViewed } =
+const { job, rows, running, syncing, warning, cacheError, unseen, saved, stopping, retrySupported, retryTransient, sync, stop, markViewed } =
   usePelicanJob(names, t, reason, onFrame, quotas);
 const entry = computed(() => running.value ? t("查看正在进行的测试", "View running test")
   : unseen.value ? t("查看测试结果", "View test results") : title.value);
@@ -163,9 +163,20 @@ const errors = computed(() => results.value.filter(r => r.phase === 'error').len
 const stopped = computed(() => results.value.filter(r => r.phase === 'stopped').length);
 const elapsed = (r: Result) => Math.max(0, ((r.end ?? now.value.getTime()) - r.start) / 1000).toFixed(1) + ' s';
 function status(r: Result) {
+  if (r.attempt !== 2) return phaseLabel(r);
+  return r.end === undefined ? t("正在重试", "Retrying") : t("已重试", "Retried") + " · " + phaseLabel(r);
+}
+function statusColor(r: Result) {
+  if (r.phase === "retry-wait") return "text-warning";
+  if (r.phase === "error") return "text-error";
+  if (r.html) return "text-success";
+  if (r.attempt === 2 && r.end === undefined) return "text-primary";
+}
+function phaseLabel(r: Result) {
   switch (r.phase) {
     case "sending": return t("正在提交","Submitting");
     case "waiting": return t("等待首字","Waiting for output");
+    case "retry-wait": return t("等待自动重试", "Waiting to retry");
     case "output": return r.tools?.some(tool => tool.state === 'started') ? t("工具调用中","Calling tool") : r.text ? t("正在输出","Streaming") : t("等待正文","Waiting for text");
     case "ready": return t("可预览","Ready");
     case "css": return t("CSS 动画","CSS animation");
@@ -354,6 +365,8 @@ onBeforeUnmount(() => {
           <div class="tools">
             <v-btn variant="text" color="primary" @click="selected = enabled.filter(a=>!a.trial || selected.includes(a.id)).map(a => a.id)">{{ t("全选可用账号","Select available") }}</v-btn>
             <v-btn variant="text" @click="selected = []">{{ t("清空","Clear") }}</v-btn>
+            <v-checkbox v-if="retrySupported" v-model="retryTransient" density="compact" color="primary" hide-details class="flex-grow-0"
+              :label="t('连接或输出中断时自动重试 1 次（可能额外消耗额度）', 'Retry once if the connection or output drops (may use extra quota)')" />
             <span>{{ t("已选","Selected") }} {{ picked.length }} / {{ choices.length }}</span>
           </div>
           <p v-if="enabled.some(a=>a.trial)" class="hint mb-2">{{ t("全选会跳过未列出此模型的账号。可单独勾选试用，成功后会记住。","Select all skips unlisted accounts. Check them individually to try. Successful calls are remembered.") }}</p>
@@ -389,7 +402,9 @@ onBeforeUnmount(() => {
               <span v-else class="last-result empty">{{ t("未测试","Not tested") }}</span>
             </div>
           </div>
-          <p class="hint">{{ t("每个勾选的账号消耗一次请求额度。测试开始后可以关闭页面。","Each checked account uses one request. You can close the page after starting.") }}</p>
+          <p class="hint">{{ retrySupported && retryTransient
+            ? t("每个勾选的账号最多发起两次请求。测试开始后可以关闭页面。","Each checked account can make up to two requests. You can close the page after starting.")
+            : t("每个勾选的账号消耗一次请求额度。测试开始后可以关闭页面。","Each checked account uses one request. You can close the page after starting.") }}</p>
         </template>
         <template v-else-if="results.length">
           <div ref="resultsTop" class="summary" aria-live="polite">
@@ -419,11 +434,11 @@ onBeforeUnmount(() => {
                 <pre v-else-if="r.text" dir="ltr">{{ r.text.slice(-600) }}</pre>
                 <template v-else>
                   <v-progress-circular v-if="!r.end" indeterminate size="26" width="3" color="secondary" />
-                  <span :class="{'text-error':r.phase==='error'}">{{ status(r) }}</span>
+                  <span :class="statusColor(r)">{{ status(r) }}</span>
                 </template>
               </div>
               <div class="line tile-info">
-                <span v-if="r.text" :class="{'text-success':r.html,'text-error':r.phase==='error'}">{{ status(r) }}</span>
+                <span v-if="r.text" :class="statusColor(r)">{{ status(r) }}</span>
                 <span v-if="r.text">{{ r.text.length }} {{ t("字","chars") }}</span>
                 <span v-if="r.tools?.length">{{ r.tools[r.tools.length - 1].name }} · {{ toolStatus(r.tools[r.tools.length - 1].state) }}</span>
                 <div class="tile-actions">
@@ -440,7 +455,7 @@ onBeforeUnmount(() => {
                 <CodexQuotaSummary :account="byId.get(r.account)" />
                 <span class="line">
                   <v-progress-circular v-if="!r.end" indeterminate size="13" width="2" color="secondary" />
-                  <span :class="{'text-success':r.html,'text-error':r.phase==='error'}">{{ status(r) }}</span>
+                  <span :class="statusColor(r)">{{ status(r) }}</span>
                   <span v-if="r.text">{{ r.text.length }} {{ t("字","chars") }}</span>
                   <time>{{ elapsed(r) }}</time>
                 </span>
@@ -457,18 +472,19 @@ onBeforeUnmount(() => {
                 <span v-if="!result.tools?.length">{{ t("未收到工具调用","No tool calls reported") }}</span>
                 <span v-for="tool in result.tools" :key="tool.index">{{ tool.name }} · {{ toolStatus(tool.state) }}</span>
               </div>
+              <p v-if="result.phase==='retry-wait'" class="hint">{{ result.reason }}</p>
               <p v-if="result.phase==='recovered'" class="hint">{{ t("未收到完成确认，已用收到的源码恢复预览。","Completion unconfirmed. Preview restored from received source.") }}</p>
               <div v-if="result.html" :class="{ 'css-detail': result.phase === 'css' }">
                 <iframe :key="result.service" :sandbox="result.phase === 'css' ? '' : 'allow-scripts'" referrerpolicy="no-referrer"
                   :srcdoc="result.html" :title="result.name" />
               </div>
               <div v-else-if="result.text" class="live">
-                <div class="line"><strong>{{ result.end ? status(result) : t("实时输出","Live output") }}</strong>{{ result.text.length }} {{ t("字","chars") }}</div>
+                <div class="line"><strong :class="statusColor(result)">{{ result.phase === 'output' && !result.attempt ? t("实时输出","Live output") : status(result) }}</strong>{{ result.text.length }} {{ t("字","chars") }}</div>
                 <pre ref="source" :key="result.service">{{ result.text }}</pre>
               </div>
               <div v-else class="waiting">
                 <v-progress-circular v-if="!result.end" indeterminate size="36" width="3" color="secondary" />
-                <strong>{{ status(result) }}</strong>
+                <strong :class="statusColor(result)">{{ status(result) }}</strong>
                 <span v-if="!result.end">{{ t("收到内容后会在这里实时显示源码。","Source will appear here as output arrives.") }}</span>
                 <span v-else-if="result.phase==='stopped'">{{ t("已提交的请求仍可能消耗额度。","Submitted requests may still use quota.") }}</span>
               </div>
