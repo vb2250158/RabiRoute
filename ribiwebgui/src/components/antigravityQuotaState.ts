@@ -10,15 +10,12 @@ export function quotaGroupName(name: string, english: boolean) {
   return name;
 }
 
-export function quotaFormats(english: boolean) {
-  const locale = english ? "en" : "zh-CN";
-  return {
-    percent: new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 20 }),
-    reset: new Intl.DateTimeFormat(locale, {
-      month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    }),
-    full: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "long" }),
-  };
+export function quotaWindows(group: Group) {
+  return group.buckets.map(bucket => ({
+    durationMinutes: bucket.windowMinutes,
+    remainingPercent: bucket.remainingFraction * 100,
+    resetsAt: bucket.resetsAt,
+  })).sort((a, b) => a.durationMinutes - b.durationMinutes);
 }
 
 function validBucket(value: Bucket) {

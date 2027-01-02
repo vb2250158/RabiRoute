@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "../i18n/index";
-import { codexQuotaMessage, quotaTone, quotaWindowName, type QuotaAccount } from "./modelQuotaPresentation";
+import { codexQuotaMessage, quotaCountdown, type QuotaAccount } from "./modelQuotaPresentation";
 import type { DesktopAccountView } from "./codexDesktopAccount";
+import QuotaPeriods from "./QuotaPeriods.vue";
 import CodexDesktopAction from "./CodexDesktopAction.vue";
 import CodexDesktopNotice from "./CodexDesktopNotice.vue";
 import QuotaAccountNote from "./QuotaAccountNote.vue";
@@ -18,28 +19,8 @@ const orderedAccounts = computed(() => {
   return current ? [current, ...props.accounts.filter(account => account !== current)] : props.accounts;
 });
 const locale = computed(() => isEnglish.value ? "en" : "zh-CN");
-const percent = computed(() => new Intl.NumberFormat(locale.value, { style: "percent", maximumFractionDigits: 1 }));
 const points = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }));
 const cny = computed(() => new Intl.NumberFormat(locale.value, { style: "currency", currency: "CNY", maximumFractionDigits: 3 }));
-function resetCountdown(resetsAt: string, expires = false) {
-  const reset = Date.parse(resetsAt);
-  if (!Number.isFinite(reset)) return expires ? label("到期时间未知", "Expiry time unknown") : label("重置时间未知", "Reset time unknown");
-  const remaining = reset - props.now;
-  if (remaining <= 0) return expires ? label("已到期", "Expired") : label("重置时间已到", "Reset time reached");
-  const totalMinutes = Math.ceil(remaining / 60_000);
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
-  const parts = [
-    days ? label(`${days} 天`, `${days}d`) : "",
-    days || hours ? label(`${hours} 小时`, `${hours}h`) : "",
-    label(`${minutes} 分钟`, `${minutes}m`),
-  ];
-  return parts.filter(Boolean).join(" ") + (expires ? label(" 后到期", " until expiry") : label(" 后重置", " until reset"));
-}
-
-const windowName = (minutes: number | null) => quotaWindowName(minutes, label);
-
 </script>
 
 <template>
@@ -79,26 +60,15 @@ const windowName = (minutes: number | null) => quotaWindowName(minutes, label);
           <span v-else-if="isEnglish"><strong class="model-quota-credit">{{ points.format(credit.remaining) }}</strong> credits left</span>
           <span v-else>剩余 <strong class="model-quota-credit">{{ points.format(credit.remaining) }}</strong> 积分</span>
           <time v-if="credit.resetsAt" class="model-quota-reset" :datetime="credit.resetsAt">
-            {{ resetCountdown(credit.resetsAt) }}
+            {{ quotaCountdown(credit.resetsAt, now, label) }}
           </time>
           <time v-else-if="credit.expiresAt" class="model-quota-reset" :datetime="credit.expiresAt">
-            {{ resetCountdown(credit.expiresAt, true) }}
+            {{ quotaCountdown(credit.expiresAt, now, label, true) }}
           </time>
         </p>
         <div v-for="bucket in account.buckets" :key="bucket.id">
           <p v-if="bucket.name">{{ bucket.name }}</p>
-          <p v-for="(window, index) in bucket.windows" :key="index" class="model-quota-period" :data-tone="quotaTone(window.remainingPercent)">
-            <span class="model-quota-reading">
-              <span class="model-quota-balance">{{ windowName(window.durationMinutes) }}
-                {{ label("剩余", "left") }} <strong class="model-quota-percent">{{ percent.format(window.remainingPercent / 100) }}</strong>
-              </span>
-              <time v-if="window.resetsAt" class="model-quota-reset" :datetime="window.resetsAt">
-                {{ resetCountdown(window.resetsAt) }}
-              </time>
-            </span>
-            <meter min="0" max="100" :value="window.remainingPercent"
-              :aria-label="windowName(window.durationMinutes) + ' · ' + label('剩余额度', 'Quota remaining')" />
-          </p>
+          <QuotaPeriods :windows="bucket.windows" :now="now" />
         </div>
       </div>
       <div v-if="desktop && account.id" class="quota-desktop-action">
@@ -133,7 +103,6 @@ const windowName = (minutes: number | null) => quotaWindowName(minutes, label);
   .quota-detail .model-quota-account { grid-template-columns: minmax(0, 1fr); }
 }
 .account-windows { display:grid; gap:8px; min-width:0; }
-.quota-detail .model-quota-period meter { inline-size: 100%; }
 .quota-detail .model-quota-reading { justify-content: space-between; }
 .model-quota-account { min-width: 0; }
 .model-quota-account-name { color: var(--rr-text); word-break: break-all; text-wrap: balance; }
@@ -142,19 +111,6 @@ const windowName = (minutes: number | null) => quotaWindowName(minutes, label);
 .model-quota-reading {
   width:100%; display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:2px 8px; font-variant-numeric:tabular-nums;
 }
-.model-quota-period {
-  --quota-fill: var(--rr-accent);
-  --quota-number: var(--rr-accent-text);
-  display:grid; grid-template-columns:minmax(0,1fr); justify-items:start; gap:5px; padding-block:3px;
-}
-.model-quota-period[data-tone="low"] { --quota-fill: var(--rr-warning-text); --quota-number: var(--rr-warning-text); }
-.model-quota-period[data-tone="empty"] { --quota-fill:var(--rr-error-text); --quota-number:var(--rr-error-text); }
-.model-quota-percent { color:var(--quota-number); font-size:15px; font-weight:650; }
-.model-quota-balance { overflow-wrap:anywhere; }
-.model-quota-period meter { appearance: none; inline-size: 100%; block-size: 6px; margin: 0; }
-.model-quota-period meter::-webkit-meter-bar { background: var(--rr-border); border: none; border-radius: var(--rr-radius-s); }
-.model-quota-period meter::-webkit-meter-optimum-value { background: var(--quota-fill); border-radius: var(--rr-radius-s); }
-.model-quota-period meter::-moz-meter-bar { background: var(--quota-fill); border-radius: var(--rr-radius-s); }
 .model-quota-reset { color:var(--rr-muted); font-size:12px; }
 .model-quota-credit { color: var(--rr-text); }
 </style>

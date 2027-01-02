@@ -20,6 +20,8 @@ export function mediaQuotaReader(provider, row, env = process.env, fetcher = fet
     return { identity: token, async read(signal) {
       const body = await readJson(fetcher, 'https://api.autodl.com/api/v1/dev/wallet/balance',
         { method: 'POST', headers: { authorization: token } }, signal);
+      // The wallet can report an authorization failure with HTTP 200.
+      if (body?.code === 'AuthorizeFailed') throw Error(authError);
       const amount = body?.data?.assets;
       if (body?.code !== 'Success' || !Number.isSafeInteger(amount)) throw Error(unavailable);
       return { buckets: [], credits: [{ remaining: amount / 1000, unit: 'cny', resetsAt: null }] };

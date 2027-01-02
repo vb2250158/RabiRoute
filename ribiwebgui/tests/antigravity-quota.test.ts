@@ -5,8 +5,8 @@ import { setImmediate as turn } from "node:timers/promises";
 import { parse } from "@vue/compiler-sfc";
 import { h } from "vue";
 import { renderToString } from "vue/server-renderer";
-import { createAntigravityQuota, quotaFormats, quotaGroupName } from "../src/components/antigravityQuotaState";
-import { quotaTone, quotaWindowName } from "../src/components/modelQuotaPresentation";
+import { createAntigravityQuota, quotaWindows, quotaGroupName } from "../src/components/antigravityQuotaState";
+import { quotaCountdown, quotaTone, quotaWindowName } from "../src/components/modelQuotaPresentation";
 
 const path = "/api/agent-adapters/antigravityCli/quota";
 const groups = [
@@ -89,20 +89,27 @@ test("unmount cancels pending quota reads and late results cannot replace a new 
   close();
 });
 
-test("the service row preserves official groups, precise remaining percentages and individual reset times", async () => {
+test("the service row preserves official groups, consistent percentage precision and reset countdowns", async () => {
   const file = new URL("../src/components/AntigravityQuota.vue", import.meta.url);
   const template = parse(await readFile(file, "utf8")).descriptor.template!.content;
+  const periods = parse(await readFile(new URL("../src/components/QuotaPeriods.vue", import.meta.url), "utf8")).descriptor.template!.content;
   for (const english of [false, true]) {
     const label = (zh: string, en: string) => english ? en : zh;
     const html = await renderToString(h({
       template,
-      components: { VBtn: { template: "<button />" } },
-      setup: () => ({ groups, loading: false, failed: false, formats: quotaFormats(english), isEnglish: english, quotaGroupName,
+      components: {
+        VBtn: { template: "<button />" },
+        QuotaPeriods: { props: ["windows", "now"], template: periods,
+          setup: () => ({ label, quotaTone, quotaWindowName, quotaCountdown,
+            percent: new Intl.NumberFormat(english ? "en" : "zh-CN", { style: "percent", maximumFractionDigits: 1 }) }) },
+      },
+      setup: () => ({ groups, loading: false, failed: false, quotaClock: Date.parse("2027-01-04T08:30:00Z"), quotaWindows, isEnglish: english, quotaGroupName,
         label, quotaWindowName, quotaTone, refreshLabel: "Refresh", refresh() {} }),
     }));
     assert.match(html, />Gemini<\/span>/);
     assert.ok(html.includes(label(">Claude 和 GPT</span>", ">Claude and GPT</span>")));
-    assert.match(html, /98\.535%/);
+    assert.match(html, /98\.5%/);
+    assert.ok(html.includes(label("1 小时 0 分钟 后重置", "1h 0m until reset")));
     assert.match(html, /data-tone="empty"/);
     assert.match(html, /data-tone="low"/);
     assert.equal(html.match(/<meter /g)?.length, 4);

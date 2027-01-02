@@ -7,6 +7,23 @@ export function quotaWindowName(minutes: number | null, label: (zh: string, en: 
   return label(`${minutes} 分钟`, `${minutes}m`);
 }
 
+export function quotaCountdown(resetsAt: string, now: number, label: (zh: string, en: string) => string, expires = false) {
+  const reset = Date.parse(resetsAt);
+  if (!Number.isFinite(reset)) return expires ? label("到期时间未知", "Expiry time unknown") : label("重置时间未知", "Reset time unknown");
+  const remaining = reset - now;
+  if (remaining <= 0) return expires ? label("已到期", "Expired") : label("重置时间已到", "Reset time reached");
+  const totalMinutes = Math.ceil(remaining / 60_000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  const parts = [
+    days ? label(`${days} 天`, `${days}d`) : "",
+    days || hours ? label(`${hours} 小时`, `${hours}h`) : "",
+    label(`${minutes} 分钟`, `${minutes}m`),
+  ];
+  return parts.filter(Boolean).join(" ") + (expires ? label(" 后到期", " until expiry") : label(" 后重置", " until reset"));
+}
+
 export function quotaTone(remainingPercent: number) {
   if (remainingPercent <= 0) return "empty";
   if (remainingPercent <= 15) return "low";

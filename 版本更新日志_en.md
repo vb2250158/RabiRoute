@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core 0.1.252 shows the quota period, remaining percentage, progress bar and reset countdown consistently in model services, account quotas and CLI details. Voice Assistant 1.1.151 distinguishes AutoDL wallet authorization failures from a missing developer token and reports the workflow configuration separately.
+
 - Core 0.1.250, Voice Assistant 1.1.150 and Antigravity CLI 0.1.12 show remaining quota by CLI model group. Local peer proxies such as MiniMax can read the default route’s OpenCode Go quota and report recorded calls separately. Configure the AutoDL wallet and Volcengine balance and speech package queries on the model host.
 
 - Core 0.1.249 and Voice Assistant 1.1.149 show MiniMax image, video and speech models separately from the models listed by a local MiniMax proxy. The reference catalog adds H3 Highspeed, Lite and Max. Reference models cannot be invoked.

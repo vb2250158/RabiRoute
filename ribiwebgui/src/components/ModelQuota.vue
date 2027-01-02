@@ -8,6 +8,8 @@ import { useCodexAccountRemoval } from "./codexAccountRemoval";
 import { isMediaQuotaSource, type ModelQuotaSource } from "./modelLibraryPresentation";
 
 import MediaQuotaCredentials from "./MediaQuotaCredentials.vue";
+import QuotaPeriods from "./QuotaPeriods.vue";
+import { useQuotaClock } from "./useQuotaClock";
 import ModelQuotaReadings from "./ModelQuotaReadings.vue";
 import SubscriptionAccounts from "./SubscriptionAccounts.vue";
 import PelicanBatch from "./PelicanBatch.vue";
@@ -29,9 +31,7 @@ function manage(id?: string) {
 }
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
-const locale = computed(() => isEnglish.value ? "en" : "zh-CN");
-const quotaClock = ref(Date.now());
-const percent = computed(() => new Intl.NumberFormat(locale.value, { style: "percent", maximumFractionDigits: 1 }));
+const { quotaClock, updateQuotaClock } = useQuotaClock();
 const accountQuota = computed(() => !!props.source && props.source !== "codex");
 const buckets = ref<QuotaBucket[]>([]);
 const accounts = ref<QuotaAccount[]>([]);
@@ -107,31 +107,6 @@ const refreshLabel = computed(() => switchedSource.value && accounts.value.inclu
   : failed.value || accounts.value.some(account => account.unavailable || account.stale)
   ? label("重试", "Retry") : label("刷新额度", "Refresh quota"));
 let request: AbortController | undefined;
-let clockTimer: ReturnType<typeof setTimeout> | undefined;
-
-function updateQuotaClock() {
-  clearTimeout(clockTimer);
-  if (document.hidden) return;
-  quotaClock.value = Date.now();
-  clockTimer = setTimeout(updateQuotaClock, 60_000);
-}
-
-function resetCountdown(resetsAt: string, expires = false) {
-  const reset = Date.parse(resetsAt);
-  if (!Number.isFinite(reset)) return expires ? label("到期时间未知", "Expiry time unknown") : label("重置时间未知", "Reset time unknown");
-  const remaining = reset - quotaClock.value;
-  if (remaining <= 0) return expires ? label("已到期", "Expired") : label("重置时间已到", "Reset time reached");
-  const totalMinutes = Math.ceil(remaining / 60_000);
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
-  const parts = [
-    days ? label(`${days} 天`, `${days}d`) : "",
-    days || hours ? label(`${hours} 小时`, `${hours}h`) : "",
-    label(`${minutes} 分钟`, `${minutes}m`),
-  ];
-  return parts.filter(Boolean).join(" ") + (expires ? label(" 后到期", " until expiry") : label(" 后重置", " until reset"));
-}
 
 async function load(preload = false, afterLogin = false) {
   if (afterLogin) {
@@ -264,23 +239,12 @@ function handleToggle(event: Event) {
   if ((event.currentTarget as HTMLDetailsElement).open) void load();
 }
 
-function windowName(minutes: number | null): string {
-  if (!minutes) return label("额度周期", "Quota window");
-  if (minutes % 1440 === 0) return label(`${minutes / 1440} 天`, `${minutes / 1440}d`);
-  if (minutes % 60 === 0) return label(`${minutes / 60} 小时`, `${minutes / 60}h`);
-  return label(`${minutes} 分钟`, `${minutes}m`);
-}
-
 onMounted(() => {
   if (!props.source) return;
-  updateQuotaClock();
-  document.addEventListener("visibilitychange", updateQuotaClock);
   if (accountQuota.value) void load(true);
 });
 onBeforeUnmount(() => {
   request?.abort();
-  clearTimeout(clockTimer);
-  document.removeEventListener("visibilitychange", updateQuotaClock);
 });
 </script>
 
@@ -290,8 +254,11 @@ onBeforeUnmount(() => {
     <p v-else-if="unsupportedHost" role="status">{{ label("所选电脑还未支持额度查询", "The selected computer does not support quota reads yet") }}</p>
     <p v-else-if="failed && !accounts.length" role="status">{{ proxyFailure || label("暂时无法读取额度", "Could not read quota") }}</p>
     <p v-else-if="configurationRequired" role="status">{{ !canConfigure ? label("请在模型服务电脑上配置额度查询", "Configure quota on the model host")
-      : source === "autodl-comfyui" ? label("查询余额需开发者 Token", "Developer token required for balance")
+      : source === "autodl-comfyui" ? label("工作流已配置，查余额需开发者 Token", "Workflows connected. Balance requires a developer token")
       : label("查询余额和语音包需 AK / SK", "Access keys required for balance and speech packages") }}</p>
+    <p v-else-if="source === 'autodl-comfyui' && accounts[0]?.authorizationRequired" class="text-warning" role="status">
+      {{ label("工作流已配置，余额查询授权失败，请检查开发者 Token", "Workflows configured. Wallet authorization failed. Check the developer token.") }}
+    </p>
     <p v-else-if="source === 'peer-proxy' && !accounts.length" role="status">{{ proxyStatus }}</p>
     <p v-else-if="!accounts.length" role="status">{{ label("没有可查询的账号", "No account available") }}</p>
     <template v-else-if="accounts.length > 1">
@@ -367,7 +334,7 @@ onBeforeUnmount(() => {
       :accounts="accounts" :current-id="desktop?.currentId" :busy="desktop?.busy || !!removing" @refresh-desktop="refreshDesktop()" />
     <p v-if="proxyFailure && accounts.length" role="status" class="text-warning">{{ proxyFailure }}</p>
     <p v-if="source === 'peer-proxy' && proxyRequests !== undefined" class="quota-proxy-note">
-      <span v-if="proxyState === 'opencode-go'">OpenCode Go · </span>{{ label("本机累计调用", "Calls recorded locally") }} <strong>{{ proxyRequests.toLocaleString(locale) }}</strong>{{ label(" 次", "") }}
+      <span v-if="proxyState === 'opencode-go'">OpenCode Go · </span>{{ label("本机累计调用", "Calls recorded locally") }} <strong>{{ proxyRequests.toLocaleString(isEnglish ? "en" : "zh-CN") }}</strong>{{ label(" 次", "") }}
     </p>
     <div v-if="showQuotaLink || canConfigure" class="account-links ga-2">
       <MediaQuotaCredentials v-if="canConfigure && !deviceId && connectionId && (source === 'autodl-comfyui' || source === 'volcengine')"
@@ -394,14 +361,7 @@ onBeforeUnmount(() => {
           <p class="model-quota-note">{{ label("Codex CLI 当前登录账号", "Signed-in Codex CLI account") }}</p>
           <section v-for="bucket in buckets" :key="bucket.id" class="model-quota-bucket">
             <h3 v-if="buckets.length > 1 || bucket.name">{{ bucket.name || (bucket.id === "codex" ? "Codex" : bucket.id) }}</h3>
-            <dl v-for="(window, index) in bucket.windows" :key="index" class="model-quota-window">
-              <div><dt>{{ label("周期", "Window") }}</dt><dd>{{ windowName(window.durationMinutes) }}</dd></div>
-              <div><dt>{{ label("剩余", "Remaining") }}</dt><dd>{{ percent.format(window.remainingPercent / 100) }}</dd></div>
-              <div><dt>{{ label("下次刷新", "Next reset") }}</dt><dd>
-                <time v-if="window.resetsAt" :datetime="window.resetsAt">{{ resetCountdown(window.resetsAt) }}</time>
-                <span v-else>{{ label("未知", "Unknown") }}</span>
-              </dd></div>
-            </dl>
+            <QuotaPeriods :windows="bucket.windows" :now="quotaClock" />
           </section>
         </template>
       </template>
@@ -415,9 +375,7 @@ onBeforeUnmount(() => {
 .model-quota-content { margin-block-start: 8px; }
 .model-quota p, .model-quota h3, .model-quota dl, .model-quota dd { margin: 0; }
 .model-quota h3 { font-size: 14px; }
-.model-quota-window { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 8px 10px; background: var(--rr-input); border-radius: 6px; }
-.model-quota-window dt, .model-quota-note { font-size: 12px; color: var(--rr-muted-soft); }
-.model-quota-window dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.model-quota-note { font-size: 12px; color: var(--rr-muted-soft); }
 .model-quota-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
 .model-quota-summary > :not(.model-quota-refresh) { grid-column: 1; }
 .model-quota-summary p { margin: 0; }

@@ -19,6 +19,14 @@ test('AutoDL wallet converts the developer API units and preserves an empty bala
   assert.deepEqual(await quota.read(), { buckets: [], credits: [{ remaining: 0, resetsAt: null, unit: 'cny' }] });
 });
 
+test('AutoDL wallet distinguishes rejected credentials from an unavailable balance on HTTP 200', async () => {
+  const env = { RABIROUTE_AUTODL_DEVELOPER_TOKEN: 'fixture-token' };
+  for (const [code, message] of [['AuthorizeFailed', 'MODEL_SERVICE_MEDIA_SIGNIN_REQUIRED'], ['Busy', 'MODEL_SERVICE_PROVIDER_QUOTA_UNAVAILABLE']]) {
+    const quota = mediaQuotaReader('autodl-comfyui', {}, env, async () => Response.json({ code, msg: 'private', data: null }));
+    await assert.rejects(quota.read(), { message });
+  }
+});
+
 test('Volcengine separately signs the account balance and selected active TTS resource packs', async () => {
   const env = { RABIROUTE_VOLCENGINE_ACCESS_KEY_ID: 'fixture-access', RABIROUTE_VOLCENGINE_SECRET_ACCESS_KEY: 'fixture-secret',
     RABIROUTE_VOLCENGINE_SPEECH_PROJECT: 'speech-fixture' };
