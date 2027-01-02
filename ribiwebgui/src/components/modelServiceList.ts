@@ -15,28 +15,29 @@ const categories = [
   ["other", "其他", "other", "mdi-cube-outline"],
 ] as const;
 
+export type ModelServiceCount = { kind: string; count: number; label: string; icon: string };
+
 export type ModelServiceRow = {
   id: string;
   name: string;
   api?: ApiModelLibraryRow;
   cli?: LocalCliProvider;
-  counts: { kind: string; count: number; label: string; icon: string }[];
+  counts: ModelServiceCount[];
+  referenceCounts: ModelServiceCount[];
   references: number;
   visible: boolean;
 };
 
 function modelCounts(api: ApiModelLibraryRow | undefined, cli: LocalCliProvider | undefined, english: boolean) {
   const groups = new Map<string, Set<string>>();
-  const references = new Set<string>();
+  const referenceGroups = new Map<string, Set<string>>();
   function add(type: string | undefined, id: string, reference = false) {
     const kind = categories.some(([key]) => key === type) ? type! : "other";
-    if (reference) {
-      if (!groups.get(kind)?.has(id)) references.add(kind + ":" + id);
-      return;
-    }
-    references.delete(kind + ":" + id);
-    if (!groups.has(kind)) groups.set(kind, new Set());
-    groups.get(kind)!.add(id);
+    if (reference && groups.get(kind)?.has(id)) return;
+    if (!reference) referenceGroups.get(kind)?.delete(id);
+    const target = reference ? referenceGroups : groups;
+    if (!target.has(kind)) target.set(kind, new Set());
+    target.get(kind)!.add(id);
   }
   // Matched models are only a search preview. A workflow group can even hide them all.
   if (api?.catalog) {
@@ -45,14 +46,15 @@ function modelCounts(api: ApiModelLibraryRow | undefined, cli: LocalCliProvider 
   for (const model of cli?.models ?? []) add("llm", model.id);
   for (const model of cli?.imageModels ?? []) add("image", model.id);
   const workflow = api?.catalog?.workflows;
-  const counts = categories.flatMap(([kind, zh, en, icon]) => {
-    const count = groups.get(kind)?.size;
+  const summarize = (source: Map<string, Set<string>>) => categories.flatMap(([kind, zh, en, icon]) => {
+    const count = source.get(kind)?.size;
     if (!count) return [];
     const label = english ? `${en} ${workflow ? "workflow" : "model"}${count === 1 ? "" : "s"}`
       : `个${zh}${workflow ? "工作流" : "模型"}`;
     return [{ kind, count, label, icon }];
   });
-  return { counts, references: references.size };
+  const referenceCounts = summarize(referenceGroups);
+  return { counts: summarize(groups), referenceCounts, references: referenceCounts.reduce((sum, item) => sum + item.count, 0) };
 }
 
 export function modelServiceList(services: readonly ApiModelLibraryRow[], matches: readonly ApiModelLibraryRow[],
@@ -65,13 +67,14 @@ export function modelServiceList(services: readonly ApiModelLibraryRow[], matche
   function append(api?: ApiModelLibraryRow, cli?: LocalCliProvider) {
     const title = api?.name ?? cli!.label;
     const name = title.replace(/\s+(API|CLI)$/i, "").trim() || title;
-    const { counts, references } = modelCounts(api, cli, english);
+    const { counts, referenceCounts, references } = modelCounts(api, cli, english);
     const visible = !query || match(name) || counts.some(item => match(item.label))
+      || (references > 0 && (match("仅供查看") || match("Reference only") || referenceCounts.some(item => match(item.label))))
       || Boolean(api && (apiMatches.has(api.id) || match("支持 API") || match("Supports API")))
       || Boolean(cli && (match("支持 CLI") || match("Supports CLI") || cliModelLibraryMatches(cli, query)
         || cli.imageModels?.some(model => match(model.id) || match(model.label))
         || (cli.id === antigravityCliProviderId && match("反重力"))));
-    rows.push({ id: api?.id ?? "cli:" + cli!.id, name, api, cli, counts, references, visible });
+    rows.push({ id: api?.id ?? "cli:" + cli!.id, name, api, cli, counts, referenceCounts, references, visible });
   }
   for (const api of services) {
     // Only the subscription family owns this CLI. User-named compatible connections stay independent.

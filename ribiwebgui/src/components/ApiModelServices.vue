@@ -209,7 +209,7 @@ const arkStatus = computed(() => volcengineCatalogs.value.find(item => item.prov
 // Keep each quota reader mounted while filtering; clearing a search should not
 // re-query every upstream account or replace live results with old previews.
 const serviceRows = computed(() => {
-  if (!allServices.value || !props.search.trim() || props.focusedService) return rows.value;
+  if (!props.library && (!allServices.value || !props.search.trim() || props.focusedService)) return rows.value;
   return apiModelLibraryRows(entries.value, "", isEnglish.value, volcengineCatalogs.value);
 });
 const localCli = ref<InstanceType<typeof LocalCliCatalog>>();
@@ -823,7 +823,7 @@ onBeforeUnmount(() => {
             <template v-for="model in catalogDetail.catalog.allModels" :key="model.serviceId">
               <v-list-item :title="model.label"
                 :subtitle="catalogDetail.catalog.workflows ? model.abilities.slice(1).map(ability => ability.label).join(label('、', ', ')) || model.id
-                  : [categoryLabel(model.kind), model.id, model.catalogReference ? (catalogDetail.providerAccountId ? label('仅供查看', 'Reference only') : label('官方目录 · 权限待确认', 'Official catalog · access unverified')) : ''].filter(Boolean).join(' · ')"
+                : [categoryLabel(model.kind), model.id, model.catalogReference ? (catalogDetail.providerAccountId || model.catalogProvider === 'compatible' ? label('仅供查看', 'Reference only') : label('官方目录 · 权限待确认', 'Official catalog · access unverified')) : ''].filter(Boolean).join(' · ')"
                 :active="catalogModelId === model.serviceId" @click="catalogModelId = model.serviceId" />
               <section v-if="catalogDetail.catalog.workflows && catalogModelId === model.serviceId"
                 class="workflow-details" :aria-label="model.label">
@@ -842,7 +842,7 @@ onBeforeUnmount(() => {
             </template>
           </v-list>
           <template v-if="catalogModelId && !catalogDetail.catalog.workflows">
-            <ModelUsage v-if="!deviceId" :key="'usage:' + catalogModelId" :kind="selectedCatalogModel?.kind || defaultKind" :model-id="catalogModelId" />
+            <ModelUsage v-if="!deviceId && !selectedCatalogModel?.catalogReference" :key="'usage:' + catalogModelId" :kind="selectedCatalogModel?.kind || defaultKind" :model-id="catalogModelId" />
           </template>
         </v-card-text>
         <v-card-actions>

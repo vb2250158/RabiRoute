@@ -49,7 +49,7 @@ async function fixture(t,fetcher) {
   const stateRoot = await mkdtemp(join(tmpdir(),'mixed-models-'));
   const abort = new AbortController();
   t.mock.method(globalThis,'fetch',async (url,init)=>{
-    if (!['example.test','api.minimax.cn','opencode.ai'].includes(new URL(url).hostname)) return new Response(null,{status:404});
+    if (!['example.test','api.minimax.cn','127.0.0.1','opencode.ai'].includes(new URL(url).hostname)) return new Response(null,{status:404});
     return fetcher(url,init);
   });
   const args = {stateRoot,identity:{applicationGenerationId:'fixture',managerInstanceId:'test',activationId:'active'},
@@ -110,6 +110,25 @@ test('MiniMax reference rows fill gaps after discovery failure without implying 
   assert.deepEqual(rows.filter(r=>!r.catalogReference).map(r=>r.model).sort(),['MiniMax-M4','image-01']);
   assert.ok(rows.every(r=>r.invocation===null));
   assert.ok((await f.owner.sharedModelServices('tts',()=>true)).services.every(row=>!row.callable&&row.catalogReference));
+});
+
+test('an explicitly named local MiniMax proxy keeps live text models and adds reference media rows',async t=>{
+  const f = await fixture(t,async url=>{
+    if (new URL(url).hostname === '127.0.0.1') return Response.json({data:[{id:'MiniMax-M4'},{id:'minimax-m3'},{id:'minimax-h3-lite'},{id:'Other'},{id:'other'}]});
+    throw Error('offline');
+  });
+  const saved = await f.owner.saveModelService({provider:'compatible',kind:'llm',name:'MiniMax API',model:'MiniMax-M4',
+    endpoint:'http://127.0.0.1:18777/v1/chat/completions'},()=>{});
+  const rows=(await f.owner.modelServices('subscriptions')).services.filter(r=>r.connectionId===saved.id);
+  assert.deepEqual(new Set(rows.map(r=>r.kind)),new Set(['llm','image','video','tts']));
+  assert.equal(rows.filter(r=>r.kind==='video').length,7);
+  assert.deepEqual(rows.filter(r=>r.model.toLowerCase()==='minimax-m3').map(r=>r.model),['minimax-m3']);
+  assert.deepEqual(rows.filter(r=>r.model.toLowerCase()==='other').map(r=>r.model),['Other','other']);
+  assert.ok(rows.some(r=>r.model==='minimax-h3-lite'&&r.kind==='video'&&!r.catalogReference));
+  assert.ok(rows.filter(r=>r.kind!=='llm'||r.catalogReference).every(r=>r.invocation===null));
+  const reference = rows.find(r=>r.kind==='llm'&&r.catalogReference);
+  await assert.rejects(f.owner.chatModelServiceRevision(reference.id),/MODEL_SERVICE_LLM_UNAVAILABLE/);
+  assert.ok(rows.some(r=>r.kind==='llm'&&!r.catalogReference&&r.model==='MiniMax-M4'));
 });
 
 test('OpenCode keeps its dedicated IDs and gains manual siblings without a second lookup',

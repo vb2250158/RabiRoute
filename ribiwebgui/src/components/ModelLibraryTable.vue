@@ -116,16 +116,23 @@ function restoreFocus() {
             </td>
             <td>
               <template v-if="type === 'service'">
-                <div class="service-counts">
+                <div v-if="row.counts.length || !row.references" class="service-counts">
                   <span v-for="item in row.counts" :key="item.kind">
                     <v-icon :icon="item.icon" size="16" />
                     <span><strong>{{ item.count }}</strong> {{ item.label }}</span>
                   </span>
-                  <span v-if="row.references" class="service-reference">
-                    <v-icon icon="mdi-book-open-outline" size="16" />
-                    {{ isEnglish ? row.references + " reference only" : row.references + " 个仅供查看" }}
+                  <span v-if="!row.counts.length && loading" class="service-reference" role="status">
+                    <v-progress-circular indeterminate size="14" width="2" color="primary" />
+                    {{ isEnglish ? "Reading model catalog…" : "正在读取模型目录…" }}
                   </span>
-                  <span v-if="!row.counts.length && !row.references">{{ isEnglish ? "No models listed" : "暂无模型" }}</span>
+                  <span v-if="!row.counts.length && !loading">{{ isEnglish ? "No models listed" : "暂无模型" }}</span>
+                </div>
+                <div v-if="row.references" class="service-counts service-reference">
+                  <span><v-icon icon="mdi-book-open-outline" size="16" />{{ isEnglish ? "Reference only" : "仅供查看" }}</span>
+                  <span v-for="item in row.referenceCounts" :key="item.kind">
+                    <v-icon :icon="item.icon" size="16" />
+                    <span><strong>{{ item.count }}</strong> {{ item.label }}</span>
+                  </span>
                 </div>
               </template>
               <ModelLibraryTags v-else :name="row.name" :abilities="row.abilities"
@@ -246,7 +253,8 @@ function restoreFocus() {
 .service-counts { color: var(--rr-text); gap: 8px 16px; }
 .service-counts strong, .service-counts .v-icon { color: var(--rr-accent-text); }
 .service-counts strong { font-variant-numeric: tabular-nums; }
-.service-counts .service-reference { color: var(--rr-muted); }
+.service-counts + .service-counts { margin-top: 8px; }
+.service-reference, .service-reference strong, .service-reference .v-icon { color: var(--rr-muted); }
 .service-list button:focus-visible { outline: 2px solid var(--rr-accent-text); outline-offset: 2px; }
 .model-ability-detail { margin-top: 10px; overflow-wrap: anywhere; }
 .model-ability-description, .model-ability-detail { white-space: pre-line; line-height: 1.6; }

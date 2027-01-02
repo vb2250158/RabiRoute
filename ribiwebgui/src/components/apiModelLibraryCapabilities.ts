@@ -110,6 +110,12 @@ export function apiModelLibraryCapabilities(service: Service, english: boolean):
       return { abilities };
     }
   }
+  if (service.catalogReference) {
+    add("reference:" + service.kind, kind?.[0] ?? ["仅供查看", "Reference only"],
+      ["仅供查看。当前连接未提供此模型。", "Reference only. This connection does not offer the model."]);
+    abilities[0]!.icon = "mdi-book-open-outline";
+    return { abilities };
+  }
   if (kind) {
     add(service.kind, kind[0], kind[1]);
     abilities[0]!.icon = kind[2];

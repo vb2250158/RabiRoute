@@ -19,7 +19,7 @@ export type ModelLibraryRow = {
 };
 
 type CliModelMatches = readonly { id: string; label: string }[];
-type ApiCatalogModel = { kind?: string; catalogReference?: boolean; id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string; speechSettings?: boolean };
+type ApiCatalogModel = { kind?: string; catalogReference?: boolean; catalogProvider?: string; id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string; speechSettings?: boolean };
 export type ModelQuotaSource = "codex-subscription" | "grok-subscription" | "workbuddy-http" | "opencode-go" | "autodl-comfyui" | "volcengine";
 export const isMediaQuotaSource = (source?: ModelQuotaSource) => source === "autodl-comfyui" || source === "volcengine";
 const subscriptionQuotaSources = new Set<ModelQuotaSource>(["codex-subscription", "grok-subscription", "workbuddy-http"]);
@@ -114,7 +114,7 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
     const matching = matches(name) || (arkIssue && matches(arkIssue)) ? group : group.filter(matchesEntry);
     if (!matching.length) continue;
     const allModels = group.map(row => ({
-      kind: row.kind, catalogReference: row.catalogReference,
+      kind: row.kind, catalogReference: row.catalogReference, catalogProvider: row.catalogProvider,
       id: row.modelId, label: row.modelLabel || (account ? row.modelId : family && row.name.startsWith(family + " · ") ? row.name.slice(family.length + 3) : row.catalogProvider === "compatible" ? row.modelId : row.name),
       ...(account && row.catalogProvider !== "compatible" && (row.kind === "asr" || row.kind === "tts") ? { speechSettings: true } : {}),
       serviceId: row.id, abilities: row.abilities, sourceUrl: row.sourceUrl

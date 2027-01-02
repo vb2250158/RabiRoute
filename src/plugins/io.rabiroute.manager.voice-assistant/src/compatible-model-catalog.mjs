@@ -30,7 +30,7 @@ function kindsOf(model,hints) {
   // Image input on a vision chat model does not establish support for image generation.
   const output = model.output_modalities ?? model.architecture?.output_modalities ?? model.modalities?.output ??
     model.outputModalities ?? model.output_type ?? model.type ?? model.model_type;
-  if (output == null || output === '') return hints.get(model.id) ?? ['llm'];
+  if (output == null || output === '') return hints.get(model.id) ?? hints.get(model.id.toLowerCase()) ?? ['llm'];
   const kinds = new Set();
   for (const value of Array.isArray(output) ? output : [output]) {
     if (typeof value !== 'string') continue;
@@ -48,6 +48,10 @@ export function normalizeCompatibleCatalog(payload, known = []) {
   for (const {model,kind} of known) {
     if (!hints.has(model)) hints.set(model,new Set());
     hints.get(model).add(kind);
+  }
+  for (const [id, kinds] of hints) {
+    const lower = id.toLowerCase();
+    if (!hints.has(lower)) hints.set(lower, kinds);
   }
   const seen = new Set();
   return list.flatMap(model => {
@@ -86,7 +90,13 @@ export function compatibleModelRows(row, discovered, references = []) {
   for (const item of discovered) add(item);
   for (const item of row.models ?? []) add(item);
   add(row);
-  for (const item of references) add(item,true);
+  // Preserve exact route IDs. Suppress only redundant reference rows.
+  if (references.length) {
+    const listed = new Set([...models.keys()].map(key => key.toLowerCase()));
+    for (const item of references) {
+      if (!listed.has((item.kind + ':' + item.model).toLowerCase())) add(item,true);
+    }
+  }
   return [...models.values()];
 }
 

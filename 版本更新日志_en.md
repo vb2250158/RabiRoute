@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core 0.1.249 and Voice Assistant 1.1.149 show MiniMax image, video and speech models separately from the models listed by a local MiniMax proxy. The reference catalog adds H3 Highspeed, Lite and Max. Reference models cannot be invoked.
+
 - io.rabiroute.manager.core 0.1.247 and io.rabiroute.manager.video 0.2.239 update Model services and Workbench navigation. The service list now displays names without the API suffix and shows model counts by type. AutoDL counts workflows. Select **Supports API** or **Supports CLI** to open details directly. Antigravity appears in the service list with the other CLIs, replacing the separate **Local CLI** overview.
 
 - io.rabiroute.manager.voice-assistant 1.1.147 Local applications can now use gpt-image-2 to generate images or edit up to three reference images. The endpoint uses the configured Codex subscription and proxy and accepts direct loopback requests only.

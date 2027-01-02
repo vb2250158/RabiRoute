@@ -62,5 +62,20 @@ test("workflow counts use the full catalog, references stay separate and a live 
   const [row] = modelServiceList(mixed, mixed, [], "", true).rows;
   assert.equal(row.counts[0].count, 1);
   assert.equal(row.counts[0].label, "text model");
+  assert.deepEqual(row.referenceCounts[0], { kind: "llm", count: 1, label: "text model", icon: "mdi-chat-processing-outline" });
   assert.equal(row.references, 1);
+});
+
+test("reference catalog media is visible by type and marked as reference-only", () => {
+  const entries = ["image", "video", "tts"].map(kind => ({
+    ...codex, id: `ref-${kind}`, modelId: `ref-${kind}`, kind, catalogReference: true
+  }));
+  const [row] = modelServiceList(apiModelLibraryRows(entries, "", false), [], [], "", false).rows;
+  assert.equal(row.references, 3);
+  assert.deepEqual(row.counts, []);
+  assert.deepEqual(row.referenceCounts.map(item => [item.count, item.label]), [
+    [1, "个图片模型"],
+    [1, "个视频模型"],
+    [1, "个语音合成模型"],
+  ]);
 });
