@@ -883,9 +883,10 @@
         "0.1.242",
         "0.1.243",
         "0.1.244",
-        "0.1.245"
+        "0.1.245",
+        "0.1.246"
       ],
-      "toVersion": "0.1.246"
+      "toVersion": "0.1.247"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -1791,9 +1792,10 @@
         "0.2.234",
         "0.2.235",
         "0.2.236",
-        "0.2.237"
+        "0.2.237",
+        "0.2.238"
       ],
-      "toVersion": "0.2.238"
+      "toVersion": "0.2.239"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",

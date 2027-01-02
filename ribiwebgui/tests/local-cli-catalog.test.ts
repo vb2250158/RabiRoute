@@ -5,12 +5,18 @@ import test from "node:test";
 import vm from "node:vm";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
-import { cachedLocalCliProviders, cachedLocalCliTextProviders, localCliImageOptions, readLocalCliProviders, readPeerCliProviders, type LocalCliProvider } from "../src/localCliCatalog";
+import { createMemoryHistory, createRouter } from "vue-router";
+import { cachedLocalCliProviders, cachedLocalCliTextProviders, localCliCatalogRoute, localCliImageOptions, readLocalCliProviders, readPeerCliProviders, type LocalCliProvider } from "../src/localCliCatalog";
 import { cliModelLibraryMatches } from "../src/components/modelLibraryPresentation";
 import { readPersistentPreview, writePersistentPreview, readPreview, writePreview } from "../src/readPreviewCache";
 import { pageRefreshEvent } from "../src/pageRefreshEvent";
 
-test("CLI rows retain all relevant model labels for the overflow dialog", () => {
+test("Workbench opens the service list without selecting a model tab or opening a CLI dialog", () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/model-services", component: {} }] });
+  assert.equal(router.resolve(localCliCatalogRoute).href, "/model-services");
+});
+
+test("CLI search matches installed providers and model labels without truncating the catalog", () => {
   const models = Array.from({ length: 50 }, (_, index) => ({ id: `model-${index}`, label: `Family ${index}` }));
   const cli = { id: "codex", label: "Codex CLI", installUrl: "", installed: true, models };
   assert.deepEqual(cliModelLibraryMatches(cli, ""), models);
@@ -91,7 +97,9 @@ test("the model service coalesces catalog changes and forces a scan on page refr
   const vue = require("vue");
   const component = compileScript(parse(fs.readFileSync(url, "utf8")).descriptor, { id: "cli-catalog-events-test" });
   const code = transformSync(component.content, { loader: "ts", format: "cjs" }).code;
-  const mod = { exports: {} as { default?: { setup: (...args: unknown[]) => { rows: { value: { modelCount: string }[] } } } } };
+  const mod = { exports: {} as { default?: { setup: (...args: unknown[]) => {
+    installed: { value: LocalCliProvider[] }; modelCountLabel: (provider: LocalCliProvider) => string;
+  } } } };
   const events = Object.assign(new EventTarget(), { close: t.mock.fn() });
   const window = new EventTarget();
   let mount!: () => void, unmount!: () => void;
@@ -116,9 +124,9 @@ test("the model service coalesces catalog changes and forces a scan on page refr
   });
   const scope = vue.effectScope();
   t.after(() => scope.stop());
-  const state = scope.run(() => mod.exports.default!.setup({ focusOnOpen: false, search: "" }, { expose() {} }))!;
+  const state = scope.run(() => mod.exports.default!.setup({}, { expose() {} }))!;
   mount();
-  assert.equal(state.rows.value[0].modelCount, "CLI startup list · 1");
+  assert.equal(state.modelCountLabel(state.installed.value[0]), "CLI startup list · 1");
   const refresh = () => window.dispatchEvent(new Event(pageRefreshEvent));
   const send = (name: string, instanceId = "manager:video") => events.dispatchEvent(
     new MessageEvent("plugin_event", { data: JSON.stringify({ data: { instanceId, name } }) }));
@@ -137,7 +145,7 @@ test("the model service coalesces catalog changes and forces a scan on page refr
   send("workbench.cli_catalog_changed");
   forcedRead.resolve([{ ...workbuddy, models: [{ id: "account-model", label: "Account model", desktopAuthorized: true }] }]);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(state.rows.value[0].modelCount, "1 model");
+  assert.equal(state.modelCountLabel(state.installed.value[0]), "1 model");
   assert.equal(read.mock.callCount(), 3);
   assert.deepEqual(Array.from(read.mock.calls[2].arguments), [false, true]);
   unmount();

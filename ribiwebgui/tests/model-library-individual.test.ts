@@ -171,8 +171,8 @@ test("workflow searches preserve per-model capabilities, details and source link
 
 test("only service tables mount quota controls, while library actions retain their model context", () => {
   const table = readFileSync(new URL("../src/components/ModelLibraryTable.vue", import.meta.url), "utf8");
-  assert.match(table, /showSize = computed\(\(\) => props.services \|\| props.rows.length > 0\)/);
-  assert.match(table, /<td v-if="showSize"[^>]*>\s*<template v-if="services && type === 'api'">\s*<ModelQuota/);
+  assert.match(table, /showSize = computed\(\(\) => Boolean\(props.services\) \|\| props.rows.length > 0\)/);
+  assert.match(table, /<td v-if="showSize"[^>]*>\s*<template v-if="type === 'service'">\s*<ModelQuota v-if="row.api\?\.quotaSource"/);
   assert.equal(table.match(/@click="emit\('apiDetails', row.serviceId \?\? row.id, row.modelServiceId \?\? row.modelId\)"/g)?.length, 2);
   assert.match(table, /"View" : "查看"/);
 });

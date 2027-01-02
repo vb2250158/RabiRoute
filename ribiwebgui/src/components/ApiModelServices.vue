@@ -35,6 +35,10 @@ import { volcanoCatalog } from "../../../packages/desktop-voice-service/src/spee
 import { useI18n } from "../i18n/index";
 import { userFacingError } from "../userFacingError";
 import ModelUsage from "./ModelUsage.vue";
+import LocalCliCatalog from "./LocalCliCatalog.vue";
+import AntigravityCliCatalog from "./AntigravityCliCatalog.vue";
+import { antigravityCliProviderId } from "../antigravityCliModelService";
+import { modelServiceList } from "./modelServiceList";
 import VolcengineAccount from "./VolcengineAccount.vue";
 import { volcengineName } from "../modelApiFamilies";
 import { modelLibraryCategories, modelLibraryTabs } from "./modelLibraryCategories";
@@ -51,7 +55,8 @@ const emit = defineEmits<{ saved: []; modelFocusHandled: [id: string] }>();
 defineSlots<{
   navigation?(): unknown;
   toolbar?(props: { canManage: boolean; canAddApi: boolean; addApi: () => void; importApi: () => void; openAccounts: (provider?: LoginProvider, accountId?: string) => void }): unknown;
-  default(props: { apiRows: ApiModelLibraryRow[]; serviceRows: ApiModelLibraryRow[]; apiLoading: boolean; subscriptionsLoading: boolean; apiFailed: boolean;
+  default(props: { apiRows: ApiModelLibraryRow[]; services: ReturnType<typeof modelServiceList>; apiLoading: boolean; subscriptionsLoading: boolean; apiFailed: boolean;
+    cliLoading: boolean; editCliModel: (id: string) => void;
     editApiModel: (id: string, modelId?: string) => void;
     openAccounts: (provider?: LoginProvider, accountId?: string) => void;
     codexRemoved: (empty: boolean) => void;
@@ -194,7 +199,7 @@ const rows = computed<ApiModelLibraryRow[]>(() => {
   const exact = groups.filter(row => row.id === props.focusedService);
   return exact.length ? exact : groups.filter(row => row.providerAccountId && row.catalog?.allModels.some(model => model.serviceId === props.focusedService));
 });
-const catalogDetail = computed(() => detailId.value ? rows.value.find(row => row.id === detailId.value) : undefined);
+const catalogDetail = computed(() => detailId.value ? serviceRows.value.find(row => row.id === detailId.value) : undefined);
 function findProviderAccount(id?: string) {
   if (!id || props.deviceId || !catalogConfirmed.value) return;
   return catalog.value?.services.find(row => row.provider === "volcengine" && row.providerAccountId === id && row.id === id);
@@ -205,9 +210,21 @@ const arkStatus = computed(() => volcengineCatalogs.value.find(item => item.prov
 // re-query every upstream account or replace live results with old previews.
 const serviceRows = computed(() => {
   if (!allServices.value || !props.search.trim() || props.focusedService) return rows.value;
-  const matching = new Map(rows.value.map(row => [row.id, row]));
-  return apiModelLibraryRows(entries.value, "", isEnglish.value, volcengineCatalogs.value).map(row => matching.get(row.id) ?? row);
+  return apiModelLibraryRows(entries.value, "", isEnglish.value, volcengineCatalogs.value);
 });
+const localCli = ref<InstanceType<typeof LocalCliCatalog>>();
+const antigravity = ref<InstanceType<typeof AntigravityCliCatalog>>();
+const cliLoading = computed(() => Boolean(localCli.value?.loading || antigravity.value?.loading));
+const services = computed(() => {
+  if (!allServices.value) return { rows: [], count: 0 };
+  const providers = [...(localCli.value?.installed ?? [])];
+  if (antigravity.value?.provider) providers.push(antigravity.value.provider);
+  return modelServiceList(serviceRows.value, rows.value, providers, props.search, isEnglish.value, Boolean(props.focusedService));
+});
+function editCliModel(id: string) {
+  if (id === antigravityCliProviderId) antigravity.value?.details();
+  else localCli.value?.details(id);
+}
 const hasKey = computed(() => Boolean(original.value?.configured && original.value.provider === draft.value?.provider && original.value.endpoint === draft.value?.endpoint));
 const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
 const usesKey = computed(() => Boolean(provider.value && (!provider.value.credentialMode || isAutoDl.value)));
@@ -560,7 +577,7 @@ function edit(row?: Service) {
 }
 
 function editApiModel(id: string, modelId?: string) {
-  const group = rows.value.find(row => row.id === id && row.catalog);
+  const group = serviceRows.value.find(row => row.id === id && row.catalog);
   if (group) {
     const models = group.catalog?.allModels ?? [];
     catalogModelId.value = (modelId ? models.find(model => model.serviceId === modelId) ?? models.find(model => model.id === modelId)
@@ -784,7 +801,12 @@ onBeforeUnmount(() => {
     <v-alert v-else-if="apiFailed" type="error" variant="tonal" density="compact">
       {{ error || subscriptionError }} <v-btn variant="text" size="small" @click="error ? load(true) : loadSubscriptions()">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
-    <slot :api-rows="rows" :service-rows="serviceRows" :api-loading="apiLoading" :subscriptions-loading="subscriptionsLoading" :api-failed="apiFailed" :edit-api-model="editApiModel"
+    <template v-if="allServices && !deviceId">
+      <LocalCliCatalog ref="localCli" />
+      <AntigravityCliCatalog ref="antigravity" />
+    </template>
+    <slot :api-rows="rows" :services="services" :cli-loading="cliLoading" :edit-cli-model="editCliModel"
+      :api-loading="apiLoading" :subscriptions-loading="subscriptionsLoading" :api-failed="apiFailed" :edit-api-model="editApiModel"
       :open-accounts="openQuotaAccounts" :codex-removed="codexRemoved" :can-add-api="canAddApi" :add-api="addApi" :codex-quota-revision="codexQuotaRevision" />
     <SubscriptionAccounts v-if="accountsOpen" :initial="accountsOpen.provider" :account-id="accountsOpen.accountId"
       :sign-in="accountsOpen.signIn" @close="accountsOpen = undefined" @changed="accountsChanged" />

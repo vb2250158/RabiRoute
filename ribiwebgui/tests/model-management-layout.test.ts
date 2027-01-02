@@ -116,7 +116,7 @@ test("the services tab leads the page, with individual text models linking back 
   assert.match(page, /<v-tab value="services"[\s\S]*?<v-tab value="library"/);
   assert.match(page, /!route.query.view && !route.query.tab/);
   assert.match(page, /view: "services", tab: capability.value, service: id/);
-  assert.match(page, /<ModelLibraryTable services/);
+  assert.match(page, /<ModelLibraryTable :services="services.rows"/);
   assert.match(api, /if \(props.library\) return apiModelIndividualRows/);
   assert.match(api, /groups.filter\(row => row.id === props.focusedService\)/);
   assert.equal(modelLibraryTabs.find(item => item.value === "llm")?.zh, "文本模型");

@@ -5,11 +5,11 @@ import ModelLibraryTags from "./ModelLibraryTags.vue";
 import { useI18n } from "../i18n/index";
 import { videoWorkflowApiUsage } from "./modelLibraryPresentation";
 import type { ApiModelLibraryRow, CliModelLibraryRow, ModelLibraryRow, ModelLibraryCapability, ModelLibraryLabels } from "./modelLibraryPresentation";
+import type { ModelServiceRow } from "./modelServiceList";
 
 const ModelQuota = defineAsyncComponent(() => import("./ModelQuota.vue"));
 const props = defineProps<{
-  services?: boolean;
-  visibleServices?: readonly ApiModelLibraryRow[];
+  services?: readonly ModelServiceRow[];
   codexQuotaRevision?: number;
   rows: readonly T[];
   labels: ModelLibraryLabels;
@@ -19,15 +19,16 @@ const props = defineProps<{
   apiRows?: readonly ApiModelLibraryRow[];
   cliRows?: readonly CliModelLibraryRow[];
 }>();
-type RowEntry = { type: "local"; row: T } | { type: "api"; row: ApiModelLibraryRow } | { type: "cli"; row: CliModelLibraryRow };
-const showSize = computed(() => props.services || props.rows.length > 0);
-const visibleIds = computed(() => props.visibleServices && new Set(props.visibleServices.map(row => row.id)));
+type RowEntry = { type: "local"; row: T } | { type: "api"; row: ApiModelLibraryRow }
+  | { type: "cli"; row: CliModelLibraryRow } | { type: "service"; row: ModelServiceRow };
+const showSize = computed(() => Boolean(props.services) || props.rows.length > 0);
 const entries = computed<RowEntry[]>(() => [
   ...props.rows.map(row => ({ type: "local" as const, row })),
   ...(props.cliRows ?? []).map(row => ({ type: "cli" as const, row })),
+  ...(props.services ?? []).map(row => ({ type: "service" as const, row })),
   ...(props.apiRows ?? []).map(row => ({ type: "api" as const, row }))
 ]);
-const emit = defineEmits<{ accounts: [provider: "codex" | "workbuddy", accountId?: string]; codexRemoved: [empty: boolean]; apiDetails: [id: string, modelId?: string]; cliDetails: [id: string, modelId?: string] }>();
+const emit = defineEmits<{ accounts: [provider: "codex" | "workbuddy", accountId?: string]; codexRemoved: [empty: boolean]; apiDetails: [id: string, modelId?: string]; cliDetails: [id: string] }>();
 defineSlots<{ action(props: { row: T }): unknown }>();
 
 const { isEnglish } = useI18n();
@@ -37,6 +38,11 @@ const selectedWorkflowId = ref<string>();
 const usageOpen = ref(false);
 const selected = shallowRef<{ model: string; sourceUrl?: string; ability: ModelLibraryCapability }>();
 let trigger: HTMLElement | null = null;
+
+function showService(row: ModelServiceRow) {
+  if (row.api) emit("apiDetails", row.api.id);
+  else if (row.cli) emit("cliDetails", row.cli.id);
+}
 
 function showAbility(row: ModelLibraryRow, ability: ModelLibraryCapability, event: Event) {
   trigger = event.currentTarget as HTMLElement;
@@ -61,7 +67,7 @@ function restoreFocus() {
 </script>
 
 <template>
-  <div v-if="entries.length" v-show="visibleIds?.size !== 0" class="model-table-shell" :class="{ 'service-list': services }" tabindex="0" role="region" :aria-label="labels.modelLibrary">
+  <div v-if="entries.length" v-show="!services || services.some(service => service.visible)" class="model-table-shell" :class="{ 'service-list': !!services }" tabindex="0" role="region" :aria-label="labels.modelLibrary">
     <table class="model-table">
       <thead>
         <tr>
@@ -74,24 +80,34 @@ function restoreFocus() {
       </thead>
       <tbody>
         <template v-for="{ type, row } in entries" :key="type + ':' + row.id">
-          <tr v-show="!visibleIds || visibleIds.has(row.id)" class="model-row">
+          <tr v-show="type !== 'service' || row.visible" class="model-row">
             <td><div class="model-table-name">
-              <button v-if="type === 'api'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelServiceId ?? row.modelId)">
-                {{ row.name }}
-                <span v-if="services" class="service-subtitle">
-                  {{ row.catalog?.count ?? row.modelId ?? "API" }}
-                  <v-icon v-if="row.catalog" size="14" icon="mdi-chevron-right" />
+              <template v-if="type === 'service'">
+                <button type="button" class="model-name-button" aria-haspopup="dialog" @click="showService(row)">{{ row.name }}</button>
+                <div class="service-access">
+                  <button v-if="row.api" type="button" aria-haspopup="dialog" :aria-label="row.name + (isEnglish ? ' · Supports API' : ' · 支持 API')"
+                    @click="emit('apiDetails', row.api.id)">
+                    <v-icon icon="mdi-api" size="16" />{{ isEnglish ? "Supports API" : "支持 API" }}
+                  </button>
+                  <button v-if="row.cli" type="button" aria-haspopup="dialog" :aria-label="row.name + (isEnglish ? ' · Supports CLI' : ' · 支持 CLI')"
+                    @click="emit('cliDetails', row.cli.id)">
+                    <v-icon icon="mdi-console" size="15" />{{ isEnglish ? "Supports CLI" : "支持 CLI" }}
+                  </button>
+                </div>
+                <span v-if="row.api?.arkIssue" class="text-warning">
+                  <v-icon icon="mdi-alert-circle-outline" size="14" /> {{ row.api.arkIssue }}
                 </span>
-                <span v-if="services && row.arkIssue" class="service-subtitle text-warning">
-                  <v-icon icon="mdi-alert-circle-outline" size="14" />{{ row.arkIssue }}
+                <span v-if="row.cli?.refreshError || row.cli?.ready === false" class="text-warning">
+                  {{ row.cli.refreshError ? (isEnglish ? "CLI refresh failed" : "CLI 刷新失败") : (isEnglish ? "CLI not ready" : "CLI 未就绪") }}
                 </span>
-              </button>
-              <button v-else-if="type === 'cli'" type="button" class="model-name-button" aria-haspopup="dialog" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ row.name }}</button>
+              </template>
+              <button v-else-if="type === 'api'" type="button" class="model-name-button" aria-haspopup="dialog"
+                @click="emit('apiDetails', row.serviceId ?? row.id, row.modelServiceId ?? row.modelId)">{{ row.name }}</button>
               <button v-else-if="usageKind || row.workflows" type="button" class="model-name-button" aria-haspopup="dialog" @click="showUsage(row, $event)">{{ row.name }}</button>
               <strong v-else>{{ row.name }}</strong>
-              <code v-if="!services && !row.workflows && (type === 'local' ? row.id : row.modelId)">{{ type === 'local' ? row.id : row.modelId }}</code>
+              <code v-if="type !== 'service' && !row.workflows && (type === 'local' ? row.id : row.modelId)">{{ type === 'local' ? row.id : row.modelId }}</code>
             </div></td>
-            <td v-if="!services">
+            <td v-if="type !== 'service'">
               {{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}
               <span v-if="type === 'api' && row.serviceName" class="model-service-name">{{ row.serviceName }}</span>
               <span v-if="type === 'api' && row.catalogReference" class="model-service-name">
@@ -99,38 +115,32 @@ function restoreFocus() {
               </span>
             </td>
             <td>
-              <template v-if="services && type === 'api'">
-                <div class="service-abilities">
-                  <button v-for="ability in row.abilities" :key="ability.id" type="button" aria-haspopup="dialog"
-                    @click="showAbility(row, ability, $event)">
-                    <v-icon v-if="ability.icon" size="16" :icon="ability.icon" />{{ ability.label }}
-                  </button>
+              <template v-if="type === 'service'">
+                <div class="service-counts">
+                  <span v-for="item in row.counts" :key="item.kind">
+                    <v-icon :icon="item.icon" size="16" />
+                    <span><strong>{{ item.count }}</strong> {{ item.label }}</span>
+                  </span>
+                  <span v-if="row.references" class="service-reference">
+                    <v-icon icon="mdi-book-open-outline" size="16" />
+                    {{ isEnglish ? row.references + " reference only" : row.references + " 个仅供查看" }}
+                  </span>
+                  <span v-if="!row.counts.length && !row.references">{{ isEnglish ? "No models listed" : "暂无模型" }}</span>
                 </div>
-                <div v-if="row.catalog?.models.length" class="service-models">
-                  <button v-for="model in row.catalog.models.slice(0, 2)" :key="model.serviceId" type="button"
-                    :title="model.label" aria-haspopup="dialog" @click="emit('apiDetails', row.id, row.providerAccountId ? model.serviceId : model.id)">{{ model.label }}</button>
-                  <button v-if="row.catalog.models.length > 2" type="button" class="service-more" aria-haspopup="dialog"
-                    :aria-label="(isEnglish ? 'All models · ' : '全部模型 · ') + row.name" @click="emit('apiDetails', row.id)">
-                    +{{ row.catalog.models.length - 2 }}
-                  </button>
-                </div>
-                <span v-if="row.catalogReference">{{ isEnglish ? "Official catalog · access unverified" : "官方目录 · 权限待确认" }}</span>
               </template>
               <ModelLibraryTags v-else :name="row.name" :abilities="row.abilities"
-                :cli="type === 'api' ? row.catalog : type === 'cli' && !row.modelId ? { count: row.modelCount, models: row.matchingModels }
-                  : row.workflows ? { count: row.workflows.count, models: row.workflows.matches } : undefined"
+                :cli="type === 'api' ? row.catalog : row.workflows ? { count: row.workflows.count, models: row.workflows.matches } : undefined"
                 @ability="(ability, event) => showAbility(row, ability, event)"
-                @cli-details="(modelId, event) => type === 'api' ? emit('apiDetails', row.serviceId ?? row.id, modelId)
-                  : row.workflows ? showUsage(row, event, modelId) : emit('cliDetails', row.id, modelId)" />
+                @cli-details="(modelId, event) => type === 'api' ? emit('apiDetails', row.serviceId ?? row.id, modelId) : showUsage(row, event, modelId)" />
             </td>
             <td v-if="showSize" class="model-table-size">
-              <template v-if="services && type === 'api'">
-                <ModelQuota v-if="row.quotaSource"
-                  :key="(row.quotaSource === 'codex-subscription' || row.quotaSource === 'workbuddy-http') ? codexQuotaRevision : `${deviceId ?? ''}:${row.connectionId ?? ''}`"
+              <template v-if="type === 'service'">
+                <ModelQuota v-if="row.api?.quotaSource"
+                  :key="(row.api.quotaSource === 'codex-subscription' || row.api.quotaSource === 'workbuddy-http') ? codexQuotaRevision : `${deviceId ?? ''}:${row.api.connectionId ?? ''}`"
                   @accounts="(provider, accountId) => emit('accounts', provider, accountId)"
                   @codex-removed="emit('codexRemoved', $event)"
-                  :service-name="row.name" :source="row.quotaSource" :connection-id="row.connectionId" :device-id="deviceId" :fallback-url="row.quotaUrl" />
-                <a v-else-if="row.quotaUrl" :href="row.quotaUrl" target="_blank" rel="noreferrer" class="model-quota-link">
+                  :service-name="row.name" :source="row.api.quotaSource" :connection-id="row.api.connectionId" :device-id="deviceId" :fallback-url="row.api.quotaUrl" />
+                <a v-else-if="row.api?.quotaUrl" :href="row.api.quotaUrl" target="_blank" rel="noreferrer" class="model-quota-link">
                   {{ isEnglish ? "Check usage" : "查看用量" }} <v-icon size="12">mdi-open-in-new</v-icon>
                 </a>
                 <span v-else>{{ isEnglish ? "Quota not provided" : "未提供额度" }}</span>
@@ -138,14 +148,16 @@ function restoreFocus() {
               <template v-else>{{ row.size }}</template>
             </td>
             <td>
-              <v-btn v-if="type === 'api'" :variant="services ? 'tonal' : 'text'" :color="services ? 'primary' : undefined" size="small"
-                :aria-label="row.name + ' · ' + labels.action" aria-haspopup="dialog" @click="emit('apiDetails', row.serviceId ?? row.id, row.modelServiceId ?? row.modelId)">{{ services ? (isEnglish ? "Details" : "详情") : (isEnglish ? "View" : "查看") }}</v-btn>
-              <v-btn v-else-if="type === 'cli'" variant="text" size="small" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
-              <v-btn v-else-if="row.workflows" variant="text" size="small" @click="showUsage(row, $event)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
+              <v-btn v-if="type === 'service'" variant="tonal" color="primary" size="small"
+                :aria-label="row.name + (isEnglish ? ' · Details' : ' · 详情')" aria-haspopup="dialog"
+                @click="showService(row)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
+              <v-btn v-else-if="type === 'api'" variant="text" size="small" :aria-label="row.name + ' · ' + labels.action" aria-haspopup="dialog"
+                @click="emit('apiDetails', row.serviceId ?? row.id, row.modelServiceId ?? row.modelId)">{{ isEnglish ? "View" : "查看" }}</v-btn>
+              <v-btn v-else-if="type === 'cli' || row.workflows" variant="text" size="small" @click="showUsage(row, $event)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
               <slot v-else name="action" :row="row" />
             </td>
           </tr>
-          <tr v-if="row.error && (!visibleIds || visibleIds.has(row.id))"><td :colspan="showSize && !services ? 5 : 4"><v-alert type="error" density="compact" variant="tonal">{{ row.error }}</v-alert></td></tr>
+          <tr v-if="type !== 'service' && row.error"><td :colspan="showSize && !services ? 5 : 4"><v-alert type="error" density="compact" variant="tonal">{{ row.error }}</v-alert></td></tr>
         </template>
       </tbody>
     </table>
@@ -226,14 +238,15 @@ function restoreFocus() {
 .service-list .capability-column { width: 36%; }
 .service-list .size-column { width: auto; }
 .service-list .action-column { width: 94px; }
-.service-subtitle { display: flex; align-items: center; gap: 2px; margin-top: 5px; color: var(--rr-muted); font-size: var(--rr-text-sm); font-weight: var(--rr-weight-regular); }
-.service-abilities, .service-models { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
-.service-abilities button { display: inline-flex; align-items: center; gap: 4px; color: var(--rr-text); font-weight: var(--rr-weight-medium); }
-.service-abilities .v-icon { color: var(--rr-accent-text); }
-.service-models { flex-wrap: nowrap; margin-top: 6px; gap: 6px; }
-.service-models button { min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; padding: 3px 7px; border-radius: var(--rr-radius-s); font-size: var(--rr-text-xs); background: var(--rr-subtle); }
-.service-models .service-more { flex: none; color: var(--rr-accent-text); background: var(--rr-accent-surface); }
-.service-abilities button:hover, .service-models button:hover { color: var(--rr-accent-text); text-decoration: underline; }
+.service-access, .service-counts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.service-access { gap: 4px 8px; }
+.service-access button, .service-counts > span { display: inline-flex; align-items: center; gap: 4px; }
+.service-access button { color: var(--rr-accent-text); background: var(--rr-accent-surface); padding: 3px 6px; border-radius: var(--rr-radius-s); font-size: var(--rr-text-xs); }
+.service-access button:hover { text-decoration: underline; }
+.service-counts { color: var(--rr-text); gap: 8px 16px; }
+.service-counts strong, .service-counts .v-icon { color: var(--rr-accent-text); }
+.service-counts strong { font-variant-numeric: tabular-nums; }
+.service-counts .service-reference { color: var(--rr-muted); }
 .service-list button:focus-visible { outline: 2px solid var(--rr-accent-text); outline-offset: 2px; }
 .model-ability-detail { margin-top: 10px; overflow-wrap: anywhere; }
 .model-ability-description, .model-ability-detail { white-space: pre-line; line-height: 1.6; }

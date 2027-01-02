@@ -8,11 +8,15 @@ Name the key, select callable models from the local model library, and choose 7,
 
 ## Add or import a model service
 
-The first tab, **Model services**, lists each API connection once with its models and quota. Choose **Add service → Add API model**. For an OpenAI-compatible API, enter the complete chat endpoint, default text model ID and key. Save to read the model catalog. Use **Add another model** to supply missing model types and IDs for this connection.
+Open **Model services → Services** to see each service’s quota and model counts by type, including text, image and video. If the same service offers a model with the same type and ID through both API and CLI, it counts once. Reference entries appear separately. AutoDL lists workflow counts by type.
+
+Select **Supports API** to see connection details or **Supports CLI** to see the command-line tool and models detected on this computer. To inspect Antigravity models, search for Antigravity and select **Supports CLI** in its row. **Test connection** sends a real model request.
+
+To connect an API, choose **Add service → Add API model**. For an OpenAI-compatible API, enter the complete chat endpoint, default text model ID and key. Save to read the model catalog. Use **Add another model** to supply missing model types and IDs for this connection.
 
 **Model library** lists individual models by output type. One API can provide text, images, video and speech. Select **View** to see the connection and quota on the same computer. Models marked **Official catalog · access unverified** come from the [MiniMax catalog](https://platform.minimax.io/docs/guides/models-intro). Your account controls access. Calling a model also requires a supported protocol in the feature using it.
 
-A PC import includes the saved connection and manually added models. The destination reads the provider catalog independently. For a one-time copy, open the destination computer's local console. Both PCs must be online, signed into the same RabiLink account and running a version with import support. On the source, enable model sharing for the service. On the destination, choose **Add service → Import from another computer**, select the source and the service or subscription account, and select **Import to this computer**.
+A PC import includes the saved connection and manually added models. The destination reads the provider catalog independently. For a one-time copy, open the destination computer's local console. Both PCs must be online, signed into the same RabiLink account and running a version with import support. On the source, enable model sharing for the service. On the destination, choose **Import from another computer** above the service list, select the source and the service or subscription account, and select **Import to this computer**.
 
 The destination stores its own encrypted copy of the API key or selected Codex or Grok grant. It can make calls while the source is offline. Changes and removals do not sync. Importing an identical connection or an existing account leaves it unchanged. Provider token rotation may require a new sign-in. Desktop-only logins and local endpoints are unavailable for import. If confirmation is lost, refresh the destination list before retrying.
 
@@ -61,7 +65,7 @@ Choose **Sign in again** on a row to see the account and its local note above th
 
 In the local account quota list, choose **Remove account** under the account name, check the account and confirm. You can remove an account even if it needs to sign in again. RabiRoute stops using its models and keeps its local notes. This leaves Codex Desktop signed in and the OpenAI account intact. To clear notes too, choose **Edit**, clear the text and save before removing the account.
 
-In **Model services → Services → Codex API**, open account quotas. **Signed in** identifies the local Codex account. Saved notes stay visible under each account name in the quota list and when you select accounts for a batch pelican test. Notes are stored as plain text on this PC. Keep passwords and two-factor secrets out of them.
+In **Model services → Services → Codex**, open account quotas. **Signed in** identifies the local Codex account. Saved notes stay visible under each account name in the quota list and when you select accounts for a batch pelican test. Notes are stored as plain text on this PC. Keep passwords and two-factor secrets out of them.
 
 **Loading note…** means the service has yet to return the note. Choose **Reload** on that row after 15 seconds or if the read fails. Switching stays disabled until Rabi can verify the desktop sign-in. A timeout or temporary connection failure on the first check triggers one automatic retry. Choose **Check again** if necessary. These checks never repeat a save or an account switch.
 
@@ -91,7 +95,7 @@ This action supports a running Windows Store installation of Codex with file-bas
 
 ### Switch when the main quota runs low
 
-Open the automatic switching settings at the bottom of **Codex API → Account quotas**. Select fallback accounts and drag them or use the arrow buttons to reorder them. Saving the order alone leaves switching off. RabiRoute must keep running, but you can close the page. Changing the current login disarms the rule.
+Open the automatic switching settings at the bottom of **Codex → Account quotas**. Select fallback accounts and drag them or use the arrow buttons to reorder them. Saving the order alone leaves switching off. RabiRoute must keep running, but you can close the page. Changing the current login disarms the rule.
 
 Choose an integer between 0 and 99. At 2%, two live checks must show 2% or less remaining in the lower of the 5-hour and 7-day main windows. Codex restarts once to switch to the first selected account with more than 2% remaining. At 0%, switching waits for exhaustion. If the threshold is already met, the first check after enabling can trigger a restart.
 
@@ -118,7 +122,7 @@ RabiRoute automatically renews each saved Codex sign-in every 24 hours, even whe
 
 Clients with model settings access can read `GET /api/model-services/codex-subscription-accounts`. The response lists connected accounts in `accounts` and accounts eligible to add in `available`. Add an account by sending `POST` with `{ "id": "…" }` to the same path. Remove it with `DELETE /api/model-services/codex-subscription-accounts/{id}`. For writes, set the `X-RabiRoute-Expected-Application-Generation-Id` and `X-RabiRoute-Expected-Manager-Instance-Id` headers from the list response's `identity`. Read the list to confirm an uncertain result. Responses include account IDs, usernames and whether sign-in is required. Credentials stay on the model computer.
 
-Under Model services → Codex API, open the account list and click an account or Edit to change its Markdown source. Notes appear below the account and links open in a new tab. RabiPC saves plain Markdown files by account ID. Anyone with file access can read credentials in these notes. Save an empty note to clear it. Local GET and PUT requests use `/api/model-services/codex-subscription-accounts/:id/note`. Send markdown, the last revision and both Manager identity headers on PUT. Re-read on 409.
+Under **Model services → Services → Codex**, open the account list and click an account or Edit to change its Markdown source. Notes appear below the account and links open in a new tab. RabiPC saves plain Markdown files by account ID. Anyone with file access can read credentials in these notes. Save an empty note to clear it. Local GET and PUT requests use `/api/model-services/codex-subscription-accounts/:id/note`. Send markdown, the last revision and both Manager identity headers on PUT. Re-read on 409.
 
 In **Batch pelican test**, select an account’s thumbnail or status to inspect its latest result. Choose a model and reasoning effort, check accounts and select **Start test**. The browser remembers the model and effort. Switching models keeps compatible selections. **Verified** indicates a previous successful call on this account. For models listed on other accounts, manually check an unlisted account to try it locally. **Select available** skips unverified trials.
 

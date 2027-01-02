@@ -1,18 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
 import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../localCliCatalog";
 import { managerEventSource } from "../managerApi";
 import { pageRefreshEvent } from "../pageRefreshEvent";
-import { cliModelLibraryMatches, type CliModelLibraryRow, type ModelLibraryCapability } from "./modelLibraryPresentation";
+import type { ModelLibraryCapability } from "./modelLibraryPresentation";
 import ModelUsage from "./ModelUsage.vue";
 import ModelQuota from "./ModelQuota.vue";
 import { antigravityCliProviderId } from "../antigravityCliModelService";
 
-const props = defineProps<{ focusOnOpen: boolean; search: string }>();
-defineSlots<{ default(props: { rows: CliModelLibraryRow[]; loading: boolean; details: (id: string, modelId?: string) => void }): unknown }>();
 const { isEnglish } = useI18n();
-const panel = ref<HTMLElement>();
 const providers = ref<LocalCliProvider[]>(cachedLocalCliProviders() ?? []);
 const loading = ref(false);
 const refreshing = ref(false);
@@ -20,7 +17,6 @@ const failed = ref(false);
 let events: EventSource | undefined;
 let pendingReload: "read" | "refresh" | undefined;
 const copy = computed(() => isEnglish.value ? {
-  checking: "Checking local CLIs…",
   retry: "Reload local CLI models",
   ready: "Launch check passed",
   cannotLaunch: "Launch check failed",
@@ -28,7 +24,6 @@ const copy = computed(() => isEnglish.value ? {
   models: "Models",
   close: "Close",
 } : {
-  checking: "正在检测本机 CLI…",
   retry: "重新读取本机 CLI 模型",
   ready: "启动检查通过",
   cannotLaunch: "启动检查失败",
@@ -39,19 +34,9 @@ const copy = computed(() => isEnglish.value ? {
 const activeId = ref("");
 const active = computed(() => providers.value.find(cli => cli.installed && cli.id === activeId.value));
 const selectedModel = ref("");
-const rows = computed<CliModelLibraryRow[]>(() => {
-  const search = props.search.trim().toLocaleLowerCase();
-  return providers.value.flatMap(cli => {
-    if (cli.id === antigravityCliProviderId) return [];
-    const matchingModels = cliModelLibraryMatches(cli, search);
-    if (!matchingModels) return [];
-    return [{
-      id: cli.id, name: cli.label, runtime: cliStatus(cli), runtimeIcon: "mdi-console",
-      modelCount: modelCountLabel(cli),
-      matchingModels, size: "—", sourceUrl: cli.installUrl, abilities: cliAbilities(cli),
-    }];
-  });
-});
+// Antigravity has its own live catalog and connection test.
+const installed = computed(() => providers.value.filter(cli => cli.installed && cli.id !== antigravityCliProviderId));
+defineExpose({ installed, loading, details });
 
 function modelCountLabel(cli: LocalCliProvider): string {
   const count = cli.models.length;
@@ -146,31 +131,26 @@ onBeforeUnmount(() => {
   events?.close();
   events = undefined;
 });
-watch(() => props.focusOnOpen, async focused => {
-  if (!focused) return;
-  await nextTick();
-  panel.value?.focus({ preventScroll: true });
-  panel.value?.scrollIntoView({ block: "nearest" });
-}, { immediate: true, flush: "post" });
 </script>
 
 <template>
-  <div ref="panel" class="cli-panel" tabindex="-1">
-    <p v-if="loading && !providers.some(cli => cli.installed)" role="status">{{ copy.checking }}</p>
-    <div v-else-if="failed && !providers.some(cli => cli.installed)">
-      <v-btn variant="tonal" prepend-icon="mdi-refresh" @click="refreshFromPage">{{ copy.retry }}</v-btn>
-    </div>
-    <slot :rows="rows" :loading="loading" :details="details" />
+  <div v-if="failed && !loading">
+    <v-btn variant="tonal" prepend-icon="mdi-refresh" @click="refreshFromPage">{{ copy.retry }}</v-btn>
   </div>
   <v-dialog :model-value="Boolean(active)" :aria-label="active?.label" max-width="600"
     @update:model-value="open => { if (!open) activeId = ''; }">
-    <v-card v-if="active" :title="active.label" :subtitle="cliStatus(active)">
+    <v-card v-if="active" :title="active.label" :subtitle="cliStatus(active) + ' · ' + modelCountLabel(active)">
       <v-card-text class="cli-details">
         <p v-if="active.ready">{{ copy.account }}</p>
         <ModelQuota :key="active.id" :source="active.id === 'codex' ? 'codex' : undefined" />
         <v-autocomplete v-if="active.models.length" v-model="selectedModel" :items="active.models"
           item-title="label" item-value="id" :label="copy.models" />
         <ModelUsage v-if="selectedModel" kind="llm" :model-id="`cli:${active.id}:${selectedModel}`" />
+        <details v-for="ability in cliAbilities(active)" :key="ability.id">
+          <summary><v-icon size="16" :icon="ability.icon" /> {{ ability.label }}</summary>
+          <p>{{ ability.description }}</p>
+          <p v-if="ability.detail">{{ ability.detail }}</p>
+        </details>
       </v-card-text>
       <v-card-actions>
         <v-spacer />
@@ -181,5 +161,6 @@ watch(() => props.focusOnOpen, async focused => {
 </template>
 
 <style scoped>
-.cli-panel, .cli-details { display: grid; gap: 12px; min-width: 0; }
+.cli-details { display: grid; gap: 12px; min-width: 0; }
+.cli-details summary { cursor: pointer; }
 </style>

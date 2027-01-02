@@ -80,7 +80,9 @@ The browser can show the last model catalog and API key list while refreshing th
 
 The quota column shows the last available result for the same account or connection while refreshing and labels it “Last known quota.” It fetches a fresh result on first use or after the account or connection settings change.
 
-Go to **Model services**. The Codex API row shows remaining usage and reset times for each subscription account under **Quota**. Select **Refresh quota** to check again. The WorkBuddy API and Grok API rows link to their providers' usage pages.
+Go to **Model services → Services** to see model counts by type, including text, image and video. Select **Supports API** or **Supports CLI** to open the corresponding details. To see Antigravity models, select **Supports CLI** in the Antigravity row.
+
+Under **Quota**, Codex shows remaining usage and reset times for each subscription account. Select **Refresh quota** to check again. WorkBuddy shows available credits.
 
 ## Device Connectivity
 

@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- io.rabiroute.manager.core 0.1.247 and io.rabiroute.manager.video 0.2.239 update Model services and Workbench navigation. The service list now displays names without the API suffix and shows model counts by type. AutoDL counts workflows. Select **Supports API** or **Supports CLI** to open details directly. Antigravity appears in the service list with the other CLIs, replacing the separate **Local CLI** overview.
+
 - io.rabiroute.manager.voice-assistant 1.1.147 Local applications can now use gpt-image-2 to generate images or edit up to three reference images. The endpoint uses the configured Codex subscription and proxy and accepts direct loopback requests only.
 
 - Core 0.1.246 and Voice Assistant 1.1.145 recover batch pelican previews after proxy or stream interruptions. If a complete drawing is unavailable, only the affected account retries once. Retries may use additional quota and can be turned off before starting.

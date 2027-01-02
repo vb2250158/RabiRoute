@@ -24,10 +24,7 @@ export function localCliImageOptions(providers: readonly LocalCliProvider[]) {
   })));
 }
 
-export const localCliCatalogRoute = {
-  path: "/model-services",
-  query: { tab: "llm", section: "local-cli" },
-};
+export const localCliCatalogRoute = { path: "/model-services" };
 
 const previewKey = ["local-cli-providers"];
 const legacyWorkbenchPreviewKey = ["workbench", "models", "local-cli"];

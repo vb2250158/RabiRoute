@@ -24,6 +24,7 @@ export type ModelQuotaSource = "codex-subscription" | "grok-subscription" | "wor
 export const isMediaQuotaSource = (source?: ModelQuotaSource) => source === "autodl-comfyui" || source === "volcengine";
 const subscriptionQuotaSources = new Set<ModelQuotaSource>(["codex-subscription", "grok-subscription", "workbuddy-http"]);
 export type ApiModelLibraryRow = ModelLibraryRow & {
+  kind?: string;
   catalogReference?: boolean;
   providerAccountId?: string;
   arkIssue?: string;
@@ -177,10 +178,7 @@ export function apiModelIndividualRows(entries: readonly ApiModelLibraryEntry[],
   return [...rows.values()];
 }
 
-export type CliModelLibraryRow = ModelLibraryRow & { modelCount: string } & (
-  { modelId?: undefined; matchingModels: CliModelMatches } |
-  { modelId: string; matchingModels?: CliModelMatches }
-);
+export type CliModelLibraryRow = ModelLibraryRow & { modelId: string };
 
 export function cliModelLibraryMatches(cli: LocalCliProvider, query: string): CliModelMatches | undefined {
   if (!cli.installed) return undefined;

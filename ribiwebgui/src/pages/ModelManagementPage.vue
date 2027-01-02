@@ -17,9 +17,6 @@ import ModelLibraryTable from "../components/ModelLibraryTable.vue";
 import ModelApiManagement from "../components/ModelApiManagement.vue";
 import ApiModelServices from "../components/ApiModelServices.vue";
 import AddModelDialog from "../components/AddModelDialog.vue";
-import LocalCliCatalog from "../components/LocalCliCatalog.vue";
-import AntigravityCliCatalog from "../components/AntigravityCliCatalog.vue";
-import { antigravityCliProviderId } from "../antigravityCliModelService";
 import { readPeerModelCatalogScope, scopedPeerModelCatalog } from "../peerModelCatalog";
 import PeerServerSelect from "../components/PeerServerSelect.vue";
 import { createSpeechControlClient, speechControlClient } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient";
@@ -199,11 +196,10 @@ watch([deviceId, capability, callsOpen, settings, apiManagement, servicesOpen], 
 watch(search, value => {
   if (value && focusedService.value) void router.replace({ query: { ...route.query, service: undefined, modelService: undefined } });
 });
-// The workbench still links directly to the local CLI inspector.
-const cliInspector = computed(() => route.query.section === "local-cli" && !deviceId.value);
-function closeCliInspector() {
-  void router.replace({ query: { ...route.query, section: undefined } });
-}
+// Older Workbench bundles and bookmarks used a separate local CLI inspector.
+watch(() => route.query.section, section => {
+  if (section === "local-cli") selectView("services");
+}, { immediate: true });
 type SpeechCatalogEntry = Pick<Awaited<ReturnType<typeof speechControlClient.models>>["models"][number], "id" | "name" | "installed" | "capability">;
 const remoteSpeech = ref<SpeechCatalogEntry[]>([]);
 const remoteCatalogErrors = ref<string[]>([]);
@@ -731,7 +727,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
             </v-menu>
           </div>
         </template>
-        <template #default="{ apiRows, serviceRows, apiLoading, subscriptionsLoading, apiFailed, editApiModel, codexQuotaRevision, openAccounts, codexRemoved }">
+        <template #default="{ apiRows, services, cliLoading, editCliModel, apiLoading, subscriptionsLoading, apiFailed, editApiModel, codexQuotaRevision, openAccounts, codexRemoved }">
           <v-alert v-for="(error, index) in remoteCatalogErrors" :key="index" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
           <template v-if="servicesOpen">
             <v-btn v-if="focusedService" style="justify-self: start" variant="text" size="small" prepend-icon="mdi-arrow-left"
@@ -739,16 +735,16 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
             <section class="model-connections">
               <div class="connections-heading">
                 <h2>{{ search?.trim() ? (isEnglish ? "Matching services" : "匹配的服务") : t('已连接的服务') }}
-                  <span v-if="apiRows.length || (!apiLoading && !apiFailed)">{{ apiRows.length }}</span>
+                  <span v-if="services.count || (!apiLoading && !cliLoading && !apiFailed)">{{ services.count }}</span>
                 </h2>
-                <span v-if="apiLoading" class="service-progress" role="status">
-                  <v-progress-circular v-if="apiRows.length" indeterminate size="14" width="2" color="primary" />
+                <span v-if="apiLoading || cliLoading" class="service-progress" role="status">
+                  <v-progress-circular v-if="services.count" indeterminate size="14" width="2" color="primary" />
                   {{ subscriptionsLoading ? (isEnglish ? "Checking subscriptions…" : "正在读取订阅服务…") : (isEnglish ? "Loading services…" : "正在读取服务…") }}
                 </span>
               </div>
-              <ModelLibraryTable services :rows="[]" :api-rows="serviceRows" :visible-services="apiRows" :labels="{ ...copy, modelLibrary: serviceLabel }"
-                :loading="apiLoading" :device-id="deviceId" :codex-quota-revision="codexQuotaRevision" @api-details="editApiModel" @accounts="openAccounts" @codex-removed="codexRemoved" />
-              <div v-if="!apiRows.length && !apiLoading && !apiFailed" class="service-empty" role="status">
+              <ModelLibraryTable :services="services.rows" :rows="[]" @cli-details="editCliModel" :labels="{ ...copy, modelLibrary: serviceLabel }"
+                :loading="apiLoading || cliLoading" :device-id="deviceId" :codex-quota-revision="codexQuotaRevision" @api-details="editApiModel" @accounts="openAccounts" @codex-removed="codexRemoved" />
+              <div v-if="!services.count && !apiLoading && !cliLoading && !apiFailed" class="service-empty" role="status">
                 <template v-if="search?.trim()">
                   {{ isEnglish ? "No matching services" : "没有匹配的服务" }}
                   <v-btn size="small" variant="text" color="primary" @click="search = ''">{{ isEnglish ? "Clear search" : "清空搜索" }}</v-btn>
@@ -762,12 +758,6 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
               <button type="button" @click="selectView('library')">
                 <v-icon icon="mdi-cube-outline" />
                 <span><strong>{{ copy.modelLibrary }}</strong>{{ t("按用途查找和添加模型") }}</span>
-                <v-icon icon="mdi-chevron-right" />
-              </button>
-              <button v-if="!deviceId" type="button" aria-haspopup="dialog"
-                @click="router.replace({ query: { ...route.query, section: 'local-cli' } })">
-                <v-icon icon="mdi-console-line" />
-                <span><strong>{{ t("本机 CLI") }}</strong>{{ t("查看登录状态和用量") }}</span>
                 <v-icon icon="mdi-chevron-right" />
               </button>
             </div>
@@ -798,24 +788,6 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
         </template>
       </ApiModelServices>
     </section>
-    <v-dialog v-if="cliInspector" :model-value="true" max-width="1080" scrollable @update:model-value="closeCliInspector">
-      <v-card :title="isEnglish ? 'Local CLI' : '本机 CLI'">
-        <v-card-text>
-          <AntigravityCliCatalog search="">
-            <template #default="{ rows: antigravityRows, loading: antigravityLoading, details: antigravityDetails }">
-              <LocalCliCatalog focus-on-open search="">
-                <template #default="{ rows, loading: cliLoading, details }">
-                  <ModelLibraryTable :rows="[]" :cli-rows="[...rows.filter(row => row.id !== antigravityCliProviderId), ...antigravityRows]"
-                    :labels="copy" :loading="cliLoading || antigravityLoading" usage-kind="llm"
-                    @cli-details="(id, modelId) => id === antigravityCliProviderId ? antigravityDetails(modelId) : details(id, modelId)" />
-                </template>
-              </LocalCliCatalog>
-            </template>
-          </AntigravityCliCatalog>
-        </v-card-text>
-        <v-card-actions><v-spacer /><v-btn @click="closeCliInspector">{{ copy.close }}</v-btn></v-card-actions>
-      </v-card>
-    </v-dialog>
   </div>
 </template>
 
@@ -873,7 +845,7 @@ watch(needsLocalSpeech, (needsSpeech, _previous, cleanup) => {
   .service-actions { width:100%; margin:0; gap:6px; }
   .service-actions .v-btn { padding-inline:10px; min-height:40px; }
 }
-.model-shortcuts { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.model-shortcuts { display:grid; gap:12px; grid-template-columns:minmax(0, 360px); }
 .model-shortcuts button {
   display:flex;
   gap:12px;

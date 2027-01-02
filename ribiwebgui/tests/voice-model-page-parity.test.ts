@@ -31,7 +31,10 @@ test("model actions respect the active computer and retain the service details a
   const local = model.slice(model.indexOf('v-if="servicesOpen && !deviceId"'), model.indexOf('<template #default="{ apiRows'));
   assert.match(local, /@click="importApi\(\)"[\s\S]*?<v-menu/);
   assert.match(local, /:disabled="!canAddApi" @click="addApi\(\)"/);
-  assert.match(model, /<ModelLibraryTable services[\s\S]*?:codex-quota-revision="codexQuotaRevision" @api-details="editApiModel"/);
-  assert.match(model, /<button v-if="!deviceId"[\s\S]*?section: 'local-cli'/);
+  assert.match(model, /<ModelLibraryTable :services="services.rows"[^>]*@cli-details="editCliModel"[\s\S]*?:codex-quota-revision="codexQuotaRevision" @api-details="editApiModel"/);
+  assert.doesNotMatch(model, /cliInspector|本机 CLI|section: 'local-cli'/);
+  assert.match(model, /section === "local-cli"\) selectView\("services"\)/);
+  const api = readFileSync(new URL("../src/components/ApiModelServices.vue", import.meta.url), "utf8");
+  assert.match(api, /v-if="allServices && !deviceId">\s*<LocalCliCatalog[^>]*>\s*<AntigravityCliCatalog/);
   assert.match(model, /@click="selectView\('library'\)"/);
 });
