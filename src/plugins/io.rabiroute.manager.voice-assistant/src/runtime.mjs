@@ -11,7 +11,7 @@ import {createCodexDesktopAutoSwitch} from './codex-desktop-auto-switch.mjs';
 import {createDshSubscriptionAccountSource} from './dsh-subscription-import.mjs';
 import {grokSubscriptionServices} from './grok-subscription-services.mjs';
 import {createQuotaSnapshots} from './quota-snapshots.mjs';
-import {mediaQuotaReader} from './media-provider-quota.mjs';
+import {createMediaQuotaSettings} from './media-quota-settings.mjs';
 import {transformWindowsSecret} from '@rabilink/desktop-voice-service/windows-secrets';
 import {hostAsrDictionaryPolicy,hostAsrDictionaryPrompt,hostSpeechDefaultModel,hostSpeechExpressionPolicy,hostSpeechCommand,hostSpeechModelSummary} from './host-speech.mjs';
 import {mkdir,readFile,writeFile,rename,copyFile} from 'node:fs/promises';
@@ -25,6 +25,7 @@ import {createModelCallHistory} from '../../io.rabiroute.manager.video/modelCall
 import {createTrackedChatModel} from './tracked-chat-model.mjs';
 import {createOpenCodeGoCatalog,isOpenCodeGoConnection,openCodeGoDisplayRow,readLocalOpenCodeCredential,readOpenCodeGoQuota,withOpenCodeGoSession} from './opencode-go.mjs';
 import {compatibleChildOf,compatibleModelRows,createCompatibleCatalog,isDiscoverableCompatibleConnection} from './compatible-model-catalog.mjs';
+import {isLocalPeerProxy, readPeerProxyQuota} from './peer-proxy-quota.mjs';
 import {miniMaxReferenceModels} from './minimax-model-catalog.mjs';
 import {readableWave,runAutodlSpeech} from './autodl-speech.mjs';
 import {createVideoModelService} from './video-model-service.mjs';
@@ -199,9 +200,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       },displayWindow,modelServices.credentialRevision(row.id))));
     return catalogs.flat();
   }
-  async function listCompatibleModels(modelServices, childId) {
+  async function listCompatibleModels(modelServices, childId, connectionId) {
     const connections=modelServices.list().filter(row=>row.kind==='llm' && row.provider==='compatible'
-      && (!isOpenCodeGoConnection(row)||row.models?.length) && (!childId || compatibleChildOf(childId,row.id)));
+      && (!connectionId || connectionId===row.id) && (!isOpenCodeGoConnection(row)||row.models?.length) && (!childId || compatibleChildOf(childId,row.id)));
     const catalogs=await Promise.all(connections.map(async row=>{
       if(isOpenCodeGoConnection(row))return compatibleModelRows(row,[]).filter(item=>item.id!==row.id);
       const revision=modelServices.credentialRevision(row.id);
@@ -213,7 +214,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if(current?.endpoint!==row.endpoint || current.provider!==row.provider ||
           modelServices.credentialRevision(row.id)!==revision)return [];
       if(!discovered.length&&!current.models?.length&&!references.length)return [];
-      return compatibleModelRows({...current,configured:row.configured},discovered,references);
+      const rows=compatibleModelRows({...current,configured:row.configured},discovered,references);
+      if(isLocalPeerProxy(current,discovered)) {
+        for(const item of rows) if(!item.catalogReference && item.kind==='llm') item.peerProxy=true;
+      }
+      return rows;
     }));
     return catalogs.flat();
   }
@@ -239,6 +244,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   });
   const quotaSnapshots=createQuotaSnapshots({file:join(connectionDirectory,'model-quota-previews.json'),
     canWrite:()=>!readOnly()&&!signal?.aborted});
+  const mediaQuotas=createMediaQuotaSettings({directory:connectionDirectory,snapshots:quotaSnapshots,signal,readOnly});
   const workBuddyServices=workBuddyHttpServices({lifecycleSignal:signal,resolveDesktopAuthorization:workBuddyAuthorization,snapshots:quotaSnapshots});
   const importAccounts=provider=>createDshSubscriptionAccountSource({provider,dshHome:hostOptions.dshHome,manage:provider==='codex',
     codexDesktop,
@@ -1326,6 +1332,38 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       codexServices.invalidate();
       return roster;
     },
+    async saveMediaQuotaCredentials(input, guard) {
+      return withModelSelection(async()=>{
+        const check=()=>{assertWritable();guard();};
+        check();
+        const {modelServices}=await connectionSettings();
+        return mediaQuotas.save(modelServices,input,check);
+      });
+    },
+    async peerProxyQuota(id,requestSignal,ports,authorize) {
+      assertCurrent();
+      const {modelServices}=await connectionSettings();
+      const row=modelServices.get(id,'llm');
+      if(!row || row.provider!=='compatible')throw Error('MODEL_SERVICE_NOT_FOUND');
+      const revision=modelServices.credentialRevision(id);
+      const guard=()=>{
+        assertCurrent();
+        requestSignal?.throwIfAborted();
+        authorize('llm','api:'+id);
+        const current=modelServices.get(id,'llm');
+        if(current?.endpoint!==row.endpoint || current.model!==row.model || modelServices.credentialRevision(id)!==revision)
+          throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+      };
+      guard();
+      const rows=(await listCompatibleModels(modelServices,undefined,id)).filter(item=>item.peerProxy);
+      guard();
+      if(!rows.some(item=>item.id===id)) return {accounts:[],proxyState:'unknown'};
+      const requests=rows.reduce((count,item)=>count+modelUsageStore.read(item).requests,0);
+      const abort=AbortSignal.any([signal,requestSignal,AbortSignal.timeout(25000)].filter(Boolean));
+      const result=await readPeerProxyQuota({stateRoot,row,ports,signal:abort,guard});
+      guard();
+      return {...result,requests};
+    },
     async modelProviderQuota(provider, connectionId, requestSignal, preview, authorize = () => {}) {
       assertCurrent();
       let quota;
@@ -1349,28 +1387,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         quota={accounts:[{number:1,...account}]};
       } else if (provider === 'autodl-comfyui' || provider === 'volcengine') {
         const {modelServices}=await connectionSettings();
-        const row=modelServices.get(connectionId);
-        const slot=[provider,connectionId];
-        const validKind=provider==='volcengine' ? row?.kind==='tts' : ['tts','video','image'].includes(row?.kind);
-        if (row?.provider!==provider || !validKind || !modelServices.describe(connectionId)?.configured) {
-          await quotaSnapshots.clear(slot);
-          throw Error('MODEL_SERVICE_NOT_FOUND');
-        }
-        authorize(row.kind, 'api:'+connectionId);
-        const reader=mediaQuotaReader(provider,row);
-        if (!reader) {
-          await quotaSnapshots.clear(slot);
-          return {accounts:[],configurationRequired:true};
-        }
-        const revision=modelServices.credentialRevision(connectionId);
-        const scope=[row.kind,row.resourceId,row.model,revision,reader.identity];
-        const abort=AbortSignal.any([signal,requestSignal,AbortSignal.timeout(10000)].filter(Boolean));
-        const account=await quotaSnapshots.resolve(slot,scope,()=>reader.read(abort),{preview,signal:requestSignal});
-        const current=modelServices.get(connectionId);
-        if (current?.provider!==provider || current.resourceId!==row.resourceId || current.model!==row.model ||
-          modelServices.credentialRevision(connectionId)!==revision) throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
-        authorize(row.kind, 'api:'+connectionId);
-        quota={accounts:[{number:1,...account}]};
+        quota=await mediaQuotas.read(modelServices,provider,connectionId,requestSignal,preview,authorize);
       } else throw Error('MODEL_SERVICE_PROVIDER_INVALID');
       assertCurrent();
       return quota;

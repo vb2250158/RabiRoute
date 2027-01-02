@@ -185,7 +185,7 @@ const entries = computed(() => {
     const definition = providersFor(row.kind).find(item => item.id === row.provider);
     const provider = definition?.label || row.provider;
     return [{ id: row.id, kind: row.kind, modelId: row.model, name: row.name, provider: row.provider, runtime: provider, runtimeIcon: "mdi-api", size: "—",
-      catalogProvider: row.catalogProvider, connectionId: row.connectionId, connectionName: row.connectionName, modelLabel: row.modelLabel, catalogReference: row.catalogReference,
+      peerProxy: !props.deviceId && row.peerProxy === true, catalogProvider: row.catalogProvider, connectionId: row.connectionId, connectionName: row.connectionName, modelLabel: row.modelLabel, catalogReference: row.catalogReference,
       providerAccountId: row.providerAccountId, providerAccountName: row.providerAccountName,
       ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "",
         workflow: row.provider === "autodl-comfyui" && !props.deviceId ? definition?.workflows?.find(item => item.id === row.model) : row.workflow }, isEnglish.value) }];

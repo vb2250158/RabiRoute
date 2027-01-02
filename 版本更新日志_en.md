@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core 0.1.250, Voice Assistant 1.1.150 and Antigravity CLI 0.1.12 show remaining quota by CLI model group. Local peer proxies such as MiniMax can read the default route’s OpenCode Go quota and report recorded calls separately. Configure the AutoDL wallet and Volcengine balance and speech package queries on the model host.
+
 - Core 0.1.249 and Voice Assistant 1.1.149 show MiniMax image, video and speech models separately from the models listed by a local MiniMax proxy. The reference catalog adds H3 Highspeed, Lite and Max. Reference models cannot be invoked.
 
 - io.rabiroute.manager.core 0.1.247 and io.rabiroute.manager.video 0.2.239 update Model services and Workbench navigation. The service list now displays names without the API suffix and shows model counts by type. AutoDL counts workflows. Select **Supports API** or **Supports CLI** to open details directly. Antigravity appears in the service list with the other CLIs, replacing the separate **Local CLI** overview.

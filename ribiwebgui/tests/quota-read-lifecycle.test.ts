@@ -19,6 +19,7 @@ function fixture() {
     request: undefined, removing: ref(""), removalNotice: ref(null), failed: ref(false), loading: ref(false),
     quotaLoaded: ref(false), filter: ref(undefined), switchedSource: ref<unknown>("old"),
     accounts: ref<Array<{ id: string; stale?: boolean }>>([]), buckets: ref(["private"]), proxyFailure: ref(""),
+    canConfigure: ref(false), credentialSource: ref("none"), proxyState: ref(""), proxyRequests: ref(undefined),
     configurationRequired: ref(false), unsupportedHost: ref(false), accountQuota: ref(true),
     syncOpen: ref(false), detailsOpen: ref(false), props: { source: "codex-subscription", deviceId: "", connectionId: "" },
     isMediaQuotaSource: () => false, updateQuotaClock() {}, refreshDesktop() {},

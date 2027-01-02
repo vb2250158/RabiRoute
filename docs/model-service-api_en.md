@@ -154,11 +154,13 @@ The Workbench **Web search** node lists each Codex model once. If an account rea
 
 When you reopen a remote model library, the page verifies the current connection and target computer, shows the saved speech catalog, and refreshes it in the background. Signing out, changing computers, or losing read access clears the old catalog from view. Older computers without identity verification still load their catalogs live.
 
-## View media model quota
+## View service quotas
 
-The Quota column in Model services reads the AutoDL wallet balance and remaining Doubao TTS package characters from the selected model host. Packages with an expiry show a countdown. The model host uses separate quota credentials and keeps using the existing API keys for inference.
+On the Windows x64 model host, open **Model services** and choose **Set up quota** in the service row. Enter the AutoDL developer token for the wallet, or a Volcengine access key ID and secret with permission to read the balance and speech packages. The speech project defaults to `default`. A missing permission for one query does not hide the other result. Speech packages show remaining characters and expiry when available.
 
-Set `RABIROUTE_AUTODL_DEVELOPER_TOKEN` in the private environment for the model host's Manager service. For Doubao, set `RABIROUTE_VOLCENGINE_ACCESS_KEY_ID` and `RABIROUTE_VOLCENGINE_SECRET_ACCESS_KEY` with permission to read speech packages. Set `RABIROUTE_VOLCENGINE_SPEECH_PROJECT` to the project's name for that speech connection. The default is `default`. The browser never receives these credentials.
+The host protects saved credentials with Windows DPAPI. **Manage quota** lets you replace or clear them without changing inference keys. Clearing restores the private environment settings if present. These are `RABIROUTE_AUTODL_DEVELOPER_TOKEN`, `RABIROUTE_VOLCENGINE_ACCESS_KEY_ID`, `RABIROUTE_VOLCENGINE_SECRET_ACCESS_KEY` and optionally `RABIROUTE_VOLCENGINE_SPEECH_PROJECT`. Credentials are never returned by the API.
+
+Antigravity uses `agy usage --json` for each model group’s quota windows. For local RabiRoute peer proxies such as MiniMax, the quota is for the default model’s shared OpenCode Go connection on the source computer. Calls recorded locally across the connection are shown separately and stay visible when that computer is offline.
 
 ## View call history
 

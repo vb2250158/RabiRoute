@@ -7,6 +7,7 @@ import { useCodexDesktopAccount } from "./codexDesktopAccount";
 import { useCodexAccountRemoval } from "./codexAccountRemoval";
 import { isMediaQuotaSource, type ModelQuotaSource } from "./modelLibraryPresentation";
 
+import MediaQuotaCredentials from "./MediaQuotaCredentials.vue";
 import ModelQuotaReadings from "./ModelQuotaReadings.vue";
 import SubscriptionAccounts from "./SubscriptionAccounts.vue";
 import PelicanBatch from "./PelicanBatch.vue";
@@ -41,6 +42,25 @@ const failed = ref(false);
 const proxyFailure = ref("");
 const configurationRequired = ref(false);
 const unsupportedHost = ref(false);
+const canConfigure = ref(false);
+const credentialSource = ref<"none" | "environment" | "saved">("none");
+const proxyState = ref("");
+const proxyRequests = ref<number>();
+const proxyStatus = computed(() => {
+  switch (proxyState.value) {
+    case "offline": return label("额度来源电脑离线", "Quota host offline");
+    case "sign-in": return label("来源电脑需重新登录", "Sign in on the source computer");
+    case "unknown": return label("无法匹配上游账号", "Upstream account not found");
+    default: return label("暂时无法读取上游额度", "Upstream quota unavailable");
+  }
+});
+function reloadCredentials() {
+  request?.abort();
+  request = undefined;
+  accounts.value = [];
+  configurationRequired.value = false;
+  void load();
+}
 const detailsOpen = ref(false);
 const desktopVisible = computed(() => canManage.value && props.source === "codex-subscription" &&
   (detailsOpen.value || accounts.value.length === 1));
@@ -151,7 +171,7 @@ async function load(preload = false, afterLogin = false) {
         }
       } catch { /* The live read can still succeed. */ }
     }
-    if (subscription && preload) void previewQuota();
+    if (subscription && preload && props.source !== "peer-proxy") void previewQuota();
     const response = await read(path);
     if (request !== controller || controller.signal.aborted) return;
     unsupportedHost.value = response.status === 404 && Boolean(props.deviceId) && props.source !== "codex" && isMediaQuotaSource(props.source);
@@ -160,6 +180,8 @@ async function load(preload = false, afterLogin = false) {
       buckets.value = [];
       switchedSource.value = undefined;
       configurationRequired.value = false;
+      canConfigure.value = false;
+      proxyRequests.value = undefined;
       throw new Error("QUOTA_ACCESS_UNAVAILABLE");
     }
     const body = await decode(response.ok ? response : response.clone());
@@ -177,6 +199,10 @@ async function load(preload = false, afterLogin = false) {
       accounts.value = body.data.accounts;
       switchedSource.value = undefined;
       configurationRequired.value = body.data.configurationRequired === true;
+      canConfigure.value = !props.deviceId && body.data.canConfigure === true;
+      credentialSource.value = ["environment", "saved"].includes(body.data.credentialSource) ? body.data.credentialSource : "none";
+      proxyState.value = body.data.proxyState ?? "";
+      proxyRequests.value = Number.isSafeInteger(body.data.requests) ? body.data.requests : undefined;
     }
     else buckets.value = body.data.buckets;
   } catch {
@@ -209,7 +235,10 @@ watch([() => props.deviceId || "", () => props.source, () => props.connectionId 
   detailsOpen.value = false;
   syncOpen.value = false;
   proxyFailure.value = "";
-  for (const flag of [quotaLoaded, loading, failed, configurationRequired, unsupportedHost]) flag.value = false;
+  credentialSource.value = "none";
+  proxyRequests.value = undefined;
+  proxyState.value = "";
+  for (const flag of [canConfigure, quotaLoaded, loading, failed, configurationRequired, unsupportedHost]) flag.value = false;
   pendingSourceRead = accountQuota.value && !!removing.value;
   if (accountQuota.value && !pendingSourceRead) void load(true);
 });
@@ -260,7 +289,10 @@ onBeforeUnmount(() => {
     <p v-if="loading && !accounts.length" role="status">{{ label("正在查询额度…", "Checking quota…") }}</p>
     <p v-else-if="unsupportedHost" role="status">{{ label("所选电脑还未支持额度查询", "The selected computer does not support quota reads yet") }}</p>
     <p v-else-if="failed && !accounts.length" role="status">{{ proxyFailure || label("暂时无法读取额度", "Could not read quota") }}</p>
-    <p v-else-if="configurationRequired" role="status">{{ label("模型服务电脑未配置额度查询凭据", "Quota credentials are missing on the model host") }}</p>
+    <p v-else-if="configurationRequired" role="status">{{ !canConfigure ? label("请在模型服务电脑上配置额度查询", "Configure quota on the model host")
+      : source === "autodl-comfyui" ? label("查询余额需开发者 Token", "Developer token required for balance")
+      : label("查询余额和语音包需 AK / SK", "Access keys required for balance and speech packages") }}</p>
+    <p v-else-if="source === 'peer-proxy' && !accounts.length" role="status">{{ proxyStatus }}</p>
     <p v-else-if="!accounts.length" role="status">{{ label("没有可查询的账号", "No account available") }}</p>
     <template v-else-if="accounts.length > 1">
       <div class="quota-counts">
@@ -334,9 +366,16 @@ onBeforeUnmount(() => {
       @quota-stale="markQuotaStale"
       :accounts="accounts" :current-id="desktop?.currentId" :busy="desktop?.busy || !!removing" @refresh-desktop="refreshDesktop()" />
     <p v-if="proxyFailure && accounts.length" role="status" class="text-warning">{{ proxyFailure }}</p>
-    <a v-if="showQuotaLink" :href="fallbackUrl" target="_blank" rel="noreferrer" class="model-quota-link">
-      {{ label("查看用量", "Check usage") }} <v-icon size="12">mdi-open-in-new</v-icon>
-    </a>
+    <p v-if="source === 'peer-proxy' && proxyRequests !== undefined" class="quota-proxy-note">
+      <span v-if="proxyState === 'opencode-go'">OpenCode Go · </span>{{ label("本机累计调用", "Calls recorded locally") }} <strong>{{ proxyRequests.toLocaleString(locale) }}</strong>{{ label(" 次", "") }}
+    </p>
+    <div v-if="showQuotaLink || canConfigure" class="account-links ga-2">
+      <MediaQuotaCredentials v-if="canConfigure && !deviceId && connectionId && (source === 'autodl-comfyui' || source === 'volcengine')"
+        :key="source + connectionId" :provider="source" :connection-id="connectionId" :credential-source="credentialSource" @saved="reloadCredentials" />
+      <a v-if="showQuotaLink" :href="fallbackUrl" target="_blank" rel="noreferrer" class="model-quota-link">
+        {{ label("查看用量", "Check usage") }} <v-icon size="12">mdi-open-in-new</v-icon>
+      </a>
+    </div>
     <v-btn variant="text" size="small" icon="mdi-refresh" :disabled="!!removing" :loading="loading" class="model-quota-refresh"
       :title="refreshLabel" :aria-label="[serviceName, refreshLabel].filter(Boolean).join(' · ')" @click="load()" />
   </div>
@@ -392,6 +431,8 @@ onBeforeUnmount(() => {
 .quota-details { justify-self: start; margin-inline-start: -10px; }
 .quota-filters { padding: 4px 16px 12px; gap: 4px; border-bottom: 1px solid var(--rr-border); }
 .v-dialog .v-card > .v-card-text.quota-scroll { overscroll-behavior: contain; padding-block: 0; }
+.quota-proxy-note { color: var(--rr-muted); }
+.quota-proxy-note strong { color: var(--rr-accent-text); }
 .model-quota-link { justify-self: start; color: var(--rr-accent); text-decoration: none; }
 .model-quota-link:hover, .model-quota-link:focus-visible { text-decoration: underline; }
 .model-quota-refresh { grid-column: 2; grid-row: 1 / span 2; justify-self: end; }

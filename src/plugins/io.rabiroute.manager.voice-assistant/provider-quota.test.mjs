@@ -19,12 +19,19 @@ test('AutoDL wallet converts the developer API units and preserves an empty bala
   assert.deepEqual(await quota.read(), { buckets: [], credits: [{ remaining: 0, resetsAt: null, unit: 'cny' }] });
 });
 
-test('Doubao quota signs the selected TTS resource and returns only active character packs', async () => {
+test('Volcengine separately signs the account balance and selected active TTS resource packs', async () => {
   const env = { RABIROUTE_VOLCENGINE_ACCESS_KEY_ID: 'fixture-access', RABIROUTE_VOLCENGINE_SECRET_ACCESS_KEY: 'fixture-secret',
     RABIROUTE_VOLCENGINE_SPEECH_PROJECT: 'speech-fixture' };
   const matching = { ResourceID: 'seed-tts-2.0', State: 'active', Expires: '2027-01-02T00:00:00Z',
     Harvest: { Unit: '字数', PurchasedAmount: 100000, CurrentUsage: 5900 } };
   const quota = mediaQuotaReader('volcengine', { resourceId: 'seed-tts-2.0' }, env, async (url, options) => {
+    if (url === 'https://open.volcengineapi.com/?Action=QueryBalanceAcct&Version=2022-01-01') {
+      assert.equal(options.method,'POST');
+      assert.equal(options.redirect,'error');
+      assert.equal(options.body,'{}');
+      assert.match(options.headers.authorization,/fixture-access\/20261209\/cn-beijing\/billing\/request/);
+      return Response.json({Result:{AvailableBalance:'35.25',CashBalance:'123',AccountID:42}});
+    }
     assert.equal(url, 'https://open.volcengineapi.com/?Action=ResourcePacksStatus&Version=2025-05-20');
     assert.equal(options.headers['x-date'], '20261209T124000Z');
     assert.match(options.headers.authorization, /^HMAC-SHA256 Credential=fixture-access\/20261209\/cn-beijing\/speech_saas_prod\/request, SignedHeaders=host;x-content-sha256;x-date, Signature=[a-f0-9]{64}$/);
@@ -34,7 +41,7 @@ test('Doubao quota signs the selected TTS resource and returns only active chara
     return Response.json({ Result: { Packs: [matching, { ...matching, ResourceID: 'other' },
       { ...matching, Expires: '2026-12-08T00:00:00Z' }], TotalCount: 3 } });
   }, () => Date.parse('2026-12-09T12:40:00Z'));
-  assert.deepEqual(await quota.read(), { buckets: [], credits: [{ remaining: 94100, resetsAt: null,
+  assert.deepEqual(await quota.read(), { buckets: [], credits: [{remaining:35.25,unit:'cny',resetsAt:null},{ remaining: 94100, resetsAt: null,
     unit: 'characters', expiresAt: '2027-01-02T00:00:00.000Z' }] });
 });
 

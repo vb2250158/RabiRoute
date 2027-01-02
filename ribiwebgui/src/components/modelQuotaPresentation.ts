@@ -32,6 +32,8 @@ export type QuotaAccount = {
   buckets: QuotaBucket[];
   credits?: QuotaCredit[];
   unavailable?: boolean;
+  balanceUnavailable?: boolean;
+  speechUnavailable?: boolean;
   stale?: boolean;
   authorizationRequired?: boolean;
   desktopLoginRequired?: boolean;

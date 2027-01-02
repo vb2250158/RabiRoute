@@ -71,6 +71,8 @@ const windowName = (minutes: number | null) => quotaWindowName(minutes, label);
           <p v-if="codex && account.quotaIssue" class="model-quota-unavailable">{{ codexQuotaMessage(account.quotaIssue, label) }}</p>
           <p class="model-quota-stale">{{ label("上次记录", "Last known quota") }}</p>
         </template>
+        <p v-if="account.balanceUnavailable" class="model-quota-unavailable">{{ label("账户余额读取失败", "Account balance unavailable") }}</p>
+        <p v-if="account.speechUnavailable" class="model-quota-unavailable">{{ label("语音资源包读取失败", "Speech package unavailable") }}</p>
         <p v-for="(credit, index) in account.credits" :key="index" class="model-quota-reading">
           <span v-if="credit.unit === 'cny'">{{ label("账户余额", "Account balance") }} <strong class="model-quota-credit">{{ cny.format(credit.remaining) }}</strong></span>
           <span v-else-if="credit.unit === 'characters'">{{ label("资源包剩余", "Package remaining") }} <strong class="model-quota-credit">{{ points.format(credit.remaining) }}</strong> {{ label("字符", "characters") }}</span>

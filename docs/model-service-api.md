@@ -154,11 +154,13 @@ RabiRoute 每 24 小时自动续期一次已保存的 Codex 登录，即使登�
 
 重新打开远端模型库时，页面核对当前连接和目标电脑身份，优先显示已保存的 语音模型目录，再在后台刷新。退出登录、切换电脑或读权限失效会清除页面中的旧目录。缺少身份校验合同的旧节点继续实时读取。
 
-## 查看媒体模型额度
+## 查看服务额度
 
-「模型服务」的「额度」列从所选的模型电脑读取 AutoDL 钱包余额和火山豆包语音合成资源包的剩余字符。资源包有到期时间时显示倒计时。两个查询都使用模型电脑上的独立凭据，模型推理的 API Key 继续用于原来的调用。
+在运行模型服务的 Windows x64 电脑上打开「模型服务」，点击对应行的「配置查询」。AutoDL 钱包需要开发者 Token。火山引擎使用 Access Key ID 和 Secret Access Key，账户余额和语音资源包分别需要查询权限。语音项目默认是 `default`。单项缺权限时仍显示另一项结果，语音包按剩余字符和到期时间展示。
 
-在运行 Manager 的模型电脑上，通过该服务的私有环境配置 `RABIROUTE_AUTODL_DEVELOPER_TOKEN`。火山豆包使用具有语音资源包查询权限的 `RABIROUTE_VOLCENGINE_ACCESS_KEY_ID` 和 `RABIROUTE_VOLCENGINE_SECRET_ACCESS_KEY`。用 `RABIROUTE_VOLCENGINE_SPEECH_PROJECT` 指定该语音连接所在的项目，省略时查询 `default`。凭据不会返回到浏览器。
+查询凭据由本机 Windows DPAPI 加密保存。在「管理查询」中可以更换或清除，不影响推理密钥。清除后回到模型电脑的私有环境配置。AutoDL 对应 `RABIROUTE_AUTODL_DEVELOPER_TOKEN`，火山引擎对应 `RABIROUTE_VOLCENGINE_ACCESS_KEY_ID`、`RABIROUTE_VOLCENGINE_SECRET_ACCESS_KEY` 和可选的 `RABIROUTE_VOLCENGINE_SPEECH_PROJECT`。接口不返回凭据。
+
+反重力通过 `agy usage --json` 读取各模型组的剩余额度和重置时间。MiniMax 等 RabiRoute 本机跨机代理显示默认模型对应的上游 OpenCode Go 共享连接额度。本机另行统计此连接的累计调用次数，来源电脑离线时也可查看。
 
 ## 查看调用记录
 

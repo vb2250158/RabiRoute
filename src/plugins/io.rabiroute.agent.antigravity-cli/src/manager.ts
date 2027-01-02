@@ -5,6 +5,7 @@ import { cliAdapterType, runTurn } from "./acp.js";
 import { scanAntigravityCli } from "./discovery.js";
 import { antigravityModelIdPattern } from "./models.js";
 import { createModelCatalogCache } from "./modelCatalogCache.js";
+import { createQuotaReader, quotaOperation } from "./quota.js";
 import { createWorkbenchTextOperations } from "./workbenchText.js";
 import { createAntigravityCliSessionOperations } from "./sessions.js";
 import { commonManagerOperations, createAgentScanOperations, type AgentOperationInvoker, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
@@ -58,9 +59,10 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       "io.rabiroute.agent.antigravity-cli", "model-catalog.json"),
     signal, readOnly: () => options.host.readOnly(),
   });
+  const quota = createQuotaReader(signal);
   let modelTestActive = false;
   return {
-    dispose: () => catalog.drain(),
+    async dispose() { await Promise.all([catalog.drain(), quota.drain()]); },
     operations: {
       ...commonManagerOperations(options, descriptor, signal),
       ...createAntigravityCliSessionOperations(signal, () => options.host.readOnly()),
@@ -74,6 +76,8 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       },
       "models.list": (payload: { refresh?: "1" | "pending" } | undefined, invocation) =>
         catalog.read(payload?.refresh === "1" ? "refresh" : payload?.refresh === "pending" ? "wait" : "cached", invocation?.signal),
+      "quota.read": (payload: { refresh?: "1" } | undefined, invocation) =>
+        quota.read(payload?.refresh === "1", invocation?.signal),
       async "models.test"({ modelId }: { modelId: string }, invocation) {
         const assertCurrent = () => {
           invocation?.assertCurrent?.();
@@ -112,7 +116,8 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         }
       }
     },
-    apiOperations: invoke => [...createAgentScanOperations(cliAdapterType, {}, invoke), ...modelOperations(invoke, options.host.modelSharingForRequest), {
+    apiOperations: invoke => [...createAgentScanOperations(cliAdapterType, {}, invoke), ...modelOperations(invoke, options.host.modelSharingForRequest),
+      quotaOperation(invoke, options.host.modelSharingForRequest), {
       contract: {
         operationId: "agent.adapters.antigravityCli.interactive.turn",
         contractVersion: "1.0.0", method: "POST", pathTemplate: "/api/agent-adapters/antigravityCli/interactive-turn",

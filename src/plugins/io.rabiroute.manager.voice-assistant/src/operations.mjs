@@ -147,12 +147,48 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
     }
   });
   operations.push({
+    discovery:{...modelDiscovery,title:'设置媒体服务额度查询凭据',keywords:['余额','额度','AutoDL','火山引擎']},
+    contract:{operationId:'manager.model-services.provider-quota.credentials.save',contractVersion:'1.0.0',method:'POST',
+      pathTemplate:'/api/model-services/provider-quota/credentials',exposure:'public',transport:'http',
+      description:'Save or clear separate encrypted AutoDL or Volcengine quota credentials on this computer.',
+      request:{path:object,query:object,headers:object,body:{kind:'json',maxBytes:32768,schema:{
+        type:'object',required:['provider','connectionId'],additionalProperties:false,properties:{
+          provider:{enum:['autodl-comfyui','volcengine']},connectionId:modelId,clear:{type:'boolean'},
+          token:{type:'string',maxLength:8192,writeOnly:true},accessKeyId:{type:'string',maxLength:8192,writeOnly:true},
+          secretAccessKey:{type:'string',maxLength:8192,writeOnly:true},project:{type:'string',maxLength:128,writeOnly:true}
+        }}}},
+      responses:{200:response,400:response,403:response,409:response},
+      effects:{mode:'native-model-service-save',description:'Changes quota credentials only. Model invocation keys are unchanged.'},
+      recovery:{strategy:'read-back',description:'Read the quota preview for the same connection before retrying.'},
+      validators:[{id:'media-quota-settings',description:'Direct local request, current Manager identity and configured media service.'}]},
+    async handler(input) {
+      const guard=()=>{
+        accessPolicy(input,false);
+        requireDirectModelRequest(input.request);
+        if (!identity?.applicationGenerationId || !identity?.managerInstanceId ||
+            input.request.headers['x-rabiroute-expected-application-generation-id']!==identity.applicationGenerationId ||
+            input.request.headers['x-rabiroute-expected-manager-instance-id']!==identity.managerInstanceId)
+          throw Error('MODEL_SERVICE_MANAGER_CHANGED');
+      };
+      try {
+        return await run(async()=>{
+          guard();
+          const data=await owner.saveMediaQuotaCredentials(input.body,guard);
+          return {status:200,headers:modelHeaders,body:{code:0,data}};
+        });
+      } catch(error) {
+        if(input.signal?.aborted)throw error;
+        return modelReplyError(error,'MODEL_SERVICE_QUOTA_CREDENTIAL_SAVE_FAILED');
+      }
+    }
+  });
+  operations.push({
     discovery:{...modelDiscovery,title:'读取模型服务额度',keywords:['积分','额度','usage','quota']},
     contract:{operationId:'manager.model-services.provider-quota.read',contractVersion:'1.0.0',method:'GET',
       pathTemplate:'/api/model-services/provider-quota',exposure:'public',transport:'http',
       description:'Read live remaining quota for a configured model service or subscription account.',
       request:{path:object,query:{...object,required:['provider'],properties:{
-        provider:{enum:['opencode-go','workbuddy-http','grok-subscription','autodl-comfyui','volcengine']},connectionId:modelId,view:{enum:['preview']}
+        provider:{enum:['peer-proxy','opencode-go','workbuddy-http','grok-subscription','autodl-comfyui','volcengine']},connectionId:modelId,view:{enum:['preview']}
       }},headers:object,body:{kind:'none'}},
       responses:{200:response,403:response,409:response},
       effects:{mode:'read',description:'Reads upstream usage without calling a model or returning credentials.'},
@@ -162,8 +198,18 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
         return await run(async()=>{
           accessPolicy(input,false);
           const authorize = (kind, id) => authorizeModel(input,kind,id);
+          if(input.query?.provider==='peer-proxy') {
+            requireDirectModelRequest(input.request);
+            const data=input.query.view==='preview' ? {accounts:[]} : await owner.peerProxyQuota(input.query.connectionId,input.signal,peerPorts,authorize);
+            accessPolicy(input,false);
+            return {status:200,headers:modelHeaders,body:{code:0,data}};
+          }
           const data=await owner.modelProviderQuota(input.query?.provider,input.query?.connectionId,input.signal,input.query?.view==='preview',authorize);
           accessPolicy(input,false);
+          if(data.canConfigure) {
+            try { requireDirectModelRequest(input.request); }
+            catch { return {status:200,headers:modelHeaders,body:{code:0,data:{...data,canConfigure:false}}}; }
+          }
           return {status:200,headers:modelHeaders,body:{code:0,data}};
         });
       } catch(error) {

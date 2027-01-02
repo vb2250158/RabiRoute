@@ -4,7 +4,7 @@ import { volcengineName } from "../modelApiFamilies";
 export type AutoDlWorkflow = { id:string; name:string; uuid:string; outputType:string; input_rules:Record<string,{type:string;required?:boolean;default?:unknown;min?:number;max?:number;min_length?:number;max_length?:number;options?:{label:string}[];accept_types?:string[]}> };
 type Provider = { workflows?: AutoDlWorkflow[]; id: string; label: string; credentialMode?: string; modes?: { id: string; label: string; endpoint: string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
 export type AdditionalApiModel = { kind: string; model: string; modelLabel?: string };
-type ApiModelGrouping = { catalogReference?: boolean; catalogProvider?: string; connectionId?: string; connectionName?: string; modelLabel?: string;
+type ApiModelGrouping = { peerProxy?: boolean; catalogReference?: boolean; catalogProvider?: string; connectionId?: string; connectionName?: string; modelLabel?: string;
   arkOperation?: string; arkOperations?: string[];
   providerAccountId?: string; providerAccountName?: string; arkCredential?: "shared" | "separate" };
 export type VolcengineCatalog = { providerAccountId: string; count: number;

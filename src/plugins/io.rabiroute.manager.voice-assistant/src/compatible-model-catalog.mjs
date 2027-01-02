@@ -62,7 +62,7 @@ export function normalizeCompatibleCatalog(payload, known = []) {
       if (seen.has(key)) return [];
       seen.add(key);
       // Keep the existing chat catalog shape for consumers that default to the connection kind.
-      return [{...(kind==='llm'?{}:{kind}), model:model.id, modelLabel:label}];
+      return [{...(kind==='llm'?{}:{kind}), model:model.id, modelLabel:label, ...(model.owned_by === "rabiroute-peer" ? { peerRoute: true } : {})}];
     });
   });
 }

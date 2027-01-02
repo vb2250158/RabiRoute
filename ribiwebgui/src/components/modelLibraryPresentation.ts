@@ -20,7 +20,7 @@ export type ModelLibraryRow = {
 
 type CliModelMatches = readonly { id: string; label: string }[];
 type ApiCatalogModel = { kind?: string; catalogReference?: boolean; catalogProvider?: string; id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string; speechSettings?: boolean };
-export type ModelQuotaSource = "codex-subscription" | "grok-subscription" | "workbuddy-http" | "opencode-go" | "autodl-comfyui" | "volcengine";
+export type ModelQuotaSource = "peer-proxy" | "codex-subscription" | "grok-subscription" | "workbuddy-http" | "opencode-go" | "autodl-comfyui" | "volcengine";
 export const isMediaQuotaSource = (source?: ModelQuotaSource) => source === "autodl-comfyui" || source === "volcengine";
 const subscriptionQuotaSources = new Set<ModelQuotaSource>(["codex-subscription", "grok-subscription", "workbuddy-http"]);
 export type ApiModelLibraryRow = ModelLibraryRow & {
@@ -39,7 +39,7 @@ export type ApiModelLibraryRow = ModelLibraryRow & {
   quotaSource?: ModelQuotaSource;
   catalog?: { count: string; models: readonly ApiCatalogModel[]; allModels: readonly ApiCatalogModel[]; workflows?: boolean };
 };
-type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string; kind?: string; catalogReference?: boolean; catalogProvider?: string;
+type ApiModelLibraryEntry = ModelLibraryRow & { peerProxy?: boolean; modelId: string; provider: string; kind?: string; catalogReference?: boolean; catalogProvider?: string;
   connectionId?: string; connectionName?: string; modelLabel?: string; providerAccountId?: string; providerAccountName?: string };
 
 function volcengineSummary(group: readonly ApiModelLibraryEntry[], english: boolean) {
@@ -106,6 +106,7 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
       : status === "unconfigured" ? (isEnglish ? "Connect Ark" : "方舟尚未接入") : undefined;
     const tts = account && group.find(row => row.kind === "tts" && row.catalogProvider !== "compatible");
     const quotaSource = tts ? "volcengine" : workflows ? "autodl-comfyui" : openCode ? "opencode-go"
+      : group.some(row => row.peerProxy && row.connectionId && row.catalogProvider === "compatible") ? "peer-proxy"
       : group.map(row => row.provider as ModelQuotaSource).find(provider => subscriptionQuotaSources.has(provider));
     const title = apiGroup?.label ?? "AutoDL";
     const sameName = account ? accountsByName.get(title) : undefined;

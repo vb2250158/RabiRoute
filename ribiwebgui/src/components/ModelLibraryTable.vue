@@ -7,6 +7,8 @@ import { videoWorkflowApiUsage } from "./modelLibraryPresentation";
 import type { ApiModelLibraryRow, CliModelLibraryRow, ModelLibraryRow, ModelLibraryCapability, ModelLibraryLabels } from "./modelLibraryPresentation";
 import type { ModelServiceRow } from "./modelServiceList";
 
+import { antigravityCliProviderId } from "../antigravityCliModelService";
+const AntigravityQuota = defineAsyncComponent(() => import("./AntigravityQuota.vue"));
 const ModelQuota = defineAsyncComponent(() => import("./ModelQuota.vue"));
 const props = defineProps<{
   services?: readonly ModelServiceRow[];
@@ -147,6 +149,7 @@ function restoreFocus() {
                   @accounts="(provider, accountId) => emit('accounts', provider, accountId)"
                   @codex-removed="emit('codexRemoved', $event)"
                   :service-name="row.name" :source="row.api.quotaSource" :connection-id="row.api.connectionId" :device-id="deviceId" :fallback-url="row.api.quotaUrl" />
+                <AntigravityQuota v-else-if="!deviceId && row.cli?.id === antigravityCliProviderId" />
                 <a v-else-if="row.api?.quotaUrl" :href="row.api.quotaUrl" target="_blank" rel="noreferrer" class="model-quota-link">
                   {{ isEnglish ? "Check usage" : "查看用量" }} <v-icon size="12">mdi-open-in-new</v-icon>
                 </a>

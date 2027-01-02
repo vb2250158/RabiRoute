@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
 import { pageRefreshEvent } from "../pageRefreshEvent";
 import { cachedAntigravityCliProvider, readAntigravityCliProvider, testAntigravityCliModel } from "../antigravityCliModelService";
-import ModelQuota from "./ModelQuota.vue";
+import AntigravityQuota from "./AntigravityQuota.vue";
 
 const { isEnglish } = useI18n();
 const provider = ref(cachedAntigravityCliProvider());
@@ -102,7 +102,7 @@ onBeforeUnmount(() => { mounted = false; window.removeEventListener(pageRefreshE
     <v-card v-if="provider?.installed" :title="provider.label" :subtitle="status">
       <v-card-text class="d-flex flex-column ga-3">
         <v-alert v-if="provider.refreshError" type="warning" density="compact" variant="tonal">{{ provider.refreshError }}</v-alert>
-        <ModelQuota v-if="open" />
+        <AntigravityQuota v-if="open" />
         <v-autocomplete v-if="provider.models.length" v-model="modelId" :items="provider.models"
           item-title="label" item-value="id" :label="copy.models" :disabled="testing"
           @update:model-value="result = undefined" />

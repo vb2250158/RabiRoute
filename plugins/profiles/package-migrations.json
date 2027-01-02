@@ -114,9 +114,10 @@
         "0.1.7",
         "0.1.8",
         "0.1.9",
-        "0.1.10"
+        "0.1.10",
+        "0.1.11"
       ],
-      "toVersion": "0.1.11"
+      "toVersion": "0.1.12"
     },
     {
       "packageId": "io.rabiroute.agent.astrbot",
@@ -886,9 +887,10 @@
         "0.1.245",
         "0.1.246",
         "0.1.247",
-        "0.1.248"
+        "0.1.248",
+        "0.1.249"
       ],
-      "toVersion": "0.1.249"
+      "toVersion": "0.1.250"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -1539,9 +1541,10 @@
         "1.1.145",
         "1.1.146",
         "1.1.147",
-        "1.1.148"
+        "1.1.148",
+        "1.1.149"
       ],
-      "toVersion": "1.1.149"
+      "toVersion": "1.1.150"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
